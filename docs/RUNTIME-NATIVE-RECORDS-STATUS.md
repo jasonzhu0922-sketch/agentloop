@@ -37,8 +37,7 @@ Redis 启动要求 AOF 已启用、`appendfsync always`、`noeviction`、AOF 最
 | --- | --- | --- |
 | Desktop | sqlite | 设备 .env 的 `AGENTLOOP_RUNTIME_STATE_BACKEND=sqlite|redis`；默认不连接 Runtime Redis/TiDB |
 | Local Runtime / Multi Runtime 的 Local Agent | sqlite | `LocalRuntimeHostOptions.stateConfig` / Manager `stateConfig`；Local Agent 环境变量同 Runtime Host，默认 sqlite |
-| 仓库内 Data Agent | redis | `DATA_AGENT_STATE_BACKEND=sqlite|redis` |
-| 独立 Data Agent | redis | 同上，使用同一个内核实现 |
+| 独立 Data Agent | redis | `DATA_AGENT_STATE_BACKEND=sqlite|redis` |
 | 独立 Report Agent | sqlite | `REPORT_AGENT_STATE_BACKEND=sqlite|redis` 或数据连接页保存后重启 |
 | Multi Runtime 服务端 Runtime Host | redis | `AGENTLOOP_RUNTIME_STATE_BACKEND=sqlite|redis` |
 | Account Service / Router / Web | 不属于 Runtime 执行状态宿主 | 原有身份/控制面 SQL 配置独立保留 |

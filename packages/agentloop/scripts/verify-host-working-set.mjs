@@ -15,7 +15,7 @@ const host = arg('--host', 'data');
 const policy = arg('--policy', 'current');
 const suite = arg('--suite', host === 'data' ? 'latest' : 'finance');
 if (!['data', 'report'].includes(host) || !['canonical', 'current'].includes(policy)) throw Error('Invalid host/policy');
-const roots = { data: join(repo, 'apps/agentloop-data-agent'), report: resolve(arg('--report-root', '/Users/zhujun/coding/report-agent')) };
+const roots = { data: resolve(arg('--data-root', resolve(repo, '../data-agent'))), report: resolve(arg('--report-root', '/Users/zhujun/coding/report-agent')) };
 const hash = value => createHash('sha256').update(value).digest('hex');
 const privateJson = async (path, value) => fs.writeFile(path, JSON.stringify(value, null, 2) + '\n', {mode:0o600});
 async function treeHash(root, include = () => true) {

@@ -14,13 +14,15 @@
 验证器：`packages/agentloop/scripts/verify-host-working-set.mjs`。`--prepare` 拒绝覆盖已有快照；执行前核对冻结内核、宿主和配置指纹。模型及工具失败保留，不只筛选成功样本。基础用法：
 
 ```sh
-node packages/agentloop/scripts/verify-host-working-set.mjs --prepare --snapshot /tmp/new-host-replay
+node packages/agentloop/scripts/verify-host-working-set.mjs --prepare --data-root ../data-agent --snapshot /tmp/new-host-replay
 node packages/agentloop/scripts/verify-host-working-set.mjs --snapshot /tmp/new-host-replay --host data --suite latest --policy current --output /tmp/data-current.json
 node packages/agentloop/scripts/verify-host-working-set.mjs --snapshot /tmp/new-host-replay --host data --suite latest --policy canonical --output /tmp/data-canonical.json
 # report 支持 finance / hr / enterprise；--repeat 区分重复样本，不覆盖旧私有证据。
 ```
 
 真实调用需要现有网络/数据授权。没有调用企业信息服务；`enterprise` 只是可复用入口，不计入已验证范围。
+
+2026-11-28 起，验证器从独立 `data-agent` 项目读取宿主，默认路径为本仓库的同级 `../data-agent`，可通过 `--data-root` 覆盖。下文保留 2026-11-25 的历史验收结果，不代表独立项目当前版本已重新验收。
 
 ## 约 60% 增长的归因和修改
 
