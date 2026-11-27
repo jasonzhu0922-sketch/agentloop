@@ -301,6 +301,7 @@ export interface HostCommandResult {
   readonly stderr: string;
   readonly exitCode: number | null;
   readonly signal: NodeJS.Signals | null;
+  readonly timedOut?: boolean;
 }
 /** Undefined selects native spawn. Accepted requests must honor cancellation/deadline and must never be replayed. */
 export type HostCommandRunner = (request: HostCommandRequest) => Promise<HostCommandResult> | undefined;
@@ -1575,6 +1576,7 @@ export class ComputerExecutor {
     fileChangesTruncated: boolean;
     truncated: boolean;
     timedOut: boolean;
+    cancelled?: boolean;
     evidenceReceipt?: Record<string, unknown>;
     computationReceipt?: Record<string, unknown>;
     workflowEvidenceReceipt?: Record<string, unknown>;
@@ -1592,6 +1594,7 @@ export class ComputerExecutor {
     };
     }> {
     await this.preflightRunCommand(input);
+    assertCommandNotAborted(input.signal);
     return await this.runCommandAfterPreflight(input);
   }
 
@@ -1621,7 +1624,7 @@ export class ComputerExecutor {
       if (entrypoint !== undefined) {
         const entrypointPath = await fs.realpath(resolve(cwd, entrypoint)).catch(() => undefined);
         for (const source of input.computationInputs ?? []) {
-          const sourcePath = await this.resolveReadablePath(source.path);
+          const sourcePath = await this.resolveReadablePath(commandEvidencePath(source.path));
           if (sourcePath.absolutePath === entrypointPath) {
             throw badRequest("The executable entrypoint is not a computation data input; omit it from computationInputs. Generation and in-place transformation use execution/file-change receipts.");
           }
@@ -1652,6 +1655,7 @@ export class ComputerExecutor {
     fileChangesTruncated: boolean;
     truncated: boolean;
     timedOut: boolean;
+    cancelled?: boolean;
     evidenceReceipt?: Record<string, unknown>;
     computationReceipt?: Record<string, unknown>;
     workflowEvidenceReceipt?: Record<string, unknown>;
@@ -1678,6 +1682,7 @@ export class ComputerExecutor {
     });
     const beforeFiles = await this.snapshotWorkspaceFiles();
     const complete = async ({ stdout, stderr, exitCode, signal, timedOut = false }: HostCommandResult & { timedOut?: boolean }) => {
+      const cancelled = input.signal?.aborted === true;
       const afterFiles = await this.snapshotWorkspaceFiles();
       const fileChangeSummary = await summarizeFileChanges(this.workspaceRoot, beforeFiles, afterFiles);
       // Observe every explicitly selected member, including unchanged attachments.
@@ -1703,7 +1708,7 @@ export class ComputerExecutor {
         inputs: computationInputs,
         command: input.command,
         args: input.args,
-        exitCode,
+        exitCode: timedOut || cancelled ? null : exitCode,
         signal,
         truncated: false,
         stdout,
@@ -1714,7 +1719,7 @@ export class ComputerExecutor {
         inputs: computationInputs,
         command: input.command,
         args: input.args,
-        exitCode,
+        exitCode: timedOut || cancelled ? null : exitCode,
         signal,
         truncated: false,
         stdout,
@@ -1745,6 +1750,7 @@ export class ComputerExecutor {
         },
         truncated: false,
         timedOut,
+        ...(cancelled ? { cancelled: true } : {}),
         ...(evidenceReceipt === undefined ? {} : { evidenceReceipt }),
         ...(computationEvidence.receipt === undefined ? {} : { computationReceipt: computationEvidence.receipt }),
         ...(computationEvidence.error === undefined ? {} : { computationEvidenceError: computationEvidence.error }),
@@ -1755,6 +1761,7 @@ export class ComputerExecutor {
     };
     // A host transport cannot bypass an explicitly configured OS sandbox.
     // Preflight, snapshots and evidence normalization remain executor-owned.
+    assertCommandNotAborted(input.signal);
     const hosted = this.commandSandbox === undefined ? this.commandRunner?.({
       command: input.command, executable: this.executableAliases.get(input.command) ?? input.command,
       args, cwd, environment: Object.fromEntries(Object.entries(buildCommandEnvironment({
@@ -1832,14 +1839,6 @@ export class ComputerExecutor {
         if (settled) return;
         settled = true;
         cleanup();
-        if (input.signal?.aborted) {
-          rejectPromise(new AppError("CANCELLED", "Command execution was cancelled", 409));
-          return;
-        }
-        if (timedOut) {
-          rejectPromise(new AppError("TOOL_EXECUTION_ERROR", "Command execution timed out", 409));
-          return;
-        }
         void (async () => {
           try {
             const stdout = Buffer.concat(stdoutChunks).toString("utf8");
@@ -1858,7 +1857,7 @@ export class ComputerExecutor {
   ): Promise<readonly CapturedCommandComputationInput[]> {
     const captured: CapturedCommandComputationInput[] = [];
     for (const input of inputs) {
-      const resolved = await this.resolveReadablePath(input.path);
+      const resolved = await this.resolveReadablePath(commandEvidencePath(input.path));
       const stat = await fs.stat(resolved.absolutePath);
       if (!stat.isFile()) throw badRequest(`computation input must be a file: ${input.path}`);
       const sha256 = await sha256File(resolved.absolutePath);
@@ -3082,4 +3081,15 @@ function buildFieldHierarchy(
         .slice(0, DIRECTORY_PROFILE_FIELD_HIERARCHY_LIMIT),
     },
   };
+}
+
+/** Command argv and declared evidence must resolve the same Run-relative file. */
+function commandEvidencePath(path: string): string {
+  return path.startsWith(`${WORKSPACE_ARGUMENT_ALIAS}/`) ? path.slice(WORKSPACE_ARGUMENT_ALIAS.length + 1) : path;
+}
+
+function assertCommandNotAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw new AppError("CANCELLED", "Command execution was cancelled before launch", 409, {
+    executionReceipt: { schema: "agentloop.commandExecutionReceipt/v1", startState: "not_started", completionState: "not_started", effectScope: "none" },
+  });
 }

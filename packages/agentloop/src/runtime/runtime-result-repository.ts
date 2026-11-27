@@ -172,6 +172,25 @@ export class RuntimeResultRepository {
     return { schema: "agentloop.producerExchange/v1", ...candidates[0].value };
   }
 
+  /** Resolve the formal producer exposed by an already successful Result read.
+   * A history index grants navigation, not evidence for unexecuted calls. */
+  async readSourceForViewAuthorized(input: {
+    readonly resultId: string; readonly runId: string; readonly planId: string; readonly stepId: string;
+    readonly actorUserId?: string; readonly conversationId?: string; readonly view?: string;
+    readonly toolCallId?: string; readonly assistantEventSeq?: number;
+  }): Promise<RuntimeResultRecord | undefined> {
+    if (input.view === undefined || input.view === "result") return this.readAuthorized(input);
+    if (input.view !== "producer_exchange") return undefined;
+    const anchor = await this.readAuthorized(input);
+    if (!anchor) return undefined;
+    const history = await this.readHistoryAuthorized({ ...input, toolCallId: input.toolCallId ?? anchor.producer.toolCallId });
+    const outcome = history?.outcome as { toolCallId?: string; resultRef?: unknown } | undefined;
+    const ref = parseRuntimeResultRef(outcome?.resultRef);
+    if (!outcome?.toolCallId || !ref) return undefined;
+    return (await this.listPlanResults({ ...input, resultId: ref.resultId })).find(record =>
+      record.producer.stepId === input.stepId && record.producer.toolCallId === outcome.toolCallId);
+  }
+
   async readAuthorized(input: {
     readonly resultId: string;
     readonly runId: string;

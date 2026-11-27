@@ -19,6 +19,8 @@ export interface ResolvedOperationBinding {
   readonly command: string;
   readonly cwd: string;
   readonly argumentConstraints: readonly { readonly index: number; readonly value: string }[];
+  readonly argumentTemplates: readonly string[];
+  readonly optionalArgumentIndexes: readonly number[];
 }
 
 /**
@@ -29,6 +31,7 @@ export interface ResolvedOperationBinding {
 export interface SkillWorkflowEvidenceBinding {
   readonly schema: "agentloop.skillWorkflowEvidenceBinding/v1";
   readonly skillId: string;
+  readonly packageHash: string;
   readonly skillName: string;
   readonly executorId: string;
   readonly actionId: string;
@@ -37,6 +40,7 @@ export interface SkillWorkflowEvidenceBinding {
   readonly script: string;
   readonly argumentTemplates: readonly string[];
   readonly evidenceInputArgumentIndexes: readonly number[];
+  readonly optionalArgumentIndexes?: readonly number[];
   readonly producesEvidenceKinds: readonly string[];
 }
 
@@ -51,6 +55,7 @@ export function resolveSkillWorkflowEvidenceBindings(input: {
 }): readonly SkillWorkflowEvidenceBinding[] {
   const bindings: SkillWorkflowEvidenceBinding[] = [];
   for (const skill of input.skills) {
+    if (skill.package === undefined) continue;
     for (const entrypoint of input.manifests.get(skill.id) ?? []) {
       for (const action of entrypoint.actions) {
         if (action.producesEvidenceKinds.length === 0) continue;
@@ -60,6 +65,7 @@ export function resolveSkillWorkflowEvidenceBindings(input: {
         bindings.push(Object.freeze({
           schema: "agentloop.skillWorkflowEvidenceBinding/v1",
           skillId: skill.id,
+          packageHash: skill.package.packageHash,
           skillName: skill.name,
           executorId: entrypoint.id,
           actionId: action.id,
@@ -68,6 +74,7 @@ export function resolveSkillWorkflowEvidenceBindings(input: {
           script: entrypoint.script,
           argumentTemplates: Object.freeze([entrypoint.script, ...action.args]),
           evidenceInputArgumentIndexes: Object.freeze(evidenceInputArgumentIndexes),
+          optionalArgumentIndexes: Object.freeze(action.args.flatMap((argument, index) => action.inputs.some(entry => !entry.required && argument === `{{${entry.name}}}`) ? [index + 1] : [])),
           producesEvidenceKinds: Object.freeze([...action.producesEvidenceKinds]),
         }));
       }
@@ -145,6 +152,8 @@ export function resolveOperationBindings(input: {
             command: entrypoint.command,
             cwd: `@skills/${skill.name}`,
             argumentConstraints: Object.freeze(argumentConstraints),
+            argumentTemplates: Object.freeze([entrypoint.script, ...action.args]),
+            optionalArgumentIndexes: Object.freeze(action.args.flatMap((argument, index) => action.inputs.some(entry => !entry.required && argument === `{{${entry.name}}}`) ? [index + 1] : [])),
           }));
         }
       }

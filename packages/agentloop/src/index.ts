@@ -320,6 +320,8 @@ export type { SkillDirectoryEntry, SkillDirectoryScanResult, SkillLoadDiagnostic
 export { copySkillPackage, inspectSkillPackage, makeSkillPackageReadOnly, removeSkillPackage } from "./skills/skill-package.ts";
 export type { SkillPackageInspection } from "./skills/skill-package.ts";
 export { readSkillExecutionManifest } from "./skills/skill-execution-manifest.ts";
+export type { SkillExecutionAction, SkillExecutionEntrypoint, SkillExecutionInput } from "./skills/skill-execution-manifest.ts";
+export { createSkillActionTools, skillActionToolName } from "./tools/skill-action-tools.ts";
 export {
   SKILL_DECLARATION_SCHEMA,
   SKILL_DECLARATION_EDITOR_SCHEMA,
@@ -380,6 +382,7 @@ export { admitPlan } from "./planning/admission.ts";
 export { DEFAULT_MAX_PLANNING_TURNS, MAX_SUPPORTED_PLANNING_TURNS, ModelPlanner } from "./planning/planner.ts";
 export type { ModelPlannerOptions } from "./planning/planner.ts";
 export { ModelStepAssessor, ProfiledRuleStepAssessor, RuleBasedStepAssessor } from "./planning/assessor.ts";
+export type { AssessmentReadSource, AssessmentEvidenceReferenceAudit } from "./planning/assessment-evidence-references.ts";
 export { DependencyScheduler } from "./planning/scheduler.ts";
 export { PlanRepository } from "./planning/plan-repository.ts";
 export type * from "./planning/contracts.ts";

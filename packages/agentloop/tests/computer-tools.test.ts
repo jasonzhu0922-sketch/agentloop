@@ -1708,15 +1708,16 @@ test("computer command execution uses an enforced timeout instead of an unbounde
   const root = await fs.mkdtemp(join(tmpdir(), "agentloop-timeout-"));
   try {
     const executor = new ComputerExecutor(root);
-    await assert.rejects(
-      () => executor.runCommand({
-        command: "node",
-        args: ["-e", "setInterval(() => {}, 1000)"],
-        cwd: ".",
-        timeoutMs: 100,
-      }),
-      (error: unknown) => hasCode(error, "TOOL_EXECUTION_ERROR"),
-    );
+    const result = await executor.runCommand({
+      command: "node",
+      args: ["-e", "process.stdout.write('before timeout');setInterval(() => {}, 1000)"],
+      cwd: ".",
+      timeoutMs: 100,
+    });
+    assert.equal(result.timedOut, true);
+    assert.equal(result.stdout, "before timeout");
+    assert.equal(result.executionReceipt.startState, "started");
+    assert.equal(result.workflowEvidenceReceipt, undefined);
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
@@ -3113,7 +3114,7 @@ test("computer_run_command accepts the provider-sized timeout and exposes its bo
         name: "computer_run_command",
         arguments: { command: "node", args: ["--version"], timeoutMs: 300_001 },
       }),
-      /timeoutMs must be an integer between 100 and 300000/,
+      (error: any) => error.details?.path === "/timeoutMs" && error.details?.keyword === "maximum",
     );
   } finally {
     await fs.rm(root, { recursive: true, force: true });

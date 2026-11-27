@@ -31,6 +31,7 @@ export function projectCommandResult(value: unknown): Record<string, unknown> | 
     exitCode: result.exitCode,
     signal: result.signal,
     timedOut: result.timedOut,
+    cancelled: result.cancelled,
     truncated: result.truncated,
     fileChanges: result.fileChanges,
     fileChangesTruncated: result.fileChangesTruncated,
@@ -42,6 +43,7 @@ export function projectCommandResult(value: unknown): Record<string, unknown> | 
     computationEvidenceFailure: result.computationEvidenceFailure,
     computationObservation: projectReceipt(result.computationObservation),
     workflowEvidenceReceipt: projectReceipt(result.workflowEvidenceReceipt),
+    skillAction: result.skillAction,
     // Only the executor may promote Skill-root control signals. Raw stdout is content.
     controlSignals: result.controlSignals,
     sourceSchema: stdout?.schema,
@@ -116,7 +118,7 @@ function receiptPointer(schema: unknown): string | undefined {
   if (schema === "agentloop.commandExecutionReceipt/v1") return "/executionReceipt";
   if (schema === "agentloop.toolEvidenceReceipt/v1") return "/evidenceReceipt";
   if (schema === "agentloop.commandComputationReceipt/v1") return "/computationReceipt";
-  if (schema === "agentloop.workflowEvidenceReceipt/v1") return "/workflowEvidenceReceipt";
+  if (schema === "agentloop.skillWorkflowEvidenceReceipt/v1") return "/workflowEvidenceReceipt";
   return undefined;
 }
 

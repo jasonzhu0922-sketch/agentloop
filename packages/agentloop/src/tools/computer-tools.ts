@@ -12,6 +12,7 @@ import {
 import type { ComputerDriver } from "../computer/computer-driver.ts";
 import { ComputerExecutor, type CommandRootMount } from "../computer/computer-executor.ts";
 import type { PatchFileInput, WriteFileMode } from "../computer/computer-executor.ts";
+import { validateSkillInput } from "../skills/skill-input-schema.ts";
 import { CONTENT_REFERENCE_WINDOW_CHARACTERS } from "../runtime/content-reference.ts";
 
 const MAX_COMMAND_ARGUMENTS = 200;
@@ -20,6 +21,32 @@ const MAX_COMMAND_ARGUMENTS_TOTAL_CHARACTERS = 65_536;
 const DEFAULT_COMMAND_TIMEOUT_MS = 30_000;
 const MIN_COMMAND_TIMEOUT_MS = 100;
 const MAX_COMMAND_TIMEOUT_MS = 300_000;
+const COMMAND_INPUT_SCHEMA = objectSchema(["command", "args"], {
+  command: { type: "string", maxLength: 200 },
+  args: {
+    type: "array",
+    maxItems: MAX_COMMAND_ARGUMENTS,
+    items: { type: "string", maxLength: MAX_COMMAND_ARGUMENT_CHARACTERS },
+  },
+  cwd: { type: "string" },
+  timeoutMs: { type: "integer", minimum: MIN_COMMAND_TIMEOUT_MS, maximum: MAX_COMMAND_TIMEOUT_MS },
+  computationInputs: {
+    type: "array",
+    minItems: 1,
+    maxItems: 32,
+    items: objectSchema(["path"], {
+      path: { type: "string", maxLength: 4_000 },
+    }),
+  },
+  outputBindings: {
+    type: "array",
+    maxItems: 64,
+    items: objectSchema(["targetId", "path"], {
+      targetId: { type: "string", minLength: 1, maxLength: 128 },
+      path: { type: "string", maxLength: 4_000 },
+    }),
+  },
+});
 const JSON_READ_MAX_BYTES = 8_000_000;
 const JSON_READ_MAX_QUERIES = 20;
 const JSON_READ_MAX_POINTER_LENGTH = 1_000;
@@ -635,32 +662,7 @@ export function createComputerTools(
         "For every command that derives facts from workspace data, pass each exact source path in computationInputs (for example, computationInputs:[{path:'series.json'}]). Its sole stdout JSON document must use agentloop.commandComputation/v1 with inputRefs:[{path:'series.json'}] in the same order and a non-empty facts object; inputs is not a valid stdout field. Runtime captures source hashes from computationInputs and will not infer source identity from stdout.",
         `timeoutMs is optional, defaults to ${DEFAULT_COMMAND_TIMEOUT_MS}, and must be between ${MIN_COMMAND_TIMEOUT_MS} and ${MAX_COMMAND_TIMEOUT_MS}.`,
       ].join(" "),
-      inputSchema: objectSchema(["command", "args"], {
-        command: { type: "string", maxLength: 200 },
-        args: {
-          type: "array",
-          maxItems: MAX_COMMAND_ARGUMENTS,
-          items: { type: "string", maxLength: MAX_COMMAND_ARGUMENT_CHARACTERS },
-        },
-        cwd: { type: "string" },
-        timeoutMs: { type: "integer", minimum: MIN_COMMAND_TIMEOUT_MS, maximum: MAX_COMMAND_TIMEOUT_MS },
-        computationInputs: {
-          type: "array",
-          minItems: 1,
-          maxItems: 32,
-          items: objectSchema(["path"], {
-            path: { type: "string", maxLength: 4_000 },
-          }),
-        },
-        outputBindings: {
-          type: "array",
-          maxItems: 64,
-          items: objectSchema(["targetId", "path"], {
-            targetId: { type: "string", minLength: 1, maxLength: 128 },
-            path: { type: "string", maxLength: 4_000 },
-          }),
-        },
-      }),
+      inputSchema: COMMAND_INPUT_SCHEMA,
       executionMode: "exclusive",
       replaySafe: false,
       executionTimeoutMs: (value) => (value as { timeoutMs: number }).timeoutMs,
@@ -668,6 +670,7 @@ export function createComputerTools(
         withWorkflowEvidenceBinding(context, value as { command: string; args: string[]; cwd: string; timeoutMs: number; computationInputs?: Array<{ path: string }> }),
       ),
       parse: (value) => {
+        validateSkillInput(value, COMMAND_INPUT_SCHEMA);
         const record = requireRecord(value, "computer_run_command arguments");
         const timeoutMs = record.timeoutMs === undefined ? DEFAULT_COMMAND_TIMEOUT_MS : record.timeoutMs;
         if (!Number.isSafeInteger(timeoutMs) || (timeoutMs as number) < MIN_COMMAND_TIMEOUT_MS || (timeoutMs as number) > MAX_COMMAND_TIMEOUT_MS) {
@@ -722,14 +725,19 @@ function commandArguments(value: unknown): string[] {
     if (argument.length > MAX_COMMAND_ARGUMENT_CHARACTERS) {
       throw badRequest(`args[${index}] must contain at most ${MAX_COMMAND_ARGUMENT_CHARACTERS} characters`);
     }
-    if (argument.includes("\0")) throw badRequest(`args[${index}] must not contain NUL bytes`);
+    if (argument.includes("\0")) throw badRequest(`args[${index}] must not contain NUL bytes`, commandArgumentDiagnostic(`/args/${index}`, "nul_character"));
     totalCharacters += argument.length;
     return argument;
   });
   if (totalCharacters > MAX_COMMAND_ARGUMENTS_TOTAL_CHARACTERS) {
-    throw badRequest(`args must contain at most ${MAX_COMMAND_ARGUMENTS_TOTAL_CHARACTERS} characters in total`);
+    throw badRequest(`args must contain at most ${MAX_COMMAND_ARGUMENTS_TOTAL_CHARACTERS} characters in total`, commandArgumentDiagnostic("/args", "total_size"));
   }
   return result;
+}
+
+function commandArgumentDiagnostic(path: string, keyword: string): Record<string, unknown> {
+  return { code: "invalid_tool_argument", phase: "prepare", path, keyword,
+    executionReceipt: { schema: "agentloop.commandExecutionReceipt/v1", startState: "not_started", completionState: "not_started", effectScope: "none" } };
 }
 
 function commandComputationInputs(value: unknown): Array<{ path: string }> {
@@ -812,13 +820,21 @@ function annotateCommandOutputBindings(
  */
 function withWorkflowEvidenceBinding(
   context: ToolExecutionContext,
-  value: { command: string; args: string[]; cwd: string; timeoutMs: number; computationInputs?: Array<{ path: string }> },
+  value: { command: string; args: string[]; cwd: string; timeoutMs: number; computationInputs?: Array<{ path: string }>; skillActionBinding?: { skillId: string; packageHash: string; executorId: string; actionId: string } },
 ): typeof value & { workflowEvidenceBinding?: { skillId: string; skillName: string; executorId: string; actionId: string; producesEvidenceKinds: readonly string[] } } {
-  const binding = (context.grant.workflowEvidenceBindings ?? []).find((candidate) => {
+  const matches = (context.grant.workflowEvidenceBindings ?? []).filter((candidate) => {
+    const action = value.skillActionBinding;
+    if (action !== undefined && (candidate.skillId !== action.skillId || candidate.packageHash !== action.packageHash
+      || candidate.executorId !== action.executorId || candidate.actionId !== action.actionId)) return false;
     if (candidate.command !== value.command || candidate.cwd !== value.cwd) return false;
-    if (value.args.length !== candidate.argumentTemplates.length) return false;
+    if (value.args.length > candidate.argumentTemplates.length) return false;
+    const variables = new Map<string, string>();
     if (!candidate.argumentTemplates.every((template, index) => {
+      if (index >= value.args.length) return candidate.optionalArgumentIndexes?.includes(index) === true;
       if (!/^\{\{[^}]+\}\}$/u.test(template)) return value.args[index] === template;
+      const previous = variables.get(template);
+      if (previous !== undefined && previous !== value.args[index]) return false;
+      variables.set(template, value.args[index]!);
       return index > 0;
     })) return false;
     const boundInputPaths = candidate.evidenceInputArgumentIndexes.map((index) => value.args[index]!);
@@ -827,6 +843,11 @@ function withWorkflowEvidenceBinding(
       && boundInputPaths.length === value.computationInputs.length
       && boundInputPaths.every((path, index) => path === value.computationInputs![index]!.path);
   });
+  if (matches.length > 1) throw badRequest("Command matches multiple package actions; invoke the named Skill action tool", {
+    code: "invalid_tool_argument", phase: "prepare", path: "/args", keyword: "ambiguous_package_action",
+    executionReceipt: { schema: "agentloop.commandExecutionReceipt/v1", startState: "not_started", completionState: "not_started", effectScope: "none" },
+  });
+  const binding = matches[0];
   return binding === undefined ? value : {
     ...value,
     workflowEvidenceBinding: {

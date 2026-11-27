@@ -93,7 +93,7 @@ test("PPTX executors publish deterministic native build, inspection, and unified
         inputs: [],
         args: ["preflight"],
         result: "An agentloop.pptxGenJsApiContract/v1 readiness receipt.",
-        producesEvidenceKinds: [],
+        effect: "write", replayPolicy: "never", producesEvidenceKinds: [],
       },
       {
         id: "validate",
@@ -102,17 +102,17 @@ test("PPTX executors publish deterministic native build, inspection, and unified
                 {
                         name: "spec-path",
                         description: "Absolute workspace path of the agentloop.pptxDeckSpec/v1 JSON input.",
-                        required: true
+                        required: true, schema: { type: "string" }, serialization: "text"
                 },
                 {
                         name: "report-path",
                         description: "Absolute workspace path for the full validation JSON report.",
-                        required: true
+                        required: true, schema: { type: "string" }, serialization: "text"
                 },
                 {
                         name: "previous-report-path",
                         description: "Optional absolute workspace path of the previous validation report for repair comparison; omit this argument on first validation.",
-                        required: false
+                        required: false, schema: { type: "string" }, serialization: "text"
                 }
         ],
         args: [
@@ -122,29 +122,29 @@ test("PPTX executors publish deterministic native build, inspection, and unified
                 "{{previous-report-path}}"
         ],
         result: "An agentloop.pptxSpecValidation/v1 report with source hash, all diagnostics, and resolved/remaining/introduced/unverifiable repair issues. Invalid specs exit nonzero after writing the report.",
-        producesEvidenceKinds: []
+        effect: "write", replayPolicy: "never", producesEvidenceKinds: []
 },
       {
         id: "build",
         description: "Build an editable PPTX from an agentloop.pptxDeckSpec/v1 JSON document using only the package-owned public API adapter.",
         inputs: [
-          { name: "spec-path", description: "Absolute workspace path of the agentloop.pptxDeckSpec/v1 JSON input.", required: true },
-          { name: "output-path", description: "Absolute workspace path for the generated editable .pptx file.", required: true },
+          { name: "spec-path", description: "Absolute workspace path of the agentloop.pptxDeckSpec/v1 JSON input.", required: true, schema: { type: "string" }, serialization: "text" },
+          { name: "output-path", description: "Absolute workspace path for the generated editable .pptx file.", required: true, schema: { type: "string" }, serialization: "text" },
         ],
         args: ["build", "{{spec-path}}", "{{output-path}}"],
         result: "An agentloop.pptxBuildReceipt/v1 receipt with output path, byte size, SHA-256, slide count, and resolved canvas dimensions.",
-        producesEvidenceKinds: [],
+        effect: "write", replayPolicy: "never", producesEvidenceKinds: [],
       },
       {
         id: "inspect",
         description: "Inspect a PPTX package and extract ordered slide text and structural facts without shell composition or markitdown argument guessing.",
         inputs: [
-          { name: "input-path", description: "Absolute workspace path of the .pptx file to inspect.", required: true },
-          { name: "report-path", description: "Absolute workspace path for the generated inspection JSON.", required: true },
+          { name: "input-path", description: "Absolute workspace path of the .pptx file to inspect.", required: true, schema: { type: "string" }, serialization: "text" },
+          { name: "report-path", description: "Absolute workspace path for the generated inspection JSON.", required: true, schema: { type: "string" }, serialization: "text" },
         ],
         args: ["inspect", "{{input-path}}", "{{report-path}}"],
         result: "An agentloop.pptxInspection/v1 report with package facts and ordered slide text.",
-        producesEvidenceKinds: [],
+        effect: "write", replayPolicy: "never", producesEvidenceKinds: [],
       },
     ],
   });

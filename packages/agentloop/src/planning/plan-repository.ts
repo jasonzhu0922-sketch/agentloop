@@ -159,9 +159,18 @@ export class PlanRepository {
   }
 
   async saveAssessment(assessment: SkillComplianceAssessment): Promise<void> {
+    assertStoredAssessmentReferences(assessment, false);
+    if (assessment.evidenceReferenceAudit) {
+      const plan = (await this.database.records.find("plans", { id: assessment.planId }))[0];
+      assertAssessmentReferenceScope(assessment, plan?.run_id);
+    }
     await this.database.records.insert("skill_compliance_assessments", { id: assessment.id, plan_id: assessment.planId, step_id: assessment.stepId,
       attempt: assessment.attempt, assessment_profile: assessment.assessmentProfile ?? "result_judged", assessment_method: assessment.assessmentMethod ?? "model",
       approved: assessment.approved ? 1 : 0, criteria_json: JSON.stringify(assessment.criteria), skills_json: JSON.stringify(assessment.skills),
+      claim_dependencies_json: JSON.stringify(assessment.claimDependencies ?? []),
+      inspection_json: assessment.evidenceReferenceAudit === undefined && assessment.concernResolutions === undefined ? null
+        : JSON.stringify({ schema: "agentloop.assessmentInspection/v1", evidenceReferenceAudit: assessment.evidenceReferenceAudit,
+          concernResolutions: assessment.concernResolutions }),
       evidence_digest: assessment.evidenceDigest, feedback: assessment.feedback,
       failed_boundary_json: assessment.failedBoundary === undefined ? null : JSON.stringify(assessment.failedBoundary),
       decision_bindings_json: JSON.stringify(assessment.decisionBindings ?? []), created_at: assessment.createdAt });
@@ -169,22 +178,33 @@ export class PlanRepository {
 
   async assessments(planId: string): Promise<SkillComplianceAssessment[]> {
     const rows = (await this.database.records.find("skill_compliance_assessments", { plan_id: planId })).sort(ascending("step_id", "attempt"));
-    return rows.map((row) => ({
-      id: row.id,
-      planId: row.plan_id,
-      stepId: row.step_id,
-      attempt: row.attempt,
-      assessmentProfile: parseAssessmentProfile(row.assessment_profile),
-      assessmentMethod: parseAssessmentMethod(row.assessment_method),
-      approved: row.approved === 1,
-      criteria: JSON.parse(row.criteria_json),
-      decisionBindings: JSON.parse(row.decision_bindings_json ?? "[]"),
-      skills: JSON.parse(row.skills_json),
-      evidenceDigest: row.evidence_digest,
-      feedback: row.feedback,
-      ...(row.failed_boundary_json === null ? {} : { failedBoundary: JSON.parse(row.failed_boundary_json) }),
-      createdAt: row.created_at,
-    }));
+    const plan = rows.length === 0 ? undefined : (await this.database.records.find("plans", { id: planId }))[0];
+    return rows.map((row) => {
+      const inspection = row.inspection_json == null ? undefined : JSON.parse(row.inspection_json);
+      const referenceState = inspection?.schema === "agentloop.assessmentInspection/v1" ? inspection : undefined;
+      const assessment: SkillComplianceAssessment = {
+        id: row.id,
+        planId: row.plan_id,
+        stepId: row.step_id,
+        attempt: row.attempt,
+        assessmentProfile: parseAssessmentProfile(row.assessment_profile),
+        assessmentMethod: parseAssessmentMethod(row.assessment_method),
+        approved: row.approved === 1,
+        criteria: JSON.parse(row.criteria_json),
+        decisionBindings: JSON.parse(row.decision_bindings_json ?? "[]"),
+        skills: JSON.parse(row.skills_json),
+        claimDependencies: JSON.parse(row.claim_dependencies_json ?? "[]"),
+        ...(referenceState?.evidenceReferenceAudit === undefined ? {} : { evidenceReferenceAudit: referenceState.evidenceReferenceAudit }),
+        ...(referenceState?.concernResolutions === undefined ? {} : { concernResolutions: referenceState.concernResolutions }),
+        evidenceDigest: row.evidence_digest,
+        feedback: row.feedback,
+        ...(row.failed_boundary_json === null ? {} : { failedBoundary: JSON.parse(row.failed_boundary_json) }),
+        createdAt: row.created_at,
+      };
+      assertStoredAssessmentReferences(assessment, true);
+      assertAssessmentReferenceScope(assessment, plan?.run_id);
+      return assessment;
+    });
   }
 
   async validateRevision(input: PlanRevisionInput): Promise<ExecutionPlan> {
@@ -309,6 +329,29 @@ export class PlanRepository {
   private async saveRoundScope(plan: ExecutionPlan): Promise<void> {
     if (plan.roundScope === undefined) return;
     await this.database.records.insert("plan_round_scopes", { plan_id: plan.id, plan_version: plan.version, scope_json: JSON.stringify(plan.roundScope) });
+  }
+}
+
+function assertStoredAssessmentReferences(assessment: SkillComplianceAssessment, legacy: boolean): void {
+  const hasLocalRefs = (value: unknown): boolean => Array.isArray(value) ? value.some(hasLocalRefs)
+    : value !== null && typeof value === "object" && Object.entries(value).some(([key, child]) =>
+      ["evidenceRefs", "affectedEvidenceRefs", "reusableEvidenceRefs"].includes(key) && Array.isArray(child)
+        ? child.some(ref => typeof ref === "string" && (ref.startsWith("@e") || ref.startsWith("#/"))) : hasLocalRefs(child));
+  // Audit contains the original submitted alias by design; only the actual
+  // assessment fields must contain canonical identities.
+  const { evidenceReferenceAudit: _audit, ...fields } = assessment;
+  if (hasLocalRefs(fields)) throw new AppError("ASSESSMENT_ERROR", "Assessment contains an unbound request-local reference", 422,
+    { referenceError: legacy ? "legacy_unbound_reference" : "unresolved_reference", assessmentId: assessment.id,
+      planId: assessment.planId, stepId: assessment.stepId,
+      instruction: "Resolve with the original Runtime binding snapshot before saving or interpreting this record. Do not rebind historical aliases against a current table." });
+}
+
+function assertAssessmentReferenceScope(assessment: SkillComplianceAssessment, runId: string | undefined): void {
+  const audit = assessment.evidenceReferenceAudit;
+  if (audit && (audit.schema !== "agentloop.assessmentEvidenceReferences/v1" || audit.planId !== assessment.planId
+    || audit.stepId !== assessment.stepId || audit.runId !== runId)) {
+    throw new AppError("ASSESSMENT_ERROR", "Assessment reference scope does not match its persisted owner", 422,
+      { referenceError: "persisted_scope_mismatch", assessmentId: assessment.id, planId: assessment.planId, stepId: assessment.stepId });
   }
 }
 

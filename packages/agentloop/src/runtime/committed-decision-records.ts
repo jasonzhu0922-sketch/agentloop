@@ -60,7 +60,7 @@ export function committedDecisionRecords(events: readonly RuntimeEvent[]): Commi
       : completed && classified.exitCode !== undefined ? classified.status : "unknown";
     const resultRef = resultRefs.get(data.toolCallId) ?? parseRuntimeResultRef(data.resultRef);
     const observation: CommittedDecisionRecords["observations"][number] = {
-      position, toolCallId: data.toolCallId, name: data.toolName, content,
+      position, toolCallId: data.toolCallId, name: typeof data.invokedToolName === "string" ? data.invokedToolName : data.toolName, content,
       isError: !completed || data.isError === true || operationStatus === "failed",
       ...(resultRef ? { resultRef } : {}),
       executionOutcome: {

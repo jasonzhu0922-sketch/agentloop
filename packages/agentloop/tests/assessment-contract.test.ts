@@ -113,6 +113,70 @@ test("step assessment references an identical delivery output instead of copying
     modelEvidence: { ...base.evidence, candidateOutput, deliveryCandidate } });
 });
 
+test("assessment binds candidate claims to supplied scope and current artifact versions", async () => {
+  const base = assessmentInput();
+  const input = { ...base, currentDecisionView: {
+    workProducts: { currentObjects: [{ path: "report.html", currentVersionId: "v2" }], deliveryTargets: [] },
+  } } as unknown as StepAssessmentInput;
+  const assessment = await new ModelStepAssessor({ limits: TEST_MODEL_LIMITS, async complete() {
+    const response = submission(input);
+    response.toolCalls[0]!.arguments.claimDependencies = [{
+      claimId: "reported-result",
+      claim: "The delivered report contains the requested result.",
+      material: true,
+      status: "supported",
+      evidenceRefs: ["candidateOutput"],
+      scope: { description: "The exact current user request", evidenceRefs: ["canonicalIntent"] },
+      versions: [{ path: "report.html", versionId: "v2" }],
+    }];
+    return response;
+  } }).assess(input);
+  assert.equal(assessment.approved, true);
+  assert.deepEqual(assessment.claimDependencies?.[0].versions, [{ path: "report.html", versionId: "v2" }]);
+});
+
+test("assessment rejects invented claim evidence and stale artifact versions", async () => {
+  const base = assessmentInput();
+  const input = { ...base, currentDecisionView: {
+    workProducts: { currentObjects: [{ path: "report.html", currentVersionId: "v2" }], deliveryTargets: [] },
+  } } as unknown as StepAssessmentInput;
+  let calls = 0;
+  await assert.rejects(new ModelStepAssessor({ limits: TEST_MODEL_LIMITS, async complete() {
+    calls++;
+    const response = submission(input);
+    response.toolCalls[0]!.arguments.claimDependencies = [{
+      claimId: "invented",
+      claim: "An unsupported external fact.",
+      material: true,
+      status: "supported",
+      evidenceRefs: ["not-supplied"],
+      scope: { description: "Unknown scope", evidenceRefs: ["canonicalIntent"] },
+      versions: [{ path: "report.html", versionId: "v1" }],
+    }];
+    return response;
+  } }).assess(input), (error: unknown) => error instanceof AppError && error.code === "ASSESSMENT_ERROR"
+    && /unknown evidence reference|non-current/.test(error.message));
+  assert.equal(calls, 3);
+});
+
+test("a material unverified claim cannot coexist with an all-satisfied assessment", async () => {
+  const input = assessmentInput();
+  await assert.rejects(new ModelStepAssessor({ limits: TEST_MODEL_LIMITS, async complete() {
+    const response = submission(input);
+    response.toolCalls[0]!.arguments.claimDependencies = [{
+      claimId: "unverified-result",
+      claim: "The requested operation succeeded.",
+      material: true,
+      status: "unverified",
+      evidenceRefs: [],
+      scope: { description: "The requested operation", evidenceRefs: ["canonicalIntent"] },
+      versions: [],
+    }];
+    return response;
+  } }).assess(input), (error: unknown) => error instanceof AppError && error.code === "ASSESSMENT_ERROR"
+    && /material unverified/.test(error.message));
+});
+
 function assessmentInput(): StepAssessmentInput {
   return {
     runId: "run-contract", planId: "plan-contract", attempt: 1, assessmentProfile: "result_judged",
@@ -267,7 +331,7 @@ for (const Model of [OpenAICompatibleModel, ResponsesModel]) {
           const schema = tool.parameters;
           assert.equal(tool.strict, true);
           assertStrictObjects(schema);
-          assert.deepEqual(schema.required, ["criteria", "skills", "feedback", "failedBoundary", "concernResolutions"]);
+          assert.deepEqual(schema.required, ["criteria", "skills", "claimDependencies", "feedback", "failedBoundary", "concernResolutions"]);
           assert.deepEqual(schema.properties.failedBoundary.anyOf[0].properties.stepId.enum, [input.step.id]);
           // Reproduce the provider's rejection at the original boundary. The
           // nullable object must arrive as anyOf, with its constraints intact.

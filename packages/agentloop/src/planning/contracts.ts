@@ -680,6 +680,25 @@ export interface SkillAssessment {
   readonly evidenceRefs: readonly string[];
 }
 
+/** A neutral dependency map for independently checkable claims in the
+ * completion candidate. The assessor owns interpretation; Runtime validates
+ * only supplied identities, scope references, and current artifact versions. */
+export interface ClaimDependencyAssessment {
+  readonly claimId: string;
+  readonly claim: string;
+  readonly material: boolean;
+  readonly status: "supported" | "unverified" | "conflict";
+  readonly evidenceRefs: readonly string[];
+  readonly scope: {
+    readonly description: string;
+    readonly evidenceRefs: readonly string[];
+  };
+  readonly versions: readonly {
+    readonly path: string;
+    readonly versionId: string;
+  }[];
+}
+
 export type SuggestedRepairShape = "repair_leaf" | "revise_plan" | "ask_user" | "fail";
 
 /** An assessor observation and its proposed explanation are not the same fact. */
@@ -741,6 +760,11 @@ export interface SkillComplianceAssessment {
   /** Server-owned HIL commitments evaluated alongside, not after, Assessment. */
   readonly decisionBindings?: readonly DecisionBindingAssessment[];
   readonly skills: readonly SkillAssessment[];
+  /** Present on new model assessments; omitted only for legacy persisted or
+   * externally injected assessments. */
+  readonly claimDependencies?: readonly ClaimDependencyAssessment[];
+  /** Runtime-resolved identities, independent of request-local aliases/encoding. */
+  readonly evidenceReferenceAudit?: import("./assessment-evidence-references.ts").AssessmentEvidenceReferenceAudit;
   readonly concernResolutions?: readonly EvidenceConcernResolution[];
   readonly evidenceDigest: string;
   readonly feedback: string;
@@ -770,6 +794,8 @@ export interface StepAssessmentInput {
   readonly contextReads?: {
     readonly definitions: readonly import("../runtime/contracts.ts").ModelToolDefinition[];
     readonly execute: (call: import("../runtime/contracts.ts").ModelToolCall, signal?: AbortSignal) => Promise<string>;
+    /** Host-owned bindings appended only after successful authorized reads. */
+    readonly sources?: readonly import("./assessment-evidence-references.ts").AssessmentReadSource[];
   };
   readonly decisionWorkingSet?: import("../runtime/decision-working-set.ts").DecisionWorkingSet;
   readonly currentDecisionView?: import("../runtime/current-decision-view.ts").CurrentDecisionViewProjection;

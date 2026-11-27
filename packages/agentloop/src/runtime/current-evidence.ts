@@ -15,6 +15,20 @@ export interface CurrentEvidence {
   readonly occurrences: number;
 }
 
+/** Provider-independent identity of an observation in the current semantic
+ * basis. Exact bodies remain in CurrentEvidence or native transport. */
+export interface CurrentEvidenceInventoryEntry {
+  readonly toolCallId: string;
+  readonly toolName: string;
+  readonly resultRef: RuntimeResultRef;
+  readonly argumentsSha256: string;
+  readonly resultSha256: string;
+  readonly resultCharacters: number;
+  readonly executionOutcome: CommittedDecisionRecords["observations"][number]["executionOutcome"];
+  readonly occurrences: number;
+  readonly disposition: "current" | "historical";
+}
+
 /** Default evidence lifecycle. Only identity/version/equality, never relevance
  * guesses, are sufficient to retire content without a semantic declaration.
  */
@@ -24,6 +38,9 @@ export function deriveCurrentEvidence(input: {
   readonly candidates: ReadonlySet<string>;
   readonly carried: ReadonlySet<string>;
   readonly required: ReadonlySet<string>;
+  /** Transport may retain exact bodies natively while semantic membership is
+   * still derived. This flag never changes inventory or historical status. */
+  readonly materialize?: boolean;
   /** Worst-case character budget; oversized bodies remain in native transport. */
   readonly maxCharacters?: number;
   /** Large explicit reads keep the existing native read-window lifecycle. */
@@ -83,7 +100,19 @@ export function deriveCurrentEvidence(input: {
       occurrences: (previous?.occurrences ?? 0) + 1,
     });
   }
-  let remaining = input.maxCharacters ?? Number.POSITIVE_INFINITY;
+  const inventory: CurrentEvidenceInventoryEntry[] = [...entries.values()].map((entry) => ({
+    toolCallId: entry.toolCallId,
+    toolName: entry.toolName,
+    resultRef: entry.resultRef,
+    argumentsSha256: hash(JSON.stringify(entry.arguments)),
+    resultSha256: hash(entry.result),
+    resultCharacters: entry.result.length,
+    executionOutcome: entry.executionOutcome,
+    occurrences: entry.occurrences,
+    disposition: historical.has(entry.toolCallId) ? "historical" : "current",
+  }));
+  const current = new Set(inventory.filter(entry => entry.disposition === "current").map(entry => entry.toolCallId));
+  let remaining = input.materialize === false ? 0 : input.maxCharacters ?? Number.POSITIVE_INFINITY;
   const selected = [...entries.values()].filter(entry => {
     const characters = JSON.stringify(entry).length;
     if (characters <= remaining && entry.result.length <= (input.maxEntryCharacters ?? Number.POSITIVE_INFINITY)) {
@@ -100,10 +129,10 @@ export function deriveCurrentEvidence(input: {
   for (const checkpoint of input.records.checkpoints) {
     if (checkpoint.toolCalls.some(call => materialized.has(call.id))
       && !checkpoint.toolCalls.every(call => materialized.has(call.id) || input.carried.has(call.id))) {
-      for (const call of checkpoint.toolCalls) { materialized.delete(call.id); historical.delete(call.id); nativeFallback.add(call.id); }
+      for (const call of checkpoint.toolCalls) { materialized.delete(call.id); nativeFallback.add(call.id); }
     }
   }
-  return { entries: selected.filter(entry => materialized.has(entry.toolCallId)), materialized, historical, nativeFallback };
+  return { entries: selected.filter(entry => materialized.has(entry.toolCallId)), inventory, current, materialized, historical, nativeFallback };
 }
 
 function readVersion(name: string, value: Record<string, unknown> | undefined): { path: string; sha256: string } | undefined {

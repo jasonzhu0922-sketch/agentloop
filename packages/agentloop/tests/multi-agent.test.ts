@@ -97,7 +97,7 @@ function approvingAssessor(): StepAssessor {
         skillId: skill.id,
         followed: true,
         rationale: "The exact Skill body was loaded before completion",
-        evidenceRefs: ["load_skill"],
+        evidenceRefs: input.evidence.toolCalls.filter(call => call.toolName === "load_skill").map(call => call.toolCallId),
       })),
       evidenceDigest: "test-evidence",
       feedback: "",

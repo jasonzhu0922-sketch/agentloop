@@ -533,6 +533,7 @@ export class AppDatabase implements SqlConnection {
         approved INTEGER NOT NULL CHECK(approved IN (0, 1)),
         criteria_json TEXT NOT NULL,
         skills_json TEXT NOT NULL,
+        claim_dependencies_json TEXT NOT NULL DEFAULT '[]',
         evidence_digest TEXT NOT NULL,
         feedback TEXT NOT NULL,
         failed_boundary_json TEXT,
@@ -749,6 +750,7 @@ export class AppDatabase implements SqlConnection {
       await this.ensureColumn("skill_compliance_assessments", "assessment_method", "TEXT NOT NULL DEFAULT 'model'");
       await this.ensureColumn("skill_compliance_assessments", "failed_boundary_json", "TEXT");
       await this.ensureColumn("skill_compliance_assessments", "decision_bindings_json", "TEXT NOT NULL DEFAULT '[]'");
+      await this.ensureColumn("skill_compliance_assessments", "claim_dependencies_json", "TEXT NOT NULL DEFAULT '[]'");
       await this.ensureColumn("skill_compliance_assessments", "binding_json", "TEXT");
       await this.ensureColumn("skill_compliance_assessments", "inspection_json", "TEXT");
       await this.ensureColumn("runtime_actions", "effect_state", "TEXT NOT NULL DEFAULT 'unknown'");

@@ -59,6 +59,7 @@ import {
   firstHumanLoopControlSignal,
 } from "./runtime-control-signal.ts";
 import { WorkProductContext, type WorkProductContextOptions } from "./work-product-context.ts";
+import { createDeliveryBindingTool } from "../tools/delivery-binding-tool.ts";
 import type { WorkProductDeliveryTarget } from "./work-product-semantics.ts";
 import type { CanonicalRunState } from "./canonical-run-state.ts";
 import {
@@ -70,6 +71,7 @@ import {
 import { CompletionFailure } from "./completion-failure.ts";
 import { ArtifactRepairProgress, artifactRepairCheckpointAdvice, type ArtifactRepairCheckpoint } from "./artifact-repair-progress.ts";
 import { boundedAuthoringContext, parseOutputBudgetState, toolContentBudget, type OutputBudgetState, type ToolContentBudgetPolicy } from "./tool-content-budget.ts";
+import { deriveSkillLifecycle, type SkillIdentity } from "./skill-activation.ts";
 
 export interface AgentLoopOptions {
   readonly runId: string;
@@ -95,11 +97,7 @@ export interface AgentLoopOptions {
   readonly model: ModelAdapter;
   readonly tools: ToolRegistry;
   readonly grant: CapabilityGrant;
-  readonly availableSkills?: readonly {
-    readonly id: string;
-    readonly name: string;
-    readonly contentHash: string;
-  }[];
+  readonly availableSkills?: readonly SkillIdentity[];
   readonly maxSteps: number;
   readonly initialModelSteps?: number;
   /** Additional tool-enabled steps allowed after `maxSteps` when the model is still working. */
@@ -381,10 +379,12 @@ function assertArtifactAcceptanceCallEligibility(
 function toolEvidenceFromOutcome(
   outcome: ToolOutcome,
   policy?: RuntimeToolProgressPolicy,
+  operationName = outcome.call.name,
 ): AgentLoopToolEvidence {
   const base: AgentLoopToolEvidence = {
     toolCallId: outcome.call.id,
-    toolName: outcome.call.name,
+    toolName: operationName,
+    ...(operationName === outcome.call.name ? {} : { invokedToolName: outcome.call.name }),
     result: outcome.content,
     invocationStatus: outcome.invocationStatus,
     operationStatus: outcome.operationStatus,
@@ -531,9 +531,10 @@ const TEXT_TOOL_INVOCATION_REPAIR_PROMPT = [
 const INTERNAL_EVIDENCE_MARKUP_REPAIR_PROMPT = [
   "<runtime_candidate_repair>",
   "The previous completion candidate exposed internal Runtime evidence markup instead of a user-visible answer.",
-  "Return a complete standalone answer for the user using only canonical evidence already present.",
-  "Do not include Runtime tags, server-provided evidence envelopes, JSON evidence records, tool-call records, or provider protocol markup.",
-  "Do not request or emit tool calls.",
+  "After resolving any execution gap, return a complete standalone answer using canonical evidence.",
+  "In the user-visible answer, do not include Runtime tags, server-provided evidence envelopes, JSON evidence records, tool-call records, or provider protocol markup.",
+  "If currentGap still requires binding, acceptance, or other evidence, execute that missing step using the available structured tools before answering. Use bind_delivery_target to select existing files; do not regenerate successful outputs just to bind them.",
+  "When no execution gap remains, return only the user-visible answer.",
   "</runtime_candidate_repair>",
 ].join("\n");
 
@@ -542,20 +543,32 @@ const DEFAULT_CANDIDATE_REPAIR_ASSESSMENT_LIMIT = 2;
 export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoopResult> {
   const model = options.model;
   const workProducts = options.workProductContext === undefined ? undefined : new WorkProductContext(options.runId, options.workProductContext);
+  if (workProducts !== undefined && (options.workProductContext?.deliveryTargets?.length ?? 0) > 0) {
+    options = { ...options,
+      tools: options.tools.withTools([createDeliveryBindingTool(workProducts, options.grant)]),
+      grant: { ...options.grant, allowedToolNames: new Set([...options.grant.allowedToolNames, "bind_delivery_target"]) },
+    };
+  }
   for (const event of options.initialWorkProductEvents ?? []) workProducts?.capture(event);
   const committedDecisionEvents: RuntimeEvent[] = [...(options.initialWorkProductEvents ?? [])];
   // Preserve invocation order across parallel tool sinks. Both product and
   // semantic projections advance only after the same event is acknowledged.
   let eventCommitTail = Promise.resolve();
   const emit = (event: RuntimeEvent): Promise<void> => {
+    if (event.type.startsWith("tool.") && typeof event.data.toolName === "string") {
+      const operationName = options.tools.operationNameOf(event.data.toolName);
+      if (operationName !== event.data.toolName) event = { ...event, data: {
+        ...event.data, invokedToolName: event.data.toolName, toolName: operationName,
+      } };
+    }
     // Streaming readiness/planning notifications must not wait behind Tool
     // persistence: schedulers may depend on the stream continuing to drain.
-    if (!isDecisionRecordEvent(event)) return Promise.resolve().then(() => options.emit?.(event));
+    if (!isDecisionRecordEvent(event) && event.type !== "skill.activated") return Promise.resolve().then(() => options.emit?.(event));
     const committed = eventCommitTail.then(async () => {
       const observed = workProducts?.prepare(event) ?? event;
       await options.emit?.(observed);
       workProducts?.capture(observed);
-      if (isDecisionRecordEvent(observed)) committedDecisionEvents.push(observed);
+      if (isDecisionRecordEvent(observed) || observed.type === "skill.activated") committedDecisionEvents.push(observed);
       if (workProducts !== undefined && options.onWorkProductDeliveryTargets !== undefined) {
         const facts = workProducts.derive();
         const selectedTargetIds = facts.semantics.deliverySelections?.map(selection =>
@@ -630,9 +643,13 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   };
   const availableSkillList = options.availableSkills ?? [];
   const availableSkills = buildSkillReferenceMap(availableSkillList);
-  const activatedSkillNames = new Set(
-    collectActivatedSkillNames(options.initialMessages ?? [], availableSkills),
-  );
+  const activatedSkillNames = new Set<string>();
+  const skillLifecycle = () => deriveSkillLifecycle(committedDecisionEvents, availableSkillList, options.grant);
+  const skillActivations = () => skillLifecycle().active;
+  for (const activation of skillLifecycle().loaded) {
+    const skill = availableSkillList.find(skill => skill.id === activation.skillId);
+    if (skill !== undefined) activatedSkillNames.add(skill.name);
+  }
   const contextAssembler = new ContextAssembler({
     runId: options.runId,
     systemPrompt: options.systemPrompt,
@@ -758,8 +775,13 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       ...(workProductFacts === undefined ? {} : { workProducts: workProductFacts }),
     });
     contextAssembler.setCurrentDecisionView(fullDecisionView);
-    await contextAssembler.refreshDecisionWorkingSet(messages, options.tools.materialize(options.grant).definitions);
-    const currentDecisionView = projectCurrentDecisionView(fullDecisionView);
+    await contextAssembler.refreshDecisionWorkingSet(messages, options.tools.materialize(options.grant, { skillActivations: skillActivations() }).definitions);
+    const projectedDecisionView = projectCurrentDecisionView(fullDecisionView);
+    const decisionBasisDigest = contextAssembler.decisionBasisDigest(projectedDecisionView.identity.decisionBasisDigest);
+    const currentDecisionView = decisionBasisDigest === projectedDecisionView.identity.decisionBasisDigest
+      ? projectedDecisionView
+      : { ...projectedDecisionView, identity: { ...projectedDecisionView.identity, decisionBasisDigest,
+        viewId: createHash("sha256").update(JSON.stringify({ baseViewId: projectedDecisionView.identity.viewId, decisionBasisDigest })).digest("hex") } };
     // Include the exact current-version observations/checks without asking the
     // model to perform a new history-read turn just to assess known content.
     const relevantProductPaths = new Set([
@@ -777,7 +799,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     const assessmentContext: CandidateCompletionContext = {
       ...context,
       projectedToolEvidence: contextAssembler.selectAssessmentEvidence(context.toolEvidence, requiredToolCallIds),
-      decisionBasisDigest: currentDecisionView.identity.decisionBasisDigest,
+      decisionBasisDigest,
       currentDecisionView,
       decisionWorkingSet: contextAssembler.decisionWorkingSet,
     };
@@ -1143,6 +1165,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     const grantedMaterialized = options.tools.materialize(options.grant, {
       decisionLedger: options.runtimeContext?.decisionLedger,
       contentBudget,
+      skillActivations: skillActivations(),
+      currentSkillActivations: skillActivations,
     });
     contextAssembler.setAuthoringContext(boundedAuthoringContext(
       grantedMaterialized.boundedContentTools, contentBudget, outputBudgetState, toolEvidence,
@@ -1236,8 +1260,10 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       stepExecutionDecision.toolCatalog.preferredToolNames,
     );
     const contextTransport = options.contextPolicy?.executionHistoryProjection === "canonical"
-      ? { names: new Set<string>(), definitions: executionDefinitions }
-      : decisionContextToolDefinitions(executionDefinitions, messages.some(message => message.role === "tool"));
+      ? { names: new Set<string>(), definitions: executionDefinitions, protocol: undefined }
+      : decisionContextToolDefinitions(executionDefinitions, toolEvidence.length > 0 || messages.some(message => message.role === "tool")
+        || committedDecisionEvents.some(event => ["tool.completed", "tool.failed", "tool.rejected"].includes(event.type)));
+    contextAssembler.setDecisionContextProtocol(contextTransport.protocol);
     const modelStepDefinitions = contextTransport.definitions;
     const modelStepToolNames = new Set(modelStepDefinitions.map((tool) => tool.name));
     const prepareForModelStep = (call: ModelToolCall): PreparedToolCall => {
@@ -1378,7 +1404,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           maxToolResultCharacters,
           options.actionTracker,
         );
-        const evidence = toolEvidenceFromOutcome(outcome, options.progressPolicy);
+        const evidence = toolEvidenceFromOutcome(outcome, options.progressPolicy, options.tools.operationNameOf(outcome.call.name));
         toolEvidence.push(evidence);
         await emitCommittedEvidenceFacts(emit, step, evidence);
         messages.push({ role: "assistant", content: "", toolCalls: [automaticAcceptance.call] });
@@ -1943,7 +1969,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
               step,
               toolCallId: normalizedCall.id,
               toolName: normalizedCall.name,
-              arguments: normalizedCall.arguments,
+              arguments: value.tool.executionDelegate === undefined ? normalizedCall.arguments : value.input,
+              ...(value.tool.executionDelegate === undefined ? {} : { invocationArguments: normalizedCall.arguments }),
               replaySafe: value.tool.replaySafe,
             },
           });
@@ -2016,7 +2043,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     // actual effects complete out of order.
     const latestToolEvidence: AgentLoopToolEvidence[] = [];
     for (const outcome of outcomes) {
-      const evidence = toolEvidenceFromOutcome(outcome, options.progressPolicy);
+      const evidence = toolEvidenceFromOutcome(outcome, options.progressPolicy, options.tools.operationNameOf(outcome.call.name));
       toolEvidence.push(evidence);
       latestToolEvidence.push(evidence);
       await emitCommittedEvidenceFacts(emit, step, evidence);
@@ -2034,8 +2061,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       if (!outcome.isError && outcome.call.name === "load_skill") {
         const name = skillNameFromArguments(outcome.call.arguments);
         const skill = name === undefined ? undefined : availableSkills.get(name);
-        if (skill !== undefined) {
-          activatedSkillNames.add(skill.name);
+        if (skill !== undefined && skillLifecycle().loaded.some(activation => activation.skillId === skill.id)) {
           await emit({
             type: "skill.activated",
             data: {
@@ -2043,9 +2069,15 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
               skillId: skill.id,
               name: skill.name,
               contentHash: skill.contentHash,
+              ...(skill.package === undefined ? {} : { packageHash: skill.package.packageHash }),
+              actorUserId: options.grant.actorUserId,
+              runId: options.grant.runId,
+              planId: options.grant.planId,
+              stepId: options.grant.stepId,
               toolCallId: outcome.call.id,
             },
           });
+          activatedSkillNames.add(skill.name);
         }
       }
     }
@@ -2094,6 +2126,18 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         })),
       },
     });
+
+    // A formal Skill slot is an explicit publication boundary. Verify its
+    // committed current file set through the existing independent acceptance
+    // path before asking the model for another decision. This is not semantic
+    // completion: authoring and Assessment remain available afterward.
+    if (latestToolEvidence.some(evidence => {
+      if (evidence.isError || evidence.operationStatus !== "succeeded") return false;
+      try {
+        const result = JSON.parse(evidence.result);
+        return result.skillAction?.deliveryOutputs?.length > 0 && result.outputBindings?.length > 0;
+      } catch { return false; }
+    })) await verifyAvailableArtifacts();
 
     // A length-truncated response that did not dispatch any Tool has no
     // provider-valid exchange to continue. It is not an ordinary failed Tool
@@ -3274,7 +3318,8 @@ async function completeWithStreamingAndDispatch(
             step: context.step,
             toolCallId: normalizedCall.id,
             toolName: normalizedCall.name,
-            arguments: normalizedCall.arguments,
+            arguments: value.tool.executionDelegate === undefined ? normalizedCall.arguments : value.input,
+            ...(value.tool.executionDelegate === undefined ? {} : { invocationArguments: normalizedCall.arguments }),
             replaySafe: value.tool.replaySafe,
           },
         });
@@ -3452,11 +3497,26 @@ async function executePrepared(
       }, execute);
     const value = tracked.value;
     const operationOutcome = classifyToolOperationOutcome(value);
+    const loadedSkill = operationOutcome.status === "succeeded" && !signal?.aborted
+      ? tool.loadedSkillIdentity?.(input) : undefined;
+    const skillActivation = loadedSkill === undefined || !grant.allowedSkillIds.has(loadedSkill.id) ? undefined : {
+      schema: "agentloop.skillActivation/v1",
+      skillId: loadedSkill.id, contentHash: loadedSkill.contentHash, packageHash: loadedSkill.package?.packageHash,
+      actorUserId: grant.actorUserId, runId: grant.runId, planId: grant.planId, stepId: grant.stepId,
+      retainedSkills: (tool.retainedSkillIdentities?.(input) ?? []).map(skill => ({
+        skillId: skill.id, contentHash: skill.contentHash, packageHash: skill.package?.packageHash,
+      })),
+    };
     const canonicalContent = serializeToolResult(value, Number.POSITIVE_INFINITY);
     // The transcript/evidence retain the same original command Result. Only
     // ContextAssembler projects its streams for a model invocation.
     if (call.name === "read_result") await emit({ type: "context.history.read", data: {
       phase: "execution", step, toolCallId: call.id, toolName: call.name,
+      runId: grant.runId, planId: grant.planId, stepId: grant.stepId,
+      selection: typeof call.arguments === "object" && call.arguments !== null ? Object.fromEntries(
+        ["resultId", "view", "toolCallId", "assistantEventSeq", "pointer", "characterOffset", "characterLimit", "offset", "limit"]
+          .filter(key => (call.arguments as Record<string, unknown>)[key] !== undefined)
+          .map(key => [key, (call.arguments as Record<string, unknown>)[key]])) : undefined,
       resultId: typeof call.arguments === "object" && call.arguments !== null ? (call.arguments as Record<string, unknown>).resultId : undefined,
       view: typeof call.arguments === "object" && call.arguments !== null ? (call.arguments as Record<string, unknown>).view ?? "result" : "result",
       characters: canonicalContent.length, sha256: createHash("sha256").update(canonicalContent).digest("hex"),
@@ -3489,6 +3549,7 @@ async function executePrepared(
         toolCallId: call.id,
         toolName: call.name,
         result: canonicalContent,
+        ...(skillActivation === undefined ? {} : { skillActivation }),
         ...(tracked.resultRef === undefined ? {} : { resultRef: tracked.resultRef }),
         invocationStatus: "completed",
         operationStatus: operationOutcome.status,
@@ -3538,29 +3599,6 @@ function skillNameFromArguments(value: unknown): string | undefined {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
   const name = (value as Record<string, unknown>).name;
   return typeof name === "string" ? name : undefined;
-}
-
-function collectActivatedSkillNames(
-  messages: readonly ModelMessage[],
-  availableSkills: ReadonlyMap<string, { readonly name: string }>,
-): readonly string[] {
-  const calls = new Map<string, string>();
-  for (const message of messages) {
-    if (message.role !== "assistant") continue;
-    for (const call of message.toolCalls ?? []) {
-      if (call.name !== "load_skill") continue;
-      const name = skillNameFromArguments(call.arguments);
-      if (name !== undefined) calls.set(call.id, name);
-    }
-  }
-  const activated = new Set<string>();
-  for (const message of messages) {
-    if (message.role !== "tool" || message.name !== "load_skill" || message.isError) continue;
-    const name = calls.get(message.toolCallId);
-    const skill = name === undefined ? undefined : availableSkills.get(name);
-    if (skill !== undefined) activated.add(skill.name);
-  }
-  return [...activated];
 }
 
 function allPrepareRejectionSignature(outcomes: readonly ToolOutcome[]): string | undefined {

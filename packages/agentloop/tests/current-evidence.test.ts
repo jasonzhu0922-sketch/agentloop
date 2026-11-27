@@ -12,6 +12,7 @@ import { runAgentLoop } from "../src/runtime/agent-loop.ts";
 import { ToolRegistry } from "../src/tools/tool-registry.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import type { ModelAdapter, ModelMessage, RuntimeEvent } from "../src/runtime/contracts.ts";
+import { committedEventsForMessages } from "./runtime-test-helpers.ts";
 
 const identity = { runId: "exact-evidence", planId: "plan", stepId: "leaf", eventWatermark: 0,
   reducerVersion: "v1" as const, viewId: "view", decisionBasisDigest: "basis" };
@@ -29,9 +30,15 @@ function pair(n: number, args: unknown, value: unknown, toolName = "inspect"): M
       executionOutcome: { invocationStatus: "completed", operationStatus: "succeeded" } }];
 }
 function assembler(adapter = model, events?: readonly RuntimeEvent[]) {
-  return new ContextAssembler({ runId: identity.runId, systemPrompt: "Use exact evidence and preserve uncertainty.", model: adapter,
+  let committed = events ?? [];
+  const instance = new ContextAssembler({ runId: identity.runId, systemPrompt: "Use exact evidence and preserve uncertainty.", model: adapter,
     runtimeContext: { phase: "execution", content: "Goal: subject A only. HIL: do not publish or repeat unknown effects." },
-    ...(events ? { decisionEvents: () => events } : {}) });
+    decisionEvents: () => committed });
+  if (events === undefined) {
+    const assemble = instance.assemble.bind(instance);
+    instance.assemble = async (messages, tools) => { committed = committedEventsForMessages(messages); return await assemble(messages, tools); };
+  }
+  return instance;
 }
 function expand(value: any, root = value): any {
   if (value?.schema === "agentloop.assessmentEvidenceReference/v1") {
@@ -153,7 +160,8 @@ test("oversized exact evidence remains native without a truncated state entry or
   const instance = assembler();
   const result = await instance.assemble(messages, [definition]);
   assert.equal(instance.decisionWorkingSet?.currentEvidence?.length, 0);
-  assert.equal(instance.decisionWorkingSet?.pendingToolCallIds.length, 1);
+  assert.equal(instance.decisionWorkingSet?.pendingToolCallIds.length, 0, "transport budget does not change semantic membership");
+  assert.deepEqual(instance.decisionWorkingSet?.evidenceInventory.map(entry => entry.toolCallId), ["source-1"]);
   assert.ok(result.messages.some(v => v.role === "tool"));
 });
 
@@ -164,7 +172,8 @@ test("one oversized batch member retains the entire native batch without duplica
   const instance = assembler();
   const current = await instance.assemble([batch, small, large], [definition]);
   assert.equal(instance.decisionWorkingSet?.currentEvidence?.length, 0);
-  assert.equal(instance.decisionWorkingSet?.pendingToolCallIds.length, 2);
+  assert.equal(instance.decisionWorkingSet?.pendingToolCallIds.length, 0, "batch transport fallback is not an unresolved observation");
+  assert.deepEqual(instance.decisionWorkingSet?.evidenceInventory.map(entry => entry.toolCallId), ["source-1", "source-2"]);
   assert.equal(current.messages.filter(v => v.role === "tool").length, 2);
 });
 
@@ -198,7 +207,8 @@ test("active semantic findings keep their exact source content; oversized depend
     assert.equal(instance.decisionWorkingSet?.items.length, 1);
     if (large) {
       assert.ok(result.messages.some(v => v.role === "tool" && v.toolCallId === "source-1"));
-      assert.ok(instance.decisionWorkingSet?.pendingToolCallIds.includes("source-1"));
+      assert.ok(instance.decisionWorkingSet?.evidenceInventory.some(entry => entry.toolCallId === "source-1" && entry.disposition === "current"));
+      assert.ok(!instance.decisionWorkingSet?.pendingToolCallIds.includes("source-1"));
     } else {
       assert.equal(entries.find((v: any) => v.toolCallId === "source-1").result.marker, "EXACT-REVISION-B");
       assert.equal(result.messages.length, 0);
@@ -262,8 +272,10 @@ test("a real loop consumes exact empty-update evidence with no maintenance turn 
   const tools = new ToolRegistry([reader, { name: "inspect", description: "Read a synthetic source", effect: "read", replaySafe: true,
     inputSchema: { type: "object" }, parse: value => value, execute: async () => { effects++; return { value: 42, unknown: "B" }; } }]);
   const events: RuntimeEvent[] = [];
-  const result = await runAgentLoop({ runId: identity.runId, input: "Summarize A; do not publish", initialMessages: [
-    { role: "user", content: "HIL: do not publish" }, ...pair(1, { scope: "A", _agentloopContext: { updates: [] } }, { value: 42, unknown: "B" }) ],
+  const initialMessages: ModelMessage[] = [{ role: "user", content: "HIL: do not publish" },
+    ...pair(1, { scope: "A", _agentloopContext: { updates: [] } }, { value: 42, unknown: "B" })];
+  const result = await runAgentLoop({ runId: identity.runId, input: "Summarize A; do not publish", initialMessages,
+    initialWorkProductEvents: committedEventsForMessages(initialMessages),
     tools, grant: createCapabilityGrant({ runId: identity.runId, planId: "plan", stepId: "leaf", depth: 0, allowedToolNames: ["inspect", "read_result"], allowedSkillIds: [] }),
     systemPrompt: "Use exact observations", maxSteps: 2, emit: event => { events.push(event); },
     model: { ...model, complete: async request => {

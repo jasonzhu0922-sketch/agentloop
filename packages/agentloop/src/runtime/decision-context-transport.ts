@@ -20,6 +20,21 @@ export function decisionContextToolDefinitions(tools: readonly ModelToolDefiniti
     return { ...tool, inputSchema: { ...schema, required: [...new Set([...(Array.isArray(schema.required) ? schema.required : []), DECISION_CONTEXT_ARGUMENT])],
       properties: { ...properties, [DECISION_CONTEXT_ARGUMENT]: {
       type: "object", additionalProperties: false, required: ["decision"],
+      properties: { decision: { type: "object" },
+        ...(hasObservations ? { updates: { type: "array", items: { type: "object" } } } : {}),
+      },
+    } } } };
+  });
+  return { names, definitions, protocol: names.size === 0 ? undefined : JSON.stringify({
+    argument: DECISION_CONTEXT_ARGUMENT,
+    instruction: "For every tool exposing this argument, follow this shared schema. Runtime validates decision and evidence semantics before accepting updates; this envelope is stripped before domain parsing/execution. No maintenance call is needed.",
+    schema: decisionContextSchema(hasObservations),
+  }) };
+}
+/** Full shared protocol is presented once per request, outside domain schemas. */
+export function decisionContextSchema(hasObservations: boolean) {
+  return {
+      type: "object", additionalProperties: false, required: ["decision"],
       // Bounds and authority are checked by the durable reducer. Keep native
       // types/required fields here; long repeated descriptions and bounds on
       // every domain Tool inflated otherwise identical host requests.
@@ -48,9 +63,7 @@ export function decisionContextToolDefinitions(tools: readonly ModelToolDefiniti
         },
       } } } : {}),
       },
-    } } } };
-  });
-  return { names, definitions };
+  };
 }
 /** A decision belongs to its actual action, not an independent progress store. */
 export function decisionContextArgumentDecisions(calls: readonly ModelToolCall[], names: readonly string[] = [], bindings: Readonly<Record<string, string>> = {}): { toolCallId: string; decision: Record<string, unknown> }[] {

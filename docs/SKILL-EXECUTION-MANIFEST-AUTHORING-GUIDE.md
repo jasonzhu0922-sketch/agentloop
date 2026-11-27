@@ -1,427 +1,116 @@
-# AgentLoop Skill Execution Manifest 编制说明
+# Skill 动作执行接口
 
-版本：v1.0
-适用范围：Local Agent / AgentLoop Runtime Skill 包
-文件名：`agentloop.executors.json`
-当前 schema：`agentloop.skillExecutors/v1`
+当前契约：`agentloop.skillExecutors/v2`，2026-11-27。
 
-## 1. 这是什么
+manifest 描述包内入口和参数映射；执行权限来自当前 Run/步骤的 Grant。模型选择动作并提交领域参数，Runtime 解析固定 command、script、cwd 和 argv。声明不赋予权限，执行仍经过原 `computer_run_command` 的 Host policy、调度、OS sandbox、Action/Result、证据、取消及恢复。
 
-`agentloop.executors.json` 不是普通 Skill metadata，也不是授权配置。它是 Skill 对 Runtime 暴露的**结构化执行接口声明**：说明 Runtime 可以调用哪些包内入口、每个入口有哪些 action、需要哪些输入，以及会产生什么结果和 evidence。
+本次是明确协议切换：v1 拒绝加载，并返回 v2 迁移说明；没有旧格式兼容解析或任意命令降级。无 manifest 的知识类 Skill 仍不需要执行声明。应用所有者需重新打包、安装迁移后的 Skill；内核不改写已安装包。
 
-普通 Skill 可以只有 `SKILL.md` 和 `agentloop.skill.json`。只有当 Skill 的核心能力依赖可重复调用的脚本或程序时，才需要增加 execution manifest。
+## 最小声明
 
-```text
-SKILL.md                         人和模型的工作说明
-agentloop.skill.json             Skill 身份、语义 metadata、可选 execution 指针
-agentloop.executors.json         Runtime 可调用的执行接口
-scripts/*                        实际执行程序
-```
-
-`agentloop.skill.json` 中的 execution 字段只是指针：
-
-```json
-"execution": {
-  "manifest": "agentloop.executors.json"
-}
-```
-
-它不包含 command、参数或权限本身。
-
-## 2. 什么时候应该编制 manifest
-
-满足以下条件时建议编制：
-
-- Skill 的关键判断或取数必须由确定性程序完成；
-- Skill 需要固定的 command、script 和参数结构；
-- 输出需要作为后续工作流的结构化 evidence；
-- 不能允许模型自行拼接命令或自行解释原始数据；
-- 需要记录 action、输入、输出和退出状态，以支持审计、恢复或重放。
-
-以下情况不应为了“看起来完整”而编制：
-
-- 只有知识说明、写作、分析方法或业务规则，没有稳定程序入口；
-- `scripts/` 目录只是作者维护 Skill 文档的工具；
-- 脚本是复杂的临时实验，尚未定义稳定输入输出契约；
-- 只能由人工在特定机器环境中运行，尚未确定 Runtime 的工作目录和依赖。
-
-仅仅存在 `scripts/*.py`、`scripts/*.js` 不足以证明需要 manifest。脚本文件是实现线索，manifest 才是经过作者确认的公共接口。
-
-## 3. 当前完整结构
+文件位于 Skill 根目录的 `agentloop.executors.json`；`agentloop.skill.json` 的 `execution.manifest` 仍指向此文件。
 
 ```json
 {
-  "schema": "agentloop.skillExecutors/v1",
-  "executors": [
-    {
-      "id": "example-query",
-      "description": "Read bounded records from the configured source.",
-      "command": "python3",
-      "script": "scripts/query.py",
-      "actions": [
-        {
-          "id": "query",
-          "description": "Return records for an approved bounded request.",
-          "inputs": [
-            {
-              "name": "request-json",
-              "description": "JSON request using the Skill's approved request shape.",
-              "required": true
-            }
-          ],
-          "args": ["query", "--request-json", "{{request-json}}"],
-          "result": "A bounded response with source receipt and coverage details.",
-          "producesEvidenceKinds": ["source_summary", "structured_extraction_artifact"]
+  "schema": "agentloop.skillExecutors/v2",
+  "executors": [{
+    "id": "catalog",
+    "description": "Read the configured catalog",
+    "command": "python3",
+    "script": "scripts/catalog.py",
+    "actions": [{
+      "id": "search",
+      "description": "Find matching catalog records",
+      "effect": "read",
+      "replayPolicy": "never",
+      "timeoutMs": 30000,
+      "inputs": [{
+        "name": "request",
+        "description": "The bounded search request",
+        "required": true,
+        "serialization": "json",
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["text", "limit"],
+          "properties": {
+            "text": { "type": "string", "maxLength": 200 },
+            "limit": { "type": "integer", "minimum": 1, "maximum": 20 }
+          }
         }
-      ]
-    }
-  ]
+      }],
+      "args": ["search", "--request-json", "{{request}}"],
+      "result": "JSON records with source references and explicit coverage",
+      "producesEvidenceKinds": ["source_summary"]
+    }]
+  }]
 }
 ```
 
-### 3.1 根对象
+模型在对应 Skill 成功加载并正式提交后，下一次请求看到当前步骤已授权的逐动作工具，description 标明 Skill/executor/action。Plan 选中 Skill 或 Grant 允许命令不等于已加载；同一响应中的 load_skill 不会追认此前未暴露的动作。`load_skill` 返回动作的准确工具名。调用只有领域输入，例如 `{"request":{"text":"示例","limit":5}}`；不接收 command、script、cwd、环境或包来源覆盖字段。不把全部已安装 Skill 的动作注入模型。
 
-| 字段 | 要求 |
-|---|---|
-| `schema` | 必须是 `agentloop.skillExecutors/v1` |
-| `executors` | 数组，当前允许 1–16 个 executor |
+`load_skill({name:"B"})` 默认切换当前 Skill 工具集合：B 成功提交后卸载此前 Skill 的具名工具，失败/取消/提交拒绝则保留原集合。确实需要同时使用 A 和 B 时，调用 `load_skill({name:"B",retainSkills:["A"]})`；只可保留当前已激活、同作用域且版本一致的 Skill。省略或传 `[]` 都是切换，已卸载 Skill 必须正常重新加载，不能用 retainSkills 偷渡激活。
 
-### 3.2 executor
+这里卸载的是模型工具目录和后续执行入口；不删除安装包、历史 Result、证据或已提交产物，也不根据某次工具成功猜测整个 Skill 已完成。已派发的操作正常收尾；排队但尚未开始的旧动作在切换后拒绝启动。load_skill 沿原独占调度执行，保留选择同时接受请求快照和执行前的当前状态核对。多 Skill 工作流由正常决策显式选择组合，没有额外确认或维护工具。
 
-| 字段 | 要求 |
-|---|---|
-| `id` | 唯一的 lowercase kebab-case 标识，例如 `hr-report-data-query` |
-| `description` | 说明整个入口解决什么问题，最多 500 个字符 |
-| `command` | 裸可执行文件名，例如 `python3`、`node`；不能包含 `/`、`\\`、空格或参数 |
-| `script` | Skill 包内相对路径，例如 `scripts/query.py`；不能是绝对路径，不能包含 `..` |
-| `actions` | 数组，当前允许 1–32 个 action，id 必须唯一 |
+目录恢复消费版本化的 `agentloop.skillActivation/v1` 成功提交事实；保留集合、切换和包/owner/Run/Plan/Step 身份一起从原事件派生。历史加载与当前工具集合分别投影：评估仍能追溯已卸载 Skill 的使用记录，旧工具不会因压缩、HIL、重启或后继 Skill 撤权而复活。
 
-`command` 和 `script` 必须分开写：
+manifest V2 是动作接口的唯一声明。参数类型、必填项、字段说明和结果描述由原生工具定义呈现，加载正文只提供 executor/action 到准确工具名的导航，以及原生定义未表达的 evidence kinds、完整交付集合和工作区使用语义。生成正文不再枚举 input/result，也不默认展开 command、script、cwd 或 argv 模板。独立 CLI 排障时可按需读取包内 `agentloop.executors.json`；普通 Runtime 调用无需增加读取接口或确认加载的调用。
 
-```json
-"command": "python3",
-"script": "scripts/check_md_completeness.py"
+Skill 作者继续保留完整业务指令、参考链接与授权边界。尤其不能因为外层参数声明为 string，就删去其中 JSON 请求文本的领域结构、来源选择或证据要求。内核原样保留 Skill 正文，不替业务目录压缩语义。无具名动作的 Skill 仍获得所需的直接命令与路径指导。
+
+逐动作接口沿用现有 RuntimeTool/Provider schema 装配，避免统一接口携带所有动作的联合 schema。工具名为 `skill_` 加 `SHA256(JSON.stringify([skillId, packageHash, executorId, actionId]))` 的前 40 位十六进制字符，共 46 字符；完整身份随 Result 保存。工具名碰撞、重复 executor/action/input、重复 Skill command root 均明确拒绝。工具名本身不授予权限。
+
+## 输入与 argv
+
+输入须显式声明 `schema` 与 `serialization`：
+
+- `text` 只接收 string，原样作为一个 argv 元素；保留首尾空白、空字符串、Unicode、引号与反斜线。
+- `json` 对已经验证的 JSON 值执行一次 `JSON.stringify`，作为一个 argv 元素。对象、数组、数字、布尔值均显式声明；不猜测字符串是不是 JSON。
+- 支持 string、number、integer、boolean、object、array；支持 enum、description，字符串长度、数值范围、数组大小、对象属性数约束。
+- object 必须声明 properties、required 数组和 additionalProperties=false；array 必须声明 items。最大嵌套深度 12。不支持 `$ref`、组合 schema、pattern、format、default、类型联合及其他未列关键词；包检查给出具体 schema 路径。Provider 原有错误链保留工具名与错误，不降级到任意命令；本次未做真实 Provider 全矩阵验收。
+- 数字采用 JavaScript JSON number；整数限定 safe integer。需要超出该范围或精确十进制文本时，Skill 应声明 string，由生产者解释。内核不承诺超过 JSON number 的精度。
+- 每个 `{{input-name}}` 必须占据完整参数；未声明引用、畸形占位、未使用输入均拒绝。静态参数也保留原字符串。
+- 可选输入只能形成位置参数后缀，实际提交必须为连续前缀。省略会移除对应整个 argv 元素，不会补空字符串、补默认值或猜测需要删除哪个 flag。可选 flag 组合应由 Skill 定义为不同动作或一个显式 JSON 输入。
+- 沿用原命令上限：最多 200 个 argv 元素、单个 4096 UTF-16 字符、总计 65536；禁止 NUL。schema 的字符串长度按 Unicode code point 计算；最终 argv 仍需满足命令边界。
+- command 是裸可执行文件名；script 必须是存在于包内的安全相对路径。cwd 固定为当前步骤的 `@skills/<name>`，无 shell 拼接或二次解释。
+
+## 权限、副作用与证据
+
+RunService 先核对已安装包完整性，只为当前步骤的 Skill 装配工具。只有 Run 已授权 `computer_run_command` 时才装配动作；调用还必须包含动作名授权、Skill 授权及同一 command root。执行前再次核对包 hash，并校验 actor/Run/Plan/Step。Host policy 同时检查动作接口和解析后的底层命令，不能通过新名字绕过原策略。
+
+`effect: read|write`、`replayPolicy: never|safe` 是包的显式声明，不能放宽底层工具边界。现有任意命令工具使用 write、exclusive、replaySafe=false，动作工具保持相同的保守执行语义，即使包声明 read/safe，也不会自动安全重放或并行。未知外部效果保持 unknown，不用结果结构推断无副作用。
+
+`evidenceInput: immutable_workspace_artifact` 只用于必须捕获的工作区数据文件，必须为 required 的 text string，且恰好映射一个 argv 元素。传值使用明确的 `@workspace/<relative-path>`。Runtime 将 argv 和证据捕获解析到同一 Run 文件，沿用 containment/symlink 检查、执行前后字节/校验和核对。包脚本不作为计算数据输入。
+
+`producesEvidenceKinds` 沿用原 workflow receipt 契约。Runtime 根据可信动作身份核对现有 Grant，保留生产者原始 stdout/stderr、领域回执、exitCode、timedOut、文件变更、计算来源与 workflow 证据。不会解析任意 stdout 猜领域业务状态。
+
+持久化的工具生命周期事件与执行证据使用底层 `toolName`，并以 `invokedToolName` 记录模型调用名；Provider 消息和 assistant checkpoint 保留模型原名。`tool.planned.arguments` 保存解析后的标准命令，`invocationArguments` 保存领域参数。Result 的 `skillAction` 保存 skillId/packageHash/executorId/actionId。领域参数只经一个执行、一个 Result 提交，不建立第二条证据发布链。
+
+已提交的文件生成事实继续进入原 WorkProduct 流程。动作不授予交付目标身份；模型沿原有成果用途选择和当前目标绑定契约提交完整文件集。JSON 可读、脚本成功、业务证据充分与任务完成仍分别判断。
+
+## 参数诊断和生命周期
+
+prepare 参数错误返回 `invalid_tool_argument`、tool/动作身份、phase、JSON Pointer `path`、keyword、必要 expectedType/actualType 和 schemaRef；不复制整个 schema 或输入。拒绝携带 `executionReceipt.startState=not_started`，通过原 Observation 与恢复上下文进入下一轮，不生成成功 workflow 证据。旧通用命令缺 command 也保持严格拒绝，并指出 `/command`。
+
+启动后超时或取消保留输出、文件变更与 started 回执，标记 timedOut/cancelled 并归类失败。即使脚本拦截终止信号后以 0 退出，也不发布成功计算/workflow 证据。启动前已取消则明确 not_started。Host 断连等无法确定启动状态的异常保持 unknown；不自动重试。
+
+`timeoutMs` 可由包声明，范围 100–300000，缺省 30000；模型不能覆盖。Host runner 接收原标准请求及 signal/timeoutMs，应正确实现取消、超时及不重放承诺。OS sandbox 配置启用时依旧走原 sandbox spawn，不能交给普通 Host runner 绕过。
+
+## 应用接入
+
+普通 RunService 使用现有 `computerCommandRunner` 和 `computerExecutableAliases`，不需要应用解析 manifest。将 Skill command（如 python3）映射到 SharedPython 的可信可执行文件；Host runner 只负责传输标准 `HostCommandRequest`：command/executable/args/cwd/environment/timeoutMs/signal。
+
+```ts
+new RunService({
+  database,
+  skills,
+  computerExecutableAliases: { python3: sharedPythonExecutable },
+  computerCommandRunner: request => sharedPythonTransport.run(request),
+  // 其余现有产品配置由应用提供。
+});
 ```
 
-不要写成：
+Run 必须已经授予危险命令工具权限，并由正式 Plan 绑定 Skill。应用不可根据工具名自行推导授权，也不重复解释 args 或重做 shell 拼接。使用低层 ToolRegistry 的宿主可调用导出的 `createSkillActionTools`，将工具加入同一 registry；Grant 中仍需显式列入动作名、命令名、Skill 和对应执行根。
 
-```json
-"command": "python3 scripts/check_md_completeness.py --batch"
-```
-
-### 3.3 action
-
-| 字段 | 要求 |
-|---|---|
-| `id` | executor 内唯一的 lowercase kebab-case 标识 |
-| `description` | 说明 action 的实际语义和边界，最多 500 个字符 |
-| `inputs` | 0–16 个输入；名称唯一 |
-| `args` | 最终传给脚本的参数模板，1–32 项 |
-| `result` | 说明成功输出和语义，最多 500 个字符 |
-| `producesEvidenceKinds` | 可选；声明该 action 实际产生的 evidence 类型 |
-| `decisionBinding` | 可选；只有 action 输入承载 Runtime 决策时使用 |
-
-每一个 input 都必须在 `args` 中以 `{{input-name}}` 出现。这样 Runtime 能检查“声明的输入”和“真正传给脚本的输入”是否一致。
-
-## 4. 输入和参数如何设计
-
-### 4.1 输入只描述业务参数，不描述内部路径
-
-推荐：
-
-```json
-{
-  "name": "target",
-  "description": "The Markdown report to validate.",
-  "required": true
-}
-```
-
-不推荐把机器绝对路径写入 manifest：
-
-```json
-{
-  "name": "/Users/example/report.md",
-  "description": "local path",
-  "required": true
-}
-```
-
-Runtime 会把工作区路径解析为当前 Run 的实际路径。Skill 作者只应声明输入的业务含义和相对路径语义。
-
-### 4.2 参数必须是脚本真正支持的参数
-
-如果脚本支持：
-
-```bash
-python scripts/check_md_completeness.py report.md -o output.md
-```
-
-manifest 才能写：
-
-```json
-"args": ["{{target}}", "-o", "{{output}}"]
-```
-
-不要为了让 action 看起来更通用，添加脚本并不支持的参数，也不要把自然语言说明当作参数模板。
-
-### 4.3 多种模式应拆成多个 action
-
-对于单文件和批量模式，建议分别声明：
-
-```text
-validate-file
-validate-batch
-```
-
-不要让一个 action 接收一个含糊的 `mode`，再让模型自行决定需要哪些参数。拆分后每个 action 的输入、输出和 evidence 都更清晰。
-
-### 4.4 `required` 的含义
-
-- `required: true`：每次调用 action 都必须由调用方提供；
-- `required: false`：参数可以省略，但仍然必须在 `args` 模板中声明；
-- 如果省略后会导致命令参数结构不合法，应把它设计为 required，或拆成不同 action。
-
-### 4.5 evidence 输入
-
-如果某个输入是需要由 Runtime 捕获和绑定的不可变工作区文件，可以声明：
-
-```json
-{
-  "name": "report",
-  "description": "The immutable report artifact being checked.",
-  "required": true,
-  "evidenceInput": "immutable_workspace_artifact"
-}
-```
-
-该输入必须是 required，并且必须作为一个完整参数传给脚本。不要把 Skill 自身的脚本路径声明为 evidence input。
-
-## 5. result 和 evidence 如何编制
-
-### 5.1 `result` 描述输出契约，不是成功口号
-
-差的写法：
-
-```json
-"result": "校验成功"
-```
-
-好的写法：
-
-```json
-"result": "A validation report containing ERROR, WARNING and INFO findings, with the process exit code indicating whether ERROR findings exist."
-```
-
-应说明：
-
-- 输出是什么格式；
-- 输出是否包含来源、覆盖范围或统计信息；
-- 退出码如何解释；
-- 输出是否供后续 Skill 使用。
-
-### 5.2 `producesEvidenceKinds`
-
-只声明 action 实际能够产生的 evidence，不要根据 Skill 的最终业务目标臆测。
-
-当前 metadata contract 中的标准 evidence 类型包括：
-
-```text
-source_summary
-source_urls
-schema_summary
-record_counts
-table_coverage
-structured_extraction_artifact
-explicit_caveats
-```
-
-现有分析类 manifest 还使用过 `derived_aggregation`。它目前是 execution manifest 层面的标识，尚未进入 `agentloop.skill.json` compatibility 的固定枚举；新增 Skill 时不要随意扩大枚举，若需要成为跨 Skill 的正式 evidence 类型，应先更新统一 contract 和校验。
-
-### 5.3 不要把执行权限伪装成 evidence
-
-以下内容不是 evidence 类型：
-
-- `can_write_file`
-- `has_network`
-- `can_execute_python`
-- `database_access`
-
-这些属于执行环境和授权边界，不应写入 `producesEvidenceKinds`。
-
-## 6. `decisionBinding` 何时使用
-
-只有当 action 的输入明确承载 Runtime 已确认的结构化决策时，才使用 `decisionBinding`。
-
-可绑定的输入类别包括：
-
-```json
-"decisionBinding": {
-  "labelInputs": ["label"],
-  "identityRefInputs": ["identity-ref"],
-  "selectedOptionIdInputs": ["option-id"]
-}
-```
-
-不要把普通查询词、文件路径或筛选条件都标成 decision binding。它表达的是“这个输入必须来自 Runtime 已提交的人机决策”，不是普通参数校验。
-
-## 7. `agentloop.skill.json` 如何配套
-
-只有在 manifest 合法并且该 Skill 确实需要 Runtime 执行接口时，才在声明中加入：
-
-```json
-"execution": {
-  "manifest": "agentloop.executors.json"
-}
-```
-
-同时满足：
-
-1. 两个文件位于同一个 Skill 根目录；
-2. `script` 指向的文件存在于包内；
-3. `SKILL.md` 与 manifest 对 action 语义的描述一致；
-4. `agentloop.skill.json` 的 identity 与 `SKILL.md` frontmatter 一致；
-5. 包上传后，两个文件都属于原始包内容并参与 `packageHash`。
-
-没有 manifest 时不要生成空对象：
-
-```json
-"execution": {}
-```
-
-应该直接省略 `execution` 字段。`execution: null` 只适合作为已有迁移数据的显式空值，不建议新包使用。
-
-## 8. 以 `shutu-ods-analysis-validate` 为例
-
-该 Skill 的核心契约是：校验逻辑必须由 Python 程序完成，Agent 不能自行判断报告是否合格。
-
-因此可以设计两个 action：
-
-```text
-validate-file
-  输入：target、output
-  调用：python3 scripts/check_md_completeness.py {{target}} -o {{output}}
-  结果：单文件校验 Markdown
-
-validate-batch
-  输入：target-directory、summary-md、csv
-  调用：python3 scripts/check_md_completeness.py {{target-directory}} --batch --summary-md {{summary-md}} --csv {{csv}}
-  结果：批量汇总 Markdown 和 ERROR 文件 CSV
-```
-
-这会带来：
-
-- Runtime 能区分单文件和批量校验；
-- 模型不能把两个模式混用；
-- 输入和输出路径可以绑定到当前 Run workspace；
-- 退出码和生成报告可以纳入执行记录；
-- 后续 `shutu-ods-report-qc` 或 `shutu-ods-ddm-modeling` 可以依赖明确的校验产物。
-
-但 manifest 不会自动生成校验规则，也不会替代 `check_md_completeness.py`。规则仍由 Skill 作者维护，manifest 只声明如何安全、稳定地调用它。
-
-## 9. 编制流程
-
-### 第一步：确认是否真的需要执行接口
-
-回答：如果不调用这个脚本，Skill 的核心结果是否仍然成立？
-
-- 是：通常不需要 manifest；
-- 否：继续编制。
-
-### 第二步：从现有 CLI 提取契约
-
-逐项确认：
-
-- 稳定的入口脚本；
-- 裸 command；
-- 每种工作模式；
-- 必填输入；
-- 输出路径和格式；
-- 退出码语义；
-- 可产生的 evidence。
-
-### 第三步：按 action 拆分
-
-一个 action 应完成一个边界清晰、可以独立审计的操作。不要把完整业务流程和多个互不相关的命令塞进一个 action。
-
-### 第四步：编写 manifest 和 declaration
-
-先写 manifest，再将指针写入 `agentloop.skill.json`。不要先在 declaration 里声明 execution，最后才补文件。
-
-### 第五步：执行校验
-
-至少验证：
-
-- JSON 格式正确；
-- schema 正确；
-- executor/action/input id 唯一；
-- script 存在且路径安全；
-- 每个 input 都有对应 `{{placeholder}}`；
-- 每个 placeholder 都能被脚本正确消费；
-- 脚本在 Runtime 的执行 cwd 下可运行；
-- 输入输出不会写入只读 Skill 包；
-- evidence 与实际输出一致。
-
-### 第六步：添加回归测试
-
-至少覆盖：
-
-- manifest 可以成功解析；
-- 非法 command、script、args 会失败；
-- 缺少 required input 会失败；
-- action 执行成功时输出符合 result 契约；
-- 脚本退出码为失败时 Runtime 不得伪装成成功；
-- 生成的 evidence 与输入 package/workspace 绑定正确。
-
-## 10. 常见错误
-
-### 错误一：把所有脚本都暴露成 action
-
-维护脚本、一次性迁移脚本、调试脚本不应自动进入 Runtime 接口。
-
-### 错误二：让模型自动生成 command、script 或 args
-
-模型可以帮助生成草稿，但最终 manifest 是可执行接口，必须经过确定性校验和作者确认。缺少可信证据时宁可不声明 execution。
-
-### 错误三：把 manifest 当作权限声明
-
-manifest 描述调用接口，不授予网络、数据库、文件系统或 Secret 权限。权限必须由 Runtime、配置和部署环境单独控制。
-
-### 错误四：输入名称与参数模板不一致
-
-声明了 `request-json`，但 args 使用 `{{request}}`，会导致 Runtime 无法可靠绑定。
-
-### 错误五：把脚本路径放进 `computationInputs`
-
-脚本是执行入口，不是任务数据。任务数据、报告文件和生成结果应通过 workspace 参数传入。
-
-### 错误六：manifest 声明了不存在的 evidence
-
-只有 action 实际产生并可被 Runtime 记录的 evidence 才能声明。
-
-## 11. 最终检查清单
-
-```text
-[ ] Skill 确实需要确定性脚本执行
-[ ] agentloop.executors.json 使用 agentloop.skillExecutors/v1
-[ ] executor 数量和 action 数量在当前限制内
-[ ] id 全部为唯一 lowercase kebab-case
-[ ] command 是裸可执行文件名
-[ ] script 是包内安全相对路径
-[ ] 每个 input 都在 args 中有 {{placeholder}}
-[ ] required 与脚本真实参数要求一致
-[ ] result 描述真实输出，不写空泛成功语句
-[ ] producesEvidenceKinds 只声明真实产物
-[ ] 不把 manifest 当作授权配置
-[ ] agentloop.skill.json 的 execution 指针与文件一致
-[ ] SKILL.md、declaration、manifest 三者语义一致
-[ ] 单元测试和实际 Runtime action 测试通过
-```
-
-## 12. 核心原则
-
-```text
-没有稳定执行契约，就不要编制 manifest。
-有稳定执行契约，就把它声明成最小、明确、可验证的 action 接口。
-模型可以提出草稿，但不能未经确认生成可执行权限和隐含能力。
-```
+迁移顺序：Skill 作者补齐 v2 typed inputs、serialization、effect/replayPolicy，检查位置参数并重新打包；应用所有者安装新 Skill 与内核包，配置 SharedPython transport 和动作授权；最后做同模型隔离对照。本任务没有替应用升级依赖、修改查询语义或重启服务，未证明原 825 事件 Run 已提速。

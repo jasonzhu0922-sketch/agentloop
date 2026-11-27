@@ -73,6 +73,7 @@ export interface CurrentDecisionView {
       readonly sha256?: string;
       readonly observedBy?: string;
       readonly role: string;
+      readonly deliveryRelevant?: boolean;
       readonly checks: readonly { readonly id: string; readonly status: string; readonly binding: "current" | "historical" | "unknown" }[];
     }[];
     readonly issues: readonly {
@@ -174,7 +175,13 @@ export function deriveCurrentDecisionView(input: {
   readonly toolEvidence?: readonly AgentLoopToolEvidence[];
   readonly workProducts?: CurrentDecisionWorkProductFacts;
 }): CurrentDecisionView {
-  const objects = input.workProducts === undefined ? [] : currentObjects(input.workProducts);
+  const relevantPaths = new Set([
+    ...(input.workProducts?.semantics.deliverySelections ?? []).flatMap(selection => selection.selectedPaths ?? selection.bindings.map(binding => binding.path)),
+    ...(input.workProducts?.observations.operations ?? []).filter(operation => operation.status === "succeeded").flatMap(operation => operation.formalOutputPaths ?? []),
+  ]);
+  const objects = input.workProducts === undefined ? [] : currentObjects(input.workProducts).map(object => ({ ...object,
+    ...(relevantPaths.has(object.path) ? { deliveryRelevant: true } : {}),
+  }));
   const issues = input.workProducts?.semantics.issues ?? [];
   const issueByEvidence = new Map<string, (typeof issues)[number]>();
   for (const issue of issues) {
@@ -288,7 +295,13 @@ export function deriveCurrentDecisionView(input: {
 }
 
 export function projectCurrentDecisionView(view: CurrentDecisionView): CurrentDecisionViewProjection {
-  const currentObjects = view.workProducts.objects.filter((object) => object.presence === "present");
+  const boundPaths = new Set(view.workProducts.deliveryTargets.map(binding => binding.path));
+  const issuePaths = new Set(view.workProducts.issues.filter(issue => issue.applicability === "current").map(issue => issue.path));
+  const priority = (object: CurrentDecisionView["workProducts"]["objects"][number]) =>
+    boundPaths.has(object.path) || object.deliveryRelevant ? 4 : issuePaths.has(object.path) ? 3
+      : object.checks.length > 0 ? 2 : object.role !== "unknown" ? 1 : 0;
+  const currentObjects = view.workProducts.objects.filter((object) => object.presence === "present")
+    .sort((a, b) => priority(b) - priority(a));
   const currentIssues = view.workProducts.issues.filter((issue) => issue.applicability === "current");
   const diagnostics = view.workProducts.diagnostics.filter((diagnostic) => diagnostic.applicability !== "historical");
   const objects = currentObjects.slice(0, 12);
@@ -329,7 +342,7 @@ export function projectCurrentDecisionView(view: CurrentDecisionView): CurrentDe
     currentGap: view.currentGap,
     nextAction: view.nextAction,
     candidateReadiness: view.candidateReadiness,
-    instruction: "Use nextAction and currentGap from this committed canonical Run revision. For currentGap.unreadResultRefs, consume the original bound Result with read_result using only resultId before synthesizing or reacquiring its facts. Binding metadata and prior drafts are not the Result content. Receipt readiness proves observed operations, not coverage of the requested facts. Open assessmentGaps remain unresolved until Assessment accepts the relevant result; a successful source receipt or a rewritten disclaimer cannot close them. repairInProgressGapIds identify admitted repair scopes: execute and assess the current Plan step's completionBoundary, rather than repeating the already admitted plan revision or performing a downstream step's work. The shared gap closes only after its replacement scope is satisfied. Inspect existing observations or acquire missing evidence when needed; correct interpretation or delivery from existing evidence when sufficient. For currentGap.unboundDeliveryTargetIds, explicitly select the admitted target using deliveryTargetId, command outputBindings, or a versioned work_product_progress delivery_target declaration. A compatible file can be an experiment; its presence or physical check does not establish delivery purpose or semantic completion. Tool choice remains within the Run grant. Historical diagnostics are audit material, not current blockers; an unbound diagnostic is not proof that the current object version is faulty.",
+    instruction: "Use nextAction and currentGap from this committed canonical Run revision. For currentGap.unreadResultRefs, consume the original bound Result with read_result using only resultId before synthesizing or reacquiring its facts. Binding metadata and prior drafts are not the Result content. Receipt readiness proves observed operations, not coverage of the requested facts. Open assessmentGaps remain unresolved until Assessment accepts the relevant result; a successful source receipt or a rewritten disclaimer cannot close them. repairInProgressGapIds identify admitted repair scopes: execute and assess the current Plan step's completionBoundary, rather than repeating the already admitted plan revision or performing a downstream step's work. The shared gap closes only after its replacement scope is satisfied. Inspect existing observations or acquire missing evidence when needed; correct interpretation or delivery from existing evidence when sufficient. For currentGap.unboundDeliveryTargetIds, use bind_delivery_target with all current path/versionId members. Bind new Skill slots via deliveryBindings:[{targetId,outputId}]. Reuse successful outputs. A compatible file can be an experiment; its presence or physical check does not establish delivery purpose or semantic completion. Tool choice remains within the Run grant. Historical diagnostics are audit material, not current blockers; an unbound diagnostic is not proof that the current object version is faulty.",
   };
 }
 

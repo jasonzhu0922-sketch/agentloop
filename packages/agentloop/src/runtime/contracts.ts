@@ -422,6 +422,8 @@ export interface RuntimeCompletionCaveat {
 export interface AgentLoopToolEvidence {
   readonly toolCallId: string;
   readonly toolName: string;
+  /** Model-facing interface, when different from the canonical execution operation. */
+  readonly invokedToolName?: string;
   readonly result: string;
   /** Runtime-authenticated result facts, reduced after `tool.result_committed`. */
   readonly admittedEvidenceKinds?: readonly string[];

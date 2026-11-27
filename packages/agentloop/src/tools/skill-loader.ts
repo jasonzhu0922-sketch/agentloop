@@ -1,10 +1,12 @@
-import { AppError, notFound } from "../shared/errors.ts";
-import { requireRecord, requireString } from "../shared/validation.ts";
+import { AppError, badRequest, notFound } from "../shared/errors.ts";
+import { requireRecord, requireString, requireStringArray } from "../shared/validation.ts";
 import { formatLoadedSkill } from "../skills/skill-context.ts";
 import { readSkillExecutionManifest } from "../skills/skill-execution-manifest.ts";
 import { buildSkillReferenceMap } from "../skills/skill-identity.ts";
 import type { PrivateSkill } from "../skills/skill-service.ts";
 import type { RuntimeTool } from "./tool-registry.ts";
+import { inspectSkillPackage } from "../skills/skill-package.ts";
+import { validateSkillInput } from "../skills/skill-input-schema.ts";
 
 export const SKILL_LOADER_TOOL_NAME = "load_skill";
 
@@ -19,29 +21,51 @@ export function skillExecutionRootEnvName(skill: Pick<PrivateSkill, "name">): st
 
 export function createSkillLoader(skills: readonly PrivateSkill[]): RuntimeTool<unknown> {
   const byReference = buildSkillReferenceMap(skills);
+  const inputSchema = {
+    type: "object", additionalProperties: false, required: ["name"], properties: {
+      name: { type: "string", minLength: 1, maxLength: 80 },
+      retainSkills: { type: "array", maxItems: 16, items: { type: "string", minLength: 1, maxLength: 80 },
+        description: "Already-active Skill names or IDs to keep for concurrent composition. Omit or [] to switch, unloading all previous Skill tools after this load commits." },
+    },
+  };
   return {
     name: SKILL_LOADER_TOOL_NAME,
     effect: "read",
     description: [
       "Load the exact authorized private Skill version bound to the current Plan step.",
       "Use this before applying a Skill; its output injects the authoritative instructions and package-relative path base into the conversation.",
+      "Successful loading switches the next request to this Skill's tools. Use retainSkills only for other currently active Skills still needed together. Failed loading preserves the current tool set; reload an unloaded Skill to switch back.",
     ].join(" "),
-    inputSchema: {
-      type: "object",
-      additionalProperties: false,
-      required: ["name"],
-      properties: { name: { type: "string" } },
-    },
-    executionMode: "parallel",
+    inputSchema,
+    executionMode: "exclusive",
     replaySafe: true,
+    loadedSkillIdentity: input => byReference.get((input as { name: string }).name),
+    retainedSkillIdentities: input => (input as { retainSkills: string[] }).retainSkills.map((reference, index) => {
+      const skill = byReference.get(reference);
+      if (skill === undefined) throw badRequest(`Unknown Skill to retain: ${reference}`, {
+        code: "invalid_tool_argument", phase: "prepare", path: `/retainSkills/${index}`, keyword: "unknown_skill",
+        executionReceipt: { schema: "agentloop.skillLoadExecution/v1", startState: "not_started" },
+      });
+      return skill;
+    }),
     maxResultCharacters: 250_000,
-    parse: (value) => ({ name: requireString(requireRecord(value).name, "name", { max: 80 }) }),
+    parse: (value) => {
+      validateSkillInput(value, inputSchema);
+      const record = requireRecord(value);
+      const retainSkills = requireStringArray(record.retainSkills, "retainSkills", 16);
+      const retainedIds = retainSkills.map(reference => byReference.get(reference)?.id ?? reference);
+      if (new Set(retainedIds).size !== retainedIds.length) throw new AppError("BAD_REQUEST", "retainSkills must not repeat a Skill through different aliases", 400);
+      return { name: requireString(record.name, "name", { max: 80 }), retainSkills };
+    },
     execute: async (context, value) => {
+      if (context.signal?.aborted) throw new AppError("CANCELLED", "Skill loading cancelled", 499);
       const skill = byReference.get((value as { name: string }).name);
       if (skill === undefined || !context.grant.allowedSkillIds.has(skill.id)) throw notFound("Skill");
       let executionEntrypoints: Awaited<ReturnType<typeof readSkillExecutionManifest>> = [];
       if (skill.package !== undefined) {
         try {
+          const inspected = await inspectSkillPackage(skill.package.root);
+          if (inspected.packageHash !== skill.package.packageHash) throw new Error("Skill package identity changed; resolve the current package before loading");
           executionEntrypoints = await readSkillExecutionManifest(skill.package.root);
         } catch (error) {
           const message = error instanceof Error ? error.message : "Unknown manifest error";
@@ -53,6 +77,7 @@ export function createSkillLoader(skills: readonly PrivateSkill[]): RuntimeTool<
           );
         }
       }
+      if (context.signal?.aborted) throw new AppError("CANCELLED", "Skill loading cancelled", 499);
       return formatLoadedSkill(skill, {
         executionCwd: skillExecutionCwd,
         executionRootEnvName: skillExecutionRootEnvName,

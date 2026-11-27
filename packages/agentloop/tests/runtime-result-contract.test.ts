@@ -612,7 +612,7 @@ test("RunService gives every successful Tool Action a persisted ref and emits it
           assessmentProfile: input.assessmentProfile,
           assessmentMethod: "model" as const,
           approved: true,
-          criteria: input.step.successCriteria.map((criterion) => ({ criterionId: criterion.id, satisfied: true, evidenceRefs: ["structured"] })),
+          criteria: input.step.successCriteria.map((criterion) => ({ criterionId: criterion.id, satisfied: true, evidenceRefs: ["values-1"] })),
           skills: [],
           evidenceDigest: "structured-read",
           feedback: "approved",
@@ -817,7 +817,7 @@ test("RunService records read_result as an audited observation without publishin
         assess: async (input) => ({
           id: "assessment", planId: input.planId, stepId: input.step.id, attempt: input.attempt,
           assessmentProfile: input.assessmentProfile, assessmentMethod: "model" as const, approved: true,
-          criteria: input.step.successCriteria.map((criterion) => ({ criterionId: criterion.id, satisfied: true, evidenceRefs: ["result"] })),
+          criteria: input.step.successCriteria.map((criterion) => ({ criterionId: criterion.id, satisfied: true, evidenceRefs: ["produce"] })),
           skills: [], evidenceDigest: "result-read", feedback: "approved", createdAt: Date.now(),
         }),
       }),

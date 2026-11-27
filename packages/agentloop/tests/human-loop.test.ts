@@ -125,10 +125,17 @@ test("an assessment gap cannot become a Recovery approval even when it carries e
   try {
     const owner = { user: { id: "user-recovery-evidence-projection" } };
     const reusableEvidenceRefs = Array.from({ length: 90 }, (_, index) => `tool-call-${String(index + 1).padStart(2, "0")}`);
+    let observed = false;
     const runs = new RunService({
-      database, skills: new SkillService(database), tools: [], plannerFactory: singleStepTestPlanner,
+      database, skills: new SkillService(database), tools: [{ name: "observe_fixture", description: "Read a neutral fixture",
+        inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true, parse: value => value, execute: async () => ({ observed: true }) }],
+      plannerFactory: singleStepTestPlanner,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS,
-        complete: async () => ({ content: "candidate requiring user direction", finishReason: "stop" as const, toolCalls: [] }) }),
+        complete: async () => {
+          if (!observed) { observed = true; return { content: "", finishReason: "tool_calls" as const,
+            toolCalls: reusableEvidenceRefs.map(id => ({ id, name: "observe_fixture", arguments: {} })) }; }
+          return { content: "candidate requiring user direction", finishReason: "stop" as const, toolCalls: [] };
+        } }),
       assessorFactory: () => ({ assess: async (input) => ({
         ...await approvingTestAssessor().assess(input), approved: false,
         criteria: input.step.successCriteria.map((criterion) => ({ criterionId: criterion.id, satisfied: false,
@@ -602,7 +609,7 @@ test("a resumed Step that pauses again creates a new HIL Recovery Action for tha
           stepId: input.step.id,
           attempt: input.attempt,
           approved: true,
-          criteria: input.step.successCriteria.map((criterion) => ({ criterionId: criterion.id, satisfied: true, evidenceRefs: ["candidate"] })),
+          criteria: input.step.successCriteria.map((criterion) => ({ criterionId: criterion.id, satisfied: true, evidenceRefs: ["candidateOutput"] })),
           skills: [],
           evidenceDigest: "approved",
           feedback: "approved",

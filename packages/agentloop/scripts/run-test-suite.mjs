@@ -2,8 +2,10 @@ import { spawnSync } from "node:child_process";
 
 const suites = Object.freeze({
   unit: [
+    "tests/runtime-history-index.test.ts",
     "tests/runtime-clock.test.ts",
     "tests/assessment-contract.test.ts",
+    "tests/assessment-evidence-references.test.ts",
     "tests/assessment-context-projection.test.ts",
     "tests/assessment-identity.test.ts",
     "tests/goal-loop-contract.test.ts",
@@ -30,6 +32,7 @@ const suites = Object.freeze({
     "tests/work-product-context.test.ts",
     "tests/work-product-observations.test.ts",
     "tests/work-product-semantics.test.ts",
+    "tests/skill-delivery-binding.test.ts",
     "tests/artifact-version-binding.test.ts",
     "tests/runtime-action-query-service.test.ts",
     "tests/runtime-conversation-working-set-query-service.test.ts",
@@ -39,6 +42,9 @@ const suites = Object.freeze({
     "tests/runtime-workspace-service.test.ts",
   ],
   kernel: [
+    "tests/skill-action-tools.test.ts",
+    "tests/skill-tool-disclosure.test.ts",
+    "tests/skill-tool-catalog-integration.test.ts",
     "tests/command-sandbox.test.ts",
     "tests/host-command-runner.test.ts",
     "tests/pptx-execution-manifest.test.ts",

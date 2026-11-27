@@ -7,6 +7,7 @@ import { deriveCurrentDecisionView, projectCurrentDecisionView } from "../src/ru
 import { modelInvocationComposition } from "../src/runtime/model-streaming.ts";
 import { unreadRuntimeResultRefs } from "../src/runtime/runtime-result.ts";
 import { reconstructRecoveryTranscript } from "../src/runtime/recovery-transcript.ts";
+import { committedDecisionRecords } from "../src/runtime/committed-decision-records.ts";
 import { createResultTool } from "../src/tools/result-tool.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { runAgentLoop } from "../src/runtime/agent-loop.ts";
@@ -14,7 +15,7 @@ import { ToolRegistry } from "../src/tools/tool-registry.ts";
 import { RunService } from "../src/runtime/run-service.ts";
 import { AppDatabase } from "../src/storage/database.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
-import { approvingTestAssessor, singleStepTestPlanner } from "./runtime-test-helpers.ts";
+import { approvingTestAssessor, committedEventsForMessages, singleStepTestPlanner } from "./runtime-test-helpers.ts";
 import { decisionContextToolDefinitions, toolCallWithoutDecisionContext } from "../src/runtime/decision-context-transport.ts";
 import { ModelRecoveryPlanner } from "../src/runtime/recovery-planning.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
@@ -41,8 +42,12 @@ function item(id: string, evidence: string, rest: Record<string, unknown> = {}) 
 }
 const declaration = (...updates: unknown[]) => updates;
 function assembler(policy: "current" | "canonical" = "current", adapter: ModelAdapter = model) {
-  return new ContextAssembler({ runId: identity.runId, systemPrompt: "Respect user authority and sources.", runtimeContext: { phase: "execution", content: "Current goal and exact HIL: inspect only subject A; no publication." }, model: adapter,
-    policy: { executionHistoryProjection: policy } });
+  let committed: RuntimeEvent[] = [];
+  const instance = new ContextAssembler({ runId: identity.runId, systemPrompt: "Respect user authority and sources.", runtimeContext: { phase: "execution", content: "Current goal and exact HIL: inspect only subject A; no publication." }, model: adapter,
+    policy: { executionHistoryProjection: policy }, decisionEvents: () => committed });
+  const assemble = instance.assemble.bind(instance);
+  instance.assemble = async (messages, tools) => { committed = committedEventsForMessages(messages); return await assemble(messages, tools); };
+  return instance;
 }
 const calls = (messages: readonly ModelMessage[]) => messages.flatMap(message => message.role === "assistant" ? message.toolCalls?.map(call => call.id) ?? [] : []);
 // A completed exchange can now be transported as exact current evidence.
@@ -203,8 +208,10 @@ test("a resumed committed write is consumed without repeating the effect, with e
   const tools = new ToolRegistry([{ name: "mutate", effect: "write", description: "Recorded effect", inputSchema: { type: "object" }, replaySafe: false, executionMode: "exclusive", parse: value => value,
     execute: async () => { effects++; return {}; } }, reader]);
   const grant = createCapabilityGrant({ runId: identity.runId, depth: 0, allowedToolNames: ["mutate", "read_result"], allowedSkillIds: [] });
-  const result = await runAgentLoop({ runId: identity.runId, input: "Use recorded outcome", initialMessages: [{ role: "user", content: "HIL: do not repeat the write" }, ...source,
-      ...pair("source2", declaration(item("effect", "source1", {text:"The write is committed; do not repeat it. Publication remains unverified."})))], initialToolEvidence: [{ toolCallId: "source1", toolName: "mutate", result: "committed", isError: false }],
+  const initialMessages: ModelMessage[] = [{ role: "user", content: "HIL: do not repeat the write" }, ...source,
+    ...pair("source2", declaration(item("effect", "source1", {text:"The write is committed; do not repeat it. Publication remains unverified."})))];
+  const result = await runAgentLoop({ runId: identity.runId, input: "Use recorded outcome", initialMessages,
+    initialWorkProductEvents: committedEventsForMessages(initialMessages), initialToolEvidence: [{ toolCallId: "source1", toolName: "mutate", result: "committed", isError: false }],
     systemPrompt: "Use committed evidence", grant, tools, maxSteps: 2, emit: event => { events.push(event); }, model: { ...model, complete: async invocation => {
       assert.ok(invocation.messages.some(message => message.content.includes("do not repeat the write")));
       assert.deepEqual(visibleCalls(invocation),["source1", "source2"],"restart consumes projected committed effects without replaying them");
@@ -256,7 +263,9 @@ test("compact native schemas keep typed required fields while durable bounds rej
   const overhead = JSON.stringify(decorated.definitions).length - JSON.stringify(tools).length;
   assert.ok(overhead < 16*1400, `Decision and update schemas must remain bounded; measured overhead ${overhead}`);
   const schema = decorated.definitions[0].inputSchema as any;
-  assert.ok(schema.properties._agentloopContext.properties.updates.items.required.includes("evidence"));
+  assert.deepEqual(schema.properties._agentloopContext.properties.updates.items, { type: "object" });
+  assert.ok(JSON.parse(decorated.protocol!).schema.properties.updates.items.required.includes("evidence"));
+  assert.ok(overhead + decorated.protocol!.length < 16*400, `Shared protocol total overhead ${overhead + decorated.protocol!.length}`);
   const input = [...pair("source1"),...pair("source2","",{}, {toolCalls:[{id:"source2",name:"inspect",arguments:{_agentloopContext:{updates:[item("too-long","source1",{text:"x".repeat(4001)})]}}}],executionHistoryBasis:{...basis,contextArgumentTools:["inspect"]}})];
   const derived=deriveDecisionWorkingSet({runId:identity.runId,messages:input});
   assert.equal(derived.rejections[0].reason,"invalid_context_item");
@@ -377,12 +386,14 @@ test("RunService pins the presented native item revision and reconstructs a same
 
 test("a corrected rejected revision closes only the declaration gap and repeated reads reconcile into one stable item", () => {
   const input = [...pair("source1"), ...pair("source2", declaration(item("fact", "source1", { replaces: "wrong" })))];
-  assert.equal(deriveDecisionWorkingSet({ runId: identity.runId, messages: input }).view.rejectedUpdates.length, 1);
+  const deriveCommitted = () => deriveDecisionWorkingSet({ runId: identity.runId, messages: input,
+    records: committedDecisionRecords(committedEventsForMessages(input)) });
+  assert.equal(deriveCommitted().view.rejectedUpdates.length, 1);
   input.push(...pair("source3", declaration(item("fact", "source1"))));
-  const previous = deriveDecisionWorkingSet({ runId: identity.runId, messages: input });
+  const previous = deriveCommitted();
   assert.equal(previous.view.gaps.length, 0);
   input.push(...pair("source4", declaration(item("fact", "source2")), {}, { executionHistoryBasis: { ...basis, contextItemRevisions: { fact: previous.items[0].revision } } }));
-  const corrected = deriveDecisionWorkingSet({ runId: identity.runId, messages: input });
+  const corrected = deriveCommitted();
   assert.equal(corrected.items.length, 1);
   assert.equal(corrected.view.gaps.length, 0);
 });

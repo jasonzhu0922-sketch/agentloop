@@ -17,7 +17,7 @@ export interface WorkProductContextOptions {
 export const WORK_PRODUCT_CONTEXT_MAX_CHARACTERS = 8_000;
 const DECLARATION_INSTRUCTION = [
   "事实来自 Runtime；role/issue 是有来源的模型判断，不证明完成或交付。未声明用途保持 unknown，不按扩展名猜测。",
-  "仅在需要记录用途或问题变化时，可在正常 tool_calls 回合的 content 中附加 <work_product_progress>{\"updates\":[...]}</work_product_progress>；不要另开回合，不要放入最终回答。",
+  "仅在需要记录用途或问题变化时，可在正常 tool_calls 回合的 content 中附加 <work_product_progress>{\"updates\":[...]}</work_product_progress>；不要另开回合，不要放入最终回答。补交付选择优先调用 bind_delivery_target，传 targetId 与完整 artifacts:[{path,versionId}]，无需生成或额外声明。",
   '用途项：{"kind":"role","path":"已有路径","versionId":"当前 versionId","role":"input|generator|experiment|candidate|unknown"}。',
   '交付绑定：写入、修补或转换最终交付物时，优先在该 Tool 参数中传 deliveryTargetId="已准入 targetId"；Runtime 会把这份可信回执绑定到目标。辅助样例、脚本、技能约定副本不要传该字段。未绑定的已观察文件可直接逐文件核验，不会自动成为交付物。仅在已有回执需要补充选择时，才使用声明项（多个文件可增加 artifacts:[{path,versionId},...]，含主文件，整体替换该目标的选择）：{"kind":"delivery_target","targetId":"已准入 targetId","path":"已有路径","versionId":"带 sha256/bytes 的当前版本"}。targetId 的 purpose/kind/format 由 Runtime 固定，不能在声明中改写；同一物理版本只能绑定一项用户交付。',
   '命令产生多个最终交付物时，在 computer_run_command 的 outputBindings 中逐项声明 {targetId,path}；同一 targetId 可有多个文件，构成完整原子文件集，后续成功绑定会替换该 targetId 的整个旧集合，必须列全成员；Runtime 会在命令结果提交后用 fileChanges 的当前 bytes/sha256 校验并绑定。不要按扩展名、文件名排序或 stdout 猜测 target。',
@@ -102,8 +102,11 @@ export class WorkProductContext {
       }
       return { ...event, data: { ...data, workProductSequence: sequence } };
     }
-    if (event.type === "assistant.committed" && data.finishReason === "tool_calls"
-      && Array.isArray(data.toolCalls) && data.toolCalls.length > 0 && typeof data.content === "string") {
+    // A committed selection is independent of the provider finish reason.
+    // A stop envelope is still rejected as user-facing output by the loop, but
+    // its versioned selection can repair the missing binding before that retry.
+    if (event.type === "assistant.committed" && typeof data.content === "string"
+      && (data.finishReason === "stop" || data.finishReason === "tool_calls")) {
       const declaration = workProductDeclarationFromContent({
         runId: this.runId, workspaceId: this.options.workspaceId, goalId: this.options.goalId,
         modelStep: Number(data.step), throughSeq: this.events.length || null, content: data.content,
@@ -131,9 +134,11 @@ export class WorkProductContext {
     })) : undefined;
     this.fullStateRef = fullStateRef;
     const roles = new Map(semantics.roles.map((item) => [item.path, item]));
+    const deliveryPaths = new Set([...(semantics.deliverySelections ?? []).flatMap(selection => selection.selectedPaths ?? selection.bindings.map(binding => binding.path)),
+      ...facts.operations.filter(operation => operation.status === "succeeded").flatMap(operation => operation.formalOutputPaths ?? [])]);
     const related = new Set(semantics.issues.map((item) => item.path));
     const objects = [...facts.objects].sort((a, b) => {
-      const priority = (path: string) => related.has(path) ? 2 : roles.get(path)?.role !== "unknown" ? 1 : 0;
+      const priority = (path: string) => deliveryPaths.has(path) ? 3 : related.has(path) ? 2 : roles.has(path) && roles.get(path)?.role !== "unknown" ? 1 : 0;
       return priority(b.path) - priority(a.path); // Stable for equally relevant facts; no recent-window loss.
     }).map((object) => {
       const version = object.versions.find((version) => version.id === object.currentVersionId);

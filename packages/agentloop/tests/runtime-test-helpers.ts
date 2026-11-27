@@ -1,6 +1,29 @@
 import { randomUUID } from "node:crypto";
 import type { Planner, StepAssessor } from "../src/planning/contracts.ts";
 import { planningCapabilitiesFromToolNames } from "../src/planning/step-execution-binding.ts";
+import type { ModelMessage, RuntimeEvent } from "../src/runtime/contracts.ts";
+
+export function committedEventsForMessages(messages: readonly ModelMessage[]): RuntimeEvent[] {
+  return messages.flatMap((message): RuntimeEvent[] => {
+    if (message.role === "assistant" && message.toolCalls?.length) {
+      return [{ type: "assistant.committed", data: { ...message, finishReason: "tool_calls" } }];
+    }
+    if (message.role !== "tool") return [];
+    const eventType = message.executionOutcome?.invocationStatus === "rejected" ? "tool.rejected"
+      : message.executionOutcome?.invocationStatus === "failed" || message.isError ? "tool.failed"
+      : "tool.completed";
+    return [
+      ...(message.resultRef === undefined ? [] : [{ type: "tool.result_committed", data: {
+        toolCallId: message.toolCallId, toolName: message.name, resultRef: message.resultRef,
+      } } as RuntimeEvent]),
+      { type: eventType, data: {
+        toolCallId: message.toolCallId, toolName: message.name,
+        ...(eventType === "tool.completed" ? { result: message.content } : { error: message.content }),
+        ...message.executionOutcome,
+      } },
+    ];
+  });
+}
 
 export const TEST_MODEL_LIMITS = {
   contextWindowTokens: 1_000_000,
@@ -67,7 +90,7 @@ export function approvingTestAssessor(): StepAssessor {
         skillId: skill.id,
         followed: true,
         rationale: "Approved by the explicit focused-test assessor",
-        evidenceRefs: ["load_skill"],
+        evidenceRefs: [`skill:${skill.id}:${skill.contentHash}`],
       })),
       evidenceDigest: "focused-test-evidence",
       feedback: "",

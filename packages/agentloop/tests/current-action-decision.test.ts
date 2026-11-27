@@ -14,6 +14,7 @@ import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { modelInvocationComposition } from "../src/runtime/model-streaming.ts";
 import type { ModelAdapter, ModelMessage, RuntimeEvent } from "../src/runtime/contracts.ts";
 import type { ExecutionHistoryBasis } from "../src/runtime/execution-history-projection.ts";
+import { committedEventsForMessages } from "./runtime-test-helpers.ts";
 
 const identity = { runId: "action-decision", planId: "plan", stepId: "leaf", eventWatermark: 1,
   reducerVersion: "v1" as const, viewId: "view", decisionBasisDigest: "basis" };
@@ -32,13 +33,21 @@ function pair(n: number, frame = decision(), result: unknown = { value: 42, scop
     { role: "tool", name: options.tool ?? "inspect", toolCallId: `source${n}`, content: JSON.stringify({ ...result as object, resultRef: ref(n) }), resultRef: ref(n),
       isError: options.outcome === "failed", executionOutcome: { invocationStatus: "completed", operationStatus: options.outcome ?? "succeeded" } }];
 }
-const derive = (messages: ModelMessage[]) => deriveDecisionWorkingSet({ runId: identity.runId, messages, materializeObservations: true });
+const derive = (messages: ModelMessage[]) => deriveDecisionWorkingSet({ runId: identity.runId, messages,
+  records: committedDecisionRecords(committedEventsForMessages(messages)), materializeObservations: true });
 const reader = createResultTool({} as never);
 const definition = { name: reader.name, description: reader.description, inputSchema: reader.inputSchema };
 const model: ModelAdapter = { completedExchangePolicy: "releasable", limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 },
   complete: async () => { throw Error("No maintenance model call permitted"); } };
-const assembler = () => new ContextAssembler({ runId: identity.runId, model, systemPrompt: "Preserve evidence and authority",
-  runtimeContext: { phase: "execution", content: "Exact HIL: A only, do not publish, never repeat an unknown effect" } });
+const assembler = () => {
+  let committed: RuntimeEvent[] = [];
+  const instance = new ContextAssembler({ runId: identity.runId, model, systemPrompt: "Preserve evidence and authority",
+    runtimeContext: { phase: "execution", content: "Exact HIL: A only, do not publish, never repeat an unknown effect" },
+    decisionEvents: () => committed });
+  const assemble = instance.assemble.bind(instance);
+  instance.assemble = async (messages, tools) => { committed = committedEventsForMessages(messages); return await assemble(messages, tools); };
+  return instance;
+};
 
 test("normal action schema carries current progress from the first decision; semantic changes remain optional", () => {
   const tools = [{ name: "inspect", description: "Read", inputSchema: { type: "object", required: ["selection"], properties: { selection: { type: "string" } } } }];

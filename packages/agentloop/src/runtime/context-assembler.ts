@@ -195,6 +195,7 @@ export class ContextAssembler {
   private authoringContext?: string;
   private readonly runtimePromptAugmentations = new Map<string, RuntimePromptAugmentation>();
   private runtimeStepFrame?: string;
+  private decisionContextProtocol?: string;
   private promptProjectionPolicy?: PromptProjectionDecision;
   private snapshot?: RuntimeContextSnapshot;
   private previousSnapshotId?: string;
@@ -228,6 +229,11 @@ export class ContextAssembler {
 
   get decisionWorkingSet(): DecisionWorkingSet | undefined { return this.workingSet; }
 
+  decisionBasisDigest(baseDigest: string): string {
+    const semantic = this.workingSet?.semanticBasisDigest;
+    return semantic === undefined ? baseDigest : createHash("sha256").update(JSON.stringify({ baseDigest, semantic })).digest("hex");
+  }
+
   async refreshDecisionWorkingSet(messages: readonly ModelMessage[], tools: readonly ModelToolDefinition[]): Promise<void> {
     if (this.policy.executionHistoryProjection !== "current") return;
     const actionDecisionOffered = tools.some(tool => {
@@ -258,7 +264,8 @@ export class ContextAssembler {
     this.reconciledToolCallIds = new Set(derived.reconciledToolCallIds);
     this.unsafeEffectToolCallIds = new Set(derived.unsafeEffectToolCallIds);
     this.historicalToolCallIds = new Set(derived.historicalToolCallIds);
-    const released = this.model.completedExchangePolicy === "releasable" && readable && derived.history !== undefined;
+    const released = derived.view.semanticSource === "committed_events"
+      && this.model.completedExchangePolicy === "releasable" && readable && derived.history !== undefined;
     const gaps = [...derived.view.gaps];
     this.absorbedToolCallIds = released ? derived.archived : new Set();
     if (derived.archived.size && !released) gaps.push("History remains native: an authorized Result history reader and explicit provider release support are required.");
@@ -330,6 +337,13 @@ export class ContextAssembler {
    * describes the current loop turn and expected handoff without pretending to
    * be user transcript or durable Plan state.
    */
+  setDecisionContextProtocol(value: string | undefined): void {
+    if (value === this.decisionContextProtocol) return;
+    this.decisionContextProtocol = value;
+    this.contextRevision += 1;
+    this.invalidateSnapshot();
+  }
+
   setRuntimeStepFrame(value: string | undefined): void {
     const normalized = value?.trim() || undefined;
     if (this.runtimeStepFrame === normalized) return;
@@ -690,7 +704,7 @@ export class ContextAssembler {
     const projection = projectExecutionHistory(messages.slice(this.firstKeptMessageIndex));
     return { mergedExchangeCount: projection.mergedExchangeCount, sourceToolCallIds: projection.sourceToolCallIds,
       decisionWorkingSet: this.workingSet === undefined ? undefined : {
-        semanticSource: this.decisionEvents === undefined ? "legacy_messages" : "committed_events",
+        semanticSource: this.workingSet.semanticSource,
         observationCount: this.semanticObservationCount, reconciledObservationCount: this.reconciledToolCallIds.size,
         pendingObservationCount: this.workingSet.pendingToolCallIds.length,
         projectionMs: this.decisionProjectionMs,
@@ -1304,6 +1318,9 @@ export class ContextAssembler {
         "<skill_disclosure_rule>",
         "The summary never substitutes for exact Skill instructions. Reload any Skill you intend to continue applying when its load_skill result is absent from the recent transcript tail.",
         "</skill_disclosure_rule>",
+      ]),
+      ...(this.decisionContextProtocol === undefined ? [] : [
+        '<runtime_decision_context_protocol source="server">', this.decisionContextProtocol, '</runtime_decision_context_protocol>',
       ]),
       ...(this.runtimeStepFrame === undefined ? [] : [
         "<loop_step_frame source=\"server\">",
@@ -2710,7 +2727,7 @@ function resultContextSelectors(
   value: Record<string, unknown> | undefined,
 ): readonly Readonly<Record<string, unknown>>[] | undefined {
   if (value === undefined) return undefined;
-  if (toolName === "computer_run_command") {
+  if (value.schema === "agentloop.contextCommandResult/v1" || toolName === "computer_run_command") {
     return ["stdout", "stderr"].flatMap((name) => {
       const stream = Array.isArray(value.streams)
         ? value.streams.map(recordValue).find((item) => item?.pointer === `/${name}`)

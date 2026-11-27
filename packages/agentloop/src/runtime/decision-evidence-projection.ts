@@ -15,6 +15,7 @@ export function projectDecisionEvidence(input: {
   readonly reconciledToolCallIds: ReadonlySet<string>;
   readonly historicalToolCallIds?: ReadonlySet<string>;
 }): readonly AgentLoopToolEvidence[] {
+  if (input.workingSet?.semanticSource !== "committed_events") return input.evidence;
   // Releasing detail needs an authorized precise history entry. Legacy/opaque
   // hosts keep the original evidence rather than presenting false completeness.
   if (!input.workingSet?.history) return input.evidence;

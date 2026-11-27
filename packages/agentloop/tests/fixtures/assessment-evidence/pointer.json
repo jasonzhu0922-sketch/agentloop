@@ -1,0 +1,46 @@
+{
+  "provenance": {
+    "runId": "11807590-fdf8-4c10-a561-0612cfcfa6cb",
+    "exportSha256": "d34086c0848ae3a27e5665996fd88a013522ba895971fe5c8bacfdc0322261dd",
+    "note": "Extracted committed identities, ordering and operation outcomes; payloads replaced with neutral receipts. Not a captured provider request."
+  },
+  "rejectedReference": "#/evidence/toolCalls/1/result/stdout",
+  "toolCalls": [
+    {
+      "toolCallId": "01a21bf01872159f89d52086eb3cd2d5",
+      "toolName": "load_skill",
+      "resultRef": {
+        "schema": "agentloop.resultRef/v1",
+        "resultId": "rr_0d669378-ebfd-4d3d-85e1-e101d7a3cd20"
+      },
+      "invocationStatus": "completed",
+      "operationStatus": "succeeded",
+      "isError": false,
+      "result": "{\"exitCode\":0,\"stdout\":\"{\\\"schema\\\":\\\"fixture.receipt/v1\\\",\\\"status\\\":\\\"observed\\\",\\\"facts\\\":{\\\"detail\\\":\\\"source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation \\\"}}\\n\",\"stderr\":\"\"}",
+      "originalSeq": 108
+    },
+    {
+      "toolCallId": "01a21bf032d4a6c2611f5e42c68b0d57",
+      "toolName": "computer_run_command",
+      "resultRef": {
+        "schema": "agentloop.resultRef/v1",
+        "resultId": "rr_b021d847-921e-4382-b2d1-0cd62b811bb9"
+      },
+      "invocationStatus": "completed",
+      "operationStatus": "failed",
+      "exitCode": 2,
+      "isError": true,
+      "result": "{\"exitCode\":2,\"stdout\":\"{\\\"schema\\\":\\\"fixture.receipt/v1\\\",\\\"status\\\":\\\"failed\\\",\\\"facts\\\":{\\\"detail\\\":\\\"source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation \\\"}}\\n\",\"stderr\":\"\"}",
+      "originalSeq": 143
+    },
+    {
+      "toolCallId": "01a21bf06897784893ea94fc885fac5c",
+      "toolName": "read_result",
+      "invocationStatus": "completed",
+      "operationStatus": "succeeded",
+      "isError": false,
+      "result": "{\"schema\":\"agentloop.resultRead/v1\",\"sourceResultRef\":{\"schema\":\"agentloop.resultRef/v1\",\"resultId\":\"rr_b021d847-921e-4382-b2d1-0cd62b811bb9\"},\"pointer\":\"/stdout\",\"pointerApplied\":true,\"content\":\"authorized original receipt\"}",
+      "originalSeq": 185
+    }
+  ]
+}

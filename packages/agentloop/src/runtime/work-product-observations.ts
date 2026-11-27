@@ -57,6 +57,8 @@ export interface WorkProductOperation {
   readonly contentRefs: readonly { readonly path: string; readonly sha256: string; readonly bytes?: number }[];
   /** Structured producer selection, retained even if a declared member was not observed. */
   readonly outputBindings?: readonly { readonly targetId: string; readonly path: string }[];
+  readonly formalOutputPaths?: readonly string[];
+  readonly formalOutputSets?: readonly (readonly string[])[];
 }
 
 export interface WorkProductVersion {
@@ -122,13 +124,19 @@ export function normalizeWorkProductObservations(event: WorkProductToolEvent): {
       contentRefs.push({ path: ref.path, sha256: hash(ref.sha256)!, ...size(ref.bytes) });
     }
   }
-  const outputBindings = evidence.toolName === "computer_run_command" && Array.isArray(root?.outputBindings)
+  const outputBindings = ["computer_run_command", "bind_delivery_target"].includes(evidence.toolName) && Array.isArray(root?.outputBindings)
     ? root.outputBindings.flatMap((entry) => {
       const value = record(entry);
       return typeof value?.targetId === "string" && typeof value?.path === "string"
         ? [{ targetId: value.targetId, path: value.path }] : [];
     }) : undefined;
+  const slots = record(root?.skillAction)?.deliveryOutputs;
+  const formalOutputSets = evidence.toolName === "computer_run_command" && Array.isArray(slots) ? slots.flatMap(value => {
+    const paths = record(value)?.paths;
+    return Array.isArray(paths) && paths.length > 0 && paths.every(path => typeof path === "string") ? [paths as string[]] : [];
+  }) : [];
   const operation: WorkProductOperation = { source, status, contentRefs,
+    ...(formalOutputSets.length === 0 ? {} : { formalOutputSets, formalOutputPaths: formalOutputSets.flat() }),
     ...(outputBindings === undefined ? {} : { outputBindings }) };
   if (root === undefined) {
     // Plain-text tools are valid, but they do not declare file observations.
@@ -159,7 +167,7 @@ export function normalizeWorkProductObservations(event: WorkProductToolEvent): {
 
   // This list is a transport-format adapter, not a business/extension classifier.
   // fileChanges are Runtime-observed side effects even when the operation failed.
-  if (evidence.toolName === "computer_run_command") {
+  if (["computer_run_command", "bind_delivery_target"].includes(evidence.toolName)) {
     if (root.fileChangesTruncated === true) issue("incomplete_file_changes", "/fileChanges");
     const outputBindings = Array.isArray(root.outputBindings) ? root.outputBindings
       .map((value) => record(value))

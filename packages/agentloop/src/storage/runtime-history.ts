@@ -143,7 +143,11 @@ export class SqlRuntimeHistoryStore implements RuntimeHistoryStore {
         const indexes = [['owner', 'namespace,kind,owner_id,deleted,updated_at,object_id'], ['conversation', 'namespace,kind,conversation_id,deleted'], ['run', 'namespace,kind,run_id,deleted'], ['plan', 'namespace,kind,plan_id,deleted'], ['entity', 'namespace,kind,entity_id,deleted']];
         for (const [name, columns] of indexes) {
           try { await db.exec(`CREATE INDEX runtime_history_${name} ON runtime_history_objects(${columns})`); }
-          catch (error) { if (!/already exists|Duplicate key name/i.test(String(error))) throw error; }
+          catch (error) {
+            const duplicateIndex = error !== null && typeof error === 'object'
+              && (('code' in error && error.code === 'ER_DUP_KEYNAME') || ('errno' in error && error.errno === 1061));
+            if (!duplicateIndex && !/already exists|Duplicate key name/i.test(String(error))) throw error;
+          }
         }
         return db;
       } catch (error) { await db.close().catch(() => {}); this.connection = undefined; throw error; }

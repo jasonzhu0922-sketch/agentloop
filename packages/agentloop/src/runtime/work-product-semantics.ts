@@ -153,7 +153,8 @@ export function deriveWorkProductSemantics(input: {
             const object = facts.objects.find((object) => object.path === member!.path);
             const version = object?.versions.find((version) => version.id === member!.versionId && version.presence === "present");
             const observed = facts.observations.find((observation) => observation.id === version?.observationIds[0]);
-            return version?.sha256 === undefined || (version.bytes ?? 0) <= 0 || observed === undefined || observed.source.seq > event.throughSeq!;
+            return version?.sha256 === undefined || (version.bytes ?? 0) <= 0 || observed === undefined
+              || observed.operationStatus !== "succeeded" || observed.source.seq > event.throughSeq!;
           })) { reject(index, "unobserved_artifact_set"); continue; }
         if (!text(value.targetId, 128) || !admittedTargets.has(value.targetId)) { reject(index, "unknown_delivery_target"); continue; }
         // Binding a delivery target without an immutable artifact identity would
@@ -296,7 +297,7 @@ function deriveReceiptSelections(input: {
   // Filtering to present files first would resurrect an old version after deletion.
   for (const observation of input.facts.observations) {
     if (observation.operationStatus !== "succeeded" || observation.deliveryTargetId === undefined
-      || !((observation.basis === "receipt" && (DELIVERY_RECEIPT_TOOLS.has(observation.source.toolName) || observation.source.toolName === "computer_run_command"))
+      || !((observation.basis === "receipt" && (DELIVERY_RECEIPT_TOOLS.has(observation.source.toolName) || ["computer_run_command", "bind_delivery_target"].includes(observation.source.toolName)))
         || (observation.basis === "file_change" && observation.source.toolName === "computer_run_command"))) continue;
     const target = input.targets.find((target) => target.targetId === observation.deliveryTargetId);
     if (target === undefined) continue;
@@ -314,7 +315,7 @@ function deriveReceiptSelections(input: {
       targetId: target.targetId, deliveryTargetId: target.deliveryTargetId ?? target.targetId,
       path: object!.path, versionId: version.id, bytes: version.bytes!, sha256: version.sha256,
       declarationId: `runtime:receipt-target:${digest(JSON.stringify([input.goalId, target.targetId, observation.source.seq, object!.path, version.id])).slice(0, 20)}`,
-      observedByToolCallId: firstObservation.source.toolCallId, bindingAuthority: observation.source.toolName === "computer_run_command" ? "runtime" : "model",
+      observedByToolCallId: firstObservation.source.toolCallId, bindingAuthority: ["computer_run_command", "bind_delivery_target"].includes(observation.source.toolName) ? "runtime" : "model",
     });
   }
   return selected;

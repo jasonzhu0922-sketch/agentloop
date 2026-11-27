@@ -278,6 +278,7 @@ CREATE TABLE IF NOT EXISTS skill_compliance_assessments (
         approved BIGINT NOT NULL CHECK(approved IN (0, 1)),
         criteria_json LONGTEXT NOT NULL,
         skills_json LONGTEXT NOT NULL,
+        claim_dependencies_json LONGTEXT NOT NULL,
         evidence_digest LONGTEXT NOT NULL,
         feedback LONGTEXT NOT NULL,
         failed_boundary_json LONGTEXT,

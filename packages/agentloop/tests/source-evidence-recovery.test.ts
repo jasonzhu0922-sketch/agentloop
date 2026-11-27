@@ -124,9 +124,9 @@ test(`${transport} ${scenario.name} delivers the user goal after exact Result co
         "  executionProfiles:", "    - local_script", "  producesEvidenceKinds:", "    - source_summary", "---",
         "Run the query action, consume the Result, then answer the original user goal."].join("\n"));
       await writeFile(join(packageRoot, "scripts/query.mjs"), `process.stdout.write(${JSON.stringify(JSON.stringify(sourcePayload))});`);
-      await writeFile(join(packageRoot, "agentloop.executors.json"), JSON.stringify({ schema: "agentloop.skillExecutors/v1",
+      await writeFile(join(packageRoot, "agentloop.executors.json"), JSON.stringify({ schema: "agentloop.skillExecutors/v2",
         executors: [{ id: "records-query", description: "Read source records", command: "fixture-node", script: "scripts/query.mjs",
-          actions: [{ id: "query", description: "Read source records", inputs: [], args: ["query"], result: "Source records",
+          actions: [{ effect: "write", replayPolicy: "never", id: "query", description: "Read source records", inputs: [], args: ["query"], result: "Source records",
             producesEvidenceKinds: ["source_summary"] }] }] }));
     }
     const skills = new SkillService(database, transport === "local_script"
@@ -163,13 +163,13 @@ test(`${transport} ${scenario.name} delivers the user goal after exact Result co
           "an admitted API/local-script source must not inherit web policy from evidence demand");
         assert.doesNotMatch(request.runtimeContext?.content ?? "", /"researchPolicy"\s*:|"maxSearches"/);
         if (turns === 1 && sourceSkill) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "load-source", name: "load_skill", arguments: { name: sourceSkill.name } }] };
-        if (turns === (sourceSkill ? 2 : 1)) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "records", name: sourceToolName,
-          arguments: transport === "api" ? {} : { command: "fixture-node", args: ["scripts/query.mjs", "query"], cwd: "@skills/records-source" } }] };
+        if (turns === (sourceSkill ? 2 : 1)) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "records", name: transport === "api" ? sourceToolName : request.tools.find(tool => tool.description.startsWith("records-source/records-query/query:"))!.name,
+          arguments: {} }] };
         synthesisContext = request.runtimeContext?.content ?? "";
         sourceContext = JSON.stringify(request.messages);
         const read = request.messages.find((message) => message.role === "tool" && message.name === "read_result");
         if (read === undefined) {
-          const source = request.messages.find((message) => message.role === "tool" && message.name === sourceToolName);
+          const source = request.messages.find((message) => message.role === "tool" && (message.name === sourceToolName || message.name?.startsWith("skill_")));
           sourceResultId = source?.content.match(/rr_[a-f0-9-]+/)?.[0] ?? "";
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "consume-source", name: "read_result",
             arguments: { resultId: sourceResultId } }] };
@@ -196,6 +196,14 @@ test(`${transport} ${scenario.name} delivers the user goal after exact Result co
     assert.equal(JSON.parse(consumedSource).sourceResultRef.resultId, sourceResultId);
     const events = await runs.events("owner", run.id);
     assert.equal(events.filter((event) => event.type === "tool.completed" && event.data.toolName === sourceToolName).length, 1);
+    if (transport === "local_script") {
+      const operation = events.find(event => event.type === "tool.completed" && event.data.toolCallId === "records")!;
+      assert.match(String(operation.data.invokedToolName), /^skill_[a-f0-9]{40}$/);
+      const raw = JSON.parse(String(operation.data.result));
+      assert.equal(raw.skillAction.packageHash, sourceSkill!.package!.packageHash);
+      assert.equal(raw.workflowEvidenceReceipt.skill.actionId, "query");
+      assert.equal(events.filter(event => event.type === "tool.result_committed" && event.data.toolCallId === "records").length, 1);
+    }
     assert.equal(events.some((event) => event.type === "candidate.structured_tool_detected"), false);
     assert.equal(events.some((event) => event.type === "artifact.acceptance.requested"), false);
     const committed = events.find((event) => event.type === "terminal.delivery_committed");

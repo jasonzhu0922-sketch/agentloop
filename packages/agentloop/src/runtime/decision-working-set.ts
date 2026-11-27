@@ -4,7 +4,7 @@ import type { ModelMessage } from "./contracts.ts";
 import type { CurrentDecisionView } from "./current-decision-view.ts";
 import { parseRuntimeResultRef, type RuntimeResultRef } from "./runtime-result.ts";
 import { decisionContextArgumentUpdates, decisionContextArgumentDecisions } from "./decision-context-transport.ts";
-import { deriveCurrentEvidence, type CurrentEvidence } from "./current-evidence.ts";
+import { deriveCurrentEvidence, type CurrentEvidence, type CurrentEvidenceInventoryEntry } from "./current-evidence.ts";
 
 /** Derived from the existing committed transcript, never an authority or database. */
 export interface DecisionContextItem {
@@ -24,11 +24,18 @@ export interface DecisionContextItem {
 export interface DecisionWorkingSet {
   readonly schema: "agentloop.decisionWorkingSet/v1";
   readonly items: readonly DecisionContextItem[];
+  /** Formal events are the semantic source. Legacy messages are an explicitly
+   * degraded compatibility projection and cannot authorize history release. */
+  readonly semanticSource: "committed_events" | "legacy_messages";
+  readonly semanticBasisDigest: string;
   readonly historicalItemCount: number;
   readonly absorbedExchangeCount: number;
   readonly retainedExchangeCount: number;
   /** Exact evidence materialized by Runtime even when the model emits no updates. */
   readonly currentEvidence?: readonly CurrentEvidence[];
+  /** Stable semantic membership independent of Provider release and prompt
+   * transport budgets. Bodies remain exact in currentEvidence or history. */
+  readonly evidenceInventory: readonly CurrentEvidenceInventoryEntry[];
   /** The model's current task interpretation joined to its committed action.
    * This never closes a canonical gap or proves a domain fact. */
   readonly currentDecision?: {
@@ -58,6 +65,7 @@ export interface DecisionWorkingSet {
   readonly pendingToolCallIds: readonly string[];
   /** Request-local names for currently relevant committed observations. */
   readonly evidenceReferences?: readonly { readonly ref: string; readonly toolCallId: string; readonly resultId?: string }[];
+  readonly evidenceReferenceScope?: { readonly runId: string; readonly planId: string; readonly stepId: string };
   readonly rejectionCount: number;
   readonly rejectedUpdates?: readonly { readonly id?: string; readonly reason: string; readonly expectedRevision?: string; readonly missingFields?: readonly string[]; readonly invalidFields?: readonly string[]; readonly taskBlocking?: false }[];
   readonly gaps: readonly string[];
@@ -117,6 +125,7 @@ export function deriveDecisionWorkingSet(input: {
     && (input.currentView === undefined || input.currentView.identity.stepId === "unknown" || identity.stepId === input.currentView.identity.stepId && identity.planId === input.currentView.identity.planId);
   // Message-only hosts remain compatible; the kernel passes committed records.
   // Semantics do not depend on whether a call formed a Provider-valid exchange.
+  const semanticSource = input.records === undefined ? "legacy_messages" as const : "committed_events" as const;
   const records: CommittedDecisionRecords = input.records ?? {
     checkpoints: input.messages.flatMap((message, position) => message.role === "assistant" && message.toolCalls?.length
       ? [{ position, content: message.content, toolCalls: message.toolCalls, basis: message.executionHistoryBasis }] : []),
@@ -357,10 +366,12 @@ export function deriveDecisionWorkingSet(input: {
   // of a value. Carry retires inactive detail; current dependencies keep exact
   // bounded content. Large dependencies retain their native read lifecycle.
   const carriedDetail = new Set([...absorbed].filter(id => !required.has(id)));
-  const exact = input.materializeObservations ? deriveCurrentEvidence({ records, currentView: input.currentView, candidates, carried: carriedDetail, required,
-    maxCharacters: input.evidenceBudgetCharacters, maxEntryCharacters: input.evidenceEntryCharacters }) : undefined;
-  if (exact) for (const id of required) if (exact.nativeFallback.has(id)) absorbed.delete(id);
-  const transferred = new Set([...absorbed, ...(exact?.materialized ?? [])]);
+  const exact = deriveCurrentEvidence({ records, currentView: input.currentView, candidates, carried: carriedDetail, required,
+    materialize: input.materializeObservations === true,
+    maxCharacters: input.evidenceBudgetCharacters, maxEntryCharacters: input.evidenceEntryCharacters });
+  for (const id of required) if (exact.nativeFallback.has(id)) absorbed.delete(id);
+  const transferred = new Set([...absorbed, ...exact.materialized]);
+  const semanticallyAccounted = new Set([...absorbed, ...exact.current, ...exact.historical]);
   const releasable = batches.filter(batch => batch.assistant.reasoningContent === undefined
     && inScope(batch.assistant.executionHistoryBasis?.identity)
     && batch.results.every(result => transferred.has(result.toolCallId)
@@ -370,7 +381,7 @@ export function deriveDecisionWorkingSet(input: {
       && ["succeeded", "failed"].includes(result.executionOutcome.operationStatus ?? "")
       // A failed write can have partial or unknown effects even after invocation completes.
       && (batch.assistant.executionHistoryBasis!.toolEffects[result.name] !== "write" || result.executionOutcome.operationStatus === "succeeded")));
-  const anchor = records.observations.flatMap(result => {
+  const anchor = semanticSource === "legacy_messages" ? undefined : records.observations.flatMap(result => {
     const ref = result.resultRef ?? parseRuntimeResultRef(json(result.content)?.resultRef);
     const identity = byId.get(result.toolCallId)?.checkpoint.basis?.identity;
     return ref && identity && inScope(identity) && identity.planId && identity.stepId
@@ -384,7 +395,7 @@ export function deriveDecisionWorkingSet(input: {
       || effect === "write" && result.executionOutcome?.operationStatus !== "succeeded";
   }).map(result => result.toolCallId));
   const omitted = new Set(releasable.flatMap(batch => Array.from({ length: batch.end - batch.start }, (_, index) => batch.start + index)));
-  const neededReferences = new Set([...required, ...(exact?.entries.map(entry => entry.toolCallId) ?? []),
+  const neededReferences = new Set([...required, ...exact.entries.map(entry => entry.toolCallId),
     ...records.observations.filter(result => !transferred.has(result.toolCallId)).map(result => result.toolCallId)]);
   const evidenceReferences = records.observations.flatMap((result, index) => neededReferences.has(result.toolCallId)
     && inScope(byId.get(result.toolCallId)?.checkpoint.basis?.identity)
@@ -404,27 +415,89 @@ export function deriveDecisionWorkingSet(input: {
         receipt: result ? "committed" as const : "missing" as const };
     }),
   };
+  const pendingToolCallIds = records.observations
+    .filter(result => !semanticallyAccounted.has(result.toolCallId))
+    .map(result => result.toolCallId);
+  const observationFacts = new Map(records.observations.flatMap(result => {
+    const checkpoint = byId.get(result.toolCallId)?.checkpoint;
+    const call = checkpoint?.toolCalls.find(candidate => candidate.id === result.toolCallId);
+    return checkpoint && call && inScope(checkpoint.basis?.identity)
+      ? [[result.toolCallId, semanticObservationFact(call.name, call.arguments, result)] as const]
+      : [];
+  }));
+  const evidenceFacts = exact.inventory.flatMap(entry => {
+    const fact = observationFacts.get(entry.toolCallId);
+    return fact === undefined ? [] : [{ ...fact, disposition: entry.disposition }];
+  });
+  const contextItems = active.map(item => ({
+    category: item.category,
+    text: item.text,
+    scope: item.scope,
+    certainty: item.certainty,
+    ...(item.version === undefined ? {} : { version: item.version }),
+    evidence: semanticSet(item.evidence.flatMap(ref => {
+      const fact = observationFacts.get(ref.toolCallId);
+      return fact === undefined ? [] : [fact];
+    })),
+  }));
+  const decisionFact = (decision: NonNullable<DecisionWorkingSet["currentDecision"]>) => ({
+    target: decision.target,
+    progress: decision.progress,
+    remaining: decision.remaining,
+    purpose: decision.purpose,
+    outcome: decision.outcome,
+    evidence: semanticSet(decision.evidence.flatMap(ref => {
+      const fact = observationFacts.get(ref.toolCallId);
+      return fact === undefined ? [] : [fact];
+    })),
+  });
+  // The basis is semantic rather than journal-shaped. Publication/call IDs,
+  // revisions, occurrence counts and source positions remain available for
+  // audit/navigation, but cannot manufacture evidence progress. Rejected
+  // optional metadata is diagnostic and likewise does not change the basis.
+  const semanticBasis = {
+    source: semanticSource,
+    items: semanticSet(contextItems),
+    ...(currentDecision ? { currentDecision: decisionFact(currentDecision) } : {}),
+    ...(parallelDecisions?.length ? { parallelDecisions: semanticSet(parallelDecisions.map(decisionFact)) } : {}),
+    evidence: semanticSet(evidenceFacts),
+    pendingObservations: semanticSet(pendingToolCallIds.flatMap(id => {
+      const fact = observationFacts.get(id);
+      return fact === undefined ? [] : [fact];
+    })),
+  };
+  const semanticBasisDigest = semanticHash(semanticBasis).slice(0, 24);
+  const referenceIdentity = input.currentView?.identity ?? latest?.basis?.identity;
+  const evidenceReferenceScope = referenceIdentity?.planId && referenceIdentity.stepId ? {
+    runId: input.runId, planId: referenceIdentity.planId, stepId: referenceIdentity.stepId,
+  } : undefined;
   return {
     history: anchor,
     reconciledToolCallIds: absorbed,
-    materializedToolCallIds: exact?.materialized ?? new Set<string>(),
-    historicalToolCallIds: exact?.historical ?? new Set<string>(),
+    materializedToolCallIds: exact.materialized,
+    historicalToolCallIds: exact.historical,
     unsafeEffectToolCallIds,
     items: active, allItems: [...items.values()], rejections, archived,
     messages: input.messages.filter((_, index) => !omitted.has(index)),
     view: {
-      schema: "agentloop.decisionWorkingSet/v1" as const, items: active,
+      schema: "agentloop.decisionWorkingSet/v1" as const, items: active, semanticSource, semanticBasisDigest,
+      evidenceInventory: exact.inventory,
       historicalItemCount: acceptedUpdateCount - active.length, absorbedExchangeCount: releasable.length,
       retainedExchangeCount: batches.length - releasable.length, rejectionCount: rejections.length,
       ...(currentDecision ? { currentDecision } : {}),
       ...(parallelDecisions?.length ? { parallelDecisions } : {}),
-      ...(exact ? { currentEvidence: exact.entries, historicalObservationCount: exact.historical.size,
-        materializedObservationCount: exact.materialized.size,
-        ...(latestCommittedAction ? { latestCommittedAction } : {}) } : {}),
-      pendingToolCallIds: records.observations.filter(result => !transferred.has(result.toolCallId)).map(result => result.toolCallId),
+      ...(input.materializeObservations ? { currentEvidence: exact.entries } : {}),
+      historicalObservationCount: exact.historical.size,
+      materializedObservationCount: exact.materialized.size,
+      ...(latestCommittedAction ? { latestCommittedAction } : {}),
+      pendingToolCallIds,
       evidenceReferences,
+      ...(evidenceReferenceScope ? { evidenceReferenceScope } : {}),
       rejectedUpdates: [...unresolvedRejections.values()],
-      gaps: unresolvedRejections.size ? ["Context proposals were not applied. Retained current items and original observations remain available. These metadata diagnostics are not canonical task gaps and require no extra turn or history read merely to clear them. Do not rely on rejected claims."] : [],
+      gaps: [
+        ...(semanticSource === "legacy_messages" ? ["Semantic projection is degraded because committed decision events were not supplied. Native history is retained; this projection cannot authorize release or assessment pruning."] : []),
+        ...(unresolvedRejections.size ? ["Context proposals were not applied. Retained current items and original observations remain available. These metadata diagnostics are not canonical task gaps and require no extra turn or history read merely to clear them. Do not rely on rejected claims."] : []),
+      ],
     } satisfies DecisionWorkingSet,
   };
 }
@@ -432,6 +505,42 @@ export function currentActionDecisions(view?: Pick<DecisionWorkingSet, "currentD
   return [...(view?.parallelDecisions ?? []), ...(view?.currentDecision ? [view.currentDecision] : [])];
 }
 function hash(value: string): string { return createHash("sha256").update(value).digest("hex").slice(0, 24); }
+function semanticHash(value: unknown): string {
+  const encoded = JSON.stringify(value, (_key, entry) =>
+    entry && typeof entry === "object" && !Array.isArray(entry)
+      ? Object.fromEntries(Object.entries(entry).sort(([left], [right]) => left.localeCompare(right, "en")))
+      : entry);
+  return createHash("sha256").update(encoded ?? "undefined").digest("hex");
+}
+function semanticSet<T>(values: readonly T[]): readonly T[] {
+  const unique = new Map(values.map(value => [semanticHash(value), value]));
+  return [...unique.entries()].sort(([left], [right]) => left.localeCompare(right, "en")).map(([, value]) => value);
+}
+function semanticObservationFact(
+  toolName: string,
+  args: unknown,
+  result: CommittedDecisionRecords["observations"][number],
+): Record<string, unknown> {
+  const parsed = json(result.content);
+  const content = parsed === undefined ? result.content : (() => {
+    const { resultRef: _publicationIdentity, ...body } = parsed;
+    return body;
+  })();
+  return {
+    toolName,
+    argumentsSha256: semanticHash(stripContextArguments(args)),
+    resultSha256: semanticHash(content),
+    isError: result.isError === true,
+    invocationStatus: result.executionOutcome?.invocationStatus ?? "unknown",
+    operationStatus: result.executionOutcome?.operationStatus ?? "unknown",
+  };
+}
+function stripContextArguments(value: unknown): unknown {
+  const args = record(value);
+  if (args === undefined) return value;
+  const { _agentloopContext: _context, ...operation } = args;
+  return operation;
+}
 function record(value: unknown): Record<string, unknown> | undefined { return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined; }
 function json(value: string): Record<string, unknown> | undefined { try { return record(JSON.parse(value)); } catch { return undefined; } }
 function text(value: unknown, max: number): value is string { return typeof value === "string" && value.trim().length > 0 && value.length <= max; }

@@ -29,6 +29,20 @@ const checkpoint = (id: string, updates: unknown[] = [], overrides: Partial<Exec
 } });
 const receipt = (id: string): RuntimeEvent => ({ type: "tool.completed", data: { toolCallId: id, toolName: "inspect", result: JSON.stringify({ value: 42, detail: "Exact old content ".repeat(100), resultRef: ref }), resultRef: ref,
   invocationStatus: "completed", operationStatus: "succeeded" } });
+const receiptWithIdentity = (id: string, value = 42): RuntimeEvent => {
+  const suffix = createHash("sha256").update(id).digest("hex").slice(0, 8);
+  const resultRef = { schema: "agentloop.resultRef/v1" as const, resultId: `rr_${suffix}-1111-4111-8111-111111111111` };
+  return { type: "tool.completed", data: { toolCallId: id, toolName: "inspect",
+    result: JSON.stringify({ value, detail: "Same exact observation", resultRef }), resultRef,
+    invocationStatus: "completed", operationStatus: "succeeded" } };
+};
+const decisionCheckpoint = (id: string): RuntimeEvent => ({ type: "assistant.committed", data: {
+  content: "", finishReason: "tool_calls", executionHistoryBasis: basis,
+  toolCalls: [{ id, name: "inspect", arguments: { key: "A", _agentloopContext: { decision: {
+    target: "A", progress: "The source has been inspected.", remaining: "Report the supported result.",
+    purpose: "Establish the requested value.", evidence: [], disposition: "retain",
+  } } } }],
+} });
 function restore(events: readonly RuntimeEvent[]) {
   return reconstructRecoveryTranscript({ userInput: "A only; HIL: no publication", stepId: "leaf",
     events: [{ seq: 1, type: "plan.step.started", data: { stepId: "leaf" } }, ...events.map((event, index) => ({ ...event, seq: index + 2 }))] });
@@ -96,6 +110,60 @@ test("assessment materializes current source bodies and keeps unprocessed/unknow
   assert.equal(selected[0].result, "new: exact complete body", "required content is present, not just a Result pointer or execution prune marker");
   const retained = projectDecisionEvidence({ evidence, workingSet: { ...derived.view, history: derived.history }, reconciledToolCallIds: derived.reconciledToolCallIds, requiredToolCallIds: ["old", "new"] });
   assert.equal(retained.length, 4, "explicit current-version check dependencies can retain an old receipt");
+});
+
+test("semantic evidence membership and digest are identical across native and structured transport", () => {
+  const events = [checkpoint("source"), receipt("source")];
+  const restored = restore(events);
+  const records = committedDecisionRecords(restored.workProductEvents ?? []);
+  const native = deriveDecisionWorkingSet({ runId, messages: restored.messages, records, materializeObservations: false,
+    evidenceBudgetCharacters: 0, evidenceEntryCharacters: 0 });
+  const structured = deriveDecisionWorkingSet({ runId, messages: restored.messages, records, materializeObservations: true,
+    evidenceBudgetCharacters: 1_000_000, evidenceEntryCharacters: 1_000_000 });
+  assert.deepEqual(native.view.evidenceInventory, structured.view.evidenceInventory);
+  assert.deepEqual(native.view.pendingToolCallIds, structured.view.pendingToolCallIds);
+  assert.equal(native.view.semanticBasisDigest, structured.view.semanticBasisDigest);
+  assert.equal(native.view.currentEvidence, undefined);
+  assert.ok((structured.view.currentEvidence?.length ?? 0) > 0);
+});
+
+test("semantic basis ignores journal identities and duplicate equal observations", () => {
+  const once = derive([checkpoint("read-a"), receiptWithIdentity("read-a")]);
+  const duplicated = derive([checkpoint("read-a"), receiptWithIdentity("read-a"),
+    checkpoint("read-b"), receiptWithIdentity("read-b")]);
+  assert.equal(duplicated.view.semanticBasisDigest, once.view.semanticBasisDigest,
+    "a fresh call id, Result id and occurrence count are not evidence progress");
+  assert.notEqual(derive([checkpoint("read-a"), receiptWithIdentity("read-a", 43)]).view.semanticBasisDigest,
+    once.view.semanticBasisDigest, "changed observation content is evidence progress");
+
+  const firstAction = derive([decisionCheckpoint("decision-a"), receiptWithIdentity("decision-a")]);
+  const replayedAction = derive([decisionCheckpoint("decision-b"), receiptWithIdentity("decision-b")]);
+  assert.equal(replayedAction.view.semanticBasisDigest, firstAction.view.semanticBasisDigest,
+    "current-decision source identities are audit data, not semantic progress");
+});
+
+test("semantic updates participate in the combined decision basis even when canonical and tool facts do not change", async () => {
+  const variant = async (text: string) => {
+    const events = [checkpoint("source"), receipt("source"), checkpoint("next", [update("source", { text })]), receipt("next")];
+    const restored = restore(events);
+    const assembler = new ContextAssembler({ runId, systemPrompt: "Current task", model,
+      runtimeContext: { phase: "execution", content: "A only" }, decisionEvents: () => events });
+    await assembler.assemble(restored.messages, [definition]);
+    return assembler.decisionBasisDigest("same-canonical-and-tool-facts");
+  };
+  assert.notEqual(await variant("A=42 within the selected period"), await variant("A=42 but the selected period remains disputed"));
+});
+
+test("message-only compatibility is explicit and cannot release or prune evidence", async () => {
+  const events = [checkpoint("source"), receipt("source")];
+  const restored = restore(events);
+  const assembler = new ContextAssembler({ runId, systemPrompt: "Current task", model,
+    runtimeContext: { phase: "execution", content: "A only" } });
+  const result = await assembler.assemble(restored.messages, [definition]);
+  assert.equal(assembler.decisionWorkingSet?.semanticSource, "legacy_messages");
+  assert.match(assembler.decisionWorkingSet?.gaps[0] ?? "", /degraded/);
+  assert.ok(result.messages.some(message => message.role === "tool"), "legacy messages stay native");
+  assert.deepEqual(assembler.selectAssessmentEvidence(restored.toolEvidence), restored.toolEvidence);
 });
 
 test("native reasoning and uncertain writes are separate from semantic evidence selection", () => {

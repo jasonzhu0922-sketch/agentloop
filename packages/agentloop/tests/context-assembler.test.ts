@@ -1991,11 +1991,11 @@ test("the Loop prunes old Tool output, compacts complete exchanges, and reloads 
   const events: RuntimeEvent[] = [];
   const largeEvidence = "renderer-source-line\n".repeat(450);
   const registry = new ToolRegistry([
-    stringTool("load_skill", () => [
+    { ...stringTool("load_skill", () => [
       '<skill_content id="skill-1" name="presentation-skill" version="1" sha256="skill-hash">',
       "EXACT THIRD PARTY SKILL BODY",
       "</skill_content>",
-    ].join("\n")),
+    ].join("\n")), loadedSkillIdentity: () => ({ id: "skill-1", name: "presentation-skill", contentHash: "skill-hash" }) },
     stringTool("inspect_renderer", () => largeEvidence),
   ]);
   const result = await runAgentLoop({

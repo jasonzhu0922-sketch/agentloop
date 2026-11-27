@@ -73,6 +73,7 @@ interface AssistantCheckpoint {
 
 interface ToolOutcome {
   readonly content: string;
+  readonly operationToolName?: string;
   readonly resultRef?: RuntimeResultRef;
   readonly invocationStatus?: ToolInvocationStatus;
   readonly operationStatus?: ToolOperationStatus;
@@ -205,6 +206,7 @@ export function reconstructRecoveryTranscript(input: {
       const operationFailed = operationStatus === "failed" || event.data.isError === true;
       outcomes.set(toolCallId, {
         content,
+        ...(typeof event.data.invokedToolName === "string" && typeof event.data.toolName === "string" ? { operationToolName: event.data.toolName } : {}),
         ...(resultRef === undefined ? {} : { resultRef }),
         invocationStatus: event.data.invocationStatus === "completed" ? "completed" : undefined,
         operationStatus,
@@ -217,6 +219,7 @@ export function reconstructRecoveryTranscript(input: {
     } else if (event.type === "tool.failed" && typeof event.data.error === "string") {
       outcomes.set(toolCallId, {
         content: event.data.error,
+        ...(typeof event.data.invokedToolName === "string" && typeof event.data.toolName === "string" ? { operationToolName: event.data.toolName } : {}),
         invocationStatus: "failed",
         operationStatus: "unknown",
         isError: true,
@@ -225,6 +228,7 @@ export function reconstructRecoveryTranscript(input: {
     } else if (event.type === "tool.rejected" && typeof event.data.reason === "string") {
       outcomes.set(toolCallId, {
         content: event.data.reason,
+        ...(typeof event.data.invokedToolName === "string" && typeof event.data.toolName === "string" ? { operationToolName: event.data.toolName } : {}),
         invocationStatus: "rejected",
         operationStatus: "unknown",
         isError: true,
@@ -352,7 +356,7 @@ export function reconstructRecoveryTranscript(input: {
   return {
     messages,
     toolEvidence,
-    workProductEvents: scope.filter(event => ["assistant.committed", "tool.result_committed", "tool.completed", "tool.failed", "tool.rejected"].includes(event.type)),
+    workProductEvents: scope.filter(event => ["assistant.committed", "tool.result_committed", "tool.completed", "tool.failed", "tool.rejected", "skill.activated"].includes(event.type)),
     facts: {
       stepId: input.stepId,
       ...(checkpointEventSeq === undefined ? {} : { checkpointEventSeq }),
@@ -453,7 +457,8 @@ function isToolArgumentsObject(value: unknown): value is Record<string, unknown>
 function toolEvidenceFromOutcome(call: ModelToolCall, outcome: ToolOutcome): AgentLoopToolEvidence {
   return {
     toolCallId: call.id,
-    toolName: call.name,
+    toolName: outcome.operationToolName ?? call.name,
+    ...(outcome.operationToolName === undefined ? {} : { invokedToolName: call.name }),
     result: outcome.content,
     ...(outcome.resultRef === undefined ? {} : { resultRef: outcome.resultRef }),
     ...(outcome.invocationStatus === undefined ? {} : { invocationStatus: outcome.invocationStatus }),

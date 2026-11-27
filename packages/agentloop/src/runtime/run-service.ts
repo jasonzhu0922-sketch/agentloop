@@ -75,6 +75,7 @@ import {
 } from "../planning/step-execution-binding.ts";
 import { buildSkillReferenceMap } from "../skills/skill-identity.ts";
 import { readSkillExecutionManifest } from "../skills/skill-execution-manifest.ts";
+import { createSkillActionTools } from "../tools/skill-action-tools.ts";
 import type { PrivateSkill, SkillService } from "../skills/skill-service.ts";
 import type { SkillLoadDiagnostic } from "../skills/skill-directory.ts";
 import { hasSkillSourceContract } from "../skills/agentloop-metadata.ts";
@@ -3744,6 +3745,7 @@ export class RunService {
         return skill;
       });
       const stepSkillIds = stepSkills.map((skill) => skill.id);
+      await this.skills.assertIntegrity(stepSkills);
       const skillExecutionRoots = skillExecutionRootsForSkills(stepSkills);
       const recovery = input.initialRecovery?.steps.get(activeStep.id);
       const userAuthority = await this.userAuthority(input.runId, canonicalState);
@@ -3783,6 +3785,14 @@ export class RunService {
         activeStep.executionBinding.requiredVisibleDirectoryIds,
       );
       const stepSources = uploadedSourcesForStep(input.sources, activeStep.executionBinding.requiredUploadedSourceIds);
+      const actionTools = input.rootGrant.allowedToolNames.has("computer_run_command") ? createSkillActionTools({
+        commandTool: input.registry.getTool("computer_run_command"),
+        skills: stepSkills,
+        manifests: skillManifests,
+        deliveryTargetIds: (activeStep.executionBinding.artifactTargets ?? []).map(target => target.id),
+        scope: { actorUserId: input.actorUserId, runId: input.runId, planId: plan.id, stepId: activeStep.id },
+      }) : [];
+      const stepRegistry = input.registry.withTools(actionTools);
       const stepGrant = createCapabilityGrant({
         actorUserId: input.actorUserId,
         runId: input.runId,
@@ -3797,7 +3807,7 @@ export class RunService {
         resolvedOperationBindings,
         workflowEvidenceBindings,
         artifactTargetIds: (activeStep.executionBinding.artifactTargets ?? []).map((target) => target.id),
-        allowedToolNames: stepAllowedToolNames,
+        allowedToolNames: [...stepAllowedToolNames, ...actionTools.map(tool => tool.name)],
         allowedSkillIds: stepSkillIds,
       });
       await input.emit({
@@ -4119,9 +4129,9 @@ export class RunService {
         }),
         checkpoint: () => new RunInputRepository(this.database).checkpoint(input.runId),
         model: this.steerInterruptibleModel(input.runId, input.model),
-        tools: input.registry,
+        tools: stepRegistry,
         grant: stepGrant,
-        availableSkills: stepSkills.map((skill) => ({ id: skill.id, name: skill.name, contentHash: skill.contentHash })),
+        availableSkills: stepSkills,
         maxSteps: this.maxSteps,
         initialModelSteps: (await this.actions.list(input.runId)).filter(action => action.kind === "model_turn" && action.planId === plan.id && action.stepId === activeStep.id).length,
         ...(this.stepExecutionStrategy === undefined ? {} : { stepExecutionStrategy: this.stepExecutionStrategy }),
@@ -4391,6 +4401,46 @@ export class RunService {
             ...(input.rootGrant.conversationId === undefined ? {} : { conversationId: input.rootGrant.conversationId }),
             toolCalls: evidence.toolCalls,
           });
+          const assessmentReadSources: import("../planning/assessment-evidence-references.ts").AssessmentReadSource[] = [];
+          const bindAssessmentRead = async (args: Record<string, unknown>) => {
+            const view = String(args.view ?? "result");
+            const source = await this.results.readSourceForViewAuthorized({ resultId: String(args.resultId), view,
+              runId: input.runId, planId: plan.id, stepId: activeStep.id, actorUserId: stepGrant.actorUserId,
+              conversationId: stepGrant.conversationId,
+              toolCallId: typeof args.toolCallId === "string" ? args.toolCallId : undefined,
+              assistantEventSeq: typeof args.assistantEventSeq === "number" ? args.assistantEventSeq : undefined });
+            if (source) assessmentReadSources.push({ resultId: source.ref.resultId,
+              ...(source.producer.toolCallId ? { toolCallId: source.producer.toolCallId } : {}), producer: source.producer,
+              read: { resultId: String(args.resultId), view,
+                ...Object.fromEntries(["pointer", "characterOffset", "characterLimit", "offset", "limit", "assistantEventSeq"]
+                  .filter(key => args[key] !== undefined).map(key => [key, args[key]])) } });
+          };
+          const assessmentEvents = await this.eventQueries.storedForRun(input.runId);
+          const successfulReads = new Set(evidence.toolCalls.filter(call => call.toolName === "read_result" && !call.isError
+            && call.operationStatus !== "failed" && call.invocationStatus !== "failed" && call.invocationStatus !== "rejected").map(call => call.toolCallId));
+          // These are Runtime read receipts, not business payload self-reports.
+          // Reauthorize in the current Step, including explicitly bound inputs.
+          let readEventPlanId: unknown, readEventStepId: unknown;
+          for (const event of assessmentEvents) {
+            const data = event.data;
+            if (event.type === "plan.step.started") { readEventPlanId = data.planId; readEventStepId = data.stepId; }
+            if (event.type !== "context.history.read") continue;
+            if (!data || data.phase !== "execution" || !successfulReads.has(String(data.toolCallId))) continue;
+            if ((data.runId ?? input.runId) !== input.runId || (data.planId ?? readEventPlanId) !== plan.id
+              || (data.stepId ?? readEventStepId) !== activeStep.id) continue;
+            const selection = data.selection as Record<string, unknown> | undefined;
+            if (!selection && data.view !== undefined && data.view !== "result") continue;
+            await bindAssessmentRead(selection ?? { resultId: data.resultId, view: data.view });
+          }
+          // Assessment reads are Actions too. After interruption, recover their
+          // original selectors from acknowledged receipts, then reauthorize;
+          // no current alias table or body-declared source is consulted.
+          for (const action of await this.actions.list(input.runId)) {
+            if (action.planId !== plan.id || action.stepId !== activeStep.id || action.state !== "succeeded"
+              || action.metadata.phase !== "assessment" || action.metadata.toolName !== "read_result"
+              || !isPlainRecord(action.metadata.arguments)) continue;
+            await bindAssessmentRead(action.metadata.arguments);
+          }
           const assessmentInput = {
             runId: input.runId,
             planId: plan.id,
@@ -4404,22 +4454,28 @@ export class RunService {
             modelEvidence,
             decisionWorkingSet: candidate.decisionWorkingSet,
             currentDecisionView: candidate.currentDecisionView,
-            ...(candidate.decisionWorkingSet?.history === undefined ? {} : {
+            ...(candidate.decisionWorkingSet?.history === undefined && assessmentReadSources.length === 0 ? {} : {
               contextReads: {
-                definitions: input.registry.materialize(stepGrant).definitions.filter(tool => tool.name === "read_result"),
+                sources: assessmentReadSources,
+                definitions: candidate.decisionWorkingSet?.history === undefined ? []
+                  : input.registry.materialize(stepGrant).definitions.filter(tool => tool.name === "read_result"),
                 execute: async (call: import("./contracts.ts").ModelToolCall, signal?: AbortSignal) => {
                   if (call.name !== "read_result") throw new AppError("TOOL_POLICY_DENIED", "Assessment can only read existing evidence", 403);
                   const prepared = input.registry.materialize(stepGrant).prepare(call);
-                  return JSON.stringify(await this.actions.execute({
+                  const value = await this.actions.execute({
                     runId: input.runId, planId: plan.id, stepId: activeStep.id, kind: "tool_call", replayPolicy: "safe",
                     deadlineMs: toolActionDeadlineMs(undefined),
                     metadata: { phase: "assessment", toolName: call.name, toolCallId: call.id, arguments: call.arguments },
-                  }, () => prepared.execute({ grant: stepGrant, signal })));
+                  }, () => prepared.execute({ grant: stepGrant, signal }));
+                  // Bind from canonical producer records after the reader's
+                  // own authorization succeeds, never from returned body text.
+                  await bindAssessmentRead(call.arguments as Record<string, unknown>);
+                  return JSON.stringify(value);
                 },
               },
             }),
             evidenceTimeline: persistedEvidenceTimeline(
-              await this.eventQueries.storedForRun(input.runId),
+              assessmentEvents,
               [...new Set([
                 ...candidate.projectedToolEvidence.map(call => call.toolCallId),
                 ...(candidate.decisionWorkingSet?.currentDecision?.evidence ?? []).map(ref => ref.toolCallId),
@@ -4483,6 +4539,8 @@ export class RunService {
               evidenceDigest: assessment.evidenceDigest,
               criteria: assessment.criteria,
               skills: assessment.skills,
+              ...(assessment.claimDependencies === undefined ? {} : { claimDependencies: assessment.claimDependencies }),
+              ...(assessment.evidenceReferenceAudit === undefined ? {} : { evidenceReferenceAudit: assessment.evidenceReferenceAudit }),
               ...(assessment.concernResolutions === undefined ? {} : { concernResolutions: assessment.concernResolutions }),
               feedback: assessment.feedback,
               ...(assessment.failedBoundary === undefined ? {} : { failedBoundary: assessment.failedBoundary }),

@@ -54,8 +54,9 @@ test("request-bound short references carry content explicitly and survive stream
 });
 
 test("new requests expose one current-item disposition without manual revision or action-completion state", () => {
-  const { definitions } = decisionContextToolDefinitions([{ name: "inspect", description: "Read", inputSchema: { type: "object" } }], true);
-  const item = (definitions[0].inputSchema as any).properties._agentloopContext.properties.updates.items;
+  const { definitions, protocol } = decisionContextToolDefinitions([{ name: "inspect", description: "Read", inputSchema: { type: "object" } }], true);
+  assert.deepEqual((definitions[0].inputSchema as any).properties._agentloopContext.properties.updates.items, { type: "object" });
+  const item = JSON.parse(protocol!).schema.properties.updates.items;
   assert.deepEqual(item.properties.disposition.enum, ["carry", "retain"]);
   for (const old of ["absorbs", "status", "replaces"]) assert.equal(item.properties[old], undefined);
 });
