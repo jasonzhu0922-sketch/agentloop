@@ -1,7 +1,7 @@
 import { open, realpath } from "node:fs/promises";
 import { resolve, sep, basename } from "node:path";
 
-export async function serveInstaller(request, response, pathname, directory, prefix = '/downloads/local-agent/', filePattern = /^[a-zA-Z0-9_./-]+\.(pkg|msi)$/) {
+export async function serveInstaller(request, response, pathname, directory, prefix = '/downloads/desktop/', filePattern = /^[a-zA-Z0-9_./-]+\.(pkg|msi)$/) {
   const finish = (status, message) => { response.statusCode = status; response.end(message); };
   if (request.method !== "GET" && request.method !== "HEAD") {
     response.setHeader("allow", "GET, HEAD"); return finish(405, "Method not allowed");

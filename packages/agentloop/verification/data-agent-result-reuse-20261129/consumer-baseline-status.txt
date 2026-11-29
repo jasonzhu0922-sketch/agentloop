@@ -1,0 +1,160 @@
+ M .env.example
+ M README.md
+ M docs/history-connection-installation.md
+ M package-lock.json
+ M package.json
+ M scripts/audit-run-regressions.mjs
+ M scripts/audit-skill-controls.mts
+ M scripts/manage_catalog.py
+ M scripts/migrate_semantic_catalog.py
+ M scripts/python_worker.py
+ M scripts/recover-history-projection.mts
+ M scripts/sync_semantic_dimensions.py
+ M scripts/test_manage_catalog.py
+ M scripts/verify-artifacts.mts
+ M scripts/verify-browser.mjs
+ M scripts/verify-business-objects.mts
+ M scripts/verify-capabilities.mts
+ M scripts/verify-context-optimization.mts
+ M scripts/verify-definitions-settings.mts
+ M scripts/verify-model-management.mts
+ M scripts/verify-run-stream.mjs
+ M scripts/verify-settings.mts
+ M scripts/verify-table-settings.mts
+ M skills/data-analysis/SKILL.md
+ M skills/data-analysis/agentloop.executors.json
+ M skills/data-analysis/references/input-contract.md
+ M skills/data-analysis/references/planning.md
+ M skills/data-analysis/references/retrieval-contract.md
+ M skills/data-analysis/requirements.txt
+ M skills/data-analysis/scripts/calculation_evidence.py
+ M skills/data-analysis/scripts/catalog_knowledge.py
+ M skills/data-analysis/scripts/data_access.py
+ M skills/data-analysis/scripts/data_client.py
+ M skills/data-analysis/scripts/decision_projection.py
+ M skills/data-analysis/scripts/entity_binding.py
+ M skills/data-analysis/scripts/gateway/connection_pool.py
+ M skills/data-analysis/scripts/gateway/database.py
+ M skills/data-analysis/scripts/gateway/query_parameters.py
+ M skills/data-analysis/scripts/gateway/query_policy.py
+ M skills/data-analysis/scripts/gateway/semantic_definitions.py
+ M skills/data-analysis/scripts/gateway/semantic_store.py
+ M skills/data-analysis/scripts/gateway/store.py
+ M skills/data-analysis/scripts/gateway/table_catalog.py
+ M skills/data-analysis/scripts/gateway/tidb_connection.py
+ M skills/data-analysis/scripts/knowledge_definitions.py
+ M skills/data-analysis/scripts/planning_brief.py
+ M skills/data-analysis/scripts/runtime_config.py
+ M skills/data-analysis/scripts/semantic_retrieval.py
+ M skills/data-analysis/scripts/sql_evidence.py
+ M skills/data-analysis/scripts/test_decision_path.py
+ M skills/data-analysis/scripts/test_result_windows.mjs
+ M skills/data-analysis/scripts/test_tidb_boundary.py
+ M src/agent.ts
+ M src/application-planner.ts
+ D src/history-connection-settings.ts
+ M src/main.ts
+ M src/mcp.ts
+ M src/runtime-capabilities.ts
+ M src/runtime-storage.ts
+ M src/scenarios.ts
+ M src/server.ts
+ M src/skill-policy.ts
+ M tests/fixed-planner.test.ts
+ M tests/history-connection-settings.test.ts
+ M tests/history-state.test.mjs
+ M tests/redis-runtime-state.test.ts
+ M tests/run-regression-audit.test.mjs
+ M tests/run-stream.test.ts
+ M tests/runtime-capabilities.test.ts
+ M tests/scenarios.test.ts
+ M tests/server.test.ts
+ M tests/settings.test.ts
+ M tests/skill-action-integration.test.ts
+ M tests/tidb-live.test.ts
+ M web/app.js
+ M web/artifact-workspace.css
+ M web/artifact-workspace.js
+ M web/capability-settings.js
+ D web/history-connection-settings.js
+ M web/history-state.js
+ M web/index.html
+ M web/settings.css
+ M web/settings.html
+ M web/settings.js
+ M web/style.css
+?? Desktop
+?? Local
+?? deploy/
+?? docs/json-read-migration-20261128.md
+?? docs/kernel-skill-lifecycle-instructions-20261128.md
+?? docs/multi-database-deployment.md
+?? docs/production-demo-3002.md
+?? docs/production-deployment-5003.md
+?? docs/skill-search-optimization-implementation-20261128.md
+?? docs/skill-search-optimization-instructions-20261128.md
+?? docs/tool-exclusions-20261129.md
+?? outputs/
+?? scripts/init_catalog.py
+?? scripts/initialize-history.mts
+?? scripts/review-search-discovery.py
+?? scripts/scenario_admin.py
+?? scripts/support/
+?? scripts/test_scenario_management.py
+?? scripts/verify-artifact-stream.mjs
+?? scripts/verify-auth-refresh-fixture.mts
+?? scripts/verify-auth-refresh.mts
+?? scripts/verify-database-settings.mjs
+?? scripts/verify-json-read-migration.mts
+?? scripts/verify-scenario-management.mjs
+?? scripts/verify-scenario-switch.mjs
+?? scripts/verify-search-discovery.mts
+?? scripts/verify-settings-catalog.mts
+?? scripts/verify-settings-navigation.mts
+?? scripts/verify-user-management.mts
+?? skills/data-analysis/@workspace/
+?? skills/data-analysis/connections.postgres.example.json
+?? skills/data-analysis/scripts/database_dialect.py
+?? skills/data-analysis/scripts/gateway/catalog_schema.py
+?? skills/data-analysis/scripts/gateway/database_connection.py
+?? skills/data-analysis/scripts/gateway/postgres_catalog.py
+?? skills/data-analysis/scripts/gateway/postgres_connection.py
+?? skills/data-analysis/scripts/lexical_match.py
+?? skills/data-analysis/scripts/test_database_adapters.py
+?? skills/data-analysis/scripts/test_match_evidence.py
+?? skills/data-analysis/scripts/test_postgres_live.py
+?? skills/data-analysis/scripts/test_search_decisions.py
+?? src/artifact-bundle.ts
+?? src/auth-database.ts
+?? src/auth.ts
+?? src/history-config.ts
+?? src/history-storage.ts
+?? tests/artifact-bundle.test.ts
+?? tests/auth-database-live.test.ts
+?? tests/auth-database.test.ts
+?? tests/auth.test.ts
+?? tests/capability-exclusions.test.ts
+?? tests/json-file-read.test.ts
+?? tests/postgres-history-live.test.ts
+?? tests/scenario-management.test.ts
+?? tests/settings-catalog.test.mjs
+?? tests/support/auth.ts
+?? tests/user-isolation.test.ts
+?? vendor/json-read-kernel-provenance.json
+?? vendor/json-read-kernel-source-sha256.json
+?? vendor/kernel-update-20261128-provenance.json
+?? vendor/zhujun-agentloop-0.1.0-history-artifacts-1f421e8580d6.tgz
+?? vendor/zhujun-agentloop-0.1.0-history-artifacts-428c2b65b2d5.tgz
+?? vendor/zhujun-agentloop-0.1.0-json-read-a1603b9a7ff6.tgz
+?? vendor/zhujun-agentloop-0.1.0-kernel-a1603b9a7ff6.tgz
+?? vendor/zhujun-agentloop-0.1.0-skill-actions-087f5c7ea39f.tgz
+?? vendor/zhujun-agentloop-0.1.0-skill-actions-history-e6021b5b3449.tgz
+?? web/assets/
+?? web/auth-ui.js
+?? web/auth.css
+?? web/login.html
+?? web/login.js
+?? web/scenario-selection.js
+?? web/scenario-settings.js
+?? web/settings-catalog.js
+?? web/users-settings.js

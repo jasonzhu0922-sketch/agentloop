@@ -7,6 +7,7 @@ export interface ArtifactRepairCheckpoint {
   readonly turnsWithoutDeliveryProgress: number;
   readonly failedToolCallIds: readonly string[];
   readonly observedToolCallIds: readonly string[];
+  readonly missingEvidenceKinds?: readonly string[];
   readonly warning: boolean;
   readonly assessmentRequired: boolean;
 }
@@ -23,6 +24,8 @@ export class ArtifactRepairProgress {
   private readonly observed = new Set<string>();
   private readonly failedExecutions = new Set<string>();
   private turns = 0;
+  private evidenceGapTurns = 0;
+  private evidenceGapKey?: string;
 
   observe(input: {
     readonly policy?: RuntimeToolProgressPolicy;
@@ -34,10 +37,19 @@ export class ArtifactRepairProgress {
     const { policy, view, latestEvidence } = input;
     const ownsDelivery = policy?.artifactDeliveryRequired === true || (policy?.artifactTargets?.length ?? 0) > 0;
     if (!ownsDelivery || view.evidence === undefined || latestEvidence.length === 0) return undefined;
-    if (view.evidence.workProduct.status === "accepted" && view.candidateReadiness.readyForAssessment
-      && view.currentGap.assessmentGaps.length === 0) {
+    if (view.evidence.workProduct.status === "accepted" && view.evidence.pendingComputation === undefined) {
       this.turns = 0; this.failed.clear(); this.observed.clear();
-      return undefined;
+      const missing = view.evidence.missingToolEvidenceKinds;
+      const key = JSON.stringify({ missing: [...missing].sort(), satisfied: view.evidence.satisfiedEvidenceKinds,
+        objects: view.workProducts.objects.map(object => [object.path, object.presence, object.sha256,
+          object.checks.map(check => [check.id, check.status, check.binding])]),
+        pendingComputation: view.evidence.pendingComputation });
+      if (missing.length === 0) { this.evidenceGapTurns = 0; this.evidenceGapKey = undefined; return undefined; }
+      if (key !== this.evidenceGapKey) { this.evidenceGapKey = key; this.evidenceGapTurns = 0; }
+      this.evidenceGapTurns += 1;
+      return { turnsWithoutDeliveryProgress: this.evidenceGapTurns, failedToolCallIds: [],
+        observedToolCallIds: latestEvidence.map(item => item.toolCallId), missingEvidenceKinds: missing,
+        warning: this.evidenceGapTurns >= 3, assessmentRequired: this.evidenceGapTurns >= 5 };
     }
     const required = new Set(view.evidence.requiredEvidenceKinds);
     const current = view.evidence.satisfiedEvidenceKinds.filter(kind => required.has(kind)).map(kind => `receipt:${kind}`);
@@ -87,6 +99,11 @@ export class ArtifactRepairProgress {
 }
 
 export function artifactRepairCheckpointAdvice(checkpoint: ArtifactRepairCheckpoint): string {
+  if (checkpoint.missingEvidenceKinds?.length) return [
+    `The artifact is generated and physical checks passed; missing evidence remains: ${checkpoint.missingEvidenceKinds.join(", ")}.`,
+    "Do not repeat image/artifact checks to fill a different evidence obligation. Consume an authorized bound Result or acquire the specifically missing evidence. Report a contract conflict to Assessment if no authorized action can provide it.",
+    "Historical failures remain audit facts. Physical checks do not establish semantic completion or formal delivery.",
+  ].join(" ");
   return [
     `A failed artifact operation has been followed by ${checkpoint.turnsWithoutDeliveryProgress} local repair turns without new delivery evidence, a current-version passing check, or recovery of a failed executable invocation.`,
     `Reuse committed Results, including failed calls ${checkpoint.failedToolCallIds.join(", ")}.`,

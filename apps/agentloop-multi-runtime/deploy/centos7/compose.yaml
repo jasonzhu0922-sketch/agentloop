@@ -20,6 +20,8 @@ x-runtime-environment: &runtime_environment
   MAX_CONCURRENT_RUNS: ${MAX_CONCURRENT_RUNS:-20}
   PLANNING_MAX_TURNS: ${PLANNING_MAX_TURNS:-4}
   STEP_MAX_TURNS: ${STEP_MAX_TURNS:-32}
+  AGENTLOOP_GOAL_EVALUATION_CONTRACT_ENABLED: ${AGENTLOOP_GOAL_EVALUATION_CONTRACT_ENABLED:-false}
+  AGENTLOOP_BROWSER_EXECUTABLE_PATH: ${AGENTLOOP_BROWSER_EXECUTABLE_PATH:-}
   HEARTBEAT_INTERVAL_MS: ${HEARTBEAT_INTERVAL_MS:-1000}
   AGENTLOOP_LOG_COLOR: ${AGENTLOOP_LOG_COLOR:-never}
 
@@ -63,7 +65,6 @@ services:
       # The Web service proxies browser traffic to Router, but this stays
       # explicit for any direct Router API client.
       WEB_ORIGIN: ${PUBLIC_WEB_ORIGIN:?set the externally visible Web URL}
-      LOCAL_AGENT_RELEASES_FILE: /run/local-agent-catalog/releases.json
       RUNTIME_DISPATCH_TOKEN: ${RUNTIME_DISPATCH_TOKEN:?set in deployment .env}
       RUNTIME_ATTACHMENT_TOKEN: ${RUNTIME_ATTACHMENT_TOKEN:?set in deployment .env}
       AGENTLOOP_ROUTER_STATE_DRIVER: ${AGENTLOOP_ROUTER_STATE_DRIVER:-${AGENTLOOP_STATE_DRIVER:-sqlite}}
@@ -82,7 +83,6 @@ services:
     volumes:
       - __TOPOLOGY_DIRECTORY__/runtimes.json:/run/topology/runtimes.json:ro
       - router-data:/app/apps/agentloop-multi-runtime/data
-      - ${DEPLOY_ROOT:-/opt/agentloop}/downloads/catalog:/run/local-agent-catalog:ro
       - runtime-state:/app/apps/agentloop-multi-runtime/data/state
       - ${RUNTIME_WORKSPACE_HOST_PATH:?set in deployment .env}:/app/apps/agentloop-multi-runtime/workspace:ro
     healthcheck:
@@ -109,12 +109,9 @@ services:
       # This is copied into runtime-config.js for Local Runtime Agent pairing.
       ROUTER_PUBLIC_URL: ${PUBLIC_ROUTER_URL:?set the externally routable Router URL}
       # This is a browser-device loopback URL, not a cloud/container endpoint.
-      LOCAL_AGENT_URL: ${LOCAL_AGENT_URL:-http://127.0.0.1:18790}
-      LOCAL_AGENT_DOWNLOADS_DIR: /run/local-agent-installers
       DESKTOP_UPDATE_DIR: /run/desktop-updates
       RUNTIME_CONTROL_SOCKET: /run/agentloop-control/control.sock
     volumes:
-      - ${DEPLOY_ROOT:-/opt/agentloop}/downloads/installers:/run/local-agent-installers:ro
       - ${DEPLOY_ROOT:-/opt/agentloop}/downloads/desktop:/run/desktop-updates:ro
       - /run/agentloop-control:/run/agentloop-control:ro
     ports:

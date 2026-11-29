@@ -8,7 +8,7 @@ import { completeWithStreaming } from "../runtime/model-streaming.ts";
 import { buildUserAuthorityContext, USER_AUTHORITY_INSTRUCTION, USER_DELIVERY_SCOPE_INSTRUCTION } from "../runtime/user-authority.ts";
 import { operationProfileCatalogForPlanning, operationProfilesForTaskUnderstanding } from "../runtime/operation-profiles.ts";
 import { taskEvidencePolicyForTaskUnderstanding, uploadedSourcePlanningContext, type TaskEvidencePolicy, type TaskIntentClassification } from "../runtime/task-intent.ts";
-import { buildDynamicSystemPrompt, buildTaskProfile, formatDynamicPromptContext, type PlanTopologyRequirement, type TaskProfile } from "../runtime/dynamic-prompt.ts";
+import { buildDynamicSystemPrompt, buildTaskProfile, projectTaskProfileForPrompt, type PlanTopologyRequirement, type TaskProfile } from "../runtime/dynamic-prompt.ts";
 import { formatAvailableSkills } from "../skills/skill-context.ts";
 import type { PrivateSkill } from "../skills/skill-service.ts";
 import { hasSkillSourceContract } from "../skills/agentloop-metadata.ts";
@@ -26,8 +26,10 @@ import type {
   Planner,
   SelectedSkillRole,
   TaskSpec,
+  SuccessCriterion,
 } from "./contracts.ts";
 import { admitPlan, bindRequiredSkillCompanions, reusableSourceEvidenceKindsForTurn } from "./admission.ts";
+import { WORKSPACE_ARTIFACT_DELIVERY_FACTS, withWorkspaceArtifactDeliveryFacts } from "./artifact-delivery-contract.ts";
 import { resolveCapabilityGaps, resolveSourceGroundingGap } from "./capability-resolution.ts";
 import { planningCapabilitiesForSelectedSkills, planningCapabilitiesFromToolNames, planningCapabilitiesFromTools, skillSourceProviderCapabilityId } from "./step-execution-binding.ts";
 import { mergeRuntimeResultBindings, runtimeResultBindingsForConversationTurn, type RuntimeResultBinding } from "../runtime/runtime-result.ts";
@@ -110,10 +112,20 @@ const OUTCOME_LEAF_SCHEMA = {
     "sourceConstraint",
     "evidenceContract",
     "targetIds",
+    "resultRequirements",
   ],
   properties: {
     id: { type: "string" },
     objective: { type: "string" },
+    resultRequirements: {
+      type: "array", maxItems: 32,
+      description: "Requested result properties guide production and lightweight request matching. Use [] when canonical targets and the original request already express them. Checks describe optional observable subproperties, not proof of the whole description. Do not add quality certificates or independent audits. Set blocking only for an actual unmet user result or explicitly required pre-delivery verification, never merely because a check is unavailable.",
+      items: { type: "object", additionalProperties: false, required: ["id", "description", "targetIds", "checks", "basis", "blocking"],
+        properties: { id: { type: "string" }, description: { type: "string" },
+          targetIds: { type: "array", minItems: 1, items: { type: "string" } },
+          checks: { type: "array", maxItems: 32, items: { type: "string" } },
+          basis: MODEL_CRITERION_BASIS_SCHEMA, blocking: { type: "boolean" } } },
+    },
     requiredFacts: {
       type: "array",
       description: "Source-backed factual answers requested by the user. Use [] for artifact edits that request no factual lookup; the original requested artifact properties remain covered by requested_goal acceptance.",
@@ -341,6 +353,7 @@ export class ModelPlanner implements Planner {
         "You are the Planner for a Plan-first Runtime.",
         "Return exactly one submit_outcome_plan tool call; do not execute work, call other tools, or declare completion.",
         "Use only supplied context facts, capability catalog entries, and Skill catalog entries.",
+        "Keep the original goal and requested properties in the producing leaf. resultRequirements may be [] when the goal and canonical targets already cover them. checks names only registered observable subproperties; it never proves the entire natural-language requirement. Ordinary delivery uses lightweight request matching; optional inspection failures are limitations, not new prerequisites. Do not request independent QA or a separate certificate unless the user explicitly requires it before delivery. Keep acquisition, authoring and local checks in one producer leaf when no real dependency requires a split.",
         "The original canonicalRunState.intent.userInput together with accepted amendments and HIL answers in userAuthority owns the requested facts, concepts and scope. Use intent.understanding for resolved operation, evidence, deliverable and workflow boundaries, but never let resolver paraphrases, source-provider scope or Skill templates narrow or substitute the user-confirmed request. Do not infer new boundaries from attachment filenames or generic report wording.",
       ],
       contractLines: [
@@ -363,7 +376,7 @@ export class ModelPlanner implements Planner {
         "Leaves are durable evidence boundaries, not workflow scripts or internal tool checklists.",
         "selectedSkillRoles is an execution-selection list, not a candidate list: every listed Skill, regardless of role, must also appear in at least one concrete leaf.skillIds; otherwise omit it.",
         "Keep local receipt, export, and readback evidence inside the producing leaf.",
-        "For requested file or media formats, the minimum usability of that format is core delivery evidence: readable/openable output, requested format/type, workspace path, and non-empty receipt.",
+        "For requested files, require observed workspace paths and non-empty current files. Preserve requested format/content in canonical targets and requested_goal assessment. Tool availability never adds an acceptance or openability obligation; declare professional checks only when justified by the user request or a loaded Skill workflow. Runtime retains its unified current-version evidence entrypoint independently of these criteria.",
         TARGET_OWNERSHIP_GUIDANCE,
         "Delivery evidence is scoped by each leaf's targetIds. A leaf that owns only conversation targets must not require artifact_path, artifact_non_empty, format_matches_request, artifact_acceptance, artifact_openable, or workspace_artifact_write merely because another leaf owns a workspace target.",
         "Artifact receipts belong only to leaves that own workspace_artifact targets; conversation summary leaves use conversation_delivery unless they are also producing a workspace target.",
@@ -1413,8 +1426,8 @@ function planningRuntimeContext(
         }),
         ...artifactFollowupContextField(task),
         stepGranularity: STEP_GRANULARITY_GUIDANCE,
-        operationProfiles: taskProfile.operations,
-        taskProfile,
+        // One planning-phase model projection; do not append a second profile block.
+        taskProfile: projectTaskProfileForPrompt(taskProfile),
         candidateSkillRoles: selectedSkillRoles,
         capabilitySelectionPolicy: [
           "Choose the workflow from the requested facts and methods, then the source with matching coverage, then the requested delivery format. These responsibilities may be composed in one leaf or through dependency Results.",
@@ -1477,7 +1490,6 @@ function planningRuntimeContext(
         },
       }),
       "</planning_context>",
-      formatDynamicPromptContext(taskProfile),
       formatAvailableSkills(task.availableSkills, { phase: "planning" }),
       ...(runtimeDirective === undefined ? [] : [
         "<runtime_directive>",
@@ -1509,6 +1521,18 @@ function submitOutcomePlanToolForTask(task: TaskSpec): ModelInvocation["tools"][
           : { type: "string", enum: allowedCapabilityIds },
       },
       sourceConstraint: sourceConstraintSchemaForTask(task),
+      resultRequirements: {
+        ...OUTCOME_LEAF_SCHEMA.properties.resultRequirements,
+        items: {
+          ...OUTCOME_LEAF_SCHEMA.properties.resultRequirements.items,
+          properties: {
+            ...OUTCOME_LEAF_SCHEMA.properties.resultRequirements.items.properties,
+            targetIds: { type: "array", minItems: 1, maxItems: Math.max(1, allowedArtifactTargetIds.length),
+              description: "Copy only IDs from this leaf's own targetIds, not related dependency targets. A prerequisite leaf with targetIds: [] must use resultRequirements: []; describe source obligations in requiredFacts.",
+              items: allowedArtifactTargetIds.length === 0 ? { type: "string" } : { type: "string", enum: allowedArtifactTargetIds } },
+          },
+        },
+      },
       targetIds: {
         type: "array",
         description: TARGET_OWNERSHIP_GUIDANCE,
@@ -1650,9 +1674,8 @@ function evidenceContractPolicyForTask(
         note: "A provider's available receipt kinds are not all completion gates. The acquisition leaf requires only task-justified evidence from its bound source-provider interface. A Markdown/document output belongs to the dependent produce leaf and does not upgrade source evidence requirements.",
       },
       finalProduceOrDeliverLeaf: {
-        requiredKinds: ["artifact_path", "artifact_non_empty", "format_matches_request", "delivery_receipt"],
-        requiredWhenAvailable: ["artifact_acceptance", "artifact_openable"],
-        note: "For requested file/media artifacts, final delivery must be backed by observable artifact evidence. When the Runtime exposes artifact acceptance, its receipt is required before final prose can be delivered.",
+        requiredKinds: WORKSPACE_ARTIFACT_DELIVERY_FACTS,
+        note: "Require real, non-empty files bound to the owned canonical targets. Requested format/content remain part of the original goal. Preserve explicitly declared task/Skill checks, but do not add acceptance, format-check or openability criteria merely because a verifier exists. The unified current-version evidence entrypoint remains a Runtime delivery mechanism, not an extra user requirement.",
       },
     };
   }
@@ -2034,7 +2057,7 @@ function normalizeOutcomePlanProposal(proposal: PlanProposal, task: TaskSpec): P
       return normalizeResultSuccessCriteria(sourcePolicyNormalized, task, taskProfile);
     }
     const deliveryNormalized = normalizeConversationOnlyTerminalStep(sourcePolicyNormalized, terminalStepIds, taskProfile, task);
-    const artifactNormalized = normalizeWorkspaceArtifactTerminalStep(deliveryNormalized, terminalStepIds, taskProfile, task);
+    const artifactNormalized = normalizeWorkspaceArtifactTerminalStep(deliveryNormalized, terminalStepIds, taskProfile);
     return normalizeResultSuccessCriteria(artifactNormalized, task, taskProfile);
   });
   return {
@@ -2059,7 +2082,7 @@ function normalizeResultSuccessCriteria(
   const coreCriteria = step.successCriteria
     .filter((criterion) => !isExecutionEvidenceKind(criterion.id))
     .filter((criterion) => criterion.id !== "requested_goal" && !criterion.id.startsWith("required_fact:"))
-    .filter((criterion) => !isUnrequestedOptionalEnhancementCriterion(criterion.description, canonicalUserInput(task)));
+    .filter((criterion) => criterion.id.startsWith("result_requirement:") || !isUnrequestedOptionalEnhancementCriterion(criterion.description, canonicalUserInput(task)));
   const successCriteria = coreCriteria.length > 0
     ? coreCriteria
     : [{
@@ -2228,7 +2251,7 @@ function criterionBlockingByGoal(
   taskProfile: TaskProfile,
 ): boolean {
   if (kind === "explicit_caveats") return false;
-  if (kind === "artifact_acceptance" || kind === "artifact_openable") {
+  if (kind === "artifact_acceptance" || kind === "artifact_openable" || kind === "format_matches_request") {
     return explicitStrictQualityRequested(canonicalUserInput(task));
   }
   return true;
@@ -2332,16 +2355,14 @@ function normalizeUploadedSourceTransformationStep(
 }
 
 /**
- * A user-requested file cannot converge through prose. Runtime-owned artifact
- * evidence is mandatory at the terminal producer. The Planner may add
- * task-specific requirements, but cannot weaken the Runtime-owned minimum
- * delivery receipt for a requested workspace artifact.
+ * A user-requested file cannot converge through prose. Apply only the shared
+ * physical delivery floor, independent of verifier availability. Explicit
+ * task/Skill checks are preserved; format/content remain in canonical targets.
  */
 function normalizeWorkspaceArtifactTerminalStep(
   step: PlanStepProposal,
   terminalStepIds: ReadonlySet<string>,
   taskProfile: TaskProfile,
-  task: TaskSpec,
 ): PlanStepProposal {
   if (
     taskProfile.deliverySurface !== "workspace_artifact"
@@ -2350,21 +2371,9 @@ function normalizeWorkspaceArtifactTerminalStep(
     || !terminalStepIds.has(step.id)
     || step.role === "fact_acquisition"
   ) return step;
-  const runtimeRequiredKinds: EvidenceKind[] = [
-    "artifact_path",
-    "artifact_non_empty",
-    "format_matches_request",
-    "delivery_receipt",
-    ...(task.availableToolNames.includes("verify_artifact_acceptance")
-      ? ["artifact_acceptance" as const, "artifact_openable" as const]
-      : []),
-  ];
-  const requiredKinds = uniqueEvidenceKinds([
-    ...(step.evidenceContract?.requiredKinds ?? []),
-    ...runtimeRequiredKinds,
-  ]);
+  const evidenceContract = withWorkspaceArtifactDeliveryFacts(step.evidenceContract);
   const existingCriteria = new Map(step.successCriteria.map((criterion) => [criterion.id, criterion]));
-  for (const kind of runtimeRequiredKinds) {
+  for (const kind of WORKSPACE_ARTIFACT_DELIVERY_FACTS) {
     if (!existingCriteria.has(kind)) {
       existingCriteria.set(kind, {
         id: kind,
@@ -2375,10 +2384,7 @@ function normalizeWorkspaceArtifactTerminalStep(
   }
   return {
     ...step,
-    evidenceContract: {
-      requiredKinds,
-      caveatPolicy: step.evidenceContract?.caveatPolicy ?? "none",
-    },
+    evidenceContract,
     successCriteria: [...existingCriteria.values()],
   };
 }
@@ -2662,7 +2668,8 @@ function isUnrequestedOptionalEnhancementCriterion(description: string, userInpu
 }
 
 function explicitStrictQualityRequested(input: string): boolean {
-  return /(?:strict quality|must pass acceptance|pixel-perfect|release validation|严格质量|必须验收|终检|发布验收|上线验收)/iu.test(input);
+  return /(?:strict quality|must pass acceptance|pixel-perfect|release validation|严格质量|必须验收|终检|发布验收|上线验收)/iu.test(input)
+    || /(?:verify|check|test|validate).{0,60}before\s+(?:deliver|delivery|handing|sending)|(?:检查|验证|测试|验收).{0,30}(?:通过|完成).{0,12}再(?:交付|给我|发送)|(?:交付|发送)前.{0,20}(?:必须|务必).{0,20}(?:检查|验证|测试|验收)/iu.test(input);
 }
 
 function explicitSourceStrictnessRequested(input: string): boolean {
@@ -2794,6 +2801,8 @@ function parseOutcomeLeaf(value: unknown, index: number, task: TaskSpec): PlanSt
     ? undefined
     : parseSourceConstraint(record.sourceConstraint, index, task);
   const targetIds = parseTargetIds(record.targetIds, index);
+  const resultRequirements: SuccessCriterion[] = record.resultRequirements === undefined ? []
+    : parseResultRequirements(record.resultRequirements, targetIds, task, index);
   const requiredFacts = record.requiredFacts === undefined ? [] : parseRequiredFacts(record.requiredFacts, index, task);
   return {
     id: requireString(record.id, `leaves[${index}].id`, { max: 128, pattern: /^[A-Za-z0-9][A-Za-z0-9._-]*$/ }),
@@ -2807,20 +2816,42 @@ function parseOutcomeLeaf(value: unknown, index: number, task: TaskSpec): PlanSt
     ...(sourceConstraint === undefined ? {} : { sourceConstraint }),
     ...(targetIds.length === 0 ? {} : { targetIds }),
     ...(evidenceContract === undefined ? {
-      successCriteria: [{
+      successCriteria: [...resultRequirements, {
         id: "delivered",
         description: "The requested outcome is delivered to the user.",
         source: "planner" as const,
       }],
     } : {
       evidenceContract,
-      successCriteria: evidenceContract.requiredKinds.map((kind) => ({
+      successCriteria: [...resultRequirements, ...evidenceContract.requiredKinds.map((kind) => ({
         id: kind,
         description: evidenceCriterionDescription(kind, evidenceContract.caveatPolicy),
         source: "planner" as const,
-      })),
+      }))],
     }),
   };
+}
+
+function parseResultRequirements(value: unknown, ownedTargetIds: readonly string[], task: TaskSpec, index: number): SuccessCriterion[] {
+  if (!Array.isArray(value) || value.length > 32) throw badRequest(`leaves[${index}].resultRequirements must contain at most 32 properties`);
+  return value.flatMap((entry, position) => {
+    const row = requireRecord(entry, `resultRequirements[${position}]`);
+    const id = requireString(row.id, "requirement id", { max: 100, pattern: /^[A-Za-z0-9][A-Za-z0-9._-]*$/ });
+    const targets = requireStringArray(row.targetIds, "requirement targets", 8);
+    const checks = requireStringArray(row.checks, "requirement checks", 32);
+    if (targets.length === 0 || targets.some(target => !ownedTargetIds.includes(target))) throw badRequest(
+      `leaves[${index}].resultRequirements[${position}].targetIds ${JSON.stringify(targets)} must reference this leaf's owning targetIds ${JSON.stringify(ownedTargetIds)}. Copy exact owned IDs. Prerequisite leaves with targetIds: [] must use resultRequirements: [] and preserve source obligations in requiredFacts.`);
+    const basis = parseModelCriterionBasis(row.basis, "result requirement basis", task.canonicalState);
+    if (typeof row.blocking !== "boolean") throw badRequest("Result requirement blocking must be boolean");
+    return [...new Set(targets)].map(targetId => ({ id: `result_requirement:${targetId}:${id}`, targetId,
+      description: requireString(row.description, "requirement description", { max: 2_000 }), source: "planner" as const,
+      basis: { ...basis, targetIds: [targetId] }, blocking: row.blocking as boolean,
+      verification: "model_judged" as const,
+      ...(checks.length > 0 && basis.kind === "user_requirement" && explicitStrictQualityRequested(canonicalUserInput(task))
+        ? { checksRequired: true } : {}),
+      ...(checks.length ? { checks } : {}),
+    }));
+  });
 }
 
 function parseRequiredFacts(value: unknown, leafIndex: number, task: TaskSpec): NonNullable<PlanStepProposal["requiredFacts"]> {

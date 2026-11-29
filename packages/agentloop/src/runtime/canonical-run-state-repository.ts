@@ -54,6 +54,10 @@ export class CanonicalRunStateRepository {
       throw new TypeError("Canonical Run State writer must advance exactly one revision");
     }
     await this.connection.transaction(async () => {
+      const previous = await this.get(input.state.runId);
+      if (previous.evaluationContractVersion !== input.state.evaluationContractVersion) {
+        throw new AppError("CONFLICT", "An active Run cannot change its evaluation contract version", 409);
+      }
       const changes = await this.connection.records.update("canonical_run_states", {
         run_id: input.state.runId, state_id: input.state.stateId, intent_id: input.state.intent.id, revision: input.expectedRevision,
       }, () => ({ revision: input.state.revision, state_json: JSON.stringify(input.state), updated_at: input.state.updatedAt }));
@@ -79,6 +83,7 @@ function parseState(row: CanonicalRunStateRow): CanonicalRunState {
   const parsed = JSON.parse(row.state_json) as Partial<CanonicalRunState>;
   if (
     parsed.schema !== "agentloop.canonicalRunState/v1"
+    || (parsed.evaluationContractVersion !== undefined && parsed.evaluationContractVersion !== "agentloop.goalEvaluationContract/v1")
     || parsed.runId !== row.run_id
     || parsed.stateId !== row.state_id
     || parsed.intent?.id !== row.intent_id

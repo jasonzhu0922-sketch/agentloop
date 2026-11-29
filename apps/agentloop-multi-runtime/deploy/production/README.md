@@ -24,29 +24,9 @@ Router 的账号权威是独立的 `agentloop-account-service`。`/opt/agentloop
 
 发布目录：`/opt/agentloop/releases/<完整 SHA>/`。备份目录和 `rollback.sh` 在输出中给出。服务就绪不等同于真实模型任务通过，仍需发起新 Run 检查 Outcome。
 
-## 2. 单独打包 macOS Local Agent
+## 设备端发布
 
-```bash
-bash apps/agentloop-multi-runtime/deploy/production/package-local-agent.sh \
-  --ref HEAD \
-  --version 0.1.4
-```
-
-要求 Apple Silicon Mac、Node 26、Xcode 命令行工具、Python 3，以及 npm 依赖源访问。脚本在独立临时目录导出指定提交、安装锁定依赖并打包；`--version` 只修改构建副本，不修改仓库。已发布版本不能替换，重新构建请使用新版本号。
-
-默认固定地址：
-
-```text
-Router https://47.101.178.145:5001
-Web    https://47.101.178.145:3001
-Agent  http://127.0.0.1:18790（用户设备；开发源码使用 8790）
-```
-
-生产 Web 的 `LOCAL_AGENT_URL` 必须指向安装版端口 `18790`；新版部署模板已设置此默认值。已运行的 Web 需重新应用新版模板并重建 / 重启，客户端需安装新版包，才能完成端口切换。
-
-可通过 `--router-url`、`--web-origin` 修改。产物和 `build-manifest.json` 放在 `apps/agentloop-multi-runtime/release/local-agent/<版本>-<SHA前12位>/`，可用 `--output` 指定父目录。脚本验证最终 PKG 可展开及 App 代码签名；原生覆盖安装、设备配对和真实 Run 需要另行验收。未设置签名身份时仍是 ad-hoc App 签名、未签名/未公证 PKG。
-
-此脚本只打包，不上传、不修改生产下载清单。发布下载页沿用 `scripts/publish-local-agent.mjs` 的不可变版本流程。Windows MSI 仍须在 Windows x64 构建机上运行 `npm run package:local-agent:win`。
+旧 Local Agent 打包和发布入口已退役。设备端使用 [Desktop](../../../agentloop-desktop/README.md) 的构建与发布链；云端不再提供 Agent 配对或本机执行。现有 Desktop 下载文件与更新 feed 仍由 Web 独立托管，不代表已支持远程控制 Desktop。
 
 ## 3. 单独提交云端 LLM 配置
 

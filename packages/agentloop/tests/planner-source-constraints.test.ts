@@ -65,7 +65,7 @@ class RedundantSourceConstraintPlannerModel implements ModelAdapter {
 }
 
 function planningRetryTask(): TaskSpec {
-  const tools = [{ name: "computer_write_file", description: "Write a workspace artifact." }];
+  const tools = [{ name: "computer_write_file", description: "Write a workspace artifact." }, { name: "verify_artifact_acceptance", description: "Verify the requested artifact structure." }];
   const runId = "run-planning-turn-limit";
   return {
     runId,
@@ -294,7 +294,7 @@ test("submit_outcome_plan uses the provider-supported strict schema subset for d
     truncated: false,
   };
   const runId = "run-provider-supported-planning-schema";
-  const tools = [{ name: "computer_write_file", description: "Write a workspace artifact." }];
+  const tools = [{ name: "computer_write_file", description: "Write a workspace artifact." }, { name: "verify_artifact_acceptance", description: "Verify the requested artifact structure." }];
   const understanding = understandTask({
     objective: "Create a Markdown report from the uploaded design.",
     toolNames: tools.map((tool) => tool.name),
@@ -455,7 +455,7 @@ test("deterministic response plan owns every canonical conversation delivery tar
 
 test("Admission scopes artifact evidence to the leaf that owns the workspace target", () => {
   const runId = "run-mixed-delivery-targets";
-  const tools = [{ name: "computer_write_file", description: "Write a workspace artifact." }];
+  const tools = [{ name: "computer_write_file", description: "Write a workspace artifact." }, { name: "verify_artifact_acceptance", description: "Verify the requested artifact structure." }];
   const canonicalState = createCanonicalRunState({
     runId,
     userInput: "Create the requested DDM artifacts and summarize the execution evidence in chat.",
@@ -569,7 +569,7 @@ test("ModelPlanner honors the configured contract-repair turn limit while preser
   );
   assert.equal(configuredBudget.calls(), 5);
   assert.deepEqual(proposal.steps.map((step) => step.id), ["write-report"]);
-  assert.deepEqual(started, [{ availableSkillCount: 0, availableToolCount: 1, maxPlanningTurns: 5 }]);
+  assert.deepEqual(started, [{ availableSkillCount: 0, availableToolCount: 2, maxPlanningTurns: 5 }]);
 });
 
 test("ModelPlanner rejects an unsafe configured planning turn limit", () => {
@@ -594,7 +594,7 @@ test("Planner schema exposes no sourceConstraint namespace when canonical inputs
         }],
       },
     },
-    { name: "computer_write_file", description: "Write a workspace artifact." },
+    { name: "computer_write_file", description: "Write a workspace artifact." }, { name: "verify_artifact_acceptance", description: "Verify the requested artifact structure." },
   ];
   const task: TaskSpec = {
     runId: "run-source-constraint-regression",
@@ -1280,7 +1280,7 @@ test("Planner repair uses a bound prior Result instead of recreating its fact-ac
       };
     },
   };
-  const tools = [{ name: "computer_write_file", description: "Write a workspace artifact." }];
+  const tools = [{ name: "computer_write_file", description: "Write a workspace artifact." }, { name: "verify_artifact_acceptance", description: "Verify the requested artifact structure." }];
   const task: TaskSpec = {
     runId: "run-prior-result-materialization-regression",
     canonicalState: createCanonicalRunState({
@@ -1468,7 +1468,7 @@ test("a bound-Result producer leaves ToolSource selection to canonical Runtime i
         capabilities: [{ id: "data_asset.ods_read", category: "data_asset" }],
       },
     },
-    { name: "computer_write_file", description: "Write a workspace artifact." },
+    { name: "computer_write_file", description: "Write a workspace artifact." }, { name: "verify_artifact_acceptance", description: "Verify the requested artifact structure." },
   ];
   const proposal = await new ModelPlanner(
     priorResultProducerModel(["workspace_artifact_write"]),
@@ -1496,7 +1496,7 @@ test("Planner retains a current source capability without a model-owned ToolSour
         }],
       },
     },
-    { name: "computer_write_file", description: "Write a workspace artifact." },
+    { name: "computer_write_file", description: "Write a workspace artifact." }, { name: "verify_artifact_acceptance", description: "Verify the requested artifact structure." },
   ];
   const proposal = await new ModelPlanner(
     priorResultProducerModel(["workspace_artifact_write", "data_asset.ods_read"], ["source_summary"]),
@@ -1654,8 +1654,8 @@ for (const useDomainWorkflow of [true, false]) {
     assert.equal(facts.requiredCapabilities.includes("artifact_acceptance"), false);
     assert.equal(facts.successCriteria.some((c) => c.id.startsWith("artifact_")), false);
     assert.deepEqual(facts.executionBinding.targetIds, []);
-    assert.equal(html.evidenceContract?.requiredKinds.includes("artifact_acceptance"), true);
-    assert.equal(html.evidenceContract?.requiredKinds.includes("artifact_openable"), true);
+    assert.deepEqual(html.evidenceContract?.requiredKinds, ["artifact_path", "artifact_non_empty"]);
+    assert.equal(html.executionBinding.resolvedToolNames.includes("verify_artifact_acceptance"), true);
     assert.deepEqual(html.executionBinding.targetIds, ["report"]);
   });
 }

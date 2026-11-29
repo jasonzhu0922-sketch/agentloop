@@ -15,6 +15,8 @@ import type { ArtifactTarget, ConversationTurnResolution, ConversationWorkingSet
 import { mergeRuntimeResultBindings, parseRuntimeResultBinding, parseRuntimeResultRef, type RuntimeResultBinding, type RuntimeResultRef } from "../runtime/runtime-result.ts";
 import { admitCriterionBasis, assertCriterionBasis } from "./criterion-basis.ts";
 import { validateRoundScope } from "./round-scope.ts";
+import { compileGoalEvaluationContract, assertGoalEvaluationContract, inheritTargetRequirements } from "./evaluation-contract.ts";
+import { withWorkspaceArtifactDeliveryFacts } from "./artifact-delivery-contract.ts";
 import {
   createStepExecutionBinding,
   unknownUploadedSourceIds,
@@ -313,15 +315,11 @@ export function admitPlan(input: {
       terminalLeaf: kind === "leaf" && !dependedOnStepIds.has(step.id),
       fileProducingStep,
       taskIntent: stepTaskIntent,
-      artifactAcceptanceAvailable,
     });
     const requiredCapabilities = new Set(step.requiredCapabilities);
     if (kind === "leaf" && stepSkillIds.length > 0) requiredCapabilities.add("skill_instruction_load");
-    // Artifact delivery observations are a single receipt family. A planner
-    // may ask for openability or format matching without repeating the
-    // receipt's umbrella name. Bind the verifier from the Runtime-owned
-    // capability catalog instead of making that redundant spelling a
-    // precondition for admission.
+    // Retain the unified evidence entrypoint for physical file observations.
+    // Binding this capability does not add an acceptance success criterion.
     if (
       kind === "leaf"
       && evidenceContract?.requiredKinds.some((kind) => ARTIFACT_DELIVERY_EVIDENCE_KINDS.has(kind))
@@ -333,7 +331,6 @@ export function admitPlan(input: {
       step.role,
       evidenceContract,
       stepTaskIntent,
-      fileProducingStep && artifactAcceptanceAvailable,
     );
     const completionCriteria = [...ensureArtifactDeliverySuccessCriteria(
       normalizeCompletionSuccessCriteria(step.role, step.successCriteria, stepTaskIntent),
@@ -345,7 +342,7 @@ export function admitPlan(input: {
     });
     const targetCriteria = deliveryTargetSuccessCriteria(targetIds, canonicalTargets);
     normalizeCompletionCapabilities(step.role, requiredCapabilities, stepTaskIntent);
-    const criteria: SuccessCriterion[] = [...completionCriteria, ...targetCriteria].map((criterion) => {
+    const criteria: SuccessCriterion[] = inheritTargetRequirements([...completionCriteria, ...targetCriteria], targetIds, input.canonicalState).map((criterion) => {
       const runtimeCondition = criterion.targetId !== undefined
         || ARTIFACT_DELIVERY_EVIDENCE_KINDS.has(criterion.id) || criterion.id === "delivery_receipt"
         || step.role === "fact_acquisition" && SOURCE_GROUNDING_EVIDENCE_KINDS.has(criterion.id as EvidenceKind);
@@ -466,7 +463,20 @@ export function admitPlan(input: {
     availableCapabilities,
     input.reusableEvidenceKinds ?? [],
   );
-  for (const step of admittedSteps) {
+  const contractedSteps = admittedSteps.map(step => {
+    if (retainedIds.includes(step.id)) {
+      const contract = step.executionBinding.evaluationContract;
+      if (contract !== undefined) assertGoalEvaluationContract(contract, step.successCriteria, step.executionBinding.artifactTargets ?? []);
+      return step;
+    }
+    if (input.canonicalState.evaluationContractVersion === undefined
+      || step.kind !== "leaf" || (step.executionBinding.artifactTargets?.length ?? 0) === 0) return step;
+    const capabilities = availableCapabilities.flatMap(capability => capability.artifactVerification ?? []);
+    const evaluationContract = compileGoalEvaluationContract({ state: input.canonicalState, criteria: step.successCriteria,
+      targets: step.executionBinding.artifactTargets ?? [], capabilities });
+    return { ...step, executionBinding: { ...step.executionBinding, evaluationContract } };
+  });
+  for (const step of contractedSteps) {
     assertEvidenceContractIsProducible({
       stepId: step.id,
       role: step.role,
@@ -521,7 +531,7 @@ export function admitPlan(input: {
     canonicalStateRef: canonicalRunStateRef(input.canonicalState),
     ...(resultBindings.length === 0 ? {} : { resultBindings }),
     status: "admitted",
-    steps: admittedSteps,
+    steps: contractedSteps,
     createdAt: now,
     updatedAt: now,
   };
@@ -925,18 +935,15 @@ function normalizeEvidenceContract(contract: EvidenceContract | undefined): Evid
 }
 
 /**
- * Extension and legacy planners can bypass ModelPlanner's proposal
- * normalization. Admission is therefore the final common boundary that turns
- * a requested workspace artifact into an observable delivery contract rather
- * than a text-only terminal leaf. This is format-neutral: the acceptance Tool
- * selects the applicable profile from the produced artifact.
+ * Extension and legacy planners can bypass ModelPlanner's normalization.
+ * Apply the same physical delivery floor without adding verification criteria
+ * based on the installed tool catalog. Preserve declared checks unchanged.
  */
 function normalizeWorkspaceArtifactEvidenceContract(input: {
   readonly contract: EvidenceContract | undefined;
   readonly terminalLeaf: boolean;
   readonly fileProducingStep: boolean;
   readonly taskIntent: { readonly deliverySurface?: "conversation" | "workspace_artifact"; readonly artifactKind?: string } | undefined;
-  readonly artifactAcceptanceAvailable: boolean;
 }): EvidenceContract | undefined {
   if (
     !input.terminalLeaf
@@ -945,25 +952,13 @@ function normalizeWorkspaceArtifactEvidenceContract(input: {
     || input.taskIntent.artifactKind === undefined
     || input.taskIntent.artifactKind === "none"
   ) return input.contract;
-  return {
-    requiredKinds: uniqueEvidenceKindList([
-      ...(input.contract?.requiredKinds ?? []),
-      "artifact_path",
-      "artifact_non_empty",
-      "format_matches_request",
-      ...(input.artifactAcceptanceAvailable
-        ? ["artifact_acceptance" as const, "artifact_openable" as const]
-        : []),
-    ]),
-    caveatPolicy: input.contract?.caveatPolicy ?? "none",
-  };
+  return withWorkspaceArtifactDeliveryFacts(input.contract);
 }
 
 function normalizeCompletionEvidenceContract(
   role: PlanProposal["steps"][number]["role"],
   contract: EvidenceContract | undefined,
   taskIntent: { readonly deliverySurface?: "conversation" | "workspace_artifact"; readonly artifactKind?: string } | undefined,
-  requireArtifactAcceptance: boolean,
 ): EvidenceContract | undefined {
   // Evidence contracts are explicit semantic requirements, not a generic
   // delivery protocol. Runtime records every delivery and Tool result for
@@ -975,16 +970,7 @@ function normalizeCompletionEvidenceContract(
     );
     return requiredKinds.length === 0 ? undefined : { ...contract, requiredKinds };
   }
-  if (role === undefined) return contract;
-  if (!requireArtifactAcceptance || taskIntent?.deliverySurface !== "workspace_artifact") return contract;
-  return {
-    ...contract,
-    requiredKinds: uniqueEvidenceKindList([
-      ...contract.requiredKinds,
-      "artifact_acceptance",
-      "artifact_openable",
-    ]),
-  };
+  return contract;
 }
 
 /**
@@ -998,7 +984,7 @@ function ensureArtifactDeliverySuccessCriteria(
 ): readonly SuccessCriterion[] {
   if (contract === undefined) return criteria;
   const requiredTerminalKinds = contract.requiredKinds.filter((kind) =>
-    kind === "artifact_acceptance" || kind === "artifact_openable",
+    ARTIFACT_DELIVERY_EVIDENCE_KINDS.has(kind),
   );
   if (requiredTerminalKinds.length === 0) return criteria;
   const byId = new Map(criteria.map((criterion) => [criterion.id, criterion]));
@@ -1006,17 +992,21 @@ function ensureArtifactDeliverySuccessCriteria(
     if (byId.has(kind)) continue;
     byId.set(kind, {
       id: kind,
-      description: kind === "artifact_acceptance"
-        ? "The final artifact has an accepted or caveated Runtime acceptance receipt."
-        : "The final artifact can be opened by the applicable Runtime acceptance check.",
+      description: artifactEvidenceCriterionDescription(kind),
       source: "planner",
     });
   }
   return [...byId.values()];
 }
 
-function uniqueEvidenceKindList(values: readonly EvidenceKind[]): EvidenceKind[] {
-  return [...new Set(values)];
+function artifactEvidenceCriterionDescription(kind: string): string {
+  switch (kind) {
+    case "artifact_path": return "The requested file has an observed workspace path bound to the delivery target.";
+    case "artifact_non_empty": return "The current file bound to the delivery target is non-empty.";
+    case "format_matches_request": return "The declared format check establishes the requested artifact format.";
+    case "artifact_openable": return "The declared openability check has evidence for the current artifact.";
+    default: return "The declared artifact acceptance requirement has a current Runtime receipt.";
+  }
 }
 
 function normalizeCompletionSuccessCriteria(
@@ -1058,7 +1048,7 @@ function criterionBlocksCompletion(
   } | undefined,
 ): boolean {
   if (criterionId === "explicit_caveats") return false;
-  if (criterionId === "artifact_acceptance" || criterionId === "artifact_openable") return false;
+  if (criterionId === "artifact_acceptance" || criterionId === "artifact_openable" || criterionId === "format_matches_request") return false;
   if (criterionId === "source_summary" || criterionId === "source_urls") {
     return step.role === "fact_acquisition" || taskIntent?.sourceNeed === "strict_user_source";
   }

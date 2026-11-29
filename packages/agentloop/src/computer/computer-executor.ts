@@ -414,6 +414,8 @@ export class ComputerExecutor {
     options: { offset?: number; limit?: number; ranges?: readonly ReadLineRange[] } = {},
   ): Promise<{
     content: string;
+    contentEncoding?: "utf8" | "binary";
+    diagnostic?: string;
     bytes: number;
     truncated: boolean;
     resolvedPath?: string;
@@ -424,19 +426,25 @@ export class ComputerExecutor {
     nextOffset?: number;
     ranges?: ReadFileRangeResult[];
     revisionId?: string;
+    sha256: string;
   }> {
     const resolvedFile = await this.resolveReadableFile(path);
     const target = resolvedFile.absolutePath;
     const bindWorkspaceRevision = this.fileRevisionScope !== undefined && isInsideRoot(target, this.workspaceRoot);
-    const readStable = async <T>(read: () => Promise<T>): Promise<{ value: T; revisionId?: string }> => {
-      if (!bindWorkspaceRevision) return { value: await read() };
+    const readStable = async <T>(read: () => Promise<T>): Promise<{ value: T; sha256: string; revisionId?: string }> => {
       for (let attempt = 0; attempt < 2; attempt += 1) {
-        const beforeSha256 = await sha256File(target);
-        const value = await read();
+        const identity = await physicalFileIdentity(target);
+        const beforeSha256 = identity.sha256;
+        const value = identity.textReadable ? await read() : {
+          content: "", contentEncoding: "binary", bytes: identity.bytes, truncated: false,
+          diagnostic: "File is not UTF-8 text; no character or line window was decoded. This response observes its physical bytes/sha256. Use select.kind=metadata for file observation and verify_artifact_acceptance for supported binary inspection.",
+        } as T;
         const afterSha256 = await sha256File(target);
-        if (beforeSha256 === afterSha256) {
-          const revision = await this.issueFileRevision(resolvedFile, afterSha256);
-          return { value, ...revision };
+        const readDigest = (value as { readSha256?: string }).readSha256;
+        if (beforeSha256 === afterSha256 && (readDigest === undefined || readDigest === afterSha256)) {
+          delete (value as { readSha256?: string }).readSha256;
+          const revision = bindWorkspaceRevision ? await this.issueFileRevision(resolvedFile, afterSha256) : {};
+          return { value, sha256: afterSha256, ...revision };
         }
       }
       throw conflict("File changed while it was being read; reread the file before patching");
@@ -445,42 +453,45 @@ export class ComputerExecutor {
       const requestedRanges = normalizeReadLineRanges(
         options.ranges ?? [{ offset: options.offset ?? 1, limit: options.limit }],
       );
-      const { value, revisionId } = await readStable(async () => {
+      const { value, revisionId, sha256 } = await readStable(async () => {
         const stat = await fs.stat(target);
         if (!stat.isFile()) throw badRequest("path must identify a regular file");
-        const { ranges, totalLines } = await readLineRanges(target, requestedRanges);
+        const { ranges, totalLines, readSha256, bytes } = await readLineRanges(target, requestedRanges);
         const nextOffset = ranges.length === 1 ? ranges[0].nextOffset : undefined;
         return {
           content: formatReadRangeContent(resolvedFile.workspacePath, ranges),
-          bytes: stat.size,
-          truncated: stat.size > maximumBytes || ranges.some((range) => range.truncated),
-          totalLines,
+          bytes,
+          truncated: bytes > maximumBytes || ranges.some((range) => range.truncated),
+          totalLines, readSha256,
           nextOffset,
           ranges,
         };
       });
       return {
-        ...value,
+        ...value, sha256,
         ...readFileResolutionMetadata(resolvedFile),
         ...(options.ranges === undefined ? { offset: requestedRanges[0].offset, limit: requestedRanges[0].limit } : {}),
         ...(revisionId === undefined ? {} : { revisionId }),
       };
     }
-    const { value, revisionId } = await readStable(async () => {
+    const { value, revisionId, sha256 } = await readStable(async () => {
       const stat = await fs.stat(target);
       if (!stat.isFile()) throw badRequest("path must identify a regular file");
-      const handle = await fs.open(target, "r");
-      try {
-        const length = Math.min(stat.size, maximumBytes);
-        const buffer = Buffer.alloc(length);
-        await handle.read(buffer, 0, length, 0);
-        return { content: buffer.toString("utf8"), bytes: stat.size, truncated: stat.size > maximumBytes };
-      } finally {
-        await handle.close();
+      const hash = createHash("sha256");
+      const chunks: Buffer[] = [];
+      let totalBytes = 0, collected = 0;
+      for await (const chunk of createReadStream(target)) {
+        hash.update(chunk); totalBytes += chunk.length;
+        if (collected < maximumBytes) {
+          const part = chunk.subarray(0, maximumBytes - collected);
+          chunks.push(part); collected += part.length;
+        }
       }
+      return { content: Buffer.concat(chunks).toString("utf8"), bytes: totalBytes,
+        truncated: totalBytes > maximumBytes, readSha256: hash.digest("hex") };
     });
     return {
-      ...value,
+      ...value, sha256,
       ...readFileResolutionMetadata(resolvedFile),
       ...(revisionId === undefined ? {} : { revisionId }),
     };
@@ -506,12 +517,18 @@ export class ComputerExecutor {
     }
     const file = await this.readFile(path, 8_000_000);
     if (file.truncated) throw badRequest("Content reference exceeds the 8000000 byte read limit");
-    const sha256 = createHash("sha256").update(file.content).digest("hex");
+    const sha256 = file.sha256;
+    if (file.contentEncoding === "binary") return { ...file, path: file.resolvedPath ?? path,
+      schema: "agentloop.fileObservation/v1" as const, nextCharacterOffset: null };
     if (characterOffset > file.content.length) throw badRequest("characterOffset exceeds content length");
     const content = file.content.slice(characterOffset, characterOffset + characterLimit);
     const end = characterOffset + content.length;
     return {
       schema: "agentloop.contentReferenceRead/v1" as const,
+      path: file.resolvedPath ?? path, bytes: file.bytes, sha256,
+      ...(file.revisionId === undefined ? {} : { revisionId: file.revisionId }),
+      ...(file.requestedPath === undefined ? {} : { requestedPath: file.requestedPath }),
+      windowSha256: createHash("sha256").update(content).digest("hex"),
       contentLocation: { kind: "content_addressed", path: file.resolvedPath ?? path, sha256, bytes: file.bytes, characters: file.content.length },
       characterOffset,
       returnedCharacters: content.length,
@@ -529,14 +546,13 @@ export class ComputerExecutor {
     requestedPath?: string;
   }> {
     const resolvedFile = await this.resolveReadableFile(path);
-    const stat = await fs.stat(resolvedFile.absolutePath);
-    if (!stat.isFile()) throw badRequest("path must identify a regular file");
-    return {
-      path: resolvedFile.workspacePath,
-      bytes: stat.size,
-      sha256: await sha256File(resolvedFile.absolutePath),
-      ...readFileResolutionMetadata(resolvedFile),
-    };
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const identity = await physicalFileIdentity(resolvedFile.absolutePath);
+      if (identity.sha256 !== await sha256File(resolvedFile.absolutePath)) continue;
+      return { path: resolvedFile.workspacePath, bytes: identity.bytes, sha256: identity.sha256,
+        ...readFileResolutionMetadata(resolvedFile) };
+    }
+    throw conflict("File changed while it was being observed; reread the file");
   }
 
   /**
@@ -983,7 +999,9 @@ export class ComputerExecutor {
       return {
         path: result.resolvedPath ?? entry.path,
         content: result.content,
-        sha256: createHash("sha256").update(result.content).digest("hex"),
+        sha256: result.sha256,
+        contentSha256: createHash("sha256").update(result.content).digest("hex"),
+        ...(result.contentEncoding === undefined ? {} : { contentEncoding: result.contentEncoding, diagnostic: result.diagnostic }),
         bytes: result.bytes,
         characters: result.content.length,
         truncated: result.truncated,
@@ -1017,7 +1035,7 @@ export class ComputerExecutor {
       results.push({
         ...result,
         content,
-        sha256: createHash("sha256").update(content).digest("hex"),
+        contentSha256: createHash("sha256").update(content).digest("hex"),
         characters: content.length,
         truncated: entryTruncated,
       });
@@ -2634,13 +2652,16 @@ function normalizeReadLineRanges(ranges: readonly ReadLineRange[]): NormalizedRe
 async function readLineRanges(
   path: string,
   ranges: readonly NormalizedReadLineRange[],
-): Promise<{ ranges: ReadFileRangeResult[]; totalLines: number }> {
+): Promise<{ ranges: ReadFileRangeResult[]; totalLines: number; readSha256: string; bytes: number }> {
   const collected = ranges.map((range) => ({
     range,
     lines: [] as string[],
   }));
   let lineNumber = 0;
-  const stream = createReadStream(path, { encoding: "utf8" });
+  const hash = createHash("sha256");
+  const stream = createReadStream(path);
+  let bytes = 0;
+  stream.on("data", chunk => { hash.update(chunk); bytes += chunk.length; });
   const reader = createInterface({ input: stream, crlfDelay: Infinity });
   try {
     for await (const line of reader) {
@@ -2672,7 +2693,7 @@ async function readLineRanges(
       ...(nextOffset === undefined ? {} : { nextOffset }),
     };
   });
-  return { ranges: result, totalLines: lineNumber };
+  return { ranges: result, totalLines: lineNumber, readSha256: hash.digest("hex"), bytes };
 }
 
 function formatReadRangeContent(path: string, ranges: readonly ReadFileRangeResult[]): string {
@@ -3092,4 +3113,22 @@ function assertCommandNotAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) throw new AppError("CANCELLED", "Command execution was cancelled before launch", 409, {
     executionReceipt: { schema: "agentloop.commandExecutionReceipt/v1", startState: "not_started", completionState: "not_started", effectScope: "none" },
   });
+}
+
+/** Hash raw bytes; decoding is only a separate text-readability diagnostic. */
+async function physicalFileIdentity(path: string): Promise<{ sha256: string; bytes: number; textReadable: boolean }> {
+  const stat = await fs.stat(path);
+  if (!stat.isFile()) throw badRequest("path must identify a regular file");
+  const hash = createHash("sha256");
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let bytes = 0, textReadable = true;
+  for await (const chunk of createReadStream(path)) {
+    hash.update(chunk); bytes += chunk.length;
+    if (textReadable) {
+      try { decoder.decode(chunk, { stream: true }); }
+      catch { textReadable = false; }
+    }
+  }
+  if (textReadable) { try { decoder.decode(); } catch { textReadable = false; } }
+  return { sha256: hash.digest("hex"), bytes, textReadable };
 }

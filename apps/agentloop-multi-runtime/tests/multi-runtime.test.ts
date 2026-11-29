@@ -50,13 +50,12 @@ import { migrateRouterState } from "../src/router/persistence/state-migrations.t
 import { migrateRuntimeState } from "../src/runtime-host/persistence/state-migrations.ts";
 import type { RuntimeArtifact, RuntimeControlPort, RuntimeDispatchEnvelope, RuntimeInstance } from "../src/shared/contracts.ts";
 import { hasIncompleteCompletedPlan, liveProgressForEvent, mergeRuntimeEvents, projectAssistantEvent, replayAssistantEvents } from "../web/client/projections/assistant-event-projection.js";
-import { normalizePackagedNodeVersion } from "../scripts/package-local-agent-runtime.mjs";
 import { createCoalescedUpdater } from "../web/client/state/live-update-scheduler.js";
 import { persistSessions } from "../web/client/state/session-persistence.js";
 import { renderMarkdown } from "@zhujun/agentloop-artifact-preview";
 import { isNearBottom, nextScrollTop } from "../web/client/ui/scroll-follow.js";
 import { conversationMessagesFromTurns } from "../web/client/projections/conversation-history.js";
-import { conversationRuntimeBinding } from "../web/client/local-runtime/conversation-runtime-binding.js";
+import { conversationRuntimeBinding } from "../web/client/state/conversation-runtime-binding.js";
 import { executionLocationLabel, executionProvenanceParts } from "../web/client/projections/execution-provenance.js";
 import { assistantMessagePresentation, completedArtifactSummary, terminalAwarePlanStepStatus } from "../web/client/presentation/assistant-message-presentation.js";
 import { humanLoopResponseText } from "../web/client/presentation/human-loop-response.js";
@@ -71,7 +70,6 @@ import {
   localRuntimeToolsRoot,
   requiredLocalRuntimePythonModules,
 } from "../scripts/local-runtime-tools.mjs";
-import { copyPackagedAgentRuntimeSupportFiles, copyPackagedNodeModules, packagedRuntimePythonManifestPath, prunePackagedPythonRuntime } from "../scripts/package-local-agent-runtime.mjs";
 import { runtimeConfigScript, staticFilePath } from "../web/server.mjs";
 
 function runtime(id: string, overrides: Partial<RuntimeInstance> = {}): RuntimeInstance {
@@ -99,35 +97,6 @@ async function localModuleClosure(entry: string, files = new Set<string>()): Pro
   return files;
 }
 
-test("Local Agent packaging copies templates without device configuration or source state", async () => {
-  const root = await mkdtemp(join(tmpdir(), "agentloop-local-agent-package-support-"));
-  const appRoot = join(root, "app");
-  const destinationRoot = join(root, "resources");
-  try {
-    await mkdir(join(appRoot, "local-agent-runtime/config"), { recursive: true });
-    await writeFile(join(appRoot, "local-agent-runtime/.env.example"), "OPENAI_API_KEY=\n");
-    await writeFile(join(appRoot, "local-agent-runtime/config/llm-providers.example.json"), "{\"providers\":{}}\n");
-    await writeFile(join(appRoot, "local-agent-runtime/config/mcp-servers.json"), "{\"servers\":[]}\n");
-    await writeFile(join(appRoot, "local-agent-runtime/config/llm-providers.json"), "device configuration\n");
-    await writeFile(join(appRoot, "local-agent-runtime/config/runtimes.json"), "persisted runtime state\n");
-    await mkdir(join(appRoot, "local-agent-runtime/src"), { recursive: true });
-    await writeFile(join(appRoot, "local-agent-runtime/src/main.ts"), "source\n");
-
-    await copyPackagedAgentRuntimeSupportFiles({ appRoot, destinationRoot });
-    assert.equal(await readFile(join(destinationRoot, "agent-loop-runtime/.env.example"), "utf8"), "OPENAI_API_KEY=\n");
-    assert.equal(await readFile(join(destinationRoot, "agent-loop-runtime/config/llm-providers.example.json"), "utf8"), "{\"providers\":{}}\n");
-    assert.equal(await readFile(join(destinationRoot, "agent-loop-runtime/config/mcp-servers.json"), "utf8"), "{\"servers\":[]}\n");
-    for (const relativePath of [
-      "agent-loop-runtime/config/llm-providers.json",
-      "agent-loop-runtime/config/runtimes.json",
-      "agent-loop-runtime/src/main.ts",
-    ]) {
-      await assert.rejects(() => readFile(join(destinationRoot, relativePath)));
-    }
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
 
 test("shared state configuration switches between SQLite, PostgreSQL, and role-specific TiDB without changing Host code", () => {
   assert.deepEqual(stateDatabaseConfigFromEnvironment({
@@ -484,10 +453,6 @@ test("PostgreSQL Runtime Hosts acquire the migration lock before creating the sh
 });
 
 test("Runtime Host validates deployment-required commands before accepting Runs", () => {
-  assert.equal(normalizePackagedNodeVersion("v26.0.0\n"), "26.0.0");
-  assert.equal(normalizePackagedNodeVersion("26.0.0"), "26.0.0");
-  assert.equal(packagedRuntimePythonManifestPath("darwin"), "runtime-python/bin/python3.12");
-  assert.equal(packagedRuntimePythonManifestPath("win32"), "runtime-python/python.exe");
   assert.deepEqual(requiredRuntimeCommands(undefined), []);
   assert.deepEqual(requiredRuntimeCommands(" markitdown, markitdown , python3 "), ["markitdown", "python3"]);
   assert.throws(() => requiredRuntimeCommands("markitdown;curl"), /Invalid required Runtime command/);
@@ -526,70 +491,9 @@ test("local launcher provisions a fixed MarkItDown contract and exposes it to Ru
   assert.deepEqual(requiredLocalRuntimePythonModules({ RUNTIME_REQUIRED_PYTHON_MODULES: "anthropic, anthropic ,pymysql" }), ["anthropic", "pymysql"]);
 });
 
-test("Local Agent packaging uses a media-light Python baseline", async () => {
-  const appRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
-  const requirements = await readFile(join(appRoot, "requirements.local-agent.txt"), "utf8");
-  assert.match(requirements, /^imageio>=/m);
-  assert.match(requirements, /^imageio-ffmpeg>=/m);
-  const macosScript = await readFile(join(appRoot, "scripts/package-local-agent-macos.mjs"), "utf8");
-  const windowsScript = await readFile(join(appRoot, "scripts/package-local-agent-windows.mjs"), "utf8");
-  assert.match(macosScript, /requirements\.local-agent\.txt/);
-  assert.match(windowsScript, /requirements\.local-agent\.txt/);
-});
 
-test("development Hosts and packaged Local Agents include PostgreSQL and SQL dependencies", async () => {
-  const appRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
-  for (const filename of ["requirements.txt", "requirements.local-agent.txt"]) {
-    const requirements = await readFile(join(appRoot, filename), "utf8");
-    assert.match(requirements, /^psycopg\[binary,pool\]>=3\.2,<4$/m, filename);
-    assert.match(requirements, /^sqlglot>=30,<31$/m, filename);
-    assert.match(requirements, /^fastapi>=0\.115,<1$/m, filename);
-    assert.match(requirements, /^uvicorn>=0\.32,<1$/m, filename);
-  }
-  // The same inventory drives launcher provisioning and package verification;
-  // checking the actual modules includes the binary PostgreSQL driver's load.
-  const required = requiredLocalRuntimePythonModules({});
-  for (const module of ["psycopg", "psycopg_pool", "sqlglot", "fastapi", "uvicorn"]) assert.ok(required.includes(module));
-});
 
-test("packaged Python pruning removes build artifacts without removing runtime modules", async () => {
-  const root = await mkdtemp(join(tmpdir(), "agentloop-packaged-python-prune-"));
-  try {
-    const sitePackages = join(root, "lib/python3.12/site-packages");
-    await mkdir(join(sitePackages, "runtime_module/__pycache__"), { recursive: true });
-    await mkdir(join(sitePackages, "runtime_module/tests"), { recursive: true });
-    await mkdir(join(sitePackages, "pip-24.0.dist-info"), { recursive: true });
-    await mkdir(join(sitePackages, "pip"), { recursive: true });
-    await writeFile(join(sitePackages, "runtime_module/__init__.py"), "value = 1\n");
-    await writeFile(join(sitePackages, "runtime_module/__pycache__/__init__.cpython-312.pyc"), "bytecode\n");
-    await writeFile(join(sitePackages, "runtime_module/tests/test_runtime.py"), "assert True\n");
-    await prunePackagedPythonRuntime(root);
-    assert.equal((await readFile(join(sitePackages, "runtime_module/__init__.py"), "utf8")).trim(), "value = 1");
-    await assert.rejects(() => readFile(join(sitePackages, "runtime_module/__pycache__/__init__.cpython-312.pyc")));
-    await assert.rejects(() => readFile(join(sitePackages, "runtime_module/tests/test_runtime.py")));
-    await assert.rejects(() => readFile(join(sitePackages, "pip/__init__.py")));
-    await assert.rejects(() => readFile(join(sitePackages, "pip-24.0.dist-info/RECORD")));
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
 
-test("packaged Local Runtime can invoke Skill-owned Node scripts without host node_modules", async () => {
-  const root = await mkdtemp(join(tmpdir(), "agentloop-packaged-node-runtime-"));
-  try {
-    const modules = await copyPackagedNodeModules({ repositoryRoot: resolve(fileURLToPath(new URL("../../..", import.meta.url))), destinationRoot: root });
-    assert.ok(modules.includes("docx"));
-    assert.ok(modules.includes("pptxgenjs"));
-    assert.ok(modules.includes("mailparser"));
-    const probe = join(root, "probe.cjs");
-    await writeFile(probe, "require('docx'); require('pptxgenjs'); require('mailparser'); process.stdout.write('runtime-node-ok\\n');\n", "utf8");
-    const result = spawnSync(process.execPath, [probe], { encoding: "utf8", env: { ...process.env, NODE_PATH: join(root, "node_modules") } });
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stdout.trim(), "runtime-node-ok");
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
 
 test("Router conversation index paginates newest conversations in stable pages of 30", async () => {
   const database = new AppDatabase(":memory:");
@@ -734,57 +638,6 @@ test("deleting a terminal Router conversation removes its durable task tree but 
   }
 });
 
-test("persisted turns preserve actual Runtime data plane and resolved model", async () => {
-  const database = new AppDatabase(":memory:");
-  const store = new ControlPlaneStore(database);
-  await store.ready();
-  await store.registerLocalRuntime({
-    runtimeId: "local-runtime-provenance",
-    displayName: "研究 Runtime",
-    deviceId: "device-provenance",
-    tenantId: "tenant-provenance",
-    ownerUserId: "user-provenance",
-    connectionId: "connection-provenance",
-    connectionEpoch: 1,
-    profile: "general",
-    capabilities: [],
-    maxConcurrentRuns: 1,
-    status: "ready",
-    catalogVersion: "1",
-    leaseExpiresAt: 2_000,
-    now: 1_000,
-  });
-  const assignment = await store.reserve({
-    tenantId: "tenant-provenance",
-    ownerUserId: "user-provenance",
-    conversationId: "conversation-provenance",
-    clientMessageId: "message-provenance",
-    input: "本机任务",
-    requestedModelKey: "cloud:user-selected-model",
-    executionTarget: { kind: "local_device", deviceId: "device-provenance", runtimeId: "local-runtime-provenance" },
-    dataPolicy: { mode: "local" },
-  }, { heartbeatTtlMs: 1_000, reservationTtlMs: 1_000, now: 1_100 });
-  await store.markAccepted(assignment.id, "run-provenance", 1_110);
-  await store.observeRun(assignment.id, {
-    remoteRunId: "run-provenance", status: "completed", modelKey: "model-resolved-by-runtime", output: "完成", finishedAt: 1_200,
-  }, 1_201);
-  const turn = (await store.conversation("tenant-provenance", "user-provenance", "conversation-provenance"))?.turns[0];
-  assert.equal(turn?.requestedModelKey, "cloud:user-selected-model");
-  assert.equal(turn?.assignment?.executionLocation, "local");
-  assert.equal(turn?.assignment?.runtimeId, "local-runtime-provenance");
-  assert.equal(turn?.assignment?.runtimeDisplayName, "研究 Runtime");
-  assert.equal(turn?.finalTurn?.modelKey, "model-resolved-by-runtime");
-  const assistant = conversationMessagesFromTurns(turn === undefined ? [] : [turn], [
-    { key: "model-resolved-by-runtime", displayName: "运行时模型" },
-  ])[1];
-  assert.equal(assistant?.requestedModelKey, "cloud:user-selected-model");
-  assert.deepEqual(executionProvenanceParts(assistant), [
-    { kind: "location", label: "本机" },
-    { kind: "runtime", label: "Runtime 研究 Runtime" },
-    { kind: "model", label: "模型 运行时模型" },
-  ]);
-  await database.close();
-});
 
 test("execution provenance labels all supported data planes without Runtime ID inference", () => {
   assert.equal(executionLocationLabel("cloud"), "云端");
@@ -920,10 +773,8 @@ test("Multi Runtime Web requests and appends conversation pages of 30", async ()
   assert.match(app, /conversationMessagesFromTurns\(body\.turns, availableModels\)/);
   assert.match(app, /hydratePersistedAssistant/);
   assert.match(app, /executionProvenanceParts/);
-  assert.match(app, /executionLocation: executionTarget/);
-  assert.match(app, /const binding = applyConversationRuntimeBinding\(conversation\)/);
-  assert.match(app, /if \(executionTarget === "local"\) conversation\.boundRuntimeId = body\.assignment\.runtimeId/);
-  assert.match(app, /else delete conversation\.boundRuntimeId/);
+  assert.match(app, /executionLocation: "cloud"/);
+  assert.match(app, /delete conversation\.boundRuntimeId/);
   assert.match(app, /typeof body\.assignment\.remoteRunId === "string"/);
   assert.doesNotMatch(app, /\$\("execution-target"\)/);
   assert.match(overrides, /\.execution-provenance-chip/);
@@ -946,16 +797,13 @@ test("Runtime Host forwards deployment search endpoint and credentials to generi
 test("Router and Runtime Host remain isolated deployment dependency closures", async () => {
   const routerFiles = await localModuleClosure(fileURLToPath(new URL("../src/router/main.ts", import.meta.url)));
   const hostFiles = await localModuleClosure(fileURLToPath(new URL("../src/runtime-host/main.ts", import.meta.url)));
-  const localAgentFiles = await localModuleClosure(fileURLToPath(new URL("../local-agent-runtime/src/main.ts", import.meta.url)));
   assert.equal([...routerFiles].some((path) => path.includes("/src/runtime-host/")), false, "Router must not import Runtime Host execution");
   assert.equal([...hostFiles].some((path) => path.includes("/src/router/")), false, "Runtime Host must not import Router code");
-  assert.equal([...localAgentFiles].some((path) => path.includes("/src/router/") || path.includes("/src/runtime-host/")), false, "Local Runtime Agent must use only shared contracts, never cloud role implementations");
-  const [routerMain, hostMain, localAgentMain] = await Promise.all([
+  const [routerMain, hostMain] = await Promise.all([
     readFile(new URL("../src/router/main.ts", import.meta.url), "utf8"),
     readFile(new URL("../src/runtime-host/main.ts", import.meta.url), "utf8"),
-    readFile(new URL("../local-agent-runtime/src/main.ts", import.meta.url), "utf8"),
   ]);
-  for (const source of [routerMain, hostMain, localAgentMain]) {
+  for (const source of [routerMain, hostMain]) {
     assert.doesNotMatch(source, /PersistentMultiRuntimeRouter|AgentLoopRuntimeHost|DeviceRuntimeConnectionRegistry|HttpRuntimeEndpoint|RuntimeEndpoint/,
       "process entrypoints must not retain legacy compatibility names");
   }
@@ -1048,17 +896,10 @@ test("local launcher gives Router and Runtime Hosts the same shared workspace mo
   assert.match(source, /WORKSPACE_ROOT:\s*sharedWorkspaceRoot/);
   assert.match(source, /RUNTIME_CONTROL_DEV_ENVIRONMENT:\s*providerEnvFile/,
     "the development cloud model control must write credentials to the same env file used by Runtime Hosts");
-  const localAgentEnvironment = source.slice(
-    source.indexOf('children.push(start("local-agent"'),
-    source.indexOf('for (let index = 0;', source.indexOf('children.push(start("local-agent"')),
-  );
-  assert.match(
-    localAgentEnvironment,
-    /LOCAL_AGENT_RUNTIME_ENV_FILE:\s*process\.env\.LOCAL_AGENT_RUNTIME_ENV_FILE \?\? "\.env"/,
-    "the local launcher must preserve the Local Agent environment boundary by default",
-  );
-  assert.match(source, /await mkdir\(dirname\(localAgentDatabasePath\), \{ recursive: true \}\)/,
-    "a custom local data root must initialize the Local Agent SQLite parent directory before launch");
+  assert.doesNotMatch(source, /local-agent-runtime|LOCAL_AGENT_/);
+  assert.match(source, /const hostPaths = runtimeHostPaths\(appRoot, runtimeId\)/);
+  assert.match(source, /\.\.\.hostPaths/);
+  assert.ok(source.indexOf("assertRuntimeHistoryConfiguration(") < source.indexOf("await ensureLocalRuntimeTools"));
 });
 
 test("Web runtime config keeps browser API traffic same-origin while the server owns the Router URL", () => {
@@ -1067,83 +908,7 @@ test("Web runtime config keeps browser API traffic same-origin while the server 
   assert.match(script, /AGENTLOOP_ROUTER_PUBLIC_URL = "http:\/\/127\.0\.0\.1:9888\/"/, "the fixed build/deployment Router address remains display-only browser metadata");
 });
 
-test("Windows Local Runtime MSI owns protocol activation, tray startup, and fixed release configuration", async () => {
-  const [packager, macPackager, runtimePackager, preflight, tray, wix, rootPackage, workspacePackage] = await Promise.all([
-    readFile(new URL("../scripts/package-local-agent-windows.mjs", import.meta.url), "utf8"),
-    readFile(new URL("../scripts/package-local-agent-macos.mjs", import.meta.url), "utf8"),
-    readFile(new URL("../scripts/package-local-agent-runtime.mjs", import.meta.url), "utf8"),
-    readFile(new URL("../scripts/assert-windows-local-agent-build.mjs", import.meta.url), "utf8"),
-    readFile(new URL("../distribution/windows/Program.cs", import.meta.url), "utf8"),
-    readFile(new URL("../distribution/windows/AgentLoopLocalRuntime.wxs", import.meta.url), "utf8"),
-    readFile(new URL("../../../package.json", import.meta.url), "utf8"),
-    readFile(new URL("../package.json", import.meta.url), "utf8"),
-  ]);
-  assert.match(packager, /process\.platform !== "win32" \|\| process\.arch !== "x64"/);
-  assert.match(packager, /AGENTLOOP_ROUTER_URL_PRODUCTION/);
-  assert.match(packager, /AGENTLOOP_WEB_ORIGIN_PRODUCTION/);
-  assert.match(packager, /--experimental-sea-config/);
-  assert.match(packager, /bundled Node fallback/);
-  assert.match(packager, /agentloop-local-runtime\.manifest\.json/);
-  assert.match(packager, /agent\.out\.log/);
-  assert.match(packager, /agent\.err\.log/);
-  assert.match(packager, /local-agent-runtime[\s\S]*agent-loop-runtime/);
-  assert.match(macPackager, /local-agent-runtime[\s\S]*agent-loop-runtime/);
-  assert.match(packager, /preparePackagedPythonRuntime/);
-  assert.match(packager, /copyPackagedNodeModules/);
-  assert.match(macPackager, /preparePackagedPythonRuntime/);
-  assert.match(macPackager, /copyPackagedNodeModules/);
-  assert.match(runtimePackager, /markitdown-script\.py/);
-  assert.match(runtimePackager, /Scripts", "python\.exe/);
-  assert.match(packager, /node\.exe/);
-  assert.match(macPackager, /join\(resources, "node"\)/);
-  assert.match(preflight, /Windows MSI must be built on Windows x64/);
-  assert.match(preflight, /\.NET 8 SDK is required/);
-  assert.match(preflight, /WiX Toolset v4 CLI is required/);
-  assert.match(tray, /agentloop-local-runtime-agent\.cmd/);
-  assert.match(tray, /CurrentVersion\\Run/);
-  assert.match(tray, /StartAgent\(\)/);
-  assert.match(tray, /StopAgent\(\)/);
-  assert.match(tray, /--stop-for-install/);
-  assert.match(tray, /ExtractAssociatedIcon/);
-  assert.match(await readFile(new URL("../distribution/windows/AgentLoopLocalRuntimeTray.csproj", import.meta.url), "utf8"), /ApplicationIcon.*xuanwu-mascot-icon\.ico/);
-  assert.match(macPackager, /xuanwu-mascot-icon\.icns/);
-  assert.match(macPackager, /xuanwu-mascot-icon\.png/);
-  assert.match(wix, /agentloop-local-runtime/);
-  assert.match(wix, /ProgramFiles6432Folder/);
-  assert.match(wix, /MajorUpgrade/);
-  assert.match(wix, /StopInstalledProcesses/);
-  assert.match(wix, /BinaryRef="InstallerProcessControl"/);
-  assert.match(wix, /Before="RemoveFiles"/);
-  assert.match(wix, /Schedule="afterInstallExecute"/);
-  assert.match(wix, /LaunchTrayAfterInstall/);
-  assert.match(wix, /After="InstallFinalize"/);
-  assert.doesNotMatch(wix, /LocalAppData|Application Support|agentloop\.db|device-identity|runtime-secrets/);
-  assert.match(packager, /InstallerLifecycleTests/);
-  assert.match(packager, /windowsMsiPayload/);
-  const rootScripts = JSON.parse(rootPackage).scripts;
-  assert.equal(rootScripts["package:local-agent:mac"], "npm run package:local-agent:mac --workspace agentloop-multi-runtime");
-  assert.equal(rootScripts["package:local-agent:win"], "npm run package:local-agent:win --workspace agentloop-multi-runtime");
-  assert.match(JSON.parse(workspacePackage).scripts["package:local-agent:win"], /assert-windows-local-agent-build\.mjs.*package-local-agent-windows\.mjs/);
-});
 
-test("Web and packaged Agent expose the Xuanwu brand asset at their serving boundaries", async () => {
-  const [html, login, server, styles, asset] = await Promise.all([
-    readFile(new URL("../web/pages/app.html", import.meta.url), "utf8"),
-    readFile(new URL("../web/pages/login.html", import.meta.url), "utf8"),
-    readFile(new URL("../web/server.mjs", import.meta.url), "utf8"),
-    readFile(new URL("../web/styles/xuanwu.css", import.meta.url), "utf8"),
-    readFile(new URL("../web/assets/xuanwu-mascot-icon.png", import.meta.url)),
-  ]);
-  const packagedAsset = await readFile(new URL("../../../xuanwu-mascot-icon.png", import.meta.url));
-  assert.ok(asset.length > 10_000, "the Web asset must be the real mascot image, not a placeholder");
-  assert.deepEqual(packagedAsset, asset, "the Local Agent packaging asset must be tracked and match the Web asset");
-  assert.match(html, /xuanwu-mascot-icon\.png/);
-  assert.match(login, /xuanwu-mascot-icon\.png/);
-  assert.match(server, /favicon\.ico/);
-  assert.match(styles, /#d7eee4/);
-  assert.doesNotMatch(styles, /#0f172a/);
-  assert.equal(staticFilePath("/favicon.ico")?.endsWith("/web/assets/xuanwu-mascot-icon.png"), true);
-});
 
 test("Web serves authentication as a dedicated page rather than sidebar controls", async () => {
   const [index, login, loginScript, server] = await Promise.all([
@@ -1770,7 +1535,7 @@ test("Web presents convergence reopening as continued execution instead of a fai
 
 test("Web incrementally merges new Runtime events without recompacting the retained browser cache", () => {
   const large = { seq: 1, type: "tool.completed", data: { result: JSON.stringify({ stdout: "x".repeat(20_000) }) }, createdAt: 1 };
-  const retained = mergeRuntimeEvents([], [large]);
+  const retained: readonly any[] = mergeRuntimeEvents([], [large]);
   const next = mergeRuntimeEvents(retained, [{ seq: 2, type: "model.request.started", data: { phase: "execution" }, createdAt: 2 }]);
   assert.equal(next[0], retained[0]);
   assert.equal(next.length, 2);
@@ -1893,54 +1658,7 @@ test("Web does not expose a stop control for a terminal message while browser de
   assert.equal(cancellationTarget({ assignmentId: terminal.assignmentId, assistant: terminal }, [terminal]).canCancel, false);
 });
 
-test("Web keeps Runtime directory authority above the composer and snapshots uploaded attachments into the user message", async () => {
-  const [html, app, overrides] = await Promise.all([
-    readFile(new URL("../web/pages/app.html", import.meta.url), "utf8"),
-    readFile(new URL("../web/client/app.js", import.meta.url), "utf8"),
-    readFile(new URL("../web/styles/runtime-overrides.css", import.meta.url), "utf8"),
-  ]);
-  assert.match(html, /id="local-directory-scopes" class="runtime-directory-scopes" aria-label="当前 Runtime 已授权目录"/);
-  assert.ok(html.indexOf('id="local-directory-scopes"') < html.indexOf('<div class="composer-box">'), "Runtime directory authority belongs above the composer box");
-  assert.match(app, /当前 Runtime 已授权目录/);
-  assert.match(overrides, /\.runtime-directory-scopes/);
-  assert.match(html, /id="pending-attachments"/);
-  assert.match(html, /id="upload-file"/);
-  assert.match(html, /accept="\.txt,\.md,\.csv,\.json,\.html,\.htm,\.pdf,\.doc,\.docx,\.xlsx,\.pptx"/);
-  assert.ok(html.indexOf('id="pending-attachments"') < html.indexOf('id="input"'), "pending files belong above the text input");
-  assert.match(app, /async function uploadAttachments\(fileList\)/);
-  assert.match(app, /const MAX_ATTACHMENT_BYTES = 25 \* 1024 \* 1024;/);
-  assert.match(app, /const rejected = selected\.filter\(\(file\) => file\.size > MAX_ATTACHMENT_BYTES\)/);
-  assert.match(app, /function attachmentSizeError\(file, limit = MAX_ATTACHMENT_BYTES\)/);
-  assert.match(app, /超过单个文件/);
-  assert.match(app, /failures\.length > 0 \? uploadFailureStatus\(failures\) : "文件已准备好"/);
-  assert.match(app, /conversation\.pendingAttachments = \[\.\.\.pendingAttachments\(conversation\), local \? \{ \.\.\.attachment, dataPlane: "local_runtime", runtimeId: localRuntimeId \} : attachment\]\.slice\(0, MAX_PENDING_ATTACHMENTS\);/);
-  assert.match(app, /function removePendingAttachment\(conversation, attachmentId\)/);
-  assert.match(app, /const cloudAttachmentIds = attachments\.filter\(\(attachment\) => attachment\.dataPlane !== "local_runtime"\)\.map\(\(attachment\) => attachment\.id\);/);
-  assert.match(app, /attachmentIds: cloudAttachmentIds,/);
-  assert.match(app, /localUploadedSourceIds: localSourceIds/);
-  assert.match(app, /messageAttachments: attachmentSnapshots\(attachments\)/);
-  assert.match(app, /function attachmentSnapshots\(attachments\)/);
-  assert.match(app, /const submittedAt = Date\.now\(\)/);
-  assert.match(app, /const userMessage = \{[^\n]+attachments, createdAt: submittedAt \}/);
-  assert.match(html, /id="submit" class="composer-action" type="button"/);
-  assert.doesNotMatch(html, /id="cancel"/);
-  assert.match(app, /function runComposerAction\(\)/);
-  assert.match(app, /if \(target\.canCancel\) \{ void cancelActive\(\); return; \}/);
-  assert.match(app, /primaryAction\.classList\.toggle\("is-stop", stopping\)/);
-  assert.match(app, /primaryAction\.textContent = stopping \? "■" : "↑"/);
-  assert.match(app, /msg-source-row" aria-label="本轮上传文件"/);
-});
 
-test("Web renews the Local Runtime capability before it expires and rotates it when login identity changes", async () => {
-  const app = await readFile(new URL("../web/client/app.js", import.meta.url), "utf8");
-  assert.match(app, /const LOCAL_SESSION_REFRESH_AHEAD_MS = 5 \* 60 \* 1000;/);
-  assert.match(app, /const sessionState = createSessionState/);
-  assert.match(app, /function clearLocalSession\(\)/);
-  assert.match(app, /function scheduleLocalSessionRefresh\(deviceId, userId\)/);
-  assert.match(app, /if \(!sessionState\.localSessionToken \|\| sessionState\.localSessionExpiresAt - Date\.now\(\) <= LOCAL_SESSION_REFRESH_AHEAD_MS\) await refreshLocalSessionOnce\(\);/);
-  assert.match(app, /if \(sessionState\.user\?\.id !== user\.id\) \{[\s\S]*?clearLocalSession\(\);/);
-  assert.match(app, /if \(sessionState\.user\?\.id !== userId \|\| localDevice\?\.id !== deviceId\) throw new Error\("本机 Runtime 登录身份已更新，请重试"\);/);
-});
 
 test("Web persists question and terminal-response timing for the conversation stream", async () => {
   const [app, overrides] = await Promise.all([
@@ -1997,22 +1715,6 @@ test("in-memory Router keeps a cloud conversation in the cloud pool while allowi
   assert.equal(third.runtimeId, "runtime-b");
 });
 
-test("in-memory Router does not use cloud capability advertisements to reject a Local Runtime", async () => {
-  const router = new MultiRuntimeRouter();
-  router.register(runtime("runtime-local", {
-    kind: "local",
-    deviceId: "device-a",
-    capabilities: [],
-  }), endpoint("run-local"));
-
-  const assignment = await router.submit({
-    ...task("user-a", "message-local-mcp"),
-    executionTarget: { kind: "local_device", deviceId: "device-a", runtimeId: "runtime-local" },
-    requiredCapabilities: ["spatial_planning.route"],
-    dataPolicy: { mode: "local" },
-  });
-  assert.equal(assignment.runtimeId, "runtime-local");
-});
 
 test("in-memory Router still filters cloud Hosts by advertised capabilities", async () => {
   const router = new MultiRuntimeRouter();
@@ -2397,6 +2099,7 @@ test("Router converts owned attachment IDs and never accepts browser resource re
       conversationId: "conversation-user",
       clientMessageId: "message-1",
       input: "summarize attachment",
+      requestedModelKey: "model",
       attachmentIds: [attachment.id],
     }, { tenantId: "tenant", userId: "user", email: "test@example.test" }, attachments);
     assert.equal(dispatched.allowDangerousTools, true);
@@ -2404,20 +2107,11 @@ test("Router converts owned attachment IDs and never accepts browser resource re
       conversationId: "conversation-user",
       clientMessageId: "message-1-disabled",
       input: "summarize attachment",
+      requestedModelKey: "model",
       allowDangerousTools: false,
     }, { tenantId: "tenant", userId: "user", email: "test@example.test" }, attachments)).allowDangerousTools, false);
     assert.equal(dispatched.resourceRefs?.[0]?.originalName, "brief.txt");
     assert.equal(dispatched.resourceRefs?.[0]?.byteSize, "hello router attachment".length);
-    const localDispatched = await taskFromRequest({
-      conversationId: "conversation-user",
-      clientMessageId: "message-local",
-      input: "summarize local attachment",
-      executionTarget: { kind: "local_device", deviceId: "device-1", runtimeId: "runtime-1" },
-      dataPolicy: { mode: "local" },
-      localUploadedSourceIds: ["source-local"],
-      messageAttachments: [{ id: "source-local", originalName: "local-brief.txt", mediaType: "text/plain", byteSize: 23 }],
-    }, { tenantId: "tenant", userId: "user", email: "test@example.test" }, attachments);
-    assert.deepEqual(localDispatched.messageAttachments, [{ id: "source-local", originalName: "local-brief.txt", mediaType: "text/plain", byteSize: 23 }]);
     await assert.rejects(taskFromRequest({
       conversationId: "conversation-user",
       clientMessageId: "message-local-invalid",
@@ -2426,7 +2120,7 @@ test("Router converts owned attachment IDs and never accepts browser resource re
       dataPolicy: { mode: "local" },
       localUploadedSourceIds: ["source-local"],
       messageAttachments: [{ id: "other-source", originalName: "wrong.txt", mediaType: "text/plain", byteSize: 1 }],
-    }, { tenantId: "tenant", userId: "user", email: "test@example.test" }, attachments), /messageAttachments must exactly describe localUploadedSourceIds/);
+    }, { tenantId: "tenant", userId: "user", email: "test@example.test" }, attachments), /desktop_execution_required/);
     await assert.rejects(taskFromRequest({ conversationId: "c", clientMessageId: "m", input: "x", conversationIntent: "auto" }, { tenantId: "tenant", userId: "user", email: "test@example.test" }, attachments), /conversationIntent is Runtime-owned/);
     await assert.rejects(taskFromRequest({ conversationId: "c", clientMessageId: "m", input: "x", resourceRefs: [] }, { tenantId: "tenant", userId: "user", email: "test@example.test" }, attachments), /resourceRefs are Router-owned/);
     await assert.rejects(taskFromRequest({ tenantId: "attacker", ownerUserId: "attacker", conversationId: "c", clientMessageId: "m", input: "x" }, { tenantId: "tenant", userId: "user", email: "test@example.test" }, attachments), /derived from the authenticated session/);
@@ -2871,138 +2565,9 @@ test("a cloud conversation uses another Host when its previous Host is full", as
   await database.close();
 });
 
-test("a cloud-bound conversation rejects a switch to a Local Runtime", async () => {
-  const database = new AppDatabase(":memory:");
-  const store = new ControlPlaneStore(database);
-  await store.ready();
-  await store.seedRuntimes([
-    { ...runtime("runtime-cloud", { kind: "cloud" }), endpoint: "http://runtime-cloud" },
-    { ...runtime("runtime-local", { kind: "local", deviceId: "device-a" }), endpoint: "local-runtime://runtime-local" },
-  ], 100);
-  await store.heartbeat({ runtimeId: "runtime-cloud", status: "ready", activeRunCount: 0, queuedRunCount: 0, observedAt: 100 });
-  await store.heartbeat({ runtimeId: "runtime-local", status: "ready", activeRunCount: 0, queuedRunCount: 0, observedAt: 100 });
-  const first = await store.reserve(task("user-a", "message-cloud", "conversation-cloud-bound"), {
-    heartbeatTtlMs: 1_000, reservationTtlMs: 1_000, now: 200,
-  });
-  await store.markAccepted(first.id, "run-cloud", 201);
-  await assert.rejects(
-    () => store.reserve({
-      ...task("user-a", "message-local", "conversation-cloud-bound"),
-      executionTarget: { kind: "local_device", deviceId: "device-a", runtimeId: "runtime-local" },
-      dataPolicy: { mode: "local" },
-    }, { heartbeatTtlMs: 1_000, reservationTtlMs: 1_000, now: 202 }),
-    (error: unknown) => error instanceof ConversationRuntimeBindingError && error.code === "conversation_runtime_conflict",
-  );
-  await database.close();
-});
 
-test("a Local Runtime-bound conversation rejects a different Local Runtime", async () => {
-  const database = new AppDatabase(":memory:");
-  const store = new ControlPlaneStore(database);
-  await store.ready();
-  for (const runtimeId of ["runtime-local-a", "runtime-local-b"]) {
-    await store.registerLocalRuntime({
-      runtimeId,
-      deviceId: "device-a",
-      tenantId: "tenant",
-      ownerUserId: "user-a",
-      connectionId: "connection-a",
-      connectionEpoch: 1,
-      profile: "general",
-      capabilities: ["document"],
-      maxConcurrentRuns: 2,
-      status: "ready",
-      catalogVersion: "1",
-      leaseExpiresAt: 2_000,
-      now: 100,
-    });
-  }
-  const first = await store.reserve({
-    ...task("user-a", "message-local-a", "conversation-local-bound"),
-    executionTarget: { kind: "local_device", deviceId: "device-a", runtimeId: "runtime-local-a" },
-    dataPolicy: { mode: "local" },
-  }, { heartbeatTtlMs: 1_000, reservationTtlMs: 1_000, now: 200 });
-  await store.markAccepted(first.id, "run-local-a", 201);
-  await assert.rejects(
-    () => store.reserve({
-      ...task("user-a", "message-local-b", "conversation-local-bound"),
-      executionTarget: { kind: "local_device", deviceId: "device-a", runtimeId: "runtime-local-b" },
-      dataPolicy: { mode: "local" },
-    }, { heartbeatTtlMs: 1_000, reservationTtlMs: 1_000, now: 202 }),
-    (error: unknown) => error instanceof ConversationRuntimeBindingError && error.code === "conversation_runtime_conflict",
-  );
-  await database.close();
-});
 
-test("an unavailable Local Runtime-bound conversation does not spill to another Local Runtime", async () => {
-  const database = new AppDatabase(":memory:");
-  const store = new ControlPlaneStore(database);
-  await store.ready();
-  for (const runtimeId of ["runtime-local-a", "runtime-local-b"]) {
-    await store.registerLocalRuntime({
-      runtimeId,
-      deviceId: "device-a",
-      tenantId: "tenant",
-      ownerUserId: "user-a",
-      connectionId: "connection-a",
-      connectionEpoch: 1,
-      profile: "general",
-      capabilities: ["document"],
-      maxConcurrentRuns: 2,
-      status: "ready",
-      catalogVersion: "1",
-      leaseExpiresAt: 2_000,
-      now: 100,
-    });
-  }
-  const target = { kind: "local_device" as const, deviceId: "device-a", runtimeId: "runtime-local-a" };
-  const first = await store.reserve({
-    ...task("user-a", "message-local-a", "conversation-local-unavailable"),
-    executionTarget: target,
-    dataPolicy: { mode: "local" },
-  }, { heartbeatTtlMs: 1_000, reservationTtlMs: 1_000, now: 200 });
-  await store.markAccepted(first.id, "run-local-a", 201);
-  await store.heartbeat({ runtimeId: "runtime-local-a", status: "offline", activeRunCount: 0, queuedRunCount: 0, observedAt: 202 });
-  await assert.rejects(
-    () => store.reserve({
-      ...task("user-a", "message-next", "conversation-local-unavailable"),
-      executionTarget: target,
-      dataPolicy: { mode: "local" },
-    }, { heartbeatTtlMs: 1_000, reservationTtlMs: 1_000, now: 203 }),
-    (error: unknown) => error instanceof ConversationRuntimeBindingError && error.code === "conversation_runtime_unavailable",
-  );
-  await database.close();
-});
 
-test("persistent Router does not use cloud capability advertisements to reject a Local Runtime", async () => {
-  const database = new AppDatabase(":memory:");
-  const store = new ControlPlaneStore(database);
-  await store.ready();
-  await store.registerLocalRuntime({
-    runtimeId: "runtime-local-mcp",
-    deviceId: "device-mcp",
-    tenantId: "tenant",
-    ownerUserId: "user-a",
-    connectionId: "connection-mcp",
-    connectionEpoch: 1,
-    profile: "general",
-    capabilities: [],
-    maxConcurrentRuns: 1,
-    status: "ready",
-    catalogVersion: "1",
-    leaseExpiresAt: 2_000,
-    now: 100,
-  });
-
-  const assignment = await store.reserve({
-    ...task("user-a", "message-local-mcp-persistent"),
-    executionTarget: { kind: "local_device", deviceId: "device-mcp", runtimeId: "runtime-local-mcp" },
-    requiredCapabilities: ["spatial_planning.route"],
-    dataPolicy: { mode: "local" },
-  }, { heartbeatTtlMs: 1_000, reservationTtlMs: 1_000, now: 200 });
-  assert.equal(assignment.runtimeId, "runtime-local-mcp");
-  await database.close();
-});
 
 test("an unresolved dispatch blocks a racing turn but a failed dispatch does not bind the conversation", async () => {
   const database = new AppDatabase(":memory:");

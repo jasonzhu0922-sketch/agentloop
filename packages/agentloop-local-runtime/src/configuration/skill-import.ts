@@ -1,7 +1,7 @@
 import { mkdtemp, mkdir, writeFile, rename, rm, lstat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { inflateRawSync } from "node:zlib";
-import { inspectSkillPackage } from "@zhujun/agentloop";
+import { AppError, inspectSkillPackage } from "@zhujun/agentloop";
 
 export class LocalManagementError extends Error {
   constructor(readonly status: number, readonly code: string) { super(code); }
@@ -96,6 +96,11 @@ export async function importSkillFiles(library: string, files: readonly SkillImp
       installed.push({ storageKey, root: target, inspection: { ...inspection, root: target } });
     }
     return installed;
-  } catch (error) { if (error instanceof LocalManagementError) throw error; return fail(); }
+  } catch (error) {
+    if (error instanceof LocalManagementError) throw error;
+    if (error instanceof AppError && error.code === "SKILL_PACKAGE_INVALID" && error.details?.reason === "skill_execution_manifest_version_unsupported"
+      && error.details?.actualSchema === "agentloop.skillExecutors/v1") throw new LocalManagementError(400, "skill_manifest_v2_required");
+    return fail();
+  }
   finally { await rm(staging, { recursive: true, force: true }); }
 }

@@ -1,10 +1,10 @@
+import { artifactProgressPolicyForTest } from "./runtime-test-helpers.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runAgentLoop } from "../src/runtime/agent-loop.ts";
 import { WorkProductContext } from "../src/runtime/work-product-context.ts";
 import { deriveCurrentDecisionView } from "../src/runtime/current-decision-view.ts";
 import { reconstructRecoveryTranscript, selectRecoveryExchanges } from "../src/runtime/recovery-transcript.ts";
-import { artifactStepToolProgressPolicy } from "../src/runtime/tool-progress-policy.ts";
 import { ToolRegistry, type RuntimeTool } from "../src/tools/tool-registry.ts";
 import type { CapabilityGrant, ModelResponse, RuntimeEvent } from "../src/runtime/contracts.ts";
 
@@ -39,7 +39,7 @@ test("multi-chunk authoring and explicit intermediate checks keep full budgets; 
     } }];
   const result = await runAgentLoop({ runId: "run", grant, systemPrompt: "Complete the report", input: target.purpose,
     tools: new ToolRegistry(tools), workProductContext: contextOptions, maxSteps: 12,
-    progressPolicy: artifactStepToolProgressPolicy(["artifact_path", "artifact_non_empty", "artifact_acceptance"], { expectedArtifactKind: "html" }),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance"], [{ id: target.targetId, purpose: target.purpose, kind: target.kind, format: target.format, terminalRequired: true }]),
     model: { limits: { contextWindowTokens: 1000000, maxOutputTokens: 16384 }, complete: async request => {
       turn++;
       assert.equal(request.maxOutputTokens, 16384, `turn ${turn} must retain the authoring budget`);
@@ -107,7 +107,7 @@ test("same-leaf recovery restores explicit versioned selection; replacement leav
         return { schema: "agentloop.artifactAcceptance/v1", artifact: { path: "forecast.html", bytes: 2000, sha256: "1".repeat(64) },
           verdict: "accepted", evidenceKinds: { satisfied: ["artifact_acceptance"], caveated: [], failed: [] } };
       } }]),
-    progressPolicy: artifactStepToolProgressPolicy(["artifact_path", "artifact_acceptance"], { expectedArtifactKind: "html" }),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_acceptance"], [{ id: target.targetId, purpose: target.purpose, kind: target.kind, format: target.format, terminalRequired: true }]),
     evaluateCandidate: async candidate => {
       assert.equal(restoredChecks, 1);
       assert.ok(candidate.toolEvidence.some(item => item.toolName === "verify_artifact_acceptance"));

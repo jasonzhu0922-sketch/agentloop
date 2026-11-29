@@ -1,3 +1,4 @@
+import { artifactProgressPolicyForTest } from "./runtime-test-helpers.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { promises as fs } from "node:fs";
@@ -398,7 +399,6 @@ const a=path.join(w,'attachment.md');if(!fs.existsSync(a))fs.writeFileSync(a,'fi
 
 test("one formal Skill execution is bound and independently verified before the next model decision", async t => {
   const { runAgentLoop } = await import("../src/runtime/agent-loop.ts");
-  const { artifactStepToolProgressPolicy } = await import("../src/runtime/tool-progress-policy.ts");
   const { TEST_MODEL_LIMITS } = await import("./runtime-test-helpers.ts");
   const f = await setup(t, {}, [], { delivery: true });
   const target = { targetId: "report", purpose: "Report", kind: "document", format: "txt" };
@@ -407,7 +407,7 @@ test("one formal Skill execution is bound and independently verified before the 
   let calls = 0;
   const result = await runAgentLoop({ runId: "run", input: "Generate the text report", systemPrompt: "Deliver", maxSteps: 4, tools: f.registry, grant, availableSkills: f.skills,
     workProductContext: { goalId: "goal", goal: "Report", workspaceId: f.workspace, deliveryTargets: [target], storeSnapshot: content => new ComputerExecutor(f.workspace).storeContentReference(content) },
-    progressPolicy: { ...artifactStepToolProgressPolicy(["artifact_path", "artifact_acceptance"], { expectedArtifactKind: "document", expectedArtifactFormat: "txt", artifactTargets: [{ id: "report", purpose: "Report", kind: "document", format: "txt" }] }), autoCompleteFromEvidence: false },
+    progressPolicy: { ...artifactProgressPolicyForTest(["artifact_path", "artifact_acceptance"], [{ id: "report", purpose: "Report", kind: "document", format: "txt", terminalRequired: true }]), autoCompleteFromEvidence: false },
     emit: event => { events.push(event); },
     model: { limits: TEST_MODEL_LIMITS, complete: async request => {
       calls++;

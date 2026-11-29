@@ -75,10 +75,10 @@ test("ContextAssembler projects structured Tool evidence instead of raw read con
 });
 
 test("ContextAssembler retains bounded JSON and Result reads across complementary tool calls", async () => {
-  for (const toolName of ["computer_read_json", "read_result"]) {
+  for (const toolName of ["computer_read_file", "computer_read_json", "read_result"]) {
     const ref = { schema: "agentloop.resultRef/v1", resultId: "rr_11111111-1111-4111-8111-111111111111" };
     const rows = [{ label: "observed-empty", rows: [] }, { label: "observed-zero", amount: 0 }];
-    const content = JSON.stringify(toolName === "computer_read_json"
+    const content = JSON.stringify(toolName !== "read_result"
       ? { schema: "agentloop.jsonRead/v1", resultRef: ref, queries: [{ sourcePointer: "/records", resultPointer: "/queries/0/value", value: rows }] }
       : { schema: "agentloop.resultRead/v1", sourceResultRef: ref, pointer: "/records", value: rows });
     const assembler = new ContextAssembler({
@@ -118,8 +118,8 @@ test("large JSON projections retain complete small query values within one share
     const content = JSON.stringify({ schema: "agentloop.jsonRead/v1", resultRef, queries,
       root: { summary: "field metadata ".repeat(300) } });
     const messages: ModelMessage[] = [
-      { role: "assistant", content: "", toolCalls: [{ id: "sections", name: "computer_read_json", arguments: {} }] },
-      { role: "tool", name: "computer_read_json", toolCallId: "sections", isError: false, content },
+      { role: "assistant", content: "", toolCalls: [{ id: "sections", name: "computer_read_file", arguments: {} }] },
+      { role: "tool", name: "computer_read_file", toolCallId: "sections", isError: false, content },
       { role: "assistant", content: "Check a complementary definition.", toolCalls: [{ id: "definition", name: "inspect_definition", arguments: {} }] },
       { role: "tool", name: "inspect_definition", toolCallId: "definition", isError: false, content: "Verified." },
     ];
@@ -313,8 +313,8 @@ test("ContextAssembler carries existing Result selectors for file continuation w
     readProtocol: string;
   };
   assert.equal(context.schema, "agentloop.resultContext/v1");
-  assert.match(context.readProtocol, /existing Result identity/);
-  assert.match(context.readProtocol, /nextCharacterOffset/);
+  assert.match(context.readProtocol, /original Result identity/);
+  assert.match(context.readProtocol, /nextRead/);
   const readEntry = context.results.find((entry) => entry.result.resultId === readResultId);
   assert.deepEqual(readEntry?.selectors, [{
     path: "scripts/build.py",
@@ -1883,8 +1883,8 @@ test("explicit selected JSON values survive an oversized envelope before first c
   assert.ok(content.length > 16000);
   assert.ok(JSON.stringify(values).length > 12000);
   const messages: ModelMessage[] = [
-    { role: "assistant", content: "", toolCalls: [{ id: "selected", name: "computer_read_json", arguments: {} }] },
-    { role: "tool", toolCallId: "selected", name: "computer_read_json", content, isError: false },
+    { role: "assistant", content: "", toolCalls: [{ id: "selected", name: "computer_read_file", arguments: {} }] },
+    { role: "tool", toolCallId: "selected", name: "computer_read_file", content, isError: false },
   ];
   const make = () => new ContextAssembler({ runId: "selected-values", systemPrompt: "system",
     runtimeContext: { phase: "execution", content: "state" },
@@ -1902,8 +1902,8 @@ test("an explicit next-decision read that exceeds capacity fails visibly rather 
     runtimeContext: { phase: "execution", content: "state" },
     model: { limits: { contextWindowTokens: 8000, maxOutputTokens: 1024 }, complete: async () => { throw Error("No maintenance model call"); } } });
   await assert.rejects(() => instance.assemble([
-    { role: "assistant", content: "", toolCalls: [{ id: "selected", name: "computer_read_json", arguments: {} }] },
-    { role: "tool", toolCallId: "selected", name: "computer_read_json", content, isError: false },
+    { role: "assistant", content: "", toolCalls: [{ id: "selected", name: "computer_read_file", arguments: {} }] },
+    { role: "tool", toolCallId: "selected", name: "computer_read_file", content, isError: false },
   ], []), /Context remains over budget/);
 });
 
@@ -1986,7 +1986,7 @@ test("ContextAssembler expands the default projection when the model has input h
   assert.ok((projectionEvent.data.previewCharacters as number) > 800);
 });
 
-test("the Loop prunes old Tool output, compacts complete exchanges, and reloads a Skill whose body left the tail", async () => {
+test("the Loop prunes old Tool output and compacts complete exchanges while protecting the selected Skill body", async () => {
   const model = new CompactingSkillModel();
   const events: RuntimeEvent[] = [];
   const largeEvidence = "renderer-source-line\n".repeat(450);
@@ -2024,11 +2024,12 @@ test("the Loop prunes old Tool output, compacts complete exchanges, and reloads 
 
   assert.equal(result.output, "artifact candidate complete");
   assert.ok(model.summaryCalls >= 1);
-  assert.ok(model.skillLoadCalls >= 2, "Skill must be loaded again after its exact body is compacted out");
+  assert.equal(model.skillLoadCalls, 1, "history compaction must not force a reload of protected current instructions");
   assert.ok(events.some((event) => event.type === "context.tool_outputs_pruned"));
   assert.ok(events.some((event) => event.type === "context.compacted"));
-  assert.ok(events.some((event) => event.type === "skill.activation.expired"));
-  assert.ok(events.filter((event) => event.type === "skill.activated").length >= 2);
+  assert.equal(events.some((event) => event.type === "skill.activation.expired"), false);
+  assert.equal(events.filter((event) => event.type === "skill.activated").length, 1);
+  assert.ok(events.some(event => event.type === "context.compacted" && (event.data.protectedSkillInstructions as unknown[])?.length === 1));
   const pruneIndex = events.findIndex((event) => event.type === "context.tool_outputs_pruned");
   const compactionIndex = events.findIndex((event) => event.type === "context.compaction.started");
   assert.ok(pruneIndex >= 0 && compactionIndex > pruneIndex, "Tool output pruning must precede summarization");
@@ -2082,9 +2083,7 @@ class CompactingSkillModel implements ModelAdapter {
     }
 
     const toolNames = request.tools.map((tool) => tool.name);
-    const hasLoadedSkill = request.messages.some((message) =>
-      message.role === "tool" && message.name === "load_skill" && !message.isError
-    );
+    const hasLoadedSkill = request.runtimeContext?.content.includes("EXACT THIRD PARTY SKILL BODY");
     if (!hasLoadedSkill && toolNames.includes("load_skill")) {
       this.skillLoadCalls += 1;
       this.serial += 1;

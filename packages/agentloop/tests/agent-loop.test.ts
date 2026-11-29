@@ -12,7 +12,6 @@ import { createStepExecutionStrategyProfile, type StepExecutionStrategy } from "
 import { classifyTaskIntent, understandTask } from "../src/runtime/task-intent.ts";
 import { inferOperationProfile } from "../src/runtime/operation-profiles.ts";
 import {
-  artifactStepToolProgressPolicy,
   deriveRuntimeStepEvidenceState,
   runtimeStepToolProgressPolicy,
 } from "../src/runtime/tool-progress-policy.ts";
@@ -29,7 +28,7 @@ import { ComputerExecutor } from "../src/computer/computer-executor.ts";
 import { createComputerTools } from "../src/tools/computer-tools.ts";
 import { ToolRegistry } from "../src/tools/tool-registry.ts";
 import type { RuntimeTool } from "../src/tools/tool-registry.ts";
-import { TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
+import { artifactProgressPolicyForTest, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 
 test("authoring a helper does not declare a computation or discharge missing source facts", () => {
   const policy = runtimeStepToolProgressPolicy(["source_summary"]);
@@ -48,8 +47,8 @@ test("authoring a helper does not declare a computation or discharge missing sou
     result: JSON.stringify({ exitCode: 0, computationReceipt: { schema: "agentloop.commandComputationReceipt/v1", facts: { total: 140 } } }),
   }] });
   assert.equal(completed?.pendingComputation, undefined);
-  assert.equal(deriveRuntimeStepEvidenceState({ policy: artifactStepToolProgressPolicy(["artifact_path"], { expectedArtifactKind: "code" }), evidence: [source] })?.pendingComputation, undefined);
-  assert.equal(deriveRuntimeStepEvidenceState({ policy: artifactStepToolProgressPolicy(["artifact_path"], { expectedArtifactKind: "pdf" }), evidence: [source] })?.pendingComputation, undefined);
+  assert.equal(deriveRuntimeStepEvidenceState({ policy: artifactProgressPolicyForTest(["artifact_path"], [{ id: "artifact", kind: "code", terminalRequired: true }]), evidence: [source] })?.pendingComputation, undefined);
+  assert.equal(deriveRuntimeStepEvidenceState({ policy: artifactProgressPolicyForTest(["artifact_path"], [{ id: "artifact", kind: "document", format: "pdf", terminalRequired: true }]), evidence: [source] })?.pendingComputation, undefined);
 });
 
 test("source-only step still needs source evidence after writing a helper", async () => {
@@ -1371,7 +1370,7 @@ test("accepted artifact receipts allow a final semantic completion candidate", a
     grant,
     maxSteps: 8,
     convergenceGraceSteps: 4,
-    progressPolicy: artifactStepToolProgressPolicy(["artifact_path", "artifact_non_empty", "artifact_acceptance"]),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance"], [{ id: "artifact", kind: "html", format: "html", terminalRequired: true }]),
     shouldConvergeAfterToolStep: () => ({ converge: true, reason: "required_file_artifacts_observed:html" }),
     emit: (event) => { events.push(event); },
     evaluateCandidate: async (candidate) => {
@@ -1466,10 +1465,7 @@ test("automatic artifact acceptance derives a Word profile from the final path i
     tools: new ToolRegistry([writeTool, verifyTool]),
     grant,
     maxSteps: 8,
-    progressPolicy: artifactStepToolProgressPolicy(
-      ["artifact_path", "artifact_non_empty", "artifact_acceptance"],
-      { expectedArtifactKind: "document" },
-    ),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance"], [{ id: "artifact", kind: "document", terminalRequired: true }]),
     emit: (event) => { events.push(event); },
     evaluateCandidate: async () => ({ approved: true, feedback: "" }),
   });
@@ -1551,10 +1547,7 @@ test("post-commit explicit delivery selection registers the receipt before candi
     tools: new ToolRegistry([writeTool, verifyTool]),
     grant,
     maxSteps: 8,
-    progressPolicy: artifactStepToolProgressPolicy(
-      ["artifact_path", "artifact_non_empty", "artifact_acceptance"],
-      { expectedArtifactKind: "document", expectedArtifactFormat: "markdown", artifactTargets: [target] },
-    ),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance"], [target]),
     workProductContext: {
       goalId: "plan:v1:analysis-report",
       goal: "Produce the ODS analysis report.",
@@ -1684,10 +1677,7 @@ test("automatic artifact acceptance skips command stdout when the admitted targe
     tools: new ToolRegistry([commandTool, writeTool, verifyTool]),
     grant,
     maxSteps: 8,
-    progressPolicy: artifactStepToolProgressPolicy(
-      ["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"],
-      { expectedArtifactKind: "document", expectedArtifactFormat: "pdf" },
-    ),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "document", format: "pdf", terminalRequired: true }]),
     emit: (event) => { events.push(event); },
     evaluateCandidate: async () => ({ approved: true, feedback: "" }),
   });
@@ -1777,10 +1767,7 @@ test("automatic artifact acceptance visits every distinct path required by a tar
     grant,
     maxSteps: 12,
     convergenceGraceSteps: 6,
-    progressPolicy: artifactStepToolProgressPolicy(
-      ["artifact_path", "artifact_non_empty", "artifact_acceptance", "artifact_openable", "format_matches_request"],
-      { artifactTargets },
-    ),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "artifact_openable", "format_matches_request"], artifactTargets),
     emit: (event) => { events.push(event); },
     evaluateCandidate: async () => ({ approved: true, feedback: "" }),
   });
@@ -1917,7 +1904,7 @@ test("Runtime returns control for a concrete acceptance diagnostic so the model 
     tools: new ToolRegistry([write, verify]),
     grant: makeGrant(["computer_write_file", "verify_artifact_acceptance"]),
     maxSteps: 4,
-    progressPolicy: artifactStepToolProgressPolicy(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], { expectedArtifactKind: "html" }),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "html", terminalRequired: true }]),
     emit: (event) => { events.push(event); },
     evaluateCandidate: async (candidate) => ({
       approved: candidate.toolEvidence.some((item) => item.toolName === "verify_artifact_acceptance" && item.result.includes('"verdict":"accepted"')),
@@ -1989,7 +1976,7 @@ test("source-only evidence receipts do not replace a produce step delivery candi
     tools: new ToolRegistry([readSourceTool]),
     grant,
     maxSteps: 3,
-    progressPolicy: artifactStepToolProgressPolicy(["source_summary", "explicit_caveats"]),
+    progressPolicy: runtimeStepToolProgressPolicy(["source_summary", "explicit_caveats"], { scope: "artifact" }),
     emit: (event) => { events.push(event); },
     evaluateCandidate: async (candidate) => {
       assert.doesNotMatch(candidate.output, /Runtime evidence satisfies the current step evidence contract/);
@@ -2372,7 +2359,7 @@ test("structured source candidates wait for required artifact acceptance evidenc
       path: "employee-profile-api.html",
       artifactReceipt: {
         schema: "agentloop.artifactReceipt/v1",
-        artifact: { path: "employee-profile-api.html", kind: "html" },
+        artifact: { path: "employee-profile-api.html", kind: "html", bytes: 13 },
         evidenceKinds: { satisfied: ["artifact_path", "artifact_non_empty"], caveated: [], failed: [] },
       },
     }),
@@ -2386,7 +2373,7 @@ test("structured source candidates wait for required artifact acceptance evidenc
     parse: (value) => value,
     execute: async () => JSON.stringify({
       schema: "agentloop.artifactAcceptance/v1",
-      artifact: { path: "employee-profile-api.html", kind: "html" },
+      artifact: { path: "employee-profile-api.html", kind: "html", bytes: 13 },
       verdict: "accepted",
       evidenceKinds: {
         satisfied: ["artifact_acceptance", "artifact_openable", "format_matches_request"],
@@ -2420,10 +2407,7 @@ test("structured source candidates wait for required artifact acceptance evidenc
     tools: new ToolRegistry([lookup, write, verify]),
     grant,
     maxSteps: 3,
-    progressPolicy: artifactStepToolProgressPolicy(
-      ["source_summary", "artifact_path", "artifact_non_empty", "artifact_acceptance", "artifact_openable", "format_matches_request"],
-      { expectedArtifactKind: "html" },
-    ),
+    progressPolicy: artifactProgressPolicyForTest(["source_summary", "artifact_path", "artifact_non_empty", "artifact_acceptance", "artifact_openable", "format_matches_request"], [{ id: "artifact", kind: "html", terminalRequired: true }]),
     emit: (event) => { events.push(event); },
     evaluateCandidate: async (candidate) => {
       assessmentCalls += 1;
@@ -3358,8 +3342,8 @@ test("computer_search_text prepare rejection preserves structured argument diagn
   assert.equal(rejected.data.path, "/contextBefore");
   assert.equal(rejected.data.received, 21);
   assert.deepEqual(rejected.data.expected, { type: "integer", minimum: 0, maximum: 20, unit: "lines" });
-  assert.equal(rejected.data.suggested_tool, "computer_read_json");
-  assert.equal(rejected.data.reason, "Use computer_read_json for structured JSON artifacts");
+  assert.equal(rejected.data.suggested_tool, "computer_read_file");
+  assert.equal(rejected.data.reason, "Use computer_read_file with select.kind=json for structured JSON artifacts");
 });
 
 test("prepare-stage argument rejection receives a schema repair directive", async () => {
@@ -4013,7 +3997,7 @@ test("artifact grace records excessive read-only exploration as advice without v
     grant,
     maxSteps: 1,
     convergenceGraceSteps: 6,
-    progressPolicy: artifactStepToolProgressPolicy(["artifact_path", "artifact_acceptance"]),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_acceptance"], [{ id: "artifact", kind: "code", format: "json", terminalRequired: true }]),
     stepExecutionStrategy: createStepExecutionStrategyProfile("full-catalog"),
     emit: (event) => { events.push(event); },
   });
@@ -4049,7 +4033,7 @@ test("artifact progress policy advises after excessive read-only exploration bef
     parse: (value) => value,
     execute: async (_context, input) => {
       executions.push(`write:${JSON.stringify(input)}`);
-      return JSON.stringify({ path: "outline.json", fileChanges: [{ path: "outline.json", changeType: "created" }] });
+      return JSON.stringify({ path: "outline.json", bytes: 2, fileChanges: [{ path: "outline.json", changeType: "created", bytes: 2 }] });
     },
   };
   const verifyTool: RuntimeTool<unknown> = {
@@ -4062,7 +4046,8 @@ test("artifact progress policy advises after excessive read-only exploration bef
     execute: async (_context, input) => {
       executions.push(`verify:${JSON.stringify(input)}`);
       return JSON.stringify({
-        artifactPath: "outline.json",
+        schema: "agentloop.artifactAcceptance/v1",
+        artifact: { path: "outline.json", kind: "code", bytes: 2 },
         verdict: "accepted",
         evidenceKinds: {
           satisfied: ["artifact_acceptance"],
@@ -4098,8 +4083,8 @@ test("artifact progress policy advises after excessive read-only exploration bef
       }
       if (calls === 6) {
         const semanticState = runtimeStepSemanticState(request.runtimeContext?.content ?? "");
-        assert.equal(semanticState.workProduct.status, "accepted");
-        assert.equal(semanticState.nextAction, "submit_completion_candidate");
+        assert.equal(semanticState.workProduct.status, "deliverable_available");
+        assert.equal(semanticState.nextAction, "verify_existing_artifact");
         assert.equal(request.tools.some((tool) => tool.name === "computer_write_file"), true);
         return { content: "Done and verified for the current step.\nArtifact: outline.json.", finishReason: "stop", toolCalls: [] };
       }
@@ -4117,7 +4102,7 @@ test("artifact progress policy advises after excessive read-only exploration bef
     grant,
     maxSteps: 10,
     convergenceGraceSteps: 0,
-    progressPolicy: artifactStepToolProgressPolicy(["artifact_path", "artifact_acceptance"]),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_acceptance"], [{ id: "artifact", kind: "code", format: "json", terminalRequired: true }]),
     stepExecutionStrategy: createStepExecutionStrategyProfile("full-catalog"),
     shouldConvergeAfterToolStep: (context) => ({
       converge: context.toolEvidence.some((item) => item.toolName === "verify_artifact_acceptance" && !item.isError),
@@ -4155,7 +4140,7 @@ test("artifact progress policy advises verification after artifact evidence with
         path: "report.html",
         artifactReceipt: {
           schema: "agentloop.artifactReceipt/v1",
-          artifact: { path: "report.html", kind: "html" },
+          artifact: { path: "report.html", kind: "html", bytes: 13 },
           evidenceKinds: {
             satisfied: ["artifact_path", "artifact_non_empty"],
             caveated: [],
@@ -4188,7 +4173,7 @@ test("artifact progress policy advises verification after artifact evidence with
       executions.push(`verify:${JSON.stringify(input)}`);
       return JSON.stringify({
         schema: "agentloop.artifactAcceptance/v1",
-        artifact: { path: "report.html", kind: "html" },
+        artifact: { path: "report.html", kind: "html", bytes: 13 },
         verdict: "accepted",
         evidenceKinds: {
           satisfied: ["artifact_acceptance", "artifact_openable", "format_matches_request"],
@@ -4231,7 +4216,7 @@ test("artifact progress policy advises verification after artifact evidence with
     grant,
     maxSteps: 4,
     convergenceGraceSteps: 0,
-    progressPolicy: artifactStepToolProgressPolicy(["artifact_path", "artifact_acceptance"]),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_acceptance"], [{ id: "artifact", kind: "html", format: "html", terminalRequired: true }]),
     shouldConvergeAfterToolStep: (context) => ({
       converge: context.toolEvidence.some((item) => item.toolName === "verify_artifact_acceptance" && !item.isError),
       reason: "artifact_acceptance_observed",
@@ -4260,7 +4245,7 @@ test("artifact execution keeps multi-tool provider choice auto while Runtime evi
       return JSON.stringify({
         path: "poster.png",
         artifactReceipt: {
-          artifact: { path: "poster.png", artifactKind: "image" },
+          artifact: { path: "poster.png", artifactKind: "image", bytes: 128 },
           evidenceKinds: { satisfied: ["artifact_path", "artifact_non_empty", "format_matches_request"] },
         },
       });
@@ -4276,7 +4261,8 @@ test("artifact execution keeps multi-tool provider choice auto while Runtime evi
     execute: async (_context, input) => {
       executions.push(`verify:${JSON.stringify(input)}`);
       return JSON.stringify({
-        artifactPath: "poster.png",
+        schema: "agentloop.artifactAcceptance/v1",
+        artifact: { path: "poster.png", kind: "image", bytes: 128 },
         verdict: "accepted",
         evidenceKinds: {
           satisfied: ["artifact_acceptance", "artifact_openable", "format_matches_request"],
@@ -4316,10 +4302,7 @@ test("artifact execution keeps multi-tool provider choice auto while Runtime evi
     grant,
     maxSteps: 4,
     convergenceGraceSteps: 0,
-    progressPolicy: artifactStepToolProgressPolicy(
-      ["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"],
-      { expectedArtifactKind: "image" },
-    ),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "image", terminalRequired: true }]),
     shouldConvergeAfterToolStep: (context) => ({
       converge: context.toolEvidence.some((item) => item.toolName === "verify_artifact_acceptance" && !item.isError),
       reason: "artifact_acceptance_observed",
@@ -4476,7 +4459,7 @@ test("artifact progress policy treats generated build scripts as source until a 
     grant,
     maxSteps: 6,
     convergenceGraceSteps: 0,
-    progressPolicy: artifactStepToolProgressPolicy(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"]),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "html", format: "html", terminalRequired: true }]),
     shouldConvergeAfterToolStep: (context) => ({
       converge: context.toolEvidence.some((item) => item.toolName === "verify_artifact_acceptance" && !item.isError),
       reason: "artifact_acceptance_observed",
@@ -4661,10 +4644,7 @@ test("artifact progress policy treats mismatched typed intermediates as source u
     grant,
     maxSteps: 7,
     convergenceGraceSteps: 0,
-    progressPolicy: artifactStepToolProgressPolicy(
-      ["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"],
-      { expectedArtifactKind: "image" },
-    ),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "image", terminalRequired: true }]),
     shouldConvergeAfterToolStep: (context) => ({
       converge: context.toolEvidence.some((item) => item.toolName === "verify_artifact_acceptance" && !item.isError),
       reason: "artifact_acceptance_observed",
@@ -4711,14 +4691,8 @@ test("artifact progress policy treats DOC and DOCX receipts as the same Word del
     }),
   }];
 
-  const wordPolicy = artifactStepToolProgressPolicy(
-    ["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"],
-    { expectedArtifactKind: "word" },
-  );
-  const documentPolicy = artifactStepToolProgressPolicy(
-    ["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"],
-    { expectedArtifactKind: "document" },
-  );
+  const wordPolicy = artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "word", terminalRequired: true }]);
+  const documentPolicy = artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "document", terminalRequired: true }]);
 
   const legacyAsWord = deriveRuntimeStepEvidenceState({ policy: wordPolicy, evidence: evidenceFor("legacy.doc") });
   const modernAsWord = deriveRuntimeStepEvidenceState({ policy: wordPolicy, evidence: evidenceFor("modern.docx") });
@@ -4734,10 +4708,7 @@ test("artifact progress policy treats DOC and DOCX receipts as the same Word del
 });
 
 test("artifact progress policy keeps a converted mismatched format out of automatic acceptance", () => {
-  const policy = artifactStepToolProgressPolicy(
-    ["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"],
-    { expectedArtifactKind: "html" },
-  );
+  const policy = artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "html", terminalRequired: true }]);
   const state = deriveRuntimeStepEvidenceState({
     policy,
     evidence: [{
@@ -4769,10 +4740,7 @@ test("artifact progress policy keeps a converted mismatched format out of automa
 });
 
 test("artifact progress policy treats requested source code as the deliverable instead of an intermediate", () => {
-  const policy = artifactStepToolProgressPolicy(
-    ["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"],
-    { expectedArtifactKind: "code" },
-  );
+  const policy = artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "code", terminalRequired: true }]);
   const state = deriveRuntimeStepEvidenceState({
     policy,
     evidence: [{
@@ -4800,10 +4768,7 @@ test("artifact progress policy treats requested source code as the deliverable i
 });
 
 test("artifact progress policy never accepts a generator script for a requested audio deliverable", () => {
-  const policy = artifactStepToolProgressPolicy(
-    ["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"],
-    { expectedArtifactKind: "audio" },
-  );
+  const policy = artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "audio", terminalRequired: true }]);
   const state = deriveRuntimeStepEvidenceState({
     policy,
     evidence: [{
@@ -4831,10 +4796,7 @@ test("artifact progress policy never accepts a generator script for a requested 
 });
 
 test("artifact progress policy does not bind a mismatched acceptance receipt to requested code", () => {
-  const policy = artifactStepToolProgressPolicy(
-    ["artifact_path", "artifact_non_empty", "artifact_acceptance", "artifact_openable", "format_matches_request"],
-    { expectedArtifactKind: "code" },
-  );
+  const policy = artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "artifact_openable", "format_matches_request"], [{ id: "artifact", kind: "code", terminalRequired: true }]);
   const state = deriveRuntimeStepEvidenceState({
     policy,
     evidence: [{
@@ -4959,10 +4921,7 @@ test("failed setup does not divert requested code from automatic acceptance", as
     tools: new ToolRegistry([runTool, writeTool, verifyTool]),
     grant,
     maxSteps: 8,
-    progressPolicy: artifactStepToolProgressPolicy(
-      ["artifact_path", "artifact_non_empty", "artifact_acceptance", "artifact_openable", "format_matches_request"],
-      { expectedArtifactKind: "code" },
-    ),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "artifact_openable", "format_matches_request"], [{ id: "artifact", kind: "code", terminalRequired: true }]),
     emit: (event) => { events.push(event); },
     evaluateCandidate: async () => ({ approved: true, feedback: "" }),
   });
@@ -4975,10 +4934,7 @@ test("failed setup does not divert requested code from automatic acceptance", as
 });
 
 test("artifact progress policy treats a successful PPTX acceptance receipt as the presentation deliverable", () => {
-  const policy = artifactStepToolProgressPolicy(
-    ["artifact_path", "artifact_non_empty", "artifact_acceptance", "artifact_openable", "format_matches_request"],
-    { expectedArtifactKind: "presentation" },
-  );
+  const policy = artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "artifact_openable", "format_matches_request"], [{ id: "artifact", kind: "presentation", terminalRequired: true }]);
   const state = deriveRuntimeStepEvidenceState({
     policy,
     evidence: [{
@@ -5014,10 +4970,7 @@ test("artifact progress policy treats a successful PPTX acceptance receipt as th
 });
 
 test("a later hashless artifact write invalidates an earlier acceptance receipt", () => {
-  const policy = artifactStepToolProgressPolicy(
-    ["artifact_path", "artifact_non_empty", "artifact_acceptance", "artifact_openable", "format_matches_request"],
-    { expectedArtifactFormat: "html" },
-  );
+  const policy = artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "artifact_openable", "format_matches_request"], [{ id: "artifact", kind: "html", format: "html", terminalRequired: true }]);
   const writeEvidence = (toolCallId: string, sha256?: string) => ({
     toolCallId,
     toolName: "computer_write_file",
@@ -5129,10 +5082,7 @@ test("agent loop rejects an HTML acceptance profile before it can self-validate 
     tools: new ToolRegistry([verifyTool]),
     grant,
     maxSteps: 3,
-    progressPolicy: artifactStepToolProgressPolicy(
-      ["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"],
-      { expectedArtifactKind: "presentation", expectedArtifactFormat: "pptx" },
-    ),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "presentation", format: "pptx", terminalRequired: true }]),
     evaluateCandidate: async () => ({ approved: true, feedback: "" }),
     emit: (event) => { events.push(event); },
   });
@@ -5143,7 +5093,7 @@ test("agent loop rejects an HTML acceptance profile before it can self-validate 
   assert.match(rejected?.data.reason ?? "", /target mismatch.*html_ppt.*pptx/);
 });
 
-test("agent loop permits Markdown verification for a structured Markdown target despite a legacy XLSX projection", async () => {
+test("agent loop permits Markdown verification for its structured target alongside an XLSX target", async () => {
   let verificationExecutions = 0;
   let turns = 0;
   const model: ModelAdapter = {
@@ -5177,17 +5127,10 @@ test("agent loop permits Markdown verification for a structured Markdown target 
     tools: new ToolRegistry([verifyTool]),
     grant,
     maxSteps: 3,
-    progressPolicy: artifactStepToolProgressPolicy(
-      ["artifact_acceptance"],
-      {
-        expectedArtifactKind: "spreadsheet",
-        expectedArtifactFormat: "xlsx",
-        artifactTargets: [
-          { id: "qc-report", kind: "document", format: "markdown", terminalRequired: true },
-          { id: "ods-workbook", kind: "spreadsheet", format: "xlsx", terminalRequired: true },
-        ],
-      },
-    ),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_acceptance"], [
+      { id: "qc-report", kind: "document", format: "markdown", terminalRequired: true },
+      { id: "ods-workbook", kind: "spreadsheet", format: "xlsx", terminalRequired: true },
+    ]),
     evaluateCandidate: async () => ({ approved: true, feedback: "" }),
     emit: (event) => { events.push(event); },
   });
@@ -5335,10 +5278,7 @@ test("artifact progress policy allows diagnostic-driven intermediate source repa
     grant,
     maxSteps: 7,
     convergenceGraceSteps: 0,
-    progressPolicy: artifactStepToolProgressPolicy(
-      ["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"],
-      { expectedArtifactKind: "image" },
-    ),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "image", terminalRequired: true }]),
     shouldConvergeAfterToolStep: (context) => ({
       converge: context.toolEvidence.some((item) => item.toolName === "verify_artifact_acceptance" && !item.isError),
       reason: "artifact_acceptance_observed",
@@ -5492,10 +5432,7 @@ test("artifact progress policy does not require a semantic source receipt after 
     maxSteps: 6,
     convergenceGraceSteps: 0,
     stepExecutionStrategy: createStepExecutionStrategyProfile("full-catalog"),
-    progressPolicy: artifactStepToolProgressPolicy(
-      ["source_summary", "artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"],
-      { expectedArtifactKind: "html" },
-    ),
+    progressPolicy: artifactProgressPolicyForTest(["source_summary", "artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "html", terminalRequired: true }]),
     shouldConvergeAfterToolStep: (context) => ({
       converge: context.toolEvidence.some((item) => item.toolName === "verify_artifact_acceptance" && !item.isError),
       reason: "artifact_acceptance_observed",
@@ -5671,10 +5608,7 @@ test("artifact progress policy allows a targeted rebase read after patch precond
     grant,
     maxSteps: 8,
     convergenceGraceSteps: 0,
-    progressPolicy: artifactStepToolProgressPolicy(
-      ["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"],
-      { expectedArtifactKind: "image" },
-    ),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "image", terminalRequired: true }]),
     shouldConvergeAfterToolStep: (context) => ({
       converge: context.toolEvidence.some((item) => item.toolName === "verify_artifact_acceptance" && !item.isError),
       reason: "artifact_acceptance_observed",
@@ -5778,7 +5712,7 @@ test("artifact diagnostics advise source repair without vetoing a targeted rerea
     grant,
     maxSteps: 10,
     convergenceGraceSteps: 0,
-    progressPolicy: artifactStepToolProgressPolicy(["artifact_path", "artifact_acceptance"]),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_acceptance"], [{ id: "artifact", kind: "code", format: "json", terminalRequired: true }]),
     emit: (event) => { events.push(event); },
   });
 
@@ -5877,7 +5811,7 @@ test("artifact diagnostics retain a read-only grace turn as advice after a concr
     grant,
     maxSteps: 5,
     convergenceGraceSteps: 0,
-    progressPolicy: artifactStepToolProgressPolicy(["artifact_path", "artifact_acceptance"]),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_acceptance"], [{ id: "artifact", kind: "code", format: "json", terminalRequired: true }]),
     emit: (event) => { events.push(event); },
   });
 
@@ -6958,7 +6892,7 @@ test("progress policy advises after an intermediate artifact read without vetoin
       return JSON.stringify({
         path: "poster.png",
         artifactReceipt: {
-          artifact: { path: "poster.png", artifactKind: "image" },
+          artifact: { path: "poster.png", artifactKind: "image", bytes: 128 },
           evidenceKinds: { satisfied: ["artifact_path", "artifact_non_empty", "format_matches_request"] },
         },
       });
@@ -6975,7 +6909,7 @@ test("progress policy advises after an intermediate artifact read without vetoin
       executions.push(`verify:${JSON.stringify(input)}`);
       return JSON.stringify({
         artifactReceipt: {
-          artifact: { path: "poster.png", artifactKind: "image", acceptanceProfile: "image" },
+          artifact: { path: "poster.png", artifactKind: "image", acceptanceProfile: "image", bytes: 128 },
           evidenceKinds: { satisfied: ["artifact_acceptance", "artifact_openable", "format_matches_request"] },
         },
       });
@@ -7034,10 +6968,7 @@ test("progress policy advises after an intermediate artifact read without vetoin
     grant,
     maxSteps: 6,
     convergenceGraceSteps: 0,
-    progressPolicy: artifactStepToolProgressPolicy(
-      ["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"],
-      { expectedArtifactKind: "image" },
-    ),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "image", terminalRequired: true }]),
     shouldConvergeAfterToolStep: (context) => ({
       converge: context.toolEvidence.some((item) => item.toolName === "verify_artifact_acceptance" && !item.isError),
       reason: "artifact_acceptance_observed",

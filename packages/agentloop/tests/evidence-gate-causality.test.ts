@@ -21,6 +21,26 @@ function producerBindings(
   return kinds.map((evidenceKind) => ({ evidenceKind, capabilityId, resolvedToolNames: [toolName] }));
 }
 
+test("a semantic requirement without an admitted receipt producer cannot demand repeated acquisition", () => {
+  const required = ["source_summary", "record_counts", "explicit_caveats"];
+  const producers = producerBindings("computer_run_command", ["explicit_caveats"]);
+  const policy = runtimeStepToolProgressPolicy(required, { evidenceProducers: producers });
+  const state = deriveRuntimeStepEvidenceState({ policy, evidence: [{
+    toolCallId: "summarize", toolName: "computer_run_command", invokedToolName: "skill_fixture", isError: false,
+    result: JSON.stringify({ exitCode: 0, stdout: '{"rows":3,"total":2794}',
+      skillAction: { schema: "agentloop.skillActionInvocation/v1", actionId: "summarize" } }),
+  }] })!;
+  assert.deepEqual(required, ["source_summary", "record_counts", "explicit_caveats"], "the Plan contract remains intact");
+  assert.deepEqual(state.satisfiedEvidenceKinds, [], "stdout is never promoted to an authenticated receipt");
+  assert.deepEqual(state.missingToolEvidenceKinds, []);
+  assert.equal(state.nextAction, "submit_completion_candidate", "Assessment judges facts in the original Result");
+
+  const bound = runtimeStepToolProgressPolicy(required, { evidenceProducers: producerBindings("computer_run_command", ["source_summary"]) });
+  const missing = deriveRuntimeStepEvidenceState({ policy: bound, evidence: [] })!;
+  assert.deepEqual(missing.missingToolEvidenceKinds, ["source_summary"], "a declared producer still owns its receipt contract");
+  assert.equal(missing.nextAction, "acquire_source_evidence");
+});
+
 test("a command-backed source requires the bound Skill's authenticated workflow receipt", () => {
   const policy = runtimeStepToolProgressPolicy(["source_summary"], {
     evidenceProducers: [{ evidenceKind: "source_summary", capabilityId: "skill_source_provider.api.records", skillId: "records",

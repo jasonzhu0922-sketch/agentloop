@@ -2,17 +2,11 @@ export type RuntimeProfile = "general" | "artifact";
 export type RuntimeStatus = "ready" | "draining" | "offline";
 export type RuntimeKind = "cloud" | "local";
 
-export type ExecutionTarget =
-  | { readonly kind: "cloud_pool"; readonly profile?: RuntimeProfile; readonly region?: string }
-  | { readonly kind: "local_device"; readonly deviceId: string; readonly runtimeId: string };
-
-export type DataPolicy =
-  | { readonly mode: "cloud" }
-  | { readonly mode: "local" }
-  | { readonly mode: "strict_local" };
+export type ExecutionTarget = { readonly kind: "cloud_pool"; readonly profile?: RuntimeProfile; readonly region?: string };
+export type DataPolicy = { readonly mode: "cloud" };
 
 /** The data plane that actually executed a conversation turn. */
-export type ExecutionLocation = DataPolicy["mode"];
+export type ExecutionLocation = "cloud" | "local" | "strict_local"; // Historical provenance remains readable.
 
 export interface RuntimeInstance {
   readonly id: string;
@@ -62,12 +56,6 @@ export interface RuntimeDispatchEnvelope {
   readonly requestedModelKey?: string;
   readonly allowDangerousTools: boolean;
   readonly resourceRefs: readonly PortableResourceRef[];
-  /** Application-authorized Connector connection IDs. Host resolves them locally. */
-  readonly connectorConnectionIds?: readonly string[];
-  /** Opaque Local Agent capabilities. Absolute paths never cross this boundary. */
-  readonly localDirectoryScopeIds?: readonly string[];
-  /** Opaque IDs of uploaded sources owned by this exact Local Runtime. File bytes never cross the Router. */
-  readonly localUploadedSourceIds?: readonly string[];
 }
 
 export interface FinalTurnSummary {
@@ -305,20 +293,10 @@ export interface SubmitConversationTask {
   readonly input: string;
   readonly executionTarget?: ExecutionTarget;
   readonly dataPolicy?: DataPolicy;
-  readonly localDirectoryScopeIds?: readonly string[];
-  /** Local Runtime-owned uploaded-source IDs. Valid only with a local_device target. */
-  readonly localUploadedSourceIds?: readonly string[];
-  /**
-   * Replay-safe presentation metadata for Local Runtime uploads. Cloud
-   * attachment snapshots are derived from Router-owned resource references.
-   */
-  readonly messageAttachments?: readonly ConversationAttachmentSnapshot[];
   /** Optional explicit Host selection. Omit it to use Router load-balancing. */
   readonly requestedRuntimeId?: string;
   readonly requestedProfile?: RuntimeProfile;
   readonly requiredCapabilities?: readonly string[];
-  /** Application-authorized Connector connection IDs for this Run. */
-  readonly connectorConnectionIds?: readonly string[];
   readonly requestedModelKey?: string;
   readonly allowDangerousTools?: boolean;
   readonly resourceRefs?: readonly PortableResourceRef[];

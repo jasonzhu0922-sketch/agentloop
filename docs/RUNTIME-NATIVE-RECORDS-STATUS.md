@@ -36,13 +36,13 @@ Redis 启动要求 AOF 已启用、`appendfsync always`、`noeviction`、AOF 最
 | 宿主 | 默认 | 选择方法 |
 | --- | --- | --- |
 | Desktop | sqlite | 设备 .env 的 `AGENTLOOP_RUNTIME_STATE_BACKEND=sqlite|redis`；默认不连接 Runtime Redis/TiDB |
-| Local Runtime / Multi Runtime 的 Local Agent | sqlite | `LocalRuntimeHostOptions.stateConfig` / Manager `stateConfig`；Local Agent 环境变量同 Runtime Host，默认 sqlite |
+| Local Runtime 公共包 | sqlite | `LocalRuntimeHostOptions.stateConfig` / Manager `stateConfig`；Desktop 宿主按本机配置注入 |
 | 独立 Data Agent | redis | `DATA_AGENT_STATE_BACKEND=sqlite|redis` |
 | 独立 Report Agent | sqlite | `REPORT_AGENT_STATE_BACKEND=sqlite|redis` 或数据连接页保存后重启 |
 | Multi Runtime 服务端 Runtime Host | redis | `AGENTLOOP_RUNTIME_STATE_BACKEND=sqlite|redis` |
 | Account Service / Router / Web | 不属于 Runtime 执行状态宿主 | 原有身份/控制面 SQL 配置独立保留 |
 
-Desktop：设备 `.env` 可选择 Redis，必须配置 `AGENTLOOP_RUNTIME_REDIS_URL`、`AGENTLOOP_RUNTIME_REDIS_NAMESPACE`；按 Runtime storageKey 和账户隔离派生 namespace。Local Runtime 的本机配置、目录权限、Skill catalogue 与 Memory 库仍在 SQLite，执行证据通过统一记录接口读取。Memory 使用每 Run 持久游标，不依赖 SQLite rowid；升级时可幂等重扫。Local Agent 同样可使用上述环境变量，namespace 按 storageKey 派生。各设备须使用独立 base namespace。Local Runtime 的归档位于各 Runtime 根下 `runtime-state-archive`。
+Desktop：设备 `.env` 可选择 Redis，必须配置 `AGENTLOOP_RUNTIME_REDIS_URL`、`AGENTLOOP_RUNTIME_REDIS_NAMESPACE`；按 Runtime storageKey 和账户隔离派生 namespace。Local Runtime 的本机配置、目录权限、Skill catalogue 与 Memory 库仍在 SQLite，执行证据通过统一记录接口读取。Memory 使用每 Run 持久游标，不依赖 SQLite rowid；升级时可幂等重扫。Desktop namespace 按 storageKey 派生。各设备须使用独立 base namespace。Local Runtime 的归档位于各 Runtime 根下 `runtime-state-archive`。
 
 Data Agent：SQLite 文件 `DATA_AGENT_SQLITE_FILE`；Redis URL `DATA_AGENT_REDIS_URL`；namespace `DATA_AGENT_REDIS_STATE_PREFIX` 保持原来的绝对文件目录 SHA-256 推导公式，迁移机器应显式固定旧值。`DATA_AGENT_RUNTIME_ID` 指定执行分区。旧 `DATA_AGENT_REDIS_IMPORT_LEGACY=true` 不再执行启动导入，必须离线迁移；旧 changeset 字节限额不再适用。旧 TiDB URL/connection-settings 文件存在且未显式选择后端时拒绝启动，避免无声切换到空历史。可选后台摘要为 `DATA_AGENT_RUNTIME_SUMMARY_TIDB_URL`。
 

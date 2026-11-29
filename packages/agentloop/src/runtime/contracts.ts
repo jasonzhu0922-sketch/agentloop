@@ -341,6 +341,7 @@ export interface ModelAdapter {
 }
 
 export interface CapabilityGrant {
+  readonly evaluationContract?: import("../planning/evaluation-contract.ts").GoalEvaluationContract;
   readonly actorUserId: string;
   readonly runId: string;
   readonly planId?: string;

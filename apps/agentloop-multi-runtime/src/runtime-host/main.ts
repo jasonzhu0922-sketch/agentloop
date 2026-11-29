@@ -104,7 +104,8 @@ const planTemplateObserver = await loadOptionalPlanTemplateObserver({
     : { configPath: process.env.PLAN_TEMPLATE_CONFIG_PATH }),
 });
 const runs = new RunService({
-    executionRuntimeId: runtimeId,
+  enableGoalEvaluationContract: process.env.AGENTLOOP_GOAL_EVALUATION_CONTRACT_ENABLED === "true",
+  executionRuntimeId: runtimeId,
   requireExplicitModel: true,
   database: runtimeState,
   skills,

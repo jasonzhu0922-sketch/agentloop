@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import { resolve, sep } from "node:path";
 import type { JsonSchema } from "../runtime/contracts.ts";
 import { assertSkillInputSchema } from "./skill-input-schema.ts";
+import { AppError } from "../shared/errors.ts";
 
 export const SKILL_EXECUTION_MANIFEST_FILE = "agentloop.executors.json";
 
@@ -79,7 +80,8 @@ export async function readSkillExecutionManifest(packageRoot: string): Promise<r
 
 function parseManifest(value: unknown): readonly SkillExecutionEntrypoint[] {
   const root = record(value, "Skill execution manifest");
-  if (root.schema !== "agentloop.skillExecutors/v2") throw new Error("Skill execution manifest requires agentloop.skillExecutors/v2; migrate inputs to explicit schema/serialization and declare effect/replayPolicy (no legacy execution)");
+  if (root.schema !== "agentloop.skillExecutors/v2") throw new AppError("SKILL_PACKAGE_INVALID", "Skill execution manifest requires agentloop.skillExecutors/v2; migrate inputs to explicit schema/serialization and declare effect/replayPolicy (no legacy execution)", 422,
+    { reason: "skill_execution_manifest_version_unsupported", expectedSchema: "agentloop.skillExecutors/v2", ...(typeof root.schema === "string" ? { actualSchema: root.schema } : {}) });
   assertKeys(root, ["schema", "executors"], "Skill execution manifest");
   const executors = array(root.executors, "Skill execution manifest executors", 1, 16);
   const parsed = executors.map((entry) => parseEntrypoint(entry));

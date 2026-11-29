@@ -115,16 +115,4 @@ test("page wiring restores history after hydration and resets a new chat with a 
   await page.modelCatalog.load(context); // Same context: no catalog onChange callback.
   page.syncModelSelection();
   assert.equal(select.value, "cloud-first");
-  context = local;
-  active = history("loading-history", "cloud:cloud-second");
-  const loading = page.modelCatalog.load(context);
-  assert.equal(select.value, "");
-  await loading;
-  assert.equal(select.value, "cloud:cloud-second");
-  active = { id: "unhydrated", messages: [] };
-  page.syncModelSelection();
-  assert.equal(select.value, "local:first");
-  active.messages = history("unhydrated", "local:second").messages;
-  page.syncModelSelection();
-  assert.equal(select.value, "local:second");
 });

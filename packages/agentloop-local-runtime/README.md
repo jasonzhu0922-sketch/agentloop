@@ -4,6 +4,23 @@ Shared device-local execution for embedded hosts. The package has no dependency
 on an application directory, Router protocol, browser Session, device pairing or
 cloud authentication service.
 
+## Evaluation contract preview
+
+The trusted `LocalRuntimeFactory` accepts
+`AGENTLOOP_GOAL_EVALUATION_CONTRACT_ENABLED=true` in its
+`integrationEnvironment` to pin the new evaluation contract on new Runs. It is
+disabled by default pending release acceptance. Existing Runs retain their
+stored version. `AGENTLOOP_BROWSER_EXECUTABLE_PATH` selects the actual host
+Chromium executable; launch failure is unavailable capability, not a defective
+artifact. The public single-runtime facade currently has no dedicated option
+for this preview.
+
+Factory tests cover unavailable Chromium and, with
+`AGENTLOOP_TEST_BROWSER_EXECUTABLE_PATH` set, actual rendering, final delivery
+and identical contract/event restoration after reopen. These tests do not
+establish that an installed Desktop binary has loaded the new package. See
+[the verification record](../../docs/GOAL-EVALUATION-CONTRACT-IMPLEMENTATION-20261128.md).
+
 ## Public entry points
 
 | Import | Purpose |
@@ -236,3 +253,7 @@ OS SecretStore, installers and real-provider acceptance remain subsequent work. 
 Runtime 状态后端更新：设备 Desktop/Local Runtime/Local Agent 默认磁盘 SQLite；服务端 Runtime Host 默认内核原生 Redis（`AGENTLOOP_RUNTIME_STATE_BACKEND=sqlite|redis`）。Router/身份/业务 SQL 配置保持独立。旧文中 Runtime SQL 部署参数只适用于历史数据迁移。共享工作目录和归档卷必须持久化，Redis 需要 AOF、appendfsync always、noeviction；无故障降级、无启动自动迁移、无自动清理历史。完整接入、迁移与验证见仓库 `docs/RUNTIME-NATIVE-RECORDS-STATUS.md`。
 
 可选 Redis：Desktop 在设备 `.env` 设置 `AGENTLOOP_RUNTIME_STATE_BACKEND=redis`、`AGENTLOOP_RUNTIME_REDIS_URL`、`AGENTLOOP_RUNTIME_REDIS_NAMESPACE` 后重启；设备 base namespace 应唯一，应用继续按账户和 Runtime 隔离。Local Runtime 可通过类型化 `stateConfig(definition)` 传入内核配置，Local Agent 支持同名环境变量。默认仍是磁盘 SQLite；本机配置和 Memory 库独立，执行证据均从统一状态接口读取。切换不自动复制历史，须使用内核离线迁移命令；安装包提供 `agentloop-runtime-state`。
+
+## 应用宿主边界（2026-11-28）
+
+Desktop 是本包的设备端宿主。Multi Runtime 已移除旧 Local Agent 应用及配对链路，本包继续保留本机 Runtime、授权、账号配置和生命周期能力。未来远程执行由 Multi Runtime 对接 Desktop，不另建设备端宿主；当前未实现该协议。旧文中 Local Agent 环境变量和迁移说明属于历史部署资料，不能作为当前 Multi Runtime 的启动方式。

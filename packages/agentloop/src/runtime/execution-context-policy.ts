@@ -132,7 +132,7 @@ export function buildStepRuntimeContextSnapshot(input: {
         ...(hasStructuredJsonArtifactDependencies
           ? {
             structuredArtifactConsumptionDiscipline:
-              "Structured artifact rule: consume the bound Result with read_result first, inspect manifest table entries, then route JSON, JSONL, and structured Runtime results to computer_read_json (JSON Pointer and array windows); use computer_summarize_table_artifact for a compact manifest-wide scan. Use computer_search_text only for an unknown location in plain text or when the structured profile is insufficient. Its contextBefore/contextAfter are line counts 0-20, maxMatches is 1-200; use computer_read_file or read_result for character windows.",
+              "Consume bound evidence with read_result first. Read JSON files using computer_read_file select.kind=json; copy nextRead for paging. Use computer_inspect_table for structure and samples; computer_compute_table requires explicit table selections and source version, and computer_search_text when the needed location is unknown.",
           }
           : {}),
         ...(evidenceAcquisitionDiscipline === undefined ? {} : { evidenceAcquisitionDiscipline }),
@@ -538,7 +538,7 @@ function skillArtifactWorkflowDiscipline(
       "If computer_run_command cwd is a read-only @skills/<name> root, invoke its package entrypoint directly with relative script arguments such as scripts/<script>; never create outputs relative to that root.",
       "While cwd is @skills/<name>, every writable argument such as --workspace, --output, --outdir, input-output workspace paths, or generated source paths must be an absolute path under writableWorkspaceRoot.",
       "After the required Skill entrypoint and generated brief/readiness file are read, move to authoring or building the artifact. Do not continue listing, searching, or reading Skill references unless a validator, build, render, or acceptance diagnostic identifies a concrete missing field or contract.",
-      "Do not add optional strict QA or fail-on-warning command flags merely because a Skill supports them. Use strict QA gates only when the currentPlanStep evidenceContract, the user request, or a concrete Skill delivery rubric requires that QA evidence; otherwise surface warnings and continue toward artifact_path, artifact_non_empty, artifact_openable, format_matches_request, and artifact_acceptance.",
+      "Do not add optional strict QA or fail-on-warning command flags merely because a Skill supports them. Use strict QA gates only when the currentPlanStep evidenceContract, the user request, or a concrete Skill delivery rubric requires that QA evidence; otherwise surface warnings and complete only the declared evidenceContract. Runtime still records current-version file evidence; verifier availability must not add acceptance, openability, or format-check obligations.",
       "Completion still requires the currentPlanStep evidenceContract; Skill instructions, command success, and fileChanges are inputs to that evidence, not terminal completion by themselves.",
     ],
   };

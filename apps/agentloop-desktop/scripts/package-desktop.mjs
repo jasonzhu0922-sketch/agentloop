@@ -26,7 +26,7 @@ if (update?.sequence > 1 && !nativeBaseline) throw new Error('Desktop updates re
 if (nativeBaseline && !isAbsolute(nativeBaseline)) throw new Error('Desktop native baseline must be an absolute application path');
 // macOS must distinguish two native installs with the same product version.
 const buildVersion = String(update?.sequence ?? manifest.version);
-const pythonRequirements = join(repositoryRoot, 'apps/agentloop-multi-runtime/requirements.local-agent.txt');
+const pythonRequirements = join(repositoryRoot, 'apps/agentloop-desktop/requirements.txt');
 const customOutput = process.env.AGENTLOOP_DESKTOP_PACKAGE_OUTPUT;
 if (customOutput && (!isAbsolute(customOutput) || existsSync(customOutput))) throw new Error('Desktop custom output must be a new absolute directory');
 const output = customOutput

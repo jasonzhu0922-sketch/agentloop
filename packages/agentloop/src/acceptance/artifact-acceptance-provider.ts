@@ -30,6 +30,7 @@ export interface ArtifactAcceptanceProviderResult {
 
 export interface ArtifactAcceptanceProvider {
   readonly id: string;
+  readonly capabilities?: readonly import("./verification-capabilities.ts").ArtifactVerificationCapability[];
   supports(query: ArtifactAcceptanceProviderQuery): boolean;
   verify(request: ArtifactAcceptanceProviderRequest): Promise<ArtifactAcceptanceProviderResult>;
 }

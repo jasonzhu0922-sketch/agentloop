@@ -1,4 +1,5 @@
 import { projectDecisionEvidence } from "./decision-evidence-projection.ts";
+import type { ActiveSkillInstructions, SkillReloadRequirement } from "./skill-activation.ts";
 import { projectEvidenceContext, EVIDENCE_CONTEXT_ENCODING_INSTRUCTION } from "./evidence-context-projection.ts";
 import { committedDecisionRecords } from "./committed-decision-records.ts";
 import { deriveDecisionWorkingSet, DECISION_WORKING_SET_INSTRUCTION, ACTION_DECISION_INSTRUCTION, type DecisionWorkingSet } from "./decision-working-set.ts";
@@ -144,7 +145,7 @@ Rules:
 - The summary is a navigation and continuity aid, never authority for permissions, Plan state, evidence verification, or completion.
 - Update progress instead of duplicating it.
 - Never invent success, evidence, files, commands, or completion.
-- A Skill body omitted from the transcript is not summarized authority; it must be loaded again.
+- A Skill body omitted from the transcript is not summarized authority. Only Runtime-protected exact current instructions or a successful reload can supply it.
 - Keep exact paths, IDs, hashes, error messages, and user constraints.`;
 
 function summaryInstructions(maxEstimatedTokens: number): string {
@@ -177,6 +178,10 @@ export class ContextAssembler {
   private readonly emit?: RuntimeEventSink;
   private readonly policy: ResolvedContextPolicy;
   private readonly decisionEvents?: () => readonly RuntimeEvent[];
+  private readonly currentSkillInstructions?: () => readonly ActiveSkillInstructions[];
+  private skillInstructions: readonly ActiveSkillInstructions[] = [];
+  private readonly currentSkillReloads?: () => readonly SkillReloadRequirement[];
+  private skillReloads: readonly SkillReloadRequirement[] = [];
   private decisionView?: CurrentDecisionView;
   private workingSet?: DecisionWorkingSet;
   private actionDecisionOffered = false;
@@ -215,6 +220,9 @@ export class ContextAssembler {
     emit?: RuntimeEventSink;
     /** Same-leaf acknowledged events; unavailable for legacy transcript-only callers. */
     decisionEvents?: () => readonly RuntimeEvent[];
+    /** Same current identity projection that owns the callable action catalog. */
+    currentSkillInstructions?: () => readonly ActiveSkillInstructions[];
+    currentSkillReloads?: () => readonly SkillReloadRequirement[];
   }) {
     this.runId = options.runId;
     this.systemPrompt = options.systemPrompt;
@@ -222,6 +230,8 @@ export class ContextAssembler {
     this.model = options.model;
     this.emit = options.emit;
     this.decisionEvents = options.decisionEvents;
+    this.currentSkillInstructions = options.currentSkillInstructions;
+    this.currentSkillReloads = options.currentSkillReloads;
     this.policy = resolvePolicy(options.model, options.policy);
   }
 
@@ -250,6 +260,12 @@ export class ContextAssembler {
     const readable = tools.some(tool => tool.name === "read_result"
       && JSON.stringify(tool.inputSchema).includes("producer_exchange") && JSON.stringify(tool.inputSchema).includes("step_history"));
     const derived = deriveDecisionWorkingSet({ runId: this.runId, messages, currentView: this.decisionView,
+      // An effectful committed result must be consumed once beside its actual call.
+      // Otherwise old retained loads become the native conversation frontier
+      // while the new effect only appears in structured context, encouraging
+      // another proposal for an operation that already ran. Subsequent
+      // committed decisions can release it through the ordinary projection.
+      retainUnconsumedEffects: true,
       materializeObservations: this.model.completedExchangePolicy === "releasable" && readable,
       // Preserve large native read windows' first-consumption protection and
       // reference lifecycle instead of pinning expanded bodies in fixed state.
@@ -360,6 +376,7 @@ export class ContextAssembler {
   }
 
   activeSkillNames(messages: readonly ModelMessage[]): ReadonlySet<string> {
+    if (this.currentSkillInstructions) return new Set(this.skillInstructions.map(skill => skill.name));
     const calls = new Map<string, string>();
     for (let index = this.firstKeptMessageIndex; index < messages.length; index += 1) {
       const message = messages[index];
@@ -387,6 +404,7 @@ export class ContextAssembler {
     signal?: AbortSignal,
   ): Promise<ContextAssembly> {
     assertClosedToolProtocol(canonicalMessages);
+    this.refreshSkillInstructions();
     await this.refreshDecisionWorkingSet(canonicalMessages, tools);
     this.refreshToolResultCatalog(canonicalMessages);
     const usableInputTokens = this.policy.contextWindowTokens
@@ -395,9 +413,10 @@ export class ContextAssembler {
     let runtimeContext = this.currentRuntimeContext();
     let fixedTokens = this.estimateInvocationTokens(tools, runtimeContext, []);
     if (fixedTokens >= usableInputTokens) {
-      throw contextBudgetError("System prompt and Tool schemas leave no message budget", {
+      throw contextBudgetError("System prompt, protected Skill instructions and Tool schemas leave no message budget", {
         fixedTokens,
         usableInputTokens,
+        protectedSkillInstructions: this.skillInstructionDiagnostics(),
       });
     }
 
@@ -483,6 +502,8 @@ export class ContextAssembler {
         usableInputTokens,
         prunedToolResultCount: this.prunedToolResults.size,
         hasSummary: this.summary !== undefined,
+        skillInstructions: this.skillInstructionDiagnostics(),
+        skillReloadRequired: this.skillReloads,
         executionHistoryPolicy: this.policy.executionHistoryProjection === "current" ? EXECUTION_HISTORY_POLICY : "canonical",
         ...this.historyProjectionTelemetry(canonicalMessages),
       },
@@ -510,6 +531,7 @@ export class ContextAssembler {
     signal?: AbortSignal,
   ): Promise<boolean> {
     assertClosedToolProtocol(canonicalMessages);
+    this.refreshSkillInstructions();
     await this.refreshDecisionWorkingSet(canonicalMessages, tools);
     this.refreshToolResultCatalog(canonicalMessages);
     const runtimeContext = this.currentRuntimeContext();
@@ -686,6 +708,16 @@ export class ContextAssembler {
       // write bodies age out only through whole-exchange compaction.
       if (message.role !== "tool") {
         tail.push(message);
+        continue;
+      }
+      if (this.currentSkillInstructions && message.name === "load_skill" && !message.isError) {
+        const current = this.skillInstructions.find(skill => skill.sourceToolCallId === message.toolCallId);
+        tail.push({ ...message, content: JSON.stringify({ schema: "agentloop.skillInstructionReceipt/v1",
+          sourceToolCallId: message.toolCallId,
+          residency: current ? "active_runtime_context" : "historical_result",
+          ...(current ? { activation: current.activation, bodySha256: current.bodySha256 } : {}),
+          instruction: current ? "Exact instructions are in active_skill_instructions." : "Historical load; reload to select this Skill again.",
+        }) });
         continue;
       }
       const pruned = this.prunedToolResults.get(message.toolCallId);
@@ -1005,7 +1037,7 @@ export class ContextAssembler {
     const expiredSkillNames = [...activeBefore].filter((name) => !activeAfter.has(name));
     for (const name of expiredSkillNames) {
       await this.emitEvent({
-        type: "skill.activation.expired",
+        type: "context.skill_body_omitted",
         data: { name, contextEpoch: this.contextEpoch, reason: "load_skill_result_compacted" },
       });
     }
@@ -1028,6 +1060,7 @@ export class ContextAssembler {
         compactionAttempt: this.compactionAttempt,
         compactedToolCallIds,
         expiredSkillNames,
+        protectedSkillInstructions: this.skillInstructionDiagnostics(),
         usage: summaryResult.usage,
       },
     });
@@ -1306,6 +1339,16 @@ export class ContextAssembler {
     const id = `${this.runId}:${this.runtimeContextBase.phase}:context:${proposal?.epoch ?? this.contextEpoch}:${this.contextRevision}`;
     const content = [
       this.runtimeContextBase.content,
+      ...(this.skillInstructions.length === 0 ? [] : [
+        '<active_skill_instructions source="server" encoding="json">',
+        JSON.stringify(this.skillInstructions).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e").replaceAll("&", "\\u0026"),
+        '</active_skill_instructions>',
+      ]),
+      ...(this.skillReloads.length === 0 ? [] : [
+        '<skill_reload_required source="server" encoding="json">',
+        JSON.stringify(this.skillReloads).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e").replaceAll("&", "\\u0026"),
+        '</skill_reload_required>',
+      ]),
       ...(this.policy.executionHistoryProjection !== "current" ? [] : [
         '<decision_working_set source="server" encoding="json">',
         JSON.stringify(this.workingSetWithExactEvidence()),
@@ -1316,7 +1359,7 @@ export class ContextAssembler {
         summary,
         "</structured_summary>",
         "<skill_disclosure_rule>",
-        "The summary never substitutes for exact Skill instructions. Reload any Skill you intend to continue applying when its load_skill result is absent from the recent transcript tail.",
+        "The summary never substitutes for exact Skill instructions. Use the exact current bodies in active_skill_instructions; when no current body is present, load the Skill before applying it. Historical load messages do not select a Skill.",
         "</skill_disclosure_rule>",
       ]),
       ...(this.decisionContextProtocol === undefined ? [] : [
@@ -1338,7 +1381,7 @@ export class ContextAssembler {
           schema: "agentloop.resultContext/v1",
           results: this.resultContextEntries,
           ...(this.contentReferenceCoverage.length === 0 ? {} : { contentReferenceCoverage: this.contentReferenceCoverage }),
-          readProtocol: "Use the existing Result identity. For exact prior Tool output, use read_result with resultId and an optional pointer/window. For raw contentReference data, use computer_read_file with its selector path, not read_result. When a reference is at most 12000 characters, read characterOffset 0 with characterLimit 12000 once; otherwise continue from nextCharacterOffset without overlap. contentReferenceCoverage records already acquired raw ranges. For agentloop.jsonRead/v1 use query.resultPointer, not query.sourcePointer. Never create a second result identity.",
+          readProtocol: "Use read_result(resultId) for committed output; use computer_read_file(path, select) for raw files. Copy nextRead to continue. contentReferenceCoverage tracks acquired raw ranges. JSON receipts expose resultPointer for stored values and sourcePointer for the file. Preserve the original Result identity.",
         }),
         "</runtime_result_context>",
       ]),
@@ -1371,6 +1414,21 @@ export class ContextAssembler {
 
   private runtimePromptAugmentationIds(): readonly string[] {
     return [...this.runtimePromptAugmentations.keys()];
+  }
+
+  private refreshSkillInstructions(): void {
+    const next = this.currentSkillInstructions?.() ?? [];
+    const reloads = this.currentSkillReloads?.() ?? [];
+    if (JSON.stringify(next) === JSON.stringify(this.skillInstructions) && JSON.stringify(reloads) === JSON.stringify(this.skillReloads)) return;
+    this.skillInstructions = next;
+    this.skillReloads = reloads;
+    this.contextRevision += 1;
+    this.invalidateSnapshot();
+  }
+
+  private skillInstructionDiagnostics(): readonly Record<string, unknown>[] {
+    return this.skillInstructions.map(({ body, ...identity }) => ({ ...identity, characters: body.length,
+      residency: "protected_runtime_context", contextEpoch: this.contextEpoch }));
   }
 
   private workingSetWithExactEvidence(): Record<string, unknown> {
@@ -1406,7 +1464,7 @@ export class ContextAssembler {
 function isExplicitContentRead(message: ModelMessage | undefined): boolean {
   if (message?.role !== "tool" || message.isError) return false;
   const value = parseJsonRecord(message.content);
-  if (message.name === "computer_read_json" && value?.schema === "agentloop.jsonRead/v1") {
+  if (["computer_read_file", "computer_read_json"].includes(message.name ?? "") && value?.schema === "agentloop.jsonRead/v1") {
     return Array.isArray(value.queries) && value.queries.some(query => {
       const entry = recordValue(query);
       return entry !== undefined && (Object.hasOwn(entry, "value") || Object.hasOwn(entry, "values"));
@@ -1531,7 +1589,7 @@ function serializeForSummary(message: ModelMessage, toolResultLimit: number): st
     ].filter(Boolean).join("\n");
   }
   if (message.name === "load_skill") {
-    return `[Tool result load_skill id=${message.toolCallId}]: Exact Skill body omitted from compaction input; reload after compaction; sha256=${digest(message.content)}; characters=${message.content.length}`;
+    return `[Tool result load_skill id=${message.toolCallId}]: Exact Skill body omitted from compaction input; the summary cannot authorize it; current Runtime-protected instructions or a successful reload are required; sha256=${digest(message.content)}; characters=${message.content.length}`;
   }
   const structuredEvidence = preserveResultRef(
     structuredToolEvidenceProjection(message.content),
@@ -1630,6 +1688,22 @@ function structuredToolEvidenceProjection(content: string): string | undefined {
   const commandView = projectCommandResult(value);
   if (commandView !== undefined) return JSON.stringify(commandView);
   if (value.schema === "agentloop.contextCommandResult/v1") return undefined;
+  // Neutral table receipts preserve the bounded observed data plus scoped coverage.
+  // Runtime ResultRef is attached separately; resultArtifact never replaces that identity.
+  if (value.schema === "agentloop.tableInspection/v1" || value.schema === "agentloop.tableComputation/v1") {
+    return JSON.stringify(omitUndefinedDeep({
+      schema: "agentloop.contextTableObservation/v1", sourceSchema: value.schema,
+      source: value.source, tables: value.tables, tableCount: value.tableCount,
+      results: value.results, coverage: value.coverage, resultArtifact: value.resultArtifact,
+      nextRead: value.nextRead, caveats: value.caveats,
+      evidenceReceipt: (() => {
+        const receipt = recordValue(value.evidenceReceipt);
+        return receipt === undefined ? undefined : { schema: receipt.schema, sourceType: receipt.sourceType,
+          receiptId: receipt.receiptId, evidenceKinds: receipt.evidenceKinds };
+      })(),
+      instruction: "Use observed structure/values directly. Coverage describes selected stored inputs, processing and returned items separately; it does not prove a business conclusion. Copy nextRead for catalog paging. Read omitted computation output from resultArtifact with computer_read_file, or this committed envelope through read_result using resultId.",
+    }));
+  }
   const receipt = recordValue(value.evidenceReceipt);
   if (receipt === undefined) return undefined;
   const sourceRefs = Array.isArray(receipt.sourceRefs) ? receipt.sourceRefs : [];
@@ -1676,11 +1750,11 @@ function structuredToolEvidenceProjection(content: string): string | undefined {
       evidenceKinds: recordValue(receipt.evidenceKinds),
     },
     instruction: sourceContent !== undefined
-      ? "sourceContent.text is the actual fetched source window, not a search snippet. Ground factual claims only in readable text in this window or a committed content-reference read; titles, URLs, navigation, and metadata alone do not establish the requested facts. Do not fill absent or contradictory facts from memory or a prior rejected draft. If complete is true, use this text directly without rereading it. Otherwise use computer_read_file with contentLocation.path, characterOffset (0-based), and characterLimit up to 12000 to read only the needed omitted range; computer_read_json supports JSON Pointer windows. The Runtime computes the content digest from the file it reads. read_result reads the Tool-result envelope rather than the raw file. Do not refetch merely to recover omitted text."
+      ? "sourceContent.text is the actual fetched source window, not a search snippet. Ground factual claims only in readable text in this window or a committed content-reference read; titles, URLs, navigation, and metadata alone do not establish the requested facts. Do not fill absent or contradictory facts from memory or a prior rejected draft. If complete is true, use this text directly without rereading it. Otherwise read omitted content from contentLocation.path using computer_read_file with select.kind=characters or json. Copy nextRead to continue; do not refetch."
       : contentLocation !== undefined
       ? CONTENT_REFERENCE_READ_INSTRUCTION
       : analysisResultRef !== undefined
-      ? "This is a durable deterministic analysis result. Use its resultPointer or groupsPointer with computer_read_json and an offset/limit window whenever exact values are needed; do not infer omitted groups from the receipt."
+      ? "This is a durable deterministic analysis result. Use computer_read_file select.kind=json with queries selecting resultPointer or groupsPointer; itemOffset/itemCount page arrays. Do not infer omitted groups."
       : sourceType === "uploaded_source"
       ? "Use read_source with sourceId, chunkIndex, and maxChunks for extracted uploaded-source content; chunkIndex plus maxChunks reads a consecutive window starting at chunkIndex. When original file bytes are required, use materialize_source_file if it is available and then operate only on its returned relative workspace path. Uploaded sources are not filesystem paths; do not search upload storage roots or other conversation directories to recover them."
       : "Use these structured facts and sourceRefs. Reread explicit paths/ranges only when exact omitted text is required.",
@@ -1737,7 +1811,7 @@ function isBoundedReferenceWindow(message: ModelMessage | undefined): boolean {
     if (!("value" in value)) return false;
     return JSON.stringify(value.value).length <= CONTENT_REFERENCE_WINDOW_CHARACTERS;
   }
-  return message.name === "computer_read_json" && value?.schema === "agentloop.jsonRead/v1"
+  return ["computer_read_file", "computer_read_json"].includes(message.name ?? "") && value?.schema === "agentloop.jsonRead/v1"
     && Array.isArray(value.queries) && value.queries.length > 0
     && message.content.length <= CONTENT_REFERENCE_WINDOW_CHARACTERS;
 }
@@ -1903,10 +1977,10 @@ function structuredToolResultProjection(toolName: string, content: string): stri
   }
   if (recordValue(value.evidenceReceipt) !== undefined) return undefined;
   const schema = stringValue(value.schema);
-  if (toolName === "computer_read_file" && stringValue(value.revisionId) !== undefined) {
+  if (toolName === "computer_read_file" && schema !== "agentloop.jsonRead/v1" && stringValue(value.revisionId) !== undefined) {
     return JSON.stringify(omitUndefinedDeep({
       schema: "agentloop.contextFileRead/v1",
-      path: value.resolvedPath ?? value.requestedPath,
+      path: value.resolvedPath ?? value.requestedPath ?? value.path,
       revisionId: value.revisionId,
       bytes: value.bytes,
       truncated: value.truncated,
@@ -1914,6 +1988,7 @@ function structuredToolResultProjection(toolName: string, content: string): stri
       limit: value.limit,
       totalLines: value.totalLines,
       nextOffset: value.nextOffset,
+      nextRead: value.nextRead,
       ranges: Array.isArray(value.ranges) ? value.ranges.map((range) => {
         const item = recordValue(range);
         return item === undefined ? undefined : {
@@ -1945,6 +2020,7 @@ function structuredToolResultProjection(toolName: string, content: string): stri
       characterOffset: value.characterOffset,
       returnedCharacters: value.returnedCharacters,
       nextCharacterOffset: value.nextCharacterOffset,
+      nextRead: value.nextRead,
       complete: value.complete,
       preview: typeof value.content === "string" ? value.content.slice(0, 800) : undefined,
       stdout: typeof value.stdout === "string" ? value.stdout.slice(0, 800) : undefined,
@@ -1952,16 +2028,17 @@ function structuredToolResultProjection(toolName: string, content: string): stri
       instruction: CONTENT_REFERENCE_READ_INSTRUCTION,
     }));
   }
-  if (toolName === "computer_read_json" && schema === "agentloop.jsonRead/v1") {
+  if (["computer_read_file", "computer_read_json"].includes(toolName) && schema === "agentloop.jsonRead/v1") {
     const queries = projectJsonReadQueries(value.queries);
     return JSON.stringify(omitUndefinedDeep({
       schema: "agentloop.contextJsonRead/v1",
       resultRef: resultRefProjection(value.resultRef),
+      path: value.path, sha256: value.sha256, revisionId: value.revisionId,
       bytes: value.bytes, root: value.root,
       queries,
       caveats: value.caveats,
       valuesOmitted: queries?.some(query => query?.valueOmitted === true) ?? false,
-      instruction: "Query values with valueOmitted=false are retained complete; use them directly. Omitted values remain in Runtime storage. Read only needed omitted values with read_result, the same resultRef.resultId and the query's resultPointer (for example /queries/0/value). sourcePointer and nextOffset address the original file through computer_read_json, not the stored Result slice. Do not rerun source extraction solely to recover omitted values. Cross-step input Results still require formal read_result consumption.",
+      instruction: "Use retained values directly. For omitted stored values, use read_result with this resultId and resultPointer. Copy query.nextRead to continue the original file. Consume bound cross-step Results with read_result before use.",
     }));
   }
   if (schema === "agentloop.artifactAcceptance/v1") {
@@ -2400,6 +2477,8 @@ function compactEvidenceFactForLedger(value: unknown): unknown {
   const sections = compactNameValueArray(record.sections, 6, 240);
   return omitUndefinedDeep({
     kind: stringValue(record.kind),
+    coverage: recordValue(record.coverage),
+    resultArtifact: recordValue(record.resultArtifact),
     rootId: stringValue(record.rootId),
     path: stringValue(record.path),
     url: stringValue(record.url),
@@ -2737,11 +2816,13 @@ function resultContextSelectors(
       return characters === undefined || characters === 0 ? [] : [{ pointer: `/${name}`, characters }];
     });
   }
-  if (toolName === "computer_read_json" && Array.isArray(value.queries)) {
+  if (["computer_read_file", "computer_read_json"].includes(toolName) && Array.isArray(value.queries)) {
     return value.queries.slice(0, 24).flatMap((query) => {
       const record = recordValue(query);
       if (record === undefined) return [];
-      return [omitUndefinedDeep({ pointer: record.pointer, offset: record.offset, limit: record.limit }) as Record<string, unknown>];
+      return [omitUndefinedDeep({ pointer: record.resultPointer ?? record.pointer,
+        offset: record.resultPointer === undefined ? record.offset : (typeof record.offset === "number" ? 0 : undefined),
+        limit: record.returned ?? record.limit, sourcePointer: record.sourcePointer, sourceOffset: record.offset, nextRead: record.nextRead }) as Record<string, unknown>];
     });
   }
   if (toolName === "computer_read_file") {

@@ -7,7 +7,6 @@ import { fileURLToPath } from "node:url";
 import { serveInstaller } from "./installer-downloads.mjs";
 import { proxyRuntimeControl } from "./runtime-control-proxy.mjs";
 import { createDevRuntimeControl } from "./dev-runtime-control.mjs";
-import { localAgentUrl as resolveLocalAgentUrl } from "../src/shared/local-agent-endpoint.mjs";
 
 const root = resolve(fileURLToPath(new URL(".", import.meta.url)));
 const sharedPreview = fileURLToPath(new URL("../../../packages/agentloop-artifact-preview/dist/index.js", import.meta.url));
@@ -20,14 +19,13 @@ const routerUrl = process.env.ROUTER_URL ?? "http://127.0.0.1:8788";
 // upstream: a container reaches `router` over its Compose network, whereas a
 // paired Local Runtime Agent must receive the externally routable URL.
 const routerPublicUrl = process.env.ROUTER_PUBLIC_URL ?? routerUrl;
-const localAgentUrl = resolveLocalAgentUrl();
 const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".png": "image/png" };
 
-export function runtimeConfigScript(apiUrl, agentUrl = localAgentUrl, runtimeControl = {}) {
+export function runtimeConfigScript(apiUrl, runtimeControl = {}) {
   // Browser traffic stays same-origin even when Web and Router are separate
   // processes. The configured Router URL is consumed by this server's proxy,
   // not copied into browser state where port/CORS drift can break live Runs.
-  return `globalThis.AGENTLOOP_ROUTER_URL = "/api";\nglobalThis.AGENTLOOP_ROUTER_PUBLIC_URL = ${JSON.stringify(String(apiUrl).trim())};\nglobalThis.AGENTLOOP_LOCAL_AGENT_URL = ${JSON.stringify(String(agentUrl).trim())};\nglobalThis.AGENTLOOP_RUNTIME_CONTROL_DEV_MODE = ${runtimeControl.devMode === true ? "true" : "false"};\nglobalThis.AGENTLOOP_RUNTIME_CONTROL_DEV_TOKEN = ${JSON.stringify(runtimeControl.devToken ?? "")};\n`;
+  return `globalThis.AGENTLOOP_ROUTER_URL = "/api";\nglobalThis.AGENTLOOP_ROUTER_PUBLIC_URL = ${JSON.stringify(String(apiUrl).trim())};\nglobalThis.AGENTLOOP_RUNTIME_CONTROL_DEV_MODE = ${runtimeControl.devMode === true ? "true" : "false"};\nglobalThis.AGENTLOOP_RUNTIME_CONTROL_DEV_TOKEN = ${JSON.stringify(runtimeControl.devToken ?? "")};\n`;
 }
 
 export function staticFilePath(pathname) {
@@ -38,7 +36,6 @@ export function staticFilePath(pathname) {
     ? "pages/app.html"
     : (decodedPathname === "/login" || decodedPathname === "/register" || decodedPathname === "/login.html"
       ? "pages/login.html"
-      : decodedPathname === "/downloads" || decodedPathname === "/downloads/" ? "pages/downloads.html"
         : decodedPathname === "/cloud-models" || decodedPathname === "/cloud-models/" ? "pages/cloud-models.html"
         : decodedPathname === "/cloud-skills" || decodedPathname === "/cloud-skills/" ? "pages/cloud-skills.html"
           : decodedPathname === "/cloud-mcp" || decodedPathname === "/cloud-mcp/" ? "pages/cloud-mcp.html" : decodedPathname.slice(1));
@@ -46,8 +43,7 @@ export function staticFilePath(pathname) {
   return file === root || file.startsWith(`${root}${sep}`) ? file : undefined;
 }
 
-export function createWebServer({ installerDirectory = process.env.LOCAL_AGENT_DOWNLOADS_DIR,
-  desktopUpdateDirectory = process.env.DESKTOP_UPDATE_DIR,
+export function createWebServer({ desktopUpdateDirectory = process.env.DESKTOP_UPDATE_DIR,
   runtimeControlSocket = process.env.RUNTIME_CONTROL_SOCKET,
   runtimeControlDevMode = process.env.RUNTIME_CONTROL_DEV_MODE === "1",
   runtimeControlDevRoot = process.env.RUNTIME_CONTROL_DEV_ROOT ?? "./data/local/cloud-skills",
@@ -69,10 +65,6 @@ export function createWebServer({ installerDirectory = process.env.LOCAL_AGENT_D
       const operationPath = pathname.slice("/api/operations".length);
       if (devRuntimeControl) await devRuntimeControl.handle(request, response, operationPath);
       else await proxyRuntimeControl(request, response, runtimeControlSocket, operationPath);
-      return;
-    }
-    if (pathname.startsWith("/downloads/local-agent/")) {
-      await serveInstaller(request, response, pathname, installerDirectory);
       return;
     }
     if (pathname.startsWith('/downloads/desktop/')) {
@@ -104,7 +96,7 @@ export function createWebServer({ installerDirectory = process.env.LOCAL_AGENT_D
     if (pathname === "/runtime-config.js") {
       response.statusCode = 200;
       response.setHeader("content-type", types[".js"]);
-      response.end(runtimeConfigScript(routerPublicUrl, localAgentUrl, { devMode: Boolean(devRuntimeControl), devToken: devRuntimeControl ? runtimeControlDevToken : "" }));
+      response.end(runtimeConfigScript(routerPublicUrl, { devMode: Boolean(devRuntimeControl), devToken: devRuntimeControl ? runtimeControlDevToken : "" }));
       return;
     }
     if (pathname === "/artifact-preview.js") {

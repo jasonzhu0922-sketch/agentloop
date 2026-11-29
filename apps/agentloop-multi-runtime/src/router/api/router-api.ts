@@ -4,15 +4,9 @@ import { assertUploadedSourceContent } from "@zhujun/agentloop";
 import type { RuntimeArtifact, RuntimeArtifactPreview, RuntimeCommandOutput, RuntimeDispatchEnvelope, RuntimeHumanLoopRequest, RuntimeHumanLoopResponse, RuntimeModelSummary, RuntimeRecoveryDetail, RuntimeRoundHistoryEntry, RuntimeRunEvent, RuntimeRunStatus, RuntimeToolArguments, SubmitConversationTask } from "../../shared/contracts.ts";
 import { IdentityError, type IdentityService, type Principal } from "../identity/service.ts";
 import { ConversationDispatchInProgressError, ConversationRuntimeBindingError, RuntimeCapacityError, RuntimeDispatchOutcomeUnknownError } from "../ports/control-plane-contracts.ts";
-import { DeviceError, type DeviceRepository } from "../devices/device-service.ts";
 import { identityFromRequest, taskFromRequest, type RouterAttachmentBroker } from "./task-submission.ts";
-import { orderedLocalAgentReleases } from "../releases/local-agent-releases.ts";
 
 export { taskFromRequest } from "./task-submission.ts";
-
-interface LocalAgentControlPlane {
-  agentControl<T>(input: { readonly tenantId: string; readonly ownerUserId: string; readonly deviceId: string; readonly method: string; readonly payload?: Record<string, unknown> }): Promise<T>;
-}
 
 interface RouterTaskApi {
   inputMessages?(id: string): Promise<readonly RuntimeRunInputMessage[]>;
@@ -20,9 +14,6 @@ interface RouterTaskApi {
 
   submit(task: SubmitConversationTask): Promise<{ readonly id: string; readonly tenantId: string; readonly ownerUserId: string }>;
   models?(tenantId?: string, ownerUserId?: string): Promise<readonly RuntimeModelSummary[]>;
-  cloudModels?(tenantId: string, ownerUserId: string): Promise<readonly RuntimeModelSummary[]>;
-  completeCloudModel?(tenantId: string, ownerUserId: string, modelKey: string, invocation: unknown, signal?: AbortSignal): Promise<unknown>;
-  completeCloudModelStream?(tenantId: string, ownerUserId: string, modelKey: string, invocation: unknown, sink: (event: unknown) => void | Promise<void>, onRetry: (info: unknown) => void | Promise<void>, signal?: AbortSignal): Promise<unknown>;
   runtimes?(tenantId?: string, ownerUserId?: string): Promise<readonly { id: string; profile: string }[]>;
   conversations?(tenantId: string, ownerUserId: string, page: { readonly limit: number; readonly offset: number }): Promise<{
     readonly conversations: readonly {
@@ -76,31 +67,12 @@ interface RouterTaskApi {
   respondHumanLoop?(id: string, requestId: string, input: { readonly value: unknown; readonly expectedRevision: number }): Promise<{ readonly assignment: { readonly tenantId: string; readonly ownerUserId: string }; readonly response: RuntimeHumanLoopResponse } | undefined>;
 }
 
-export interface LocalAgentRelease {
-  readonly version: string;
-  readonly protocolVersion: string;
-  readonly platform: "darwin" | "windows" | "linux";
-  readonly arch: "arm64" | "x64";
-  readonly downloadUrl: string;
-  readonly sha256: string;
-  readonly signature: string;
-  readonly fileName?: string;
-  readonly size?: number;
-  readonly publishedAt?: string;
-  readonly releaseNotes?: string;
-  readonly launchUrl?: string;
-}
-
 export function createRouterHttpServer(router: RouterTaskApi, options: {
   readonly identity?: Pick<IdentityService, "register" | "login" | "authenticate" | "revoke">;
-  readonly devices?: Pick<DeviceRepository, "issueRegistrationToken" | "registerAgent" | "heartbeat" | "authenticateAgent" | "list" | "revoke" | "revokeLocalSessions" | "issueLocalSession" | "authorizeLocalSession">;
   readonly attachments?: RouterAttachmentBroker;
   readonly runtimeAttachmentToken?: string;
   readonly runtimeDispatchToken?: string;
   readonly webOrigin?: string;
-  readonly localAgentReleases?: readonly LocalAgentRelease[];
-  readonly localAgentReleaseSource?: () => Promise<readonly LocalAgentRelease[]>;
-  readonly localAgentControl?: LocalAgentControlPlane;
 } = {}): Server {
   return createServer(async (request, response) => {
     try {
@@ -108,15 +80,6 @@ export function createRouterHttpServer(router: RouterTaskApi, options: {
       if (request.method === "OPTIONS") return json(response, 204, undefined);
       const url = new URL(request.url ?? "/", "http://agentloop-router.local");
       if (request.method === "GET" && url.pathname === "/healthz") return json(response, 200, { status: "ok" });
-      // Installer metadata is public; opening Downloads in a separate tab must
-      // not depend on the business tab's sessionStorage or expose its identity.
-      if (request.method === "GET" && url.pathname === "/v1/local-agent/releases") {
-        try {
-          const releases = orderedLocalAgentReleases(await options.localAgentReleaseSource?.() ?? options.localAgentReleases ?? []);
-          response.setHeader("cache-control", "no-store");
-          return json(response, 200, { protocolVersion: "1", releases });
-        } catch { return json(response, 503, { error: "local_agent_releases_unavailable" }); }
-      }
       if (request.method === "POST" && (url.pathname === "/v1/auth/register" || url.pathname === "/v1/auth/login")) {
         if (options.identity === undefined) return json(response, 503, { error: "identity_not_configured" });
         const body = record(await readJson(request), "request body");
@@ -124,52 +87,6 @@ export function createRouterHttpServer(router: RouterTaskApi, options: {
           ? await options.identity.register(body.email, body.password)
           : await options.identity.login(body.email, body.password);
         return json(response, url.pathname.endsWith("register") ? 201 : 200, sessionResponse(session));
-      }
-      if (request.method === "POST" && url.pathname === "/v1/device-agent/register") {
-        if (options.devices === undefined) return json(response, 503, { error: "devices_not_configured" });
-        const body = record(await readJson(request), "request body");
-        const device = await options.devices.registerAgent({ registrationToken: body.registrationToken, displayName: body.displayName, publicKey: body.publicKey });
-        return json(response, 201, { device: { id: device.id, displayName: device.displayName, status: device.status, lastSeenAt: device.lastSeenAt, createdAt: device.createdAt }, agentToken: device.agentToken });
-      }
-      if (request.method === "POST" && url.pathname === "/v1/device-agent/heartbeat") {
-        if (options.devices === undefined) return json(response, 503, { error: "devices_not_configured" });
-        const authorization = Array.isArray(request.headers.authorization) ? request.headers.authorization[0] : request.headers.authorization;
-        return json(response, 200, { device: await options.devices.heartbeat(authorization?.replace(/^Bearer\s+/i, "")) });
-      }
-      if (url.pathname.startsWith("/v1/device-agent/") && url.pathname !== "/v1/device-agent/register" && url.pathname !== "/v1/device-agent/heartbeat" && url.pathname !== "/v1/device-agent/authorize-session") {
-        if (options.devices === undefined) return json(response, 503, { error: "devices_not_configured" });
-        const authorization = Array.isArray(request.headers.authorization) ? request.headers.authorization[0] : request.headers.authorization;
-        const agent = await options.devices.authenticateAgent(authorization?.replace(/^Bearer\s+/i, ""));
-        if (request.method === "GET" && url.pathname === "/v1/device-agent/models") {
-          return json(response, 200, { models: await router.cloudModels?.(agent.tenantId, agent.ownerUserId) ?? [] });
-        }
-        if (request.method === "POST" && url.pathname === "/v1/device-agent/model-completions") {
-          const body = record(await readJson(request), "request body");
-          if (typeof body.modelKey !== "string" || body.invocation === undefined) return json(response, 400, { error: "model_invocation_invalid" });
-          if (router.completeCloudModelStream === undefined) return json(response, 503, { error: "model_invocation_unavailable" });
-          response.statusCode = 200;
-          response.setHeader("content-type", "application/x-ndjson");
-          response.setHeader("cache-control", "no-store");
-          const { invocationFrom, responseAbortSignal, writeModelRecord } = await import("../../shared/model-proxy.ts");
-          try {
-            const result = await router.completeCloudModelStream(agent.tenantId, agent.ownerUserId, body.modelKey, invocationFrom(body.invocation),
-              (event) => writeModelRecord(response, { type: "delta", event: event as never }),
-              (info) => writeModelRecord(response, { type: "retry", info: info as never }),
-              responseAbortSignal(response));
-            await writeModelRecord(response, { type: "result", response: result as never });
-          } catch (error) {
-            if (!response.destroyed) await writeModelRecord(response, { type: "error", error: error instanceof Error ? error.message : String(error) });
-          }
-          if (!response.destroyed) response.end();
-          return;
-        }
-        return json(response, 404, { error: "not_found" });
-      }
-      if (request.method === "POST" && url.pathname === "/v1/device-agent/authorize-session") {
-        if (options.devices === undefined) return json(response, 503, { error: "devices_not_configured" });
-        const body = record(await readJson(request), "request body");
-        const authorization = Array.isArray(request.headers.authorization) ? request.headers.authorization[0] : request.headers.authorization;
-        return json(response, 200, { session: await options.devices.authorizeLocalSession(authorization?.replace(/^Bearer\s+/i, ""), body.sessionToken) });
       }
       const internalRequest = url.pathname.startsWith("/v1/internal/");
       let principal: Principal | undefined;
@@ -189,73 +106,7 @@ export function createRouterHttpServer(router: RouterTaskApi, options: {
       if (request.method === "GET" && url.pathname === "/v1/runtimes") {
         return json(response, 200, { runtimes: await router.runtimes?.(principal!.tenantId, principal!.userId) ?? [] });
       }
-      if (request.method === "GET" && url.pathname === "/v1/local-agent/releases/latest") {
-        const platform = url.searchParams.get("platform");
-        const arch = url.searchParams.get("arch");
-        const releases = orderedLocalAgentReleases(await options.localAgentReleaseSource?.() ?? options.localAgentReleases ?? [])
-          .filter((release) => release.isLatest && release.protocolVersion === (url.searchParams.get("protocolVersion") ?? "1") &&
-            (platform === null || release.platform === platform) && (arch === null || arch === "unknown" || release.arch === arch))
-          .map(({ isLatest, ...release }) => release);
-        if (releases.length === 0) return json(response, 404, { error: "local_agent_release_unavailable" });
-        return json(response, 200, { protocolVersion: "1", releases });
-      }
-      if (request.method === "GET" && url.pathname === "/v1/devices") {
-        if (options.devices === undefined) return json(response, 503, { error: "devices_not_configured" });
-        return json(response, 200, { devices: await options.devices.list(principal!) });
-      }
-      const localAgentStatusMatch = url.pathname.match(/^\/v1\/devices\/([^/]+)\/local-agent\/status$/);
-      if (request.method === "GET" && localAgentStatusMatch !== null) {
-        return json(response, 200, await localAgentControl(options, principal!, decodeURIComponent(localAgentStatusMatch[1]), "agent.status"));
-      }
-      const localAgentRuntimesMatch = url.pathname.match(/^\/v1\/devices\/([^/]+)\/local-agent\/runtimes$/);
-      if (request.method === "GET" && localAgentRuntimesMatch !== null) {
-        return json(response, 200, await localAgentControl(options, principal!, decodeURIComponent(localAgentRuntimesMatch[1]), "agent.runtimes.list"));
-      }
-      if (request.method === "POST" && localAgentRuntimesMatch !== null) {
-        const body = record(await readJson(request), "request body");
-        return json(response, 201, await localAgentControl(options, principal!, decodeURIComponent(localAgentRuntimesMatch[1]), "agent.runtimes.create", { displayName: body.displayName }));
-      }
-      const localAgentRuntimeMatch = url.pathname.match(/^\/v1\/devices\/([^/]+)\/local-agent\/runtimes\/([^/]+)$/);
-      if (request.method === "PATCH" && localAgentRuntimeMatch !== null) {
-        const body = record(await readJson(request), "request body");
-        return json(response, 200, await localAgentControl(options, principal!, decodeURIComponent(localAgentRuntimeMatch[1]), "agent.runtimes.rename", { runtimeId: decodeURIComponent(localAgentRuntimeMatch[2]), displayName: body.displayName }));
-      }
-      if (request.method === "DELETE" && localAgentRuntimeMatch !== null) {
-        return json(response, 200, await localAgentControl(options, principal!, decodeURIComponent(localAgentRuntimeMatch[1]), "agent.runtimes.remove", { runtimeId: decodeURIComponent(localAgentRuntimeMatch[2]) }));
-      }
-      const localAgentLifecycleMatch = url.pathname.match(/^\/v1\/devices\/([^/]+)\/local-agent\/runtimes\/([^/]+)\/(drain|restart|stop|start)$/);
-      if (request.method === "POST" && localAgentLifecycleMatch !== null) {
-        return json(response, 200, await localAgentControl(options, principal!, decodeURIComponent(localAgentLifecycleMatch[1]), "agent.runtimes.lifecycle", { runtimeId: decodeURIComponent(localAgentLifecycleMatch[2]), action: localAgentLifecycleMatch[3] }));
-      }
-      const localAgentConfigMatch = url.pathname.match(/^\/v1\/devices\/([^/]+)\/local-agent\/config$/);
-      if (request.method === "GET" && localAgentConfigMatch !== null) {
-        return json(response, 200, await localAgentControl(options, principal!, decodeURIComponent(localAgentConfigMatch[1]), "agent.config.get"));
-      }
-      const localAgentStoragePickMatch = url.pathname.match(/^\/v1\/devices\/([^/]+)\/local-agent\/config\/shared-storage\/pick$/);
-      if (request.method === "POST" && localAgentStoragePickMatch !== null) {
-        return json(response, 200, await localAgentControl(options, principal!, decodeURIComponent(localAgentStoragePickMatch[1]), "agent.config.sharedStorage.pick"));
-      }
-      const localAgentUploadStoragePickMatch = url.pathname.match(/^\/v1\/devices\/([^/]+)\/local-agent\/config\/upload-storage\/pick$/);
-      if (request.method === "POST" && localAgentUploadStoragePickMatch !== null) {
-        return json(response, 200, await localAgentControl(options, principal!, decodeURIComponent(localAgentUploadStoragePickMatch[1]), "agent.config.uploadStorage.pick"));
-      }
-      if (request.method === "POST" && url.pathname === "/v1/devices/registration-tokens") {
-        if (options.devices === undefined) return json(response, 503, { error: "devices_not_configured" });
-        return json(response, 201, await options.devices.issueRegistrationToken(principal!));
-      }
-      const localSessionMatch = url.pathname.match(/^\/v1\/devices\/([^/]+)\/local-sessions$/);
-      if (request.method === "POST" && localSessionMatch !== null) {
-        if (options.devices === undefined) return json(response, 503, { error: "devices_not_configured" });
-        return json(response, 201, await options.devices.issueLocalSession(principal!, decodeURIComponent(localSessionMatch[1])));
-      }
-      const revokeDeviceMatch = url.pathname.match(/^\/v1\/devices\/([^/]+)\/revoke$/);
-      if (request.method === "POST" && revokeDeviceMatch !== null) {
-        if (options.devices === undefined) return json(response, 503, { error: "devices_not_configured" });
-        await options.devices.revoke(principal!, decodeURIComponent(revokeDeviceMatch[1]));
-        return json(response, 204, undefined);
-      }
       if (request.method === "POST" && url.pathname === "/v1/auth/logout") {
-        if (principal !== undefined) await options.devices?.revokeLocalSessions(principal);
         await options.identity?.revoke(request.headers.authorization);
         return json(response, 204, undefined);
       }
@@ -509,10 +360,9 @@ export function createRouterHttpServer(router: RouterTaskApi, options: {
       return json(response, 404, { error: "not_found" });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      const status = error instanceof IdentityError || error instanceof DeviceError ? error.status
+      const status = error instanceof IdentityError ? error.status
         : (error as { statusCode?: number }).statusCode ?? (message.includes("capacity") || message.includes("device_unavailable") ? 409 : 400);
       const publicCode = error instanceof IdentityError
-        || error instanceof DeviceError
         || error instanceof RuntimeCapacityError
         || error instanceof ConversationRuntimeBindingError
         || error instanceof ConversationDispatchInProgressError;
@@ -528,17 +378,6 @@ async function readJson(request: import("node:http").IncomingMessage): Promise<u
   const chunks: Buffer[] = [];
   for await (const chunk of request) chunks.push(Buffer.from(chunk));
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-}
-
-async function localAgentControl<T>(options: { readonly localAgentControl?: LocalAgentControlPlane }, principal: Principal, deviceId: string, method: string, payload?: Record<string, unknown>): Promise<T> {
-  if (options.localAgentControl === undefined) throw new Error("local_agent_control_not_configured");
-  return await options.localAgentControl.agentControl<T>({
-    tenantId: principal.tenantId,
-    ownerUserId: principal.userId,
-    deviceId,
-    method,
-    ...(payload === undefined ? {} : { payload }),
-  });
 }
 
 function sessionResponse(session: import("../identity/service.ts").IdentitySession) {

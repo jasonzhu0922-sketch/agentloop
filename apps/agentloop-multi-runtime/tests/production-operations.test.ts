@@ -265,7 +265,7 @@ test("cloud release reuses immutable build inputs and preserves deployed port co
 });
 
 test("all public scripts support help; release preview needs no SSH", () => {
-  for (const script of ["release-cloud.sh", "update-cloud-llm.sh", "package-local-agent.sh", "configure-cloud.sh", "install-runtime-control.sh"]) {
+  for (const script of ["release-cloud.sh", "update-cloud-llm.sh", "configure-cloud.sh", "install-runtime-control.sh"]) {
     const result = spawnSync("bash", [join(scripts, script), "--help"], { encoding: "utf8" });
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /Usage:/);

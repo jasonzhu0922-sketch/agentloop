@@ -203,7 +203,7 @@ export class RuntimeRecordMaintenance {
             if(content.byteLength!==artifact.bytes || digest(content)!==artifact.sha256) throw new Error("Runtime artifact content changed before archival");
             const storageRef=`artifacts/${artifact.sha256}.bin`;
             await this.archive.put(storageRef,content,artifact.sha256);
-            await this.state.historyOutbox?.publish({ objectId: `artifact:${summary.run.id}:${artifact.id}`, kind: "artifacts", deleted: false,
+            await this.state.historyOutbox?.publish({ objectId: `artifact:${summary.run.id}:${artifact.id}:${artifact.sha256}`, kind: "artifacts", deleted: false,
               ownerId: summary.run.owner_user_id, conversationId: summary.run.conversation_id ?? "", runId: summary.run.id, planId: "",
               payload: { ...artifact, type:artifact.mimeType, storageRef, storageKind:"archive" } });
           }

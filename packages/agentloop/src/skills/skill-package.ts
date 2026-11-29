@@ -133,6 +133,7 @@ export async function inspectSkillPackage(directory: string): Promise<SkillPacka
         if (!files.includes(executor.script)) throw new Error(`Missing executor script: ${executor.script}`);
       }
     } catch (error) {
+      if (error instanceof AppError && error.code === "SKILL_PACKAGE_INVALID" && error.details?.reason === "skill_execution_manifest_version_unsupported") throw error;
       throw invalidPackage(`Invalid ${SKILL_EXECUTION_MANIFEST_FILE}: ${error instanceof Error ? error.message : "unknown error"}`);
     }
   }

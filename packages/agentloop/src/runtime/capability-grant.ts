@@ -41,6 +41,7 @@ class ImmutableStringSet implements ReadonlySet<string> {
 }
 
 export function createCapabilityGrant(input: {
+  evaluationContract?: CapabilityGrant["evaluationContract"];
   actorUserId: string;
   runId: string;
   planId?: string;
@@ -58,6 +59,7 @@ export function createCapabilityGrant(input: {
   allowedSkillIds: Iterable<string>;
 }): CapabilityGrant {
   return Object.freeze({
+    ...(input.evaluationContract === undefined ? {} : { evaluationContract: input.evaluationContract }),
     actorUserId: input.actorUserId,
     runId: input.runId,
     ...(input.planId === undefined ? {} : { planId: input.planId }),

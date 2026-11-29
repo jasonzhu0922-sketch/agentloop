@@ -1,0 +1,21 @@
+✔ real PNG character read observes physical identity, then binds and verifies without rewriting (10.309958ms)
+✔ all text selectors share a physical version, windows carry separate digests and stale pins reject (7.296625ms)
+✔ historical #697 cannot downgrade #461 identity or its version-bound checks (0.368833ms)
+✔ recovery carries selected observations and provenance, rechecks disk (unchanged), persists across reopen (14.67575ms)
+✔ recovery carries selected observations and provenance, rechecks disk (modified), persists across reopen (15.300166ms)
+✔ recovery carries selected observations and provenance, rechecks disk (deleted), persists across reopen (14.343667ms)
+✔ catalog discovery grants no scope; host plugin enable/disable, unknown tools and foreign scopes fail closed (5.541125ms)
+✔ accepted image plus recovered computation retains precise source gap and bounds duplicate checking (1.869917ms)
+✔ changing progress envelopes and argument order cannot evade three identical prepare rejections (12.464875ms)
+✔ full RunService recovery reuses an accepted PNG, reads the bound producing Result and never regenerates (103.131333ms)
+✔ Assessment receives generated/checked status and the actual source gap after bounded redundant reads (18.916375ms)
+✔ text identity rejects changes during observation rather than attaching a mismatched hash (4.705958ms)
+✔ a second recovery preserves delete/recreate order instead of replaying an older refresh last (1.112ms)
+ℹ tests 13
+ℹ suites 0
+ℹ pass 13
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 533.559291

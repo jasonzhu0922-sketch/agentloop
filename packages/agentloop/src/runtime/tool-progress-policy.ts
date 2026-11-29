@@ -320,16 +320,6 @@ export function deriveRuntimeStepEvidenceState(input: {
   };
 }
 
-export function artifactStepToolProgressPolicy(
-  requiredEvidenceKinds: readonly string[],
-  options: { readonly expectedArtifactKind?: string; readonly expectedArtifactFormat?: string; readonly artifactTargets?: readonly ArtifactTarget[] } = {},
-): RuntimeToolProgressPolicy {
-  return runtimeStepToolProgressPolicy(requiredEvidenceKinds, {
-    ...options,
-    scope: "artifact",
-  });
-}
-
 export function runtimeStepToolProgressPolicy(
   requiredEvidenceKinds: readonly string[],
   options: {
@@ -348,6 +338,16 @@ export function runtimeStepToolProgressPolicy(
   const scope = options.scope ?? "generic";
   const observableRequiredEvidenceKinds = requiredEvidenceKinds.filter((kind) =>
     OBSERVABLE_COMPLETION_EVIDENCE_KINDS.has(kind)
+    // A semantic Plan requirement without an admitted receipt producer is
+    // still assessed against the original Results. It cannot be a Runtime
+    // receipt prerequisite: repeating an action cannot create a protocol
+    // that no authorized producer declares. Physical artifact facts and the
+    // candidate's delivery remain observable at their existing boundaries.
+    && (options.evidenceProducers === undefined
+      || ARTIFACT_WORK_PRODUCT_EVIDENCE_KINDS.has(kind)
+      || CANDIDATE_CONTAINED_EVIDENCE_KINDS.has(kind)
+      || options.evidenceProducers.some(producer => producer.evidenceKind === kind && producer.resolvedToolNames.length > 0)
+      || options.workflowEvidenceActions?.some(action => action.producesEvidenceKinds.includes(kind)))
   );
   return {
     schema: "agentloop.runtimeToolProgressPolicy/v1",
@@ -401,7 +401,8 @@ export function runtimeStepToolProgressPolicy(
       "computer_patch_file",
       "computer_write_file",
       "computer_run_command",
-      "computer_summarize_table_artifact",
+      "computer_inspect_table",
+      "computer_compute_table",
       "convert_artifact",
       "extract_source_tables",
       "visible_extract_tables",
@@ -797,16 +798,21 @@ function collectKnownArtifacts(evidence: readonly AgentLoopToolEvidence[]): Runt
   for (const item of evidence) {
     if (item.isError) continue;
     for (const parsed of runtimeEvidenceRecordsFromToolResult(item.result)) {
+      if (parsed.presence === "deleted" && typeof parsed.path === "string") { byPath.delete(parsed.path); continue; }
+      // Broken historical character reads do not attest physical identity.
+      if (parsed.schema === "agentloop.contentReferenceRead/v1" && parsed.bytes === undefined) continue;
       for (const artifact of artifactRecordsFromResult(parsed)) {
-        const path = stringField(parsed, "path")
-          ?? stringField(artifact, "path")
+        const path = stringField(artifact, "path")
+          ?? stringField(parsed, "path")
           ?? stringField(asRecord(parsed.output), "path");
         if (path === undefined) continue;
         const previous = byPath.get(path);
         const observedSha256 = stringField(parsed, "sha256") ?? stringField(artifact, "sha256");
+        if (["computer_read_file", "kernel_recovery_observe_file"].includes(item.toolName) && observedSha256 === undefined) continue;
         byPath.set(path, {
           path,
-          sourceTool: item.toolName,
+          sourceTool: ["computer_read_file", "kernel_recovery_observe_file"].includes(item.toolName)
+            && previous !== undefined && previous.sha256 === observedSha256 ? previous.sourceTool : item.toolName,
           toolCallId: item.toolCallId,
           bytes: numberField(parsed, "bytes") ?? numberField(artifact, "bytes") ?? previous?.bytes,
           // A new materializing action without a digest starts a revision with
@@ -1069,6 +1075,12 @@ function artifactRecordsFromResult(record: Record<string, unknown>): readonly Re
       if (artifact !== undefined) records.push(artifact);
     }
   }
+  if (Array.isArray(record.outputArtifacts)) {
+    for (const value of record.outputArtifacts) {
+      const artifact = asRecord(value);
+      if (artifact && typeof artifact.path === "string") records.push(artifact);
+    }
+  }
   if (Array.isArray(record.fileChanges)) {
     for (const item of record.fileChanges) {
       const fileChange = asRecord(item);
@@ -1227,7 +1239,7 @@ function hasArtifactProducer(policy: RuntimeToolProgressPolicy): boolean {
 const SOURCE_EVIDENCE_PRODUCER_TOOL_NAMES = [
   "computer_write_file",
   "computer_run_command",
-  "computer_summarize_table_artifact",
+  "computer_inspect_table",
   "extract_source_tables",
   "visible_extract_tables",
 ] as const;

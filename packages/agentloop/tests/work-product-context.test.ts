@@ -12,11 +12,11 @@ import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { ContextAssembler, estimateTextTokens } from "../src/runtime/context-assembler.ts";
 import { deriveCurrentDecisionView } from "../src/runtime/current-decision-view.ts";
 import type { ModelInvocation, ModelMessage, RuntimeEvent } from "../src/runtime/contracts.ts";
-import { artifactStepToolProgressPolicy, deriveRuntimeStepEvidenceState } from "../src/runtime/tool-progress-policy.ts";
+import { deriveRuntimeStepEvidenceState } from "../src/runtime/tool-progress-policy.ts";
 import { WorkProductContext, WORK_PRODUCT_CONTEXT_MAX_CHARACTERS } from "../src/runtime/work-product-context.ts";
 import { DefaultStepExecutionStrategy } from "../src/runtime/step-execution-strategy.ts";
 import { ToolRegistry } from "../src/tools/tool-registry.ts";
-import { TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
+import { artifactProgressPolicyForTest, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 
 function memoryStore() {
   const saved = new Map<string, string>();
@@ -81,7 +81,7 @@ for (const id of ["a", "b"]) test(`stage 3 fixture ${id}: actual model input pre
   const emitted: RuntimeEvent[] = [];
   const modelInputs: string[] = [];
   const names = [...new Set<string>(data.events.map((event: any) => event.evidence.toolName))];
-  const plan = artifactStepToolProgressPolicy(["artifact_acceptance"], { expectedArtifactKind: "presentation" });
+  const plan = artifactProgressPolicyForTest(["artifact_acceptance"], [{ id: "artifact", kind: "presentation", terminalRequired: true }]);
   let round = 0;
   const result = await runAgentLoop({
     runId: data.runId, systemPrompt: "Do the bounded task", input: "Keep previous work and resolve the remaining gap", maxSteps: 20,
@@ -220,7 +220,7 @@ test("shared context changes neither authorized/preferred tools nor policy gates
   for (const event of data.events) context.capture({ type: "tool.completed", data: event.evidence });
   const state = await context.project();
   const strategy = new DefaultStepExecutionStrategy();
-  const policy = artifactStepToolProgressPolicy(["artifact_acceptance"], { expectedArtifactKind: "presentation" });
+  const policy = artifactProgressPolicyForTest(["artifact_acceptance"], [{ id: "artifact", kind: "presentation", terminalRequired: true }]);
   const input = { modelStep: 10, maxSteps: 20, hardLimit: 20, convergenceOnly: false, priorToolEvidence: data.events.map((event: any) => event.evidence),
     availableTools: [{ name: "computer_run_command", description: "command", inputSchema: { type: "object" as const } }],
     stepEvidenceState: deriveRuntimeStepEvidenceState({ policy, evidence: data.events.map((event: any) => event.evidence) }) };

@@ -4,7 +4,6 @@ import { SharedFilesystemAttachmentBroker } from "./attachments/shared-filesyste
 import { loadMultiRuntimeConfig, toRuntimeInstance } from "../shared/config.ts";
 import { ControlPlaneStore } from "./persistence/control-plane-store.ts";
 import { createRouterHttpServer } from "./api/router-api.ts";
-import { localAgentReleaseSource } from "./releases/local-agent-releases.ts";
 import { HttpRuntimeControl } from "./runtime-control/http-runtime-control.ts";
 import { RouterService } from "./service/router-service.ts";
 import { startAssignmentReconciler } from "./service/assignment-reconciler.ts";
@@ -12,8 +11,6 @@ import { openStateDatabase, stateDatabaseConfigFromEnvironment } from "../shared
 import { migrateRouterState } from "./persistence/state-migrations.ts";
 import { RemoteIdentityService } from "@zhujun/agentloop-identity";
 import { SharedWorkspaceArtifactCatalog } from "./artifacts/shared-workspace-artifact-catalog.ts";
-import { SqlDeviceRepository } from "./devices/device-service.ts";
-import { LocalAgentRuntimeControl } from "./runtime-control/local-agent-runtime-control.ts";
 
 const appRoot = fileURLToPath(new URL("../..", import.meta.url));
 const host = process.env.HOST ?? "127.0.0.1";
@@ -42,19 +39,12 @@ if (identityServiceUrl === undefined || identityServiceUrl.trim().length === 0) 
 }
 const identity = new RemoteIdentityService(identityServiceUrl);
 await identity.ready();
-const devices = new SqlDeviceRepository(database);
-await devices.ready();
-const runtimeConnections = new LocalAgentRuntimeControl(devices, store, {
-  leaseMs: positiveInteger(process.env.LOCAL_RUNTIME_LEASE_MS, 20_000),
-});
 const artifactsCatalog = new SharedWorkspaceArtifactCatalog(database, sharedWorkspaceRoot);
 await artifactsCatalog.ready();
 await store.seedRuntimes(config.runtimes.map((runtime) => ({ ...toRuntimeInstance(runtime), endpoint: runtime.endpoint })));
 const router = new RouterService({
   store,
-  endpointFactory: (endpoint) => endpoint.startsWith("local-runtime://")
-    ? runtimeConnections.endpoint(decodeURIComponent(endpoint.slice("local-runtime://".length)))
-    : new HttpRuntimeControl(endpoint, `Bearer ${runtimeDispatchToken}`),
+  endpointFactory: (endpoint) => new HttpRuntimeControl(endpoint, `Bearer ${runtimeDispatchToken}`),
   heartbeatTtlMs: positiveInteger(process.env.RUNTIME_HEARTBEAT_TTL_MS, 15_000),
   reservationTtlMs: positiveInteger(process.env.RUNTIME_RESERVATION_TTL_MS, 30_000),
   artifactsCatalog,
@@ -66,16 +56,12 @@ const attachments = new SharedFilesystemAttachmentBroker(database, attachmentRoo
 await attachments.ready();
 const server = createRouterHttpServer(router, {
   identity,
-  devices,
   attachments,
   runtimeAttachmentToken,
   runtimeDispatchToken,
-  localAgentReleaseSource: localAgentReleaseSource(process.env),
-  localAgentControl: runtimeConnections,
   // Comma-separated explicit origins allow localhost and 127.0.0.1 during local development.
   ...(process.env.WEB_ORIGIN === undefined ? {} : { webOrigin: process.env.WEB_ORIGIN }),
 });
-runtimeConnections.attach(server);
 server.listen(port, host, () => {
   process.stdout.write(`AgentLoop multi-runtime Router listening on http://${host}:${port}; registered ${config.runtimes.length} Runtime Host(s)\n`);
 });

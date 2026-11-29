@@ -84,6 +84,7 @@ export interface ArtifactTarget {
 }
 
 export interface PlanningCapability {
+  readonly artifactVerification?: readonly import("../acceptance/verification-capabilities.ts").ArtifactVerificationCapability[];
   readonly id: string;
   readonly category?: string;
   readonly label?: string;
@@ -97,6 +98,7 @@ export interface PlanningCapability {
 }
 
 export interface StepExecutionBinding {
+  readonly evaluationContract?: import("./evaluation-contract.ts").GoalEvaluationContract;
   readonly schema: "agentloop.stepExecutionBinding/v1";
   /** Explicit committed Results selected for this leaf and validated by Runtime. */
   readonly inputResultRefs?: readonly RuntimeResultRef[];
@@ -494,6 +496,7 @@ export interface PlanningVisibleDirectory {
 }
 
 export interface PlanningToolSummary {
+  readonly artifactVerification?: readonly import("../acceptance/verification-capabilities.ts").ArtifactVerificationCapability[];
   readonly name: string;
   readonly description: string;
   readonly effect?: "read" | "write";
@@ -518,6 +521,10 @@ export interface CriterionBasis {
 }
 
 export interface SuccessCriterion {
+  /** Registered deterministic checks for this criterion; never prose aliases. */
+  readonly checks?: readonly string[];
+  /** Runtime-bound pre-delivery verification obligation, separate from semantic request matching. */
+  readonly checksRequired?: boolean;
   readonly id: string;
   /** Canonical delivery target whose acceptance this criterion controls. */
   readonly targetId?: string;
@@ -648,6 +655,7 @@ export interface CompletionCaveat {
 }
 
 export interface CriterionAssessment {
+  readonly reason?: "missing_evidence" | "stale_evidence" | "verifier_unavailable" | "verifier_execution_failed" | "observed_violation" | "contradictory_evidence";
   readonly criterionId: string;
   /** Copied from the admitted criterion; the assessor cannot invent target ownership. */
   readonly targetId?: string;
@@ -729,6 +737,7 @@ export interface FailedBoundary {
   readonly evidenceConcerns?: readonly EvidenceConcern[];
   /** Exact unmet result conditions and explanations, not receipt labels. */
   readonly unmetCriteria?: readonly {
+    readonly reason?: CriterionAssessment["reason"];
     readonly criterionId: string;
     readonly targetId?: string;
     readonly status: "unverified" | "conflict";
@@ -749,6 +758,7 @@ export type AssessmentProfileId =
 export type AssessmentMethod = "rule" | "model";
 
 export interface SkillComplianceAssessment {
+  readonly evaluationContractDigest?: string;
   readonly id: string;
   readonly planId: string;
   readonly stepId: string;

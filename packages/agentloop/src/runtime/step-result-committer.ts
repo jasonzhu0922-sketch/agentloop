@@ -1,4 +1,5 @@
 import { AppError } from "../shared/errors.ts";
+import { assertGoalEvaluationContract } from "../planning/evaluation-contract.ts";
 import type { ExecutionPlan, PlanStep, SkillComplianceAssessment, StepEvidence } from "../planning/contracts.ts";
 import type { PlanRepository } from "../planning/plan-repository.ts";
 import { createRuntimeResult, parseRuntimeResultRef, runtimeResultBindingsForStep, unreadRuntimeResultRefs, type RuntimeResultRecord, type RuntimeResultRef } from "./runtime-result.ts";
@@ -30,6 +31,13 @@ export class StepResultCommitter {
     }
     const assessments = await this.plans.assessments(persistedPlan.id);
     const assessment = assessments.filter((item) => item.stepId === step.id).at(-1);
+    const contract = step.executionBinding.evaluationContract;
+    if (contract !== undefined) {
+      assertGoalEvaluationContract(contract, step.successCriteria, step.executionBinding.artifactTargets ?? []);
+      if (assessment?.evaluationContractDigest !== contract.digest || assessment.criteria.some(criterion => criterion.blocking !== false && !criterion.satisfied)) {
+        throw new AppError("ASSESSMENT_ERROR", "Publication requires satisfied requirements for the current evaluation contract", 409);
+      }
+    }
     const caveated = isCaveatedStepResult(assessment, input.evidence);
     if (assessment === undefined || (!assessment.approved && !caveated)) {
       throw new AppError(
@@ -88,6 +96,7 @@ export function isCaveatedStepResult(
   evidence: Pick<StepEvidence, "completionCaveat">,
 ): boolean {
   if (assessment === undefined) return false;
+  if (assessment.evaluationContractDigest !== undefined && assessment.criteria.some(criterion => criterion.blocking !== false && !criterion.satisfied)) return false;
   const runtimeBoundary = evidence.completionCaveat?.reason === "repair_limit"
     || evidence.completionCaveat?.reason === "evidence_boundary";
   if (runtimeBoundary) return true;

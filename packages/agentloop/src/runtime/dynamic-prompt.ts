@@ -144,18 +144,20 @@ export function buildDynamicSystemPrompt(input: {
   return sections.join("\n\n");
 }
 
-export function formatDynamicPromptContext(taskProfile: TaskProfile): string {
-  const promptSafeProfile = {
+/** Shared model projection: practice guidance belongs in the system section. */
+export function projectTaskProfileForPrompt(taskProfile: TaskProfile) {
+  return {
     ...taskProfile,
     ...(taskProfile.practices === undefined ? {} : {
       practices: taskProfile.practices.map(({ id, version, contentHash, reason }) => ({ id, version, contentHash, reason })),
     }),
   };
+}
+
+export function formatDynamicPromptContext(taskProfile: TaskProfile): string {
   return [
     `<dynamic_prompt_context source="server" phase="${escapeXmlAttribute(taskProfile.phase)}">`,
-    JSON.stringify({
-      ...promptSafeProfile,
-    }),
+    JSON.stringify(projectTaskProfileForPrompt(taskProfile)),
     "</dynamic_prompt_context>",
   ].join("\n");
 }

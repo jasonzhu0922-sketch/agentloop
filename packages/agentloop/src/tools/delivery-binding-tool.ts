@@ -1,9 +1,16 @@
+import { ComputerExecutor } from "../computer/computer-executor.ts";
 import type { CapabilityGrant } from "../runtime/contracts.ts";
 import type { WorkProductContext } from "../runtime/work-product-context.ts";
 import { artifactMatchesExpectedTarget } from "../runtime/tool-progress-policy.ts";
 import { validateSkillInput } from "../skills/skill-input-schema.ts";
 import { badRequest, forbidden } from "../shared/errors.ts";
 import type { RuntimeTool } from "./tool-registry.ts";
+
+export const DELIVERY_BINDING_CAPABILITY = Object.freeze({
+  name: "bind_delivery_target", dangerous: false, effect: "read" as const,
+  scope: "step" as const, availability: "admitted_artifact_targets" as const,
+  description: "Select the complete file set for an admitted delivery target from current observed path/versionId values. Replaces that target's whole prior set atomically. Does not regenerate files, approve acceptance, or finish the task.",
+});
 
 /** Selection of committed identities only: no file creation, new targets, or acceptance. */
 export function createDeliveryBindingTool(products: WorkProductContext, scope: CapabilityGrant): RuntimeTool<unknown> {
@@ -18,8 +25,8 @@ export function createDeliveryBindingTool(products: WorkProductContext, scope: C
   const bound = (grant: CapabilityGrant) => grant.actorUserId === scope.actorUserId && grant.runId === scope.runId
     && grant.planId === scope.planId && grant.stepId === scope.stepId;
   return {
-    name: "bind_delivery_target", effect: "read", executionMode: "exclusive", replaySafe: true,
-    description: "Select the complete file set for an admitted delivery target from current observed path/versionId values. Replaces that target's whole prior set atomically. Does not regenerate files, approve acceptance, or finish the task.",
+    name: DELIVERY_BINDING_CAPABILITY.name, effect: DELIVERY_BINDING_CAPABILITY.effect, executionMode: "exclusive", replaySafe: true,
+    description: DELIVERY_BINDING_CAPABILITY.description,
     inputSchema, isAvailableInGrant: bound,
     parse: value => { validateSkillInput(value, inputSchema); return value; },
     execute: async ({ grant }, value) => {
@@ -52,6 +59,14 @@ export function createDeliveryBindingTool(products: WorkProductContext, scope: C
         }
         return { targetId: selection.targetId, path: member.path, bytes: version.bytes, sha256: version.sha256 };
       });
+      // Observation handles are scoped evidence, not a lease on live bytes.
+      if (scope.workspaceRoot !== undefined) {
+        const executor = new ComputerExecutor(scope.workspaceRoot);
+        for (const artifact of artifacts) {
+          const live = await executor.inspectFile(artifact.path);
+          if (live.sha256 !== artifact.sha256 || live.bytes !== artifact.bytes) throw badRequest("Delivery file changed since observation; observe its current identity before binding", { path: artifact.path });
+        }
+      }
       return { schema: "agentloop.deliverySelection/v1", outputBindings: artifacts.map(({ targetId, path }) => ({ targetId, path })), outputArtifacts: artifacts };
     },
   };

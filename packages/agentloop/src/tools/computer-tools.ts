@@ -1,3 +1,4 @@
+import { createTableTools } from "./table-tools.ts";
 import { createHash } from "node:crypto";
 import { badRequest } from "../shared/errors.ts";
 import { requireRecord, requireString } from "../shared/validation.ts";
@@ -51,12 +52,120 @@ const JSON_READ_MAX_BYTES = 8_000_000;
 const JSON_READ_MAX_QUERIES = 20;
 const JSON_READ_MAX_POINTER_LENGTH = 1_000;
 const JSON_READ_MAX_ARRAY_LIMIT = 500;
-const TABLE_ARTIFACT_SUMMARY_MAX_TABLES = 200;
-const TABLE_ARTIFACT_SUMMARY_MAX_SAMPLE_RECORDS = 5;
-const TABLE_ARTIFACT_SUMMARY_MAX_TEXT_SAMPLES = 6;
-const TABLE_ARTIFACT_AGGREGATION_MAX_QUERIES = 20;
-const TABLE_ARTIFACT_AGGREGATION_MAX_GROUPS = 500;
 const MAX_WRITE_CONTENT_CHARACTERS = 48_000;
+
+interface FileReadInput {
+  path: string;
+  kind: "text" | "lines" | "characters" | "json" | "metadata";
+  expectedSha256?: string;
+  offset?: number;
+  limit?: number;
+  ranges?: Array<{ offset: number; limit?: number }>;
+  characterOffset?: number;
+  characterLimit?: number;
+  queries?: JsonReadQuery[];
+}
+
+const FILE_READ_SCHEMA = objectSchema(["path"], {
+  path: { type: "string", minLength: 1, maxLength: 4_000 },
+  expectedSha256: { type: "string", pattern: "^[a-f0-9]{64}$" },
+  select: { oneOf: [
+    objectSchema(["kind", "startLine"], {
+      kind: { const: "lines" }, startLine: { type: "integer", minimum: 1 }, lineCount: { type: "integer", minimum: 1, maximum: 2_000 },
+    }),
+    objectSchema(["kind"], {
+      kind: { const: "characters" }, characterOffset: { type: "integer", minimum: 0 },
+      characterCount: { type: "integer", minimum: 1, maximum: CONTENT_REFERENCE_WINDOW_CHARACTERS },
+    }),
+    objectSchema(["kind"], {
+      kind: { const: "json" }, queries: { type: "array", minItems: 1, maxItems: JSON_READ_MAX_QUERIES,
+        items: objectSchema(["pointer"], {
+          pointer: { type: "string", minLength: 0, maxLength: JSON_READ_MAX_POINTER_LENGTH, pattern: "^(?:/|$)" },
+          itemOffset: { type: "integer", minimum: 0 }, itemCount: { type: "integer", minimum: 1, maximum: JSON_READ_MAX_ARRAY_LIMIT },
+        }) },
+    }),
+    objectSchema(["kind"], { kind: { const: "metadata" } }),
+  ] },
+});
+
+function assertReadKeys(record: Record<string, unknown>, keys: readonly string[], label: string): void {
+  const extra = Object.keys(record).find(key => !keys.includes(key));
+  if (extra !== undefined) throw badRequest(`${label}.${extra} is not allowed; choose one read selector and use its named units`);
+}
+
+function parseFileRead(value: unknown): FileReadInput {
+  const record = requireRecord(value, "computer_read_file arguments");
+  assertReadKeys(record, ["path", "expectedSha256", "select", "offset", "limit", "ranges", "characterOffset", "characterLimit"], "arguments");
+  const path = requireString(record.path, "path", { max: 4_000 });
+  const expectedSha256 = record.expectedSha256 === undefined ? undefined
+    : requireString(record.expectedSha256, "expectedSha256", { pattern: /^[a-f0-9]{64}$/u });
+  const base = { path, ...(expectedSha256 === undefined ? {} : { expectedSha256 }) };
+  const legacy = ["offset", "limit", "ranges", "characterOffset", "characterLimit"].some(key => record[key] !== undefined);
+  if (record.select !== undefined) {
+    if (legacy) throw badRequest("select cannot be combined with legacy line or character windows");
+    const select = requireRecord(record.select, "select");
+    if (select.kind === "metadata") {
+      assertReadKeys(select, ["kind"], "select");
+      return { ...base, kind: "metadata" };
+    }
+    if (select.kind === "lines") {
+      assertReadKeys(select, ["kind", "startLine", "lineCount"], "select");
+      return { ...base, kind: "lines", offset: requireBoundedInteger(select.startLine, "select.startLine", 1, Number.MAX_SAFE_INTEGER),
+        limit: requireBoundedInteger(select.lineCount ?? 200, "select.lineCount", 1, 2_000) };
+    }
+    if (select.kind === "characters") {
+      assertReadKeys(select, ["kind", "characterOffset", "characterCount"], "select");
+      return { ...base, kind: "characters", characterOffset: requireBoundedInteger(select.characterOffset ?? 0, "select.characterOffset", 0, Number.MAX_SAFE_INTEGER),
+        characterLimit: requireBoundedInteger(select.characterCount ?? CONTENT_REFERENCE_WINDOW_CHARACTERS, "select.characterCount", 1, CONTENT_REFERENCE_WINDOW_CHARACTERS) };
+    }
+    if (select.kind === "json") {
+      assertReadKeys(select, ["kind", "queries"], "select");
+      const raw = select.queries;
+      if (raw !== undefined && (!Array.isArray(raw) || raw.length < 1 || raw.length > JSON_READ_MAX_QUERIES)) throw badRequest("select.queries must have 1 to 20 queries");
+      const queries = raw === undefined ? undefined : (raw as unknown[]).map((entry, index) => {
+        const query = requireRecord(entry, `select.queries[${index}]`);
+        assertReadKeys(query, ["pointer", "itemOffset", "itemCount"], `select.queries[${index}]`);
+        return { pointer: query.pointer, offset: query.itemOffset, limit: query.itemCount };
+      });
+      return { ...base, kind: "json", queries: parseJsonReadQueries(queries) };
+    }
+    throw badRequest("select.kind must be metadata, lines, characters, or json");
+  }
+  // Historical calls remain executable; only the canonical select schema is advertised.
+  if (record.characterOffset !== undefined || record.characterLimit !== undefined) {
+    if (record.ranges !== undefined || record.offset !== undefined || record.limit !== undefined) throw badRequest("character windows cannot be combined with line windows");
+    return { ...base, kind: "characters", characterOffset: requireBoundedInteger(record.characterOffset ?? 0, "characterOffset", 0, Number.MAX_SAFE_INTEGER),
+      characterLimit: requireBoundedInteger(record.characterLimit ?? CONTENT_REFERENCE_WINDOW_CHARACTERS, "characterLimit", 1, CONTENT_REFERENCE_WINDOW_CHARACTERS) };
+  }
+  if (record.ranges !== undefined && (record.offset !== undefined || record.limit !== undefined)) throw badRequest("ranges cannot be combined with offset or limit");
+  return { ...base, kind: legacy ? "lines" : "text", offset: optionalPositiveInteger(record.offset, "offset"),
+    limit: optionalPositiveInteger(record.limit, "limit"), ranges: parseReadRanges(record.ranges) };
+}
+
+function fileReadCall(path: string, expectedSha256: string, select: Record<string, unknown>) {
+  return { name: "computer_read_file", arguments: { path, expectedSha256, select } };
+}
+
+async function readJsonFile(executor: ComputerExecutor, input: FileReadInput) {
+  const file = await executor.readFile(input.path, JSON_READ_MAX_BYTES);
+  if (input.expectedSha256 !== undefined && input.expectedSha256 !== file.sha256) throw badRequest("File version changed; read the file again before continuing");
+  if (file.contentEncoding === "binary") return { ...file, path: file.resolvedPath ?? input.path, schema: "agentloop.fileObservation/v1", nextRead: null };
+  if (file.truncated) throw badRequest(`JSON file exceeds the ${JSON_READ_MAX_BYTES} byte structured read limit`);
+  const sha256 = file.sha256;
+  if (input.expectedSha256 !== undefined && input.expectedSha256 !== sha256) throw badRequest("File version changed; read the file again before continuing");
+  let document: unknown;
+  try { document = JSON.parse(file.content); } catch { throw badRequest("path must identify a valid JSON file"); }
+  const path = file.resolvedPath ?? input.path;
+  const caveats: string[] = [];
+  const queries = (input.queries ?? []).map((query, index) => {
+    const result = readJsonPointer(document, query, caveats, index);
+    return { ...result, ...(result.nextOffset === undefined ? {} : { nextRead: typeof result.nextOffset === "number"
+      ? fileReadCall(path, sha256, { kind: "json", queries: [{ pointer: query.pointer, itemOffset: result.nextOffset, itemCount: query.limit ?? 50 }] })
+      : null }) };
+  });
+  return { schema: "agentloop.jsonRead/v1", path, ...(file.requestedPath === undefined ? {} : { requestedPath: file.requestedPath }),
+    ...(file.revisionId === undefined ? {} : { revisionId: file.revisionId }), bytes: file.bytes, sha256, root: summarizeJsonValue(document), queries, caveats };
+}
 
 export const DANGEROUS_COMPUTER_TOOL_NAMES = new Set([
   "convert_artifact",
@@ -91,71 +200,31 @@ export function createComputerTools(
       // A verified 12000-character window can expand sixfold in JSON escaping.
       // Keep serialization from corrupting a window already bounded by the reader.
       maxResultCharacters: CONTENT_REFERENCE_WINDOW_CHARACTERS * 6 + 32_000,
-      description: [
-        "Read a UTF-8 file under the configured workspace root or an authorized read-only @skills/<skill-name> root.",
-        "path must be relative to an authorized root; absolute paths are rejected.",
-        "For loaded Skill reference files, use @skills/<skill-name>/... paths with this tool instead of shell cat/sed loops.",
-        "If a bare filename is missing at the workspace root, the tool searches authorized subdirectories by basename; unique ranked matches are read and ambiguous matches return candidate paths.",
-        "Use optional 1-indexed offset and limit for one line window, or ranges for multiple line windows; do not combine ranges with offset or limit.",
-        "A direct workspace-file read returns an opaque revisionId. Keep it for a later patch of that same file; copy exact target lines including indentation into each patch hunk's expectedLines, and never substitute a hash from a tool result.",
-        "For contentLocation/stdoutRef/stderrRef, supply characterOffset (0-based, default 0) and characterLimit (default/max 12000) for a content window; follow nextCharacterOffset. The Runtime computes the content digest. Do not mix character windows with line windows.",
-      ].join(" "),
-      inputSchema: readFileInputSchema(["path"], {
-        path: { type: "string" },
-        characterOffset: { type: "integer", minimum: 0 },
-        characterLimit: { type: "integer", minimum: 1, maximum: CONTENT_REFERENCE_WINDOW_CHARACTERS },
-        offset: { type: "integer", minimum: 1 },
-        limit: { type: "integer", minimum: 1 },
-        ranges: {
-          type: "array",
-          minItems: 1,
-          maxItems: 20,
-          items: {
-            type: "object",
-            additionalProperties: false,
-            required: ["offset"],
-            properties: {
-              offset: { type: "integer", minimum: 1 },
-              limit: { type: "integer", minimum: 1, maximum: 2_000 },
-            },
-          },
-        },
-      }),
+      description: "Read UTF-8 workspace or @skills/<name>/ files using a relative path. Omit select for text; select.kind=metadata observes physical bytes/sha256 without decoding binary files; other selectors choose lines (1-based), characters (0-based, max 12000), or json (profile without queries; JSON Pointer queries with 0-based itemOffset/itemCount). Empty pointer selects the JSON root. Copy nextRead for continuation; expectedSha256 pins that file version. Keep revisionId as baseRevisionId for later patches. Use read_result for committed Runtime evidence.",
+      inputSchema: FILE_READ_SCHEMA,
       executionMode: "parallel",
       replaySafe: true,
-      parse: (value) => {
-        const record = requireRecord(value, "computer_read_file arguments");
-        if (record.characterOffset !== undefined || record.characterLimit !== undefined) {
-          if (record.ranges !== undefined || record.offset !== undefined || record.limit !== undefined) {
-            throw badRequest("character windows cannot be combined with line windows");
-          }
-          return {
-            path: requireString(record.path, "path", { max: 4_000 }),
-            characterOffset: requireBoundedInteger(record.characterOffset ?? 0, "characterOffset", 0, Number.MAX_SAFE_INTEGER),
-            characterLimit: requireBoundedInteger(record.characterLimit ?? CONTENT_REFERENCE_WINDOW_CHARACTERS, "characterLimit", 1, CONTENT_REFERENCE_WINDOW_CHARACTERS),
-          };
-        }
-        if (record.ranges !== undefined && (record.offset !== undefined || record.limit !== undefined)) {
-          throw badRequest("ranges cannot be combined with offset or limit");
-        }
-        return {
-          path: requireString(record.path, "path", { max: 4_000 }),
-          offset: optionalPositiveInteger(record.offset, "offset"),
-          limit: optionalPositiveInteger(record.limit, "limit"),
-          ranges: parseReadRanges(record.ranges),
-        };
-      },
+      parse: parseFileRead,
       execute: async (context, value) => {
-        const input = value as { path: string; characterOffset?: number; characterLimit?: number; offset?: number; limit?: number; ranges?: Array<{ offset: number; limit?: number }> };
-        if (input.characterOffset !== undefined || input.characterLimit !== undefined) {
-          return executorForContext(executor, context).readContentReference(input.path,
-            input.characterOffset ?? 0, input.characterLimit ?? CONTENT_REFERENCE_WINDOW_CHARACTERS);
+        const input = value as FileReadInput;
+        const scoped = executorForContext(executor, context);
+        if (input.kind === "json") return readJsonFile(scoped, input);
+        if (input.kind === "metadata") {
+          const result = await scoped.inspectFile(input.path);
+          if (input.expectedSha256 !== undefined && result.sha256 !== input.expectedSha256) throw badRequest("File version changed; read the file again before continuing");
+          return { schema: "agentloop.fileObservation/v1", ...result, nextRead: null };
         }
-        return executorForContext(executor, context).readFile(input.path, undefined, {
-          offset: input.offset,
-          limit: input.limit,
-          ranges: input.ranges,
-        });
+        const result = input.kind === "characters"
+          ? await scoped.readContentReference(input.path, input.characterOffset!, input.characterLimit!)
+          : await scoped.readFile(input.path, undefined, { offset: input.offset, limit: input.limit, ranges: input.ranges });
+        const sha256 = result.sha256;
+        if (input.expectedSha256 !== undefined && input.expectedSha256 !== sha256) throw badRequest("File version changed; read the file again before continuing");
+        const path = "path" in result ? result.path : result.resolvedPath ?? input.path;
+        const nextOffset = "nextCharacterOffset" in result ? result.nextCharacterOffset : result.nextOffset;
+        return { ...result, path, sha256, nextRead: typeof nextOffset === "number" ? fileReadCall(path, sha256,
+          input.kind === "characters"
+            ? { kind: "characters", characterOffset: nextOffset, characterCount: input.characterLimit }
+            : { kind: "lines", startLine: nextOffset, lineCount: input.limit ?? 200 }) : null };
       },
     },
     {
@@ -188,12 +257,13 @@ export function createComputerTools(
     },
     {
       name: "verify_artifact_acceptance",
+      artifactVerification: acceptanceService.capabilities(),
       effect: "read",
       description: [
-        "Produce one aggregate artifact acceptance evidence object for a file under the workspace root.",
-        "Use this after creating or locating a deliverable to record artifact_path, artifact_non_empty, artifact_openable, format_matches_request, explicit caveats, and artifact_acceptance evidence.",
-        "Profiles cover generic_file, html, html_ppt, word (.doc and .docx), docx (Word-family alias), xlsx, pptx, pdf, markdown, image, and json.",
-        "This read-only tool performs deterministic local structure/package checks, including lightweight image decoding for dimensions; browser, PDF, or Office render checks are reported as skipped_unavailable unless a renderer is later wired into this same acceptance boundary.",
+        "Produce one aggregate artifact acceptance evidence object for a current file under the workspace root.",
+        "This unified evidence entrypoint records artifact_path, artifact_non_empty, artifact_integrity, byte readability and current SHA-256 for existing delivery/version bindings.",
+        "artifactKind and profileId are routing labels, not proof of format. Runtime does not parse artifact structure, render documents, test navigation, or attest professional quality. Skills own those checks.",
+        "Only actual checks establish evidence. Requested checks without a registered implementation are recorded as skipped_unavailable, never passed. The legacy acceptance verdict describes the scope of recorded checks, not whether the user's task is fulfilled.",
       ].join(" "),
       inputSchema: objectSchema(["artifactPath"], {
         artifactPath: { type: "string" },
@@ -216,16 +286,34 @@ export function createComputerTools(
           checks: parseOptionalStringArray(record.checks, "checks", MAX_ACCEPTANCE_CHECKS, MAX_ACCEPTANCE_CHECK_CHARACTERS),
         };
       },
-      execute: async (context, value) => acceptanceService.verify(
-        executorForContext(executor, context),
-        value as {
+      execute: async (context, value) => {
+        const input = value as {
           artifactPath: string;
           artifactKind?: ArtifactAcceptanceKind;
           profileId?: ArtifactAcceptanceKind;
           checks?: readonly string[];
-        },
-        { signal: context.signal },
-      ),
+        };
+        const contract = context.grant.evaluationContract;
+        const scopedExecutor = executorForContext(executor, context);
+        const inspected = contract === undefined ? undefined : await scopedExecutor.inspectFile(input.artifactPath);
+        const boundTargetIds = new Set((context.artifactBindings ?? [])
+          .filter(binding => binding.path === inspected?.path && binding.sha256 === inspected.sha256)
+          .flatMap(binding => [binding.targetId, binding.deliveryTargetId]));
+        const requirements = contract?.requirements.filter(requirement => {
+          const target = contract.targets.find(target => target.id === requirement.targetId);
+          return target !== undefined && (boundTargetIds.has(target.id) || boundTargetIds.has(target.deliveryTargetId ?? target.id));
+        }) ?? [];
+        const result = await acceptanceService.verify(scopedExecutor, { ...input,
+          checks: [...new Set([...(input.checks ?? []), ...requirements.flatMap(requirement => requirement.checks)])],
+        }, { signal: context.signal, ...(contract === undefined ? {} : {
+          requireDeclaredCapabilities: true,
+          ...(requirements.length === 0 ? {} : {
+            requiredChecks: [...new Set(requirements.filter(requirement => requirement.criterion.blocking !== false
+              && (requirement.method !== "model_judged" || requirement.criterion.checksRequired === true)).flatMap(requirement => requirement.checks))],
+          }),
+        }) });
+        return { ...result, ...(contract === undefined ? {} : { evaluationContractDigest: contract.digest }) };
+      },
     },
     {
       name: "computer_search_text",
@@ -234,7 +322,7 @@ export function createComputerTools(
         "Search literal text recursively under the configured workspace root or an authorized read-only @skills/<skill-name> root. This is a pure-text search tool.",
         "path must be relative to an authorized root; absolute paths are rejected.",
         "Use this low-noise search tool instead of running shell grep/cat loops for file discovery.",
-        "For JSON, JSONL, and structured Runtime results, use computer_read_json first; use computer_search_text only when a location is unknown in plain text or a structured profile/manifest is insufficient.",
+        "For JSON files, use computer_read_file with select.kind=json; for committed Runtime evidence use read_result; use computer_search_text only when a location is unknown in plain text or a structured profile/manifest is insufficient.",
         "contextBefore and contextAfter are line counts and must be integers from 0 through 20. maxMatches must be an integer from 1 through 200.",
         "For character windows use computer_read_file or read_result. Do not pass character counts, character offsets, or token counts as contextBefore/contextAfter.",
       ].join(" "),
@@ -266,227 +354,7 @@ export function createComputerTools(
         });
       },
     },
-    {
-      name: "computer_read_json",
-      effect: "read",
-      description: [
-        "Read structured data from a JSON file under the configured workspace root or an authorized read-only @skills/<skill-name> root.",
-        "Use this for durable JSON artifacts such as .agentloop/table-extractions/*.json before falling back to computer_search_text or line-window computer_read_file.",
-        "queries are source JSON Pointer selectors; omit queries to get a compact profile without values. Use pointer=\"\" to select the root value with the same content bounds and caveats as other selectors. Each returned query also includes a resultPointer rooted in this persisted result envelope for follow-up read_result calls. For array targets, offset is 0-indexed and limit returns a bounded window.",
-        "The result includes schema, path, sha256, root profile, selected values, source pointers, counts, and caveats without interpreting business semantics. complete reports whether value contains the full selected value; false requires narrower source selectors for omitted detail. Each array query's nextOffset continues the original source array with computer_read_json using the same path and sourcePointer; null means no later source items. read_result only reads the already persisted window, whose offsets start at zero.",
-      ].join(" "),
-      inputSchema: objectSchema(["path"], {
-        path: { type: "string" },
-        queries: {
-          type: "array",
-          minItems: 1,
-          maxItems: JSON_READ_MAX_QUERIES,
-          items: {
-            type: "object",
-            additionalProperties: false,
-            required: ["pointer"],
-            properties: {
-              pointer: {
-                type: "string", minLength: 0, maxLength: JSON_READ_MAX_POINTER_LENGTH,
-                pattern: "^(?:/|$)",
-                description: "Source JSON Pointer. The empty string selects the root value; / selects a property whose key is empty. Omit queries for a profile without values.",
-              },
-              offset: { type: "integer", minimum: 0 },
-              limit: { type: "integer", minimum: 1, maximum: JSON_READ_MAX_ARRAY_LIMIT },
-            },
-          },
-        },
-      }),
-      executionMode: "parallel",
-      replaySafe: true,
-      parse: (value) => {
-        const record = requireRecord(value, "computer_read_json arguments");
-        return {
-          path: requireString(record.path, "path", { max: 4_000 }),
-          queries: parseJsonReadQueries(record.queries),
-        };
-      },
-      execute: async (context, value) => {
-        const input = value as { path: string; queries?: JsonReadQuery[] };
-        const file = await executorForContext(executor, context).readFile(input.path, JSON_READ_MAX_BYTES);
-        if (file.truncated) {
-          throw badRequest(`JSON file exceeds the ${JSON_READ_MAX_BYTES} byte structured read limit; use narrower source tooling or a purpose-built parser`);
-        }
-        const sha256 = createHash("sha256").update(file.content).digest("hex");
-        let document: unknown;
-        try {
-          document = JSON.parse(file.content);
-        } catch {
-          throw badRequest("path must identify a valid JSON file");
-        }
-        const queries = input.queries ?? [];
-        const caveats: string[] = [];
-        const results = queries.map((query, index) => readJsonPointer(document, query, caveats, index));
-        return {
-          schema: "agentloop.jsonRead/v1",
-          path: file.resolvedPath ?? input.path,
-          ...(file.requestedPath === undefined ? {} : { requestedPath: file.requestedPath }),
-          bytes: file.bytes,
-          sha256,
-          root: summarizeJsonValue(document),
-          queries: results,
-          caveats,
-        };
-      },
-    },
-    {
-      name: "computer_summarize_table_artifact",
-      effect: "read",
-      description: [
-        "Summarize a durable agentloop.visibleTableExtraction/v1 JSON artifact under the workspace root.",
-        "Use this before manual computer_read_json windows when a downstream analysis must cover many extracted tables/files.",
-        "Returns every manifest table up to a bounded limit, field names, record counts, source ranges, compact numeric statistics, representative text samples, and caveats without interpreting business semantics.",
-      ].join(" "),
-      inputSchema: objectSchema(["path"], {
-        path: { type: "string" },
-        maxTables: { type: "integer", minimum: 1, maximum: TABLE_ARTIFACT_SUMMARY_MAX_TABLES },
-        sampleRecords: { type: "integer", minimum: 0, maximum: TABLE_ARTIFACT_SUMMARY_MAX_SAMPLE_RECORDS },
-      }),
-      executionMode: "parallel",
-      replaySafe: true,
-      maxResultCharacters: 120_000,
-      parse: (value) => {
-        const record = requireRecord(value, "computer_summarize_table_artifact arguments");
-        return {
-          path: requireString(record.path, "path", { max: 4_000 }),
-          maxTables: optionalBoundedInteger(record.maxTables, "maxTables", 1, TABLE_ARTIFACT_SUMMARY_MAX_TABLES),
-          sampleRecords: optionalBoundedInteger(record.sampleRecords, "sampleRecords", 0, TABLE_ARTIFACT_SUMMARY_MAX_SAMPLE_RECORDS),
-        };
-      },
-      execute: async (context, value) => {
-        const input = value as { path: string; maxTables?: number; sampleRecords?: number };
-        const file = await executorForContext(executor, context).readFile(input.path, JSON_READ_MAX_BYTES);
-        if (file.truncated) {
-          throw badRequest(`JSON file exceeds the ${JSON_READ_MAX_BYTES} byte structured read limit; use narrower source tooling or a purpose-built parser`);
-        }
-        let document: unknown;
-        try {
-          document = JSON.parse(file.content);
-        } catch {
-          throw badRequest("path must identify a valid JSON file");
-        }
-        return summarizeTableExtractionArtifact({
-          path: file.resolvedPath ?? input.path,
-          requestedPath: file.requestedPath,
-          bytes: file.bytes,
-          sha256: createHash("sha256").update(file.content).digest("hex"),
-          document,
-          maxTables: input.maxTables ?? TABLE_ARTIFACT_SUMMARY_MAX_TABLES,
-          sampleRecords: input.sampleRecords ?? 2,
-        });
-      },
-    },
-    {
-      name: "computer_aggregate_table_artifact",
-      effect: "write",
-      description: [
-        "Derive deterministic count, group-count, sum, average, minimum, or maximum statistics from a durable agentloop.visibleTableExtraction/v1 JSON artifact.",
-        "Use this for a downstream count, grouping, distribution, ranking, or numeric aggregate question after structured extraction; it reads every selected record and returns coverage, source ranges, filters, values/groups, and computation provenance.",
-        "This Tool preserves data semantics only. It does not decide business labels or write the user-facing conclusion.",
-      ].join(" "),
-      inputSchema: objectSchema(["path", "queries"], {
-        path: { type: "string" },
-        queries: {
-          type: "array",
-          minItems: 1,
-          maxItems: TABLE_ARTIFACT_AGGREGATION_MAX_QUERIES,
-          items: {
-            type: "object",
-            additionalProperties: false,
-            required: ["operation"],
-            properties: {
-              operation: { type: "string", enum: ["count", "sum", "average", "min", "max"] },
-              field: { type: "string", minLength: 1, maxLength: 512 },
-              groupBy: { type: "string", minLength: 1, maxLength: 512 },
-              order: { type: "string", enum: ["asc", "desc"] },
-              maxGroups: { type: "integer", minimum: 1, maximum: TABLE_ARTIFACT_AGGREGATION_MAX_GROUPS },
-              where: {
-                type: "array",
-                maxItems: 20,
-                items: {
-                  type: "object",
-                  additionalProperties: false,
-                  required: ["field", "equals"],
-                  properties: {
-                    field: { type: "string", minLength: 1, maxLength: 512 },
-                    equals: { type: ["string", "number", "boolean"] },
-                  },
-                },
-              },
-            },
-          },
-        },
-      }),
-      executionMode: "parallel",
-      replaySafe: true,
-      maxResultCharacters: 120_000,
-      parse: (value) => {
-        const record = requireRecord(value, "computer_aggregate_table_artifact arguments");
-        return {
-          path: requireString(record.path, "path", { max: 4_000 }),
-          queries: parseTableArtifactAggregationQueries(record.queries),
-        };
-      },
-      execute: async (context, value) => {
-        const input = value as { path: string; queries: readonly TableArtifactAggregationQuery[] };
-        const scopedExecutor = executorForContext(executor, context);
-        const file = await scopedExecutor.readFile(input.path, JSON_READ_MAX_BYTES);
-        if (file.truncated) {
-          throw badRequest(`JSON file exceeds the ${JSON_READ_MAX_BYTES} byte structured read limit; use a narrower artifact or purpose-built parser`);
-        }
-        let document: unknown;
-        try {
-          document = JSON.parse(file.content);
-        } catch {
-          throw badRequest("path must identify a valid JSON file");
-        }
-        const aggregation = aggregateTableExtractionArtifact({
-          path: file.resolvedPath ?? input.path,
-          requestedPath: file.requestedPath,
-          bytes: file.bytes,
-          sha256: createHash("sha256").update(file.content).digest("hex"),
-          document,
-          queries: input.queries,
-        });
-        const materialization = JSON.stringify({
-          schema: "agentloop.tableAggregationResult/v1",
-          sourceArtifact: {
-            path: aggregation.path,
-            sha256: aggregation.sha256,
-            sourceSchema: aggregation.sourceSchema,
-          },
-          coverage: aggregation.coverage,
-          results: aggregation.materializedResults,
-          caveats: aggregation.caveats,
-        });
-        const resultHash = createHash("sha256").update(materialization).digest("hex");
-        const stored = await scopedExecutor.writeFile(
-          `.agentloop/table-aggregations/${resultHash.slice(0, 2)}/${resultHash}.json`,
-          materialization,
-          "overwrite",
-        );
-        const resultRef = tableAggregationResultRef({
-          path: stored.path,
-          sha256: stored.sha256,
-          coverage: aggregation.coverage,
-          results: aggregation.materializedResults,
-        });
-        const { materializedResults: _materializedResults, ...response } = aggregation;
-        return {
-          ...response,
-          resultRef,
-          evidenceReceipt: {
-            ...response.evidenceReceipt,
-            facts: response.evidenceReceipt.facts.map((fact) => ({ ...fact, resultRef })),
-          },
-        };
-      },
-    },
+    ...createTableTools(executor, executorForContext),
     {
       name: "computer_write_file",
       effect: "write",
@@ -968,7 +836,7 @@ function readJsonPointer(document: unknown, query: JsonReadQuery, caveats: strin
     if (window.length < value.length) {
       caveats.push(`Query ${query.pointer || "/"} returned ${window.length} of ${value.length} array items at offset ${offset}; ${nextOffset === null
         ? "no later source items remain. Earlier items are outside this window."
-        : `continue the source with computer_read_json at the same path and sourcePointer, offset ${nextOffset}.`}`);
+        : `copy nextRead to continue this file version at itemOffset ${nextOffset}.`}`);
     }
     return {
       pointer: query.pointer,
@@ -1020,613 +888,6 @@ function selectJsonPointer(document: unknown, pointer: string): { readonly found
     cursor = (cursor as Record<string, unknown>)[token];
   }
   return { found: true, value: cursor };
-}
-
-function summarizeTableExtractionArtifact(input: {
-  readonly path: string;
-  readonly requestedPath?: string;
-  readonly bytes: number;
-  readonly sha256: string;
-  readonly document: unknown;
-  readonly maxTables: number;
-  readonly sampleRecords: number;
-}): {
-  readonly schema: "agentloop.tableArtifactSummary/v1";
-  readonly path: string;
-  readonly requestedPath?: string;
-  readonly bytes: number;
-  readonly sha256: string;
-  readonly sourceSchema: string;
-  readonly requested: number;
-  readonly returned: number;
-  readonly totalRows: number;
-  readonly totalRecords: number;
-  readonly totalCells: number;
-  readonly truncated: boolean;
-  readonly tableCount: number;
-  readonly returnedTables: number;
-  readonly tables: readonly TableArtifactSummaryTable[];
-  readonly caveats: readonly string[];
-  readonly evidenceReceipt: {
-    readonly schema: "agentloop.toolEvidenceReceipt/v1";
-    readonly sourceType: "table_artifact_summary";
-    readonly receiptId: string;
-    readonly sourceRefs: readonly unknown[];
-    readonly facts: readonly unknown[];
-    readonly caveats: readonly string[];
-    readonly evidenceKinds: {
-      readonly satisfied: readonly string[];
-      readonly caveated: readonly string[];
-      readonly failed: readonly string[];
-    };
-  };
-} {
-  const artifact = requireTableExtractionArtifact(input.document);
-  const tables = tableExtractionTables(artifact);
-  const returnedTables = tables.slice(0, input.maxTables);
-  const caveats = [
-    ...artifact.caveats,
-    ...(tables.length > returnedTables.length ? [`Table artifact summary returned ${returnedTables.length} of ${tables.length} tables; increase maxTables or use computer_read_json for later table pointers.`] : []),
-  ];
-  const summaries = returnedTables.map((table) => summarizeTableArtifactTable(table, input.sampleRecords));
-  const sourceRefs = summaries.map((table) => ({
-    fileIndex: table.fileIndex,
-    sheetIndex: table.sheetIndex,
-    filePath: table.filePath,
-    sheetName: table.sheetName,
-    recordsPointer: table.recordsPointer,
-    rowsPointer: table.rowsPointer,
-    columnsPointer: table.columnsPointer,
-    recordCount: table.recordCount,
-    sourceRange: table.sourceRange,
-  }));
-  const facts = [{
-    kind: "table_artifact_summary",
-    artifactPath: input.path,
-    artifactSha256: input.sha256,
-    sourceSchema: artifact.schema,
-    requested: artifact.requested,
-    returned: artifact.returned,
-    totalRows: artifact.totalRows,
-    totalRecords: artifact.totalRecords,
-    totalCells: artifact.totalCells,
-    tableCount: tables.length,
-    returnedTables: summaries.length,
-    fullTableCoverage: summaries.length === tables.length,
-  }];
-  const receiptMaterial = JSON.stringify({ input, sourceRefs, facts, caveats });
-  return {
-    schema: "agentloop.tableArtifactSummary/v1",
-    path: input.path,
-    ...(input.requestedPath === undefined ? {} : { requestedPath: input.requestedPath }),
-    bytes: input.bytes,
-    sha256: input.sha256,
-    sourceSchema: artifact.schema,
-    requested: artifact.requested,
-    returned: artifact.returned,
-    totalRows: artifact.totalRows,
-    totalRecords: artifact.totalRecords,
-    totalCells: artifact.totalCells,
-    truncated: artifact.truncated || tables.length > returnedTables.length,
-    tableCount: tables.length,
-    returnedTables: summaries.length,
-    tables: summaries,
-    caveats,
-    evidenceReceipt: {
-      schema: "agentloop.toolEvidenceReceipt/v1",
-      sourceType: "table_artifact_summary",
-      receiptId: createHash("sha256").update(receiptMaterial).digest("hex"),
-      sourceRefs,
-      facts,
-      caveats,
-      evidenceKinds: {
-        satisfied: ["source_summary", "schema_summary", "record_counts", "table_coverage", "structured_extraction_artifact", ...(caveats.length === 0 ? ["explicit_caveats"] : [])],
-        caveated: caveats.length === 0 ? [] : ["explicit_caveats"],
-        failed: [],
-      },
-    },
-  };
-}
-
-interface TableExtractionArtifact {
-  readonly schema: "agentloop.visibleTableExtraction/v1";
-  readonly files: readonly TableExtractionArtifactFile[];
-  readonly requested: number;
-  readonly returned: number;
-  readonly totalRows: number;
-  readonly totalRecords: number;
-  readonly totalCells: number;
-  readonly truncated: boolean;
-  readonly caveats: readonly string[];
-}
-
-interface TableExtractionArtifactFile {
-  readonly path: string;
-  readonly sheets: readonly TableExtractionArtifactSheet[];
-}
-
-interface TableExtractionArtifactSheet {
-  readonly name: string;
-  readonly index: number;
-  readonly sourceRange?: string;
-  readonly columns: readonly TableExtractionArtifactColumn[];
-  readonly records: readonly TableExtractionArtifactRecord[];
-  readonly rowCount: number;
-  readonly recordCount: number;
-  readonly cellCount: number;
-  readonly truncated: boolean;
-}
-
-interface TableExtractionArtifactColumn {
-  readonly index: number;
-  readonly address: string;
-  readonly name: string;
-  readonly sourceAddress?: string;
-  readonly nonEmptyCellCount: number;
-  readonly valueKinds: Record<string, number>;
-}
-
-interface TableExtractionArtifactRecord {
-  readonly row: number;
-  readonly sourceRange: string;
-  readonly values: Record<string, unknown>;
-  readonly cellCount: number;
-}
-
-interface TableArtifactSummaryTable {
-  readonly fileIndex: number;
-  readonly sheetIndex: number;
-  readonly filePath: string;
-  readonly sheetName: string;
-  readonly sourceRange?: string;
-  readonly recordsPointer: string;
-  readonly rowsPointer: string;
-  readonly columnsPointer: string;
-  readonly rowCount: number;
-  readonly recordCount: number;
-  readonly cellCount: number;
-  readonly truncated: boolean;
-  readonly fields: readonly {
-    readonly name: string;
-    readonly address: string;
-    readonly nonEmptyCellCount: number;
-    readonly valueKinds: Record<string, number>;
-  }[];
-  readonly numericFields: readonly {
-    readonly name: string;
-    readonly count: number;
-    readonly min: number;
-    readonly max: number;
-    readonly sum: number;
-    readonly mean: number;
-  }[];
-  readonly textSamples: Record<string, readonly string[]>;
-  readonly sampleRecords: readonly TableExtractionArtifactRecord[];
-}
-
-function requireTableExtractionArtifact(value: unknown): TableExtractionArtifact {
-  const record = requireRecord(value, "table artifact");
-  if (record.schema !== "agentloop.visibleTableExtraction/v1") {
-    throw badRequest("path must identify an agentloop.visibleTableExtraction/v1 artifact");
-  }
-  if (!Array.isArray(record.files)) throw badRequest("table artifact files must be an array");
-  return {
-    schema: "agentloop.visibleTableExtraction/v1",
-    files: record.files.map((file, fileIndex) => {
-      const fileRecord = requireRecord(file, `files[${fileIndex}]`);
-      if (!Array.isArray(fileRecord.sheets)) throw badRequest(`files[${fileIndex}].sheets must be an array`);
-      return {
-        path: requireString(fileRecord.path, `files[${fileIndex}].path`, { max: 4_000 }),
-        sheets: fileRecord.sheets.map((sheet, sheetIndex) => {
-          const sheetRecord = requireRecord(sheet, `files[${fileIndex}].sheets[${sheetIndex}]`);
-          if (!Array.isArray(sheetRecord.columns)) throw badRequest(`files[${fileIndex}].sheets[${sheetIndex}].columns must be an array`);
-          if (!Array.isArray(sheetRecord.records)) throw badRequest(`files[${fileIndex}].sheets[${sheetIndex}].records must be an array`);
-          return {
-            name: requireString(sheetRecord.name, `files[${fileIndex}].sheets[${sheetIndex}].name`, { max: 512 }),
-            index: Number.isSafeInteger(sheetRecord.index) ? sheetRecord.index as number : sheetIndex,
-            ...(typeof sheetRecord.sourceRange === "string" ? { sourceRange: sheetRecord.sourceRange } : {}),
-            columns: sheetRecord.columns.map((column, columnIndex) => {
-              const columnRecord = requireRecord(column, `files[${fileIndex}].sheets[${sheetIndex}].columns[${columnIndex}]`);
-              return {
-                index: Number.isSafeInteger(columnRecord.index) ? columnRecord.index as number : columnIndex + 1,
-                address: typeof columnRecord.address === "string" ? columnRecord.address : "",
-                name: requireString(columnRecord.name, `files[${fileIndex}].sheets[${sheetIndex}].columns[${columnIndex}].name`, { max: 512 }),
-                ...(typeof columnRecord.sourceAddress === "string" ? { sourceAddress: columnRecord.sourceAddress } : {}),
-                nonEmptyCellCount: Number.isSafeInteger(columnRecord.nonEmptyCellCount) ? columnRecord.nonEmptyCellCount as number : 0,
-                valueKinds: isRecord(columnRecord.valueKinds) ? numericRecord(columnRecord.valueKinds) : {},
-              };
-            }),
-            records: sheetRecord.records.map((row, rowIndex) => {
-              const rowRecord = requireRecord(row, `files[${fileIndex}].sheets[${sheetIndex}].records[${rowIndex}]`);
-              return {
-                row: Number.isSafeInteger(rowRecord.row) ? rowRecord.row as number : rowIndex + 1,
-                sourceRange: typeof rowRecord.sourceRange === "string" ? rowRecord.sourceRange : "",
-                values: isRecord(rowRecord.values) ? rowRecord.values : {},
-                cellCount: Number.isSafeInteger(rowRecord.cellCount) ? rowRecord.cellCount as number : Object.keys(isRecord(rowRecord.values) ? rowRecord.values : {}).length,
-              };
-            }),
-            rowCount: Number.isSafeInteger(sheetRecord.rowCount) ? sheetRecord.rowCount as number : 0,
-            recordCount: Number.isSafeInteger(sheetRecord.recordCount) ? sheetRecord.recordCount as number : sheetRecord.records.length,
-            cellCount: Number.isSafeInteger(sheetRecord.cellCount) ? sheetRecord.cellCount as number : 0,
-            truncated: sheetRecord.truncated === true,
-          };
-        }),
-      };
-    }),
-    requested: Number.isSafeInteger(record.requested) ? record.requested as number : 0,
-    returned: Number.isSafeInteger(record.returned) ? record.returned as number : record.files.length,
-    totalRows: Number.isSafeInteger(record.totalRows) ? record.totalRows as number : 0,
-    totalRecords: Number.isSafeInteger(record.totalRecords) ? record.totalRecords as number : 0,
-    totalCells: Number.isSafeInteger(record.totalCells) ? record.totalCells as number : 0,
-    truncated: record.truncated === true,
-    caveats: Array.isArray(record.caveats) ? record.caveats.filter((item): item is string => typeof item === "string") : [],
-  };
-}
-
-function tableExtractionTables(artifact: TableExtractionArtifact): Array<{
-  readonly file: TableExtractionArtifactFile;
-  readonly fileIndex: number;
-  readonly sheet: TableExtractionArtifactSheet;
-  readonly sheetIndex: number;
-}> {
-  return artifact.files.flatMap((file, fileIndex) =>
-    file.sheets.map((sheet, sheetIndex) => ({ file, fileIndex, sheet, sheetIndex }))
-  );
-}
-
-function summarizeTableArtifactTable(
-  table: ReturnType<typeof tableExtractionTables>[number],
-  sampleRecords: number,
-): TableArtifactSummaryTable {
-  const { file, fileIndex, sheet, sheetIndex } = table;
-  const numeric = new Map<string, { count: number; min: number; max: number; sum: number }>();
-  const textSamples = new Map<string, string[]>();
-  for (const record of sheet.records) {
-    for (const [field, value] of Object.entries(record.values)) {
-      if (typeof value === "number" && Number.isFinite(value)) {
-        const current = numeric.get(field) ?? { count: 0, min: value, max: value, sum: 0 };
-        current.count += 1;
-        current.min = Math.min(current.min, value);
-        current.max = Math.max(current.max, value);
-        current.sum += value;
-        numeric.set(field, current);
-      } else if (typeof value === "string") {
-        const trimmed = value.trim();
-        if (trimmed.length === 0) continue;
-        const samples = textSamples.get(field) ?? [];
-        if (samples.length < TABLE_ARTIFACT_SUMMARY_MAX_TEXT_SAMPLES && !samples.includes(trimmed)) {
-          samples.push(trimmed.length > 240 ? `${trimmed.slice(0, 240)}...` : trimmed);
-        }
-        textSamples.set(field, samples);
-      }
-    }
-  }
-  return {
-    fileIndex,
-    sheetIndex,
-    filePath: file.path,
-    sheetName: sheet.name,
-    ...(sheet.sourceRange === undefined ? {} : { sourceRange: sheet.sourceRange }),
-    recordsPointer: `/files/${fileIndex}/sheets/${sheetIndex}/records`,
-    rowsPointer: `/files/${fileIndex}/sheets/${sheetIndex}/rows`,
-    columnsPointer: `/files/${fileIndex}/sheets/${sheetIndex}/columns`,
-    rowCount: sheet.rowCount,
-    recordCount: sheet.recordCount,
-    cellCount: sheet.cellCount,
-    truncated: sheet.truncated,
-    fields: sheet.columns.map((column) => ({
-      name: column.name,
-      address: column.address,
-      nonEmptyCellCount: column.nonEmptyCellCount,
-      valueKinds: column.valueKinds,
-    })),
-    numericFields: [...numeric.entries()]
-      .sort((left, right) => right[1].count - left[1].count || left[0].localeCompare(right[0]))
-      .map(([name, stats]) => ({
-        name,
-        count: stats.count,
-        min: stats.min,
-        max: stats.max,
-        sum: Number(stats.sum.toFixed(6)),
-        mean: Number((stats.sum / stats.count).toFixed(6)),
-      })),
-    textSamples: Object.fromEntries([...textSamples.entries()].sort(([left], [right]) => left.localeCompare(right))),
-    sampleRecords: sheet.records.slice(0, sampleRecords),
-  };
-}
-
-type TableArtifactAggregationOperation = "count" | "sum" | "average" | "min" | "max";
-
-interface TableArtifactAggregationQuery {
-  readonly operation: TableArtifactAggregationOperation;
-  readonly field?: string;
-  readonly groupBy?: string;
-  readonly order?: "asc" | "desc";
-  readonly maxGroups?: number;
-  readonly where: readonly { readonly field: string; readonly equals: string | number | boolean }[];
-}
-
-function parseTableArtifactAggregationQueries(value: unknown): TableArtifactAggregationQuery[] {
-  if (!Array.isArray(value) || value.length === 0 || value.length > TABLE_ARTIFACT_AGGREGATION_MAX_QUERIES) {
-    throw badRequest(`queries must contain 1 to ${TABLE_ARTIFACT_AGGREGATION_MAX_QUERIES} aggregation requests`);
-  }
-  return value.map((item, index) => {
-    const record = requireRecord(item, `queries[${index}]`);
-    const operation = requireString(record.operation, `queries[${index}].operation`, { max: 32 });
-    if (!isTableArtifactAggregationOperation(operation)) {
-      throw badRequest(`queries[${index}].operation must be count, sum, average, min, or max`);
-    }
-    const field = record.field === undefined ? undefined : requireString(record.field, `queries[${index}].field`, { max: 512 });
-    const groupBy = record.groupBy === undefined ? undefined : requireString(record.groupBy, `queries[${index}].groupBy`, { max: 512 });
-    if (operation !== "count" && field === undefined) {
-      throw badRequest(`queries[${index}].field is required for ${operation}`);
-    }
-    if (operation !== "count" && groupBy !== undefined) {
-      throw badRequest(`queries[${index}].groupBy is supported only for count`);
-    }
-    const order = record.order === undefined ? undefined : requireString(record.order, `queries[${index}].order`, { max: 8 });
-    if (order !== undefined && order !== "asc" && order !== "desc") {
-      throw badRequest(`queries[${index}].order must be asc or desc`);
-    }
-    const maxGroups = optionalBoundedInteger(record.maxGroups, `queries[${index}].maxGroups`, 1, TABLE_ARTIFACT_AGGREGATION_MAX_GROUPS);
-    if (maxGroups !== undefined && groupBy === undefined) {
-      throw badRequest(`queries[${index}].maxGroups requires groupBy`);
-    }
-    const where = parseTableArtifactAggregationWhere(record.where, index);
-    return {
-      operation,
-      ...(field === undefined ? {} : { field }),
-      ...(groupBy === undefined ? {} : { groupBy }),
-      ...(order === undefined ? {} : { order }),
-      ...(maxGroups === undefined ? {} : { maxGroups }),
-      where,
-    };
-  });
-}
-
-function isTableArtifactAggregationOperation(value: string): value is TableArtifactAggregationOperation {
-  return value === "count" || value === "sum" || value === "average" || value === "min" || value === "max";
-}
-
-function parseTableArtifactAggregationWhere(
-  value: unknown,
-  queryIndex: number,
-): Array<{ field: string; equals: string | number | boolean }> {
-  if (value === undefined) return [];
-  if (!Array.isArray(value) || value.length > 20) {
-    throw badRequest(`queries[${queryIndex}].where must contain at most 20 equality filters`);
-  }
-  return value.map((item, index) => {
-    const record = requireRecord(item, `queries[${queryIndex}].where[${index}]`);
-    const equals = record.equals;
-    if (typeof equals !== "string" && typeof equals !== "number" && typeof equals !== "boolean") {
-      throw badRequest(`queries[${queryIndex}].where[${index}].equals must be a string, number, or boolean`);
-    }
-    return {
-      field: requireString(record.field, `queries[${queryIndex}].where[${index}].field`, { max: 512 }),
-      equals,
-    };
-  });
-}
-
-function aggregateTableExtractionArtifact(input: {
-  readonly path: string;
-  readonly requestedPath?: string;
-  readonly bytes: number;
-  readonly sha256: string;
-  readonly document: unknown;
-  readonly queries: readonly TableArtifactAggregationQuery[];
-}) {
-  const artifact = requireTableExtractionArtifact(input.document);
-  const tables = tableExtractionTables(artifact);
-  const tableRecords = tables.flatMap(({ file, fileIndex, sheet, sheetIndex }) => sheet.records.map((record) => ({
-    values: record.values,
-    fileIndex,
-    sheetIndex,
-    filePath: file.path,
-    sheetName: sheet.name,
-    sourceRange: record.sourceRange,
-  })));
-  const caveats = [...artifact.caveats];
-  if (artifact.truncated || tables.some((table) => table.sheet.truncated)) {
-    caveats.push("The structured extraction is truncated, so aggregations cover only the extracted records.");
-  }
-  const computedResults = input.queries.map((query, index) => aggregateTableArtifactQuery({
-    query,
-    queryIndex: index,
-    records: tableRecords,
-    sourceTruncated: artifact.truncated || tables.some((table) => table.sheet.truncated),
-  }));
-  const results = computedResults.map(({ materializedGroups: _materializedGroups, materializedComplete: _materializedComplete, ...result }) => result);
-  const materializedResults = computedResults.map(({ materializedGroups, materializedComplete, ...result }) => ({
-    ...result,
-    ...(materializedGroups === undefined ? {} : {
-      groups: materializedGroups,
-      returnedGroupCount: materializedGroups.length,
-      nextGroupOffset: undefined,
-    }),
-    complete: materializedComplete,
-  }));
-  for (const result of results) caveats.push(...result.caveats);
-  const complete = materializedResults.every((result) => result.complete);
-  const deduplicatedCaveats = [...new Set(caveats)];
-  const sourceRefs = tables.map(({ file, fileIndex, sheet, sheetIndex }) => ({
-    fileIndex,
-    sheetIndex,
-    filePath: file.path,
-    sheetName: sheet.name,
-    recordsPointer: `/files/${fileIndex}/sheets/${sheetIndex}/records`,
-    sourceRange: sheet.sourceRange,
-    recordCount: sheet.recordCount,
-    extractedRecordCount: sheet.records.length,
-    truncated: sheet.truncated,
-  }));
-  const facts = [{
-    kind: "table_artifact_aggregation",
-    artifactPath: input.path,
-    artifactSha256: input.sha256,
-    queryCount: results.length,
-    complete,
-    totalTables: tables.length,
-    totalRecords: tableRecords.length,
-    artifactTruncated: artifact.truncated || tables.some((table) => table.sheet.truncated),
-  }];
-  return {
-    schema: "agentloop.tableArtifactAggregation/v1" as const,
-    path: input.path,
-    ...(input.requestedPath === undefined ? {} : { requestedPath: input.requestedPath }),
-    bytes: input.bytes,
-    sha256: input.sha256,
-    sourceSchema: artifact.schema,
-    coverage: {
-      complete,
-      totalTables: tables.length,
-      totalRecords: tableRecords.length,
-      truncated: artifact.truncated || tables.some((table) => table.sheet.truncated),
-    },
-    results,
-    materializedResults,
-    caveats: deduplicatedCaveats,
-    evidenceReceipt: {
-      schema: "agentloop.toolEvidenceReceipt/v1" as const,
-      sourceType: "table_artifact_aggregation",
-      receiptId: createHash("sha256").update(JSON.stringify({ path: input.path, sha256: input.sha256, queries: input.queries, results: materializedResults })).digest("hex"),
-      sourceRefs,
-      facts,
-      caveats: deduplicatedCaveats,
-      evidenceKinds: {
-        satisfied: ["source_summary", "schema_summary", "record_counts", "structured_extraction_artifact", ...(complete ? ["table_coverage"] : [])],
-        caveated: deduplicatedCaveats.length === 0 ? [] : ["explicit_caveats"],
-        failed: complete ? [] : ["table_coverage"],
-      },
-    },
-  };
-}
-
-function aggregateTableArtifactQuery(input: {
-  readonly query: TableArtifactAggregationQuery;
-  readonly queryIndex: number;
-  readonly records: readonly { readonly values: Record<string, unknown> }[];
-  readonly sourceTruncated: boolean;
-}) {
-  const caveats: string[] = [];
-  const relevantFields = [input.query.field, input.query.groupBy, ...input.query.where.map((filter) => filter.field)]
-    .filter((field): field is string => field !== undefined);
-  const missingFields = relevantFields.filter((field) => !input.records.some((record) => Object.hasOwn(record.values, field)));
-  if (missingFields.length > 0) caveats.push(`Requested aggregation field(s) were absent from extracted records: ${[...new Set(missingFields)].join(", ")}.`);
-  const filtered = input.records.filter((record) => input.query.where.every((filter) => record.values[filter.field] === filter.equals));
-  const base = {
-    queryIndex: input.queryIndex,
-    operation: input.query.operation,
-    ...(input.query.field === undefined ? {} : { field: input.query.field }),
-    ...(input.query.groupBy === undefined ? {} : { groupBy: input.query.groupBy }),
-    where: input.query.where,
-    inputRecordCount: input.records.length,
-    matchedRecordCount: filtered.length,
-  };
-  if (input.query.operation === "count" && input.query.groupBy !== undefined) {
-    const groups = new Map<string, { value: unknown; count: number }>();
-    let missingGroupValues = 0;
-    for (const record of filtered) {
-      const value = record.values[input.query.groupBy];
-      if (value === undefined || value === null || value === "") {
-        missingGroupValues += 1;
-        continue;
-      }
-      const key = `${typeof value}:${JSON.stringify(value)}`;
-      const current = groups.get(key) ?? { value, count: 0 };
-      current.count += 1;
-      groups.set(key, current);
-    }
-    const order = input.query.order ?? "desc";
-    const allGroups = [...groups.values()].sort((left, right) => order === "desc"
-      ? right.count - left.count || String(left.value).localeCompare(String(right.value))
-      : left.count - right.count || String(left.value).localeCompare(String(right.value)));
-    const maxGroups = input.query.maxGroups ?? TABLE_ARTIFACT_AGGREGATION_MAX_GROUPS;
-    if (allGroups.length > maxGroups) caveats.push(`Only ${maxGroups} of ${allGroups.length} groups were returned; increase maxGroups for a complete ranking.`);
-    const materializedComplete = !input.sourceTruncated && missingFields.length === 0;
-    return {
-      ...base,
-      groupCount: allGroups.length,
-      missingGroupValues,
-      groups: allGroups.slice(0, maxGroups),
-      returnedGroupCount: Math.min(allGroups.length, maxGroups),
-      ...(allGroups.length > maxGroups ? { nextGroupOffset: maxGroups } : {}),
-      complete: materializedComplete && allGroups.length <= maxGroups,
-      materializedGroups: allGroups,
-      materializedComplete,
-      caveats,
-    };
-  }
-  if (input.query.operation === "count") {
-    const materializedComplete = !input.sourceTruncated && missingFields.length === 0;
-    return {
-      ...base,
-      value: filtered.length,
-      complete: materializedComplete,
-      materializedGroups: undefined,
-      materializedComplete,
-      caveats,
-    };
-  }
-  const numeric = filtered
-    .map((record) => record.values[input.query.field as string])
-    .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
-  if (numeric.length === 0) caveats.push(`No finite numeric values were available for ${input.query.field}.`);
-  const value = numeric.length === 0 ? undefined
-    : input.query.operation === "sum" ? numeric.reduce((total, item) => total + item, 0)
-    : input.query.operation === "average" ? numeric.reduce((total, item) => total + item, 0) / numeric.length
-    : input.query.operation === "min" ? Math.min(...numeric)
-    : Math.max(...numeric);
-  const materializedComplete = !input.sourceTruncated && missingFields.length === 0 && numeric.length > 0;
-  return {
-    ...base,
-    numericValueCount: numeric.length,
-    ...(value === undefined ? {} : { value: Number(value.toFixed(6)) }),
-    complete: materializedComplete,
-    materializedGroups: undefined,
-    materializedComplete,
-    caveats,
-  };
-}
-
-function tableAggregationResultRef(input: {
-  readonly path: string;
-  readonly sha256: string;
-  readonly coverage: { readonly complete: boolean; readonly totalTables: number; readonly totalRecords: number; readonly truncated: boolean };
-  readonly results: readonly Record<string, unknown>[];
-}) {
-  return {
-    schema: "agentloop.tableAggregationResultRef/v1" as const,
-    path: input.path,
-    sha256: input.sha256,
-    coverage: input.coverage,
-    results: input.results.map((result, index) => ({
-      queryIndex: typeof result.queryIndex === "number" ? result.queryIndex : index,
-      operation: result.operation,
-      ...(typeof result.field === "string" ? { field: result.field } : {}),
-      ...(typeof result.groupBy === "string" ? { groupBy: result.groupBy } : {}),
-      ...(Array.isArray(result.where) ? { where: result.where } : {}),
-      inputRecordCount: result.inputRecordCount,
-      matchedRecordCount: result.matchedRecordCount,
-      ...(typeof result.groupCount === "number" ? {
-        groupCount: result.groupCount,
-        returnedGroupCount: result.returnedGroupCount,
-        groupsPointer: `/results/${index}/groups`,
-      } : {}),
-      resultPointer: `/results/${index}`,
-      complete: result.complete,
-    })),
-    instruction: "Use computer_read_json with this path and a resultPointer or groupsPointer. For an array pointer, supply offset and limit to read only the needed window.",
-  };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function numericRecord(value: Record<string, unknown>): Record<string, number> {
-  return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, number] => typeof entry[1] === "number" && Number.isFinite(entry[1])));
 }
 
 interface JsonValueSummary {
@@ -1845,14 +1106,4 @@ function requireExactPatchLines(value: unknown, field: string): string[] {
 
 function objectSchema(required: readonly string[], properties: Record<string, unknown>): Record<string, unknown> {
   return { type: "object", additionalProperties: false, required, properties };
-}
-
-function readFileInputSchema(required: readonly string[], properties: Record<string, unknown>): Record<string, unknown> {
-  return {
-    ...objectSchema(required, properties),
-    allOf: [
-      { not: { required: ["ranges", "offset"] } },
-      { not: { required: ["ranges", "limit"] } },
-    ],
-  };
 }

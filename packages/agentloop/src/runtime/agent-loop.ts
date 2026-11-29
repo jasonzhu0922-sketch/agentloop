@@ -1,3 +1,4 @@
+import type { CurrentDecisionView } from "./current-decision-view.ts";
 import { isDecisionRecordEvent } from "./committed-decision-records.ts";
 import { decisionContextEvidenceReferences, decisionContextReferenceBindings } from "./decision-context-transport.ts";
 import { createHash } from "node:crypto";
@@ -40,6 +41,7 @@ import {
 } from "./tool-operation-outcome.ts";
 import {
   DefaultStepExecutionStrategy,
+  projectLoopStepFrameForPrompt,
   type StepExecutionDecision,
   type StepExecutionStrategy,
 } from "./step-execution-strategy.ts";
@@ -71,7 +73,7 @@ import {
 import { CompletionFailure } from "./completion-failure.ts";
 import { ArtifactRepairProgress, artifactRepairCheckpointAdvice, type ArtifactRepairCheckpoint } from "./artifact-repair-progress.ts";
 import { boundedAuthoringContext, parseOutputBudgetState, toolContentBudget, type OutputBudgetState, type ToolContentBudgetPolicy } from "./tool-content-budget.ts";
-import { deriveSkillLifecycle, type SkillIdentity } from "./skill-activation.ts";
+import { deriveSkillLifecycle, isSkillLifecycleEvent, type SkillIdentity } from "./skill-activation.ts";
 
 export interface AgentLoopOptions {
   readonly runId: string;
@@ -82,7 +84,7 @@ export interface AgentLoopOptions {
   readonly conversationHistory?: readonly ModelMessage[];
   /** Complete, persisted exchanges from a prior interrupted execution. */
   readonly initialMessages?: readonly ModelMessage[];
-  /** Committed events from this same admitted leaf, restored without replaying effects. */
+  /** Committed same-leaf events or explicitly selected recovery observations, restored without replaying effects. */
   readonly initialWorkProductEvents?: readonly RuntimeEvent[];
   readonly initialToolEvidence?: readonly AgentLoopToolEvidence[];
   /** Prior attempts retain their quotas even when their content is outside this leaf's input scope. */
@@ -563,12 +565,12 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     }
     // Streaming readiness/planning notifications must not wait behind Tool
     // persistence: schedulers may depend on the stream continuing to drain.
-    if (!isDecisionRecordEvent(event) && event.type !== "skill.activated") return Promise.resolve().then(() => options.emit?.(event));
+    if (!isDecisionRecordEvent(event) && !isSkillLifecycleEvent(event)) return Promise.resolve().then(() => options.emit?.(event));
     const committed = eventCommitTail.then(async () => {
       const observed = workProducts?.prepare(event) ?? event;
       await options.emit?.(observed);
       workProducts?.capture(observed);
-      if (isDecisionRecordEvent(observed) || observed.type === "skill.activated") committedDecisionEvents.push(observed);
+      if (isDecisionRecordEvent(observed) || isSkillLifecycleEvent(observed)) committedDecisionEvents.push(observed);
       if (workProducts !== undefined && options.onWorkProductDeliveryTargets !== undefined) {
         const facts = workProducts.derive();
         const selectedTargetIds = facts.semantics.deliverySelections?.map(selection =>
@@ -582,6 +584,15 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     eventCommitTail = committed.catch(() => {});
     return committed;
   };
+  // Reconcile refreshed recovery facts before the first model decision, not
+  // only after the next Tool result. A disappeared file immediately revokes
+  // its old canonical binding without accepting the replacement leaf.
+  if (workProducts !== undefined && options.initialWorkProductEvents !== undefined && options.onWorkProductDeliveryTargets !== undefined) {
+    const facts = workProducts.derive();
+    const selectedTargetIds = facts.semantics.deliverySelections?.map(selection =>
+      options.workProductContext?.deliveryTargets?.find(target => target.targetId === selection.targetId)?.deliveryTargetId ?? selection.targetId);
+    await options.onWorkProductDeliveryTargets(facts.semantics.deliveryTargets ?? [], facts.observations, selectedTargetIds);
+  }
   const maxToolResultCharacters = options.maxToolResultCharacters ?? 50_000;
   const maxParallelToolCalls = options.maxParallelToolCalls ?? 5;
   const graceSteps = Math.max(0, options.convergenceGraceSteps ?? DEFAULT_CONVERGENCE_GRACE_STEPS);
@@ -644,7 +655,18 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   const availableSkillList = options.availableSkills ?? [];
   const availableSkills = buildSkillReferenceMap(availableSkillList);
   const activatedSkillNames = new Set<string>();
-  const skillLifecycle = () => deriveSkillLifecycle(committedDecisionEvents, availableSkillList, options.grant);
+  let cachedSkillLifecycle: ReturnType<typeof deriveSkillLifecycle> | undefined;
+  let cachedSkillLifecycleKey: string | undefined;
+  const skillLifecycle = () => {
+    const key = JSON.stringify([committedDecisionEvents.length, options.grant.actorUserId, options.grant.runId,
+      options.grant.planId, options.grant.stepId, [...options.grant.allowedSkillIds],
+      availableSkillList.map(skill => [skill.id, skill.ownerUserId, skill.contentHash, skill.package?.packageHash])]);
+    if (key !== cachedSkillLifecycleKey) {
+      cachedSkillLifecycle = deriveSkillLifecycle(committedDecisionEvents, availableSkillList, options.grant);
+      cachedSkillLifecycleKey = key;
+    }
+    return cachedSkillLifecycle!;
+  };
   const skillActivations = () => skillLifecycle().active;
   for (const activation of skillLifecycle().loaded) {
     const skill = availableSkillList.find(skill => skill.id === activation.skillId);
@@ -659,6 +681,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     },
     model: options.model,
     policy: options.contextPolicy,
+    currentSkillInstructions: () => skillLifecycle().instructions,
+    currentSkillReloads: () => skillLifecycle().reloadRequired,
     ...(options.initialMessages === undefined || options.initialWorkProductEvents !== undefined
       ? { decisionEvents: () => committedDecisionEvents } : {}),
     emit,
@@ -704,6 +728,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 
   let convergenceRequested = false;
   let previousPrepareRejectionSignature: string | undefined;
+  const automaticPrepareRejections = new Map<string, number>();
   let consecutivePrepareRejectionSteps = 0;
   let consecutivePrepareRejectedToolCallIds: string[] = [];
   let outputBudgetState = parseOutputBudgetState(options.initialOutputBudgetState)
@@ -1127,7 +1152,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           reason: "artifact_repair_no_progress", repairExhausted: true, repairCheckpoint,
         });
         const completion = await evaluateToolBackedCandidate({
-          step: Math.max(1, step - 1), output: "The requested artifact is not yet complete. Local repair attempts have not established a repaired deliverable; the committed intermediate files and diagnostic Results remain available for recovery.",
+          step: Math.max(1, step - 1), output: artifactRepairStatusCandidate(currentDecisionView),
           projectedToolEvidence: contextAssembler.projectToolEvidence(messages, toolEvidence),
           stepSemanticFrame: options.stepSemanticFrame, rejectionDirective: feedback, repairCheckpoint,
         });
@@ -1162,7 +1187,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       ? Math.min(convergenceMaxOutputTokens, options.model.limits.maxOutputTokens)
       : options.model.limits.maxOutputTokens;
     const contentBudget = toolContentBudget(turnMaxOutputTokens, outputBudgetState, options.contentBudgetPolicy);
-    const grantedMaterialized = options.tools.materialize(options.grant, {
+    let materializedSkillKey = JSON.stringify(skillActivations());
+    let grantedMaterialized = options.tools.materialize(options.grant, {
       decisionLedger: options.runtimeContext?.decisionLedger,
       contentBudget,
       skillActivations: skillActivations(),
@@ -1208,7 +1234,10 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         options.progressPolicy,
         workProducts?.derive(),
       );
-      return grantedMaterialized.prepare(call);
+      const prepared = grantedMaterialized.prepare(call);
+      return { ...prepared, execute: context => prepared.execute({ ...context,
+        artifactBindings: workProducts?.derive().semantics.deliveryTargets ?? [],
+      }) };
     };
     const normalizeToolCall = async (call: ModelToolCall): Promise<ModelToolCall> => {
       const normalization = normalizeObservedArtifactWriteCall({
@@ -1259,13 +1288,42 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       grantedMaterialized.definitions,
       stepExecutionDecision.toolCatalog.preferredToolNames,
     );
-    const contextTransport = options.contextPolicy?.executionHistoryProjection === "canonical"
+    let contextTransport = options.contextPolicy?.executionHistoryProjection === "canonical"
       ? { names: new Set<string>(), definitions: executionDefinitions, protocol: undefined }
       : decisionContextToolDefinitions(executionDefinitions, toolEvidence.length > 0 || messages.some(message => message.role === "tool")
         || committedDecisionEvents.some(event => ["tool.completed", "tool.failed", "tool.rejected"].includes(event.type)));
     contextAssembler.setDecisionContextProtocol(contextTransport.protocol);
-    const modelStepDefinitions = contextTransport.definitions;
-    const modelStepToolNames = new Set(modelStepDefinitions.map((tool) => tool.name));
+    let modelStepDefinitions = contextTransport.definitions;
+    let modelStepToolNames = new Set(modelStepDefinitions.map((tool) => tool.name));
+    // Assembly/checkpoints can await durable facts or permission changes. A
+    // request and its dispatch closure must share one stable identity snapshot.
+    const assembleForModelStep = async () => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const current = options.tools.materialize(options.grant, {
+          decisionLedger: options.runtimeContext?.decisionLedger, contentBudget,
+          skillActivations: skillActivations(), currentSkillActivations: skillActivations,
+        });
+        const key = JSON.stringify(skillActivations());
+        if (key !== materializedSkillKey || JSON.stringify(current.definitions) !== JSON.stringify(grantedMaterialized.definitions)) {
+          materializedSkillKey = key;
+          grantedMaterialized = current;
+          const definitions = orderDefinitionsByPreference(current.definitions, stepExecutionDecision.toolCatalog.preferredToolNames);
+          contextTransport = options.contextPolicy?.executionHistoryProjection === "canonical"
+            ? { names: new Set<string>(), definitions, protocol: undefined }
+            : decisionContextToolDefinitions(definitions, toolEvidence.length > 0 || messages.some(message => message.role === "tool")
+              || committedDecisionEvents.some(event => ["tool.completed", "tool.failed", "tool.rejected"].includes(event.type)));
+          modelStepDefinitions = contextTransport.definitions;
+          modelStepToolNames = new Set(modelStepDefinitions.map(tool => tool.name));
+          contextAssembler.setDecisionContextProtocol(contextTransport.protocol);
+          contextAssembler.setAuthoringContext(boundedAuthoringContext(current.boundedContentTools, contentBudget, outputBudgetState, toolEvidence));
+        }
+        const assembled = await contextAssembler.assemble(messages, modelStepDefinitions, options.signal);
+        const after = options.tools.materialize(options.grant, { contentBudget, skillActivations: skillActivations() });
+        if (materializedSkillKey === JSON.stringify(skillActivations())
+          && JSON.stringify(after.definitions) === JSON.stringify(grantedMaterialized.definitions)) return assembled;
+      }
+      throw new AppError("TOOL_POLICY_DENIED", "Skill context changed repeatedly during request assembly; retry from current Runtime facts", 409);
+    };
     const prepareForModelStep = (call: ModelToolCall): PreparedToolCall => {
       if (!modelStepToolNames.has(call.name)) {
         throw new AppError(
@@ -1279,7 +1337,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     // Runtime owns one current-state projection; strategies may recommend tools
     // but cannot replace this view with an alternate fact interpretation.
     contextAssembler.setCurrentDecisionView(currentDecisionView);
-    contextAssembler.setRuntimeStepFrame(JSON.stringify(stepExecutionDecision.loopStepFrame));
+    contextAssembler.setRuntimeStepFrame(JSON.stringify(projectLoopStepFrameForPrompt(stepExecutionDecision)));
     contextAssembler.setPromptProjectionPolicy(stepExecutionDecision.promptProjection);
     await emit({
       type: "step_execution.policy_applied",
@@ -1404,6 +1462,15 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           maxToolResultCharacters,
           options.actionTracker,
         );
+        if (outcome.failurePhase === "prepare") {
+          const signature = allPrepareRejectionSignature([outcome])!;
+          const attempts = (automaticPrepareRejections.get(signature) ?? 0) + 1;
+          automaticPrepareRejections.set(signature, attempts);
+          if (attempts >= 3) {
+            throw new AppError("STEP_NOT_COMPLETED", `Automatic verification is blocked by unchanged prerequisites: ${outcome.content}`, 422,
+              { reason: "repeated_prepare_rejection", repairExhausted: true, attempts, prerequisite: outcome.content });
+          }
+        }
         const evidence = toolEvidenceFromOutcome(outcome, options.progressPolicy, options.tools.operationNameOf(outcome.call.name));
         toolEvidence.push(evidence);
         await emitCommittedEvidenceFacts(emit, step, evidence);
@@ -1468,7 +1535,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       step -= 1; // Runtime verification does not consume a model turn.
       continue;
     }
-    let assembly = await contextAssembler.assemble(messages, modelStepDefinitions, options.signal);
+    let assembly = await assembleForModelStep();
 
     // Freeze request visibility before early dispatch can add current-turn receipts.
     const requestEvidenceToolCallIds = new Set(toolEvidence.map(item => item.toolCallId));
@@ -1478,6 +1545,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     let response: ModelResponse | undefined;
     for (let candidateAttempt = 1; candidateAttempt <= EMPTY_CANDIDATE_REPAIR_ATTEMPTS; candidateAttempt += 1) {
       await options.checkpoint?.();
+      if (materializedSkillKey !== JSON.stringify(skillActivations()) || JSON.stringify(options.tools.materialize(options.grant, {
+        contentBudget, skillActivations: skillActivations(),
+      }).definitions) !== JSON.stringify(grantedMaterialized.definitions)) assembly = await assembleForModelStep();
       const invocation: ModelInvocation = {
         runId: options.runId,
         systemPrompt: options.systemPrompt,
@@ -1495,6 +1565,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         emit,
         step,
         contextRevision: assembly.contextRevision,
+        contextEpoch: assembly.contextEpoch,
         runtimePromptAugmentationIds: assembly.runtimePromptAugmentationIds,
         signal: options.signal,
         grant: options.grant,
@@ -1530,11 +1601,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           missingEvidenceKinds: stepEvidenceState?.missingRequiredEvidenceKinds ?? [],
           expectedArtifactKind: stepEvidenceState?.workProduct.expectedArtifactKind,
         }));
-        assembly = await contextAssembler.assemble(
-          messages,
-          modelStepDefinitions,
-          options.signal,
-        );
+        assembly = await assembleForModelStep();
         continue;
       }
       if (
@@ -1558,7 +1625,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         contextAssembler.setRuntimeDirective(internalEvidenceMarkup
           ? INTERNAL_EVIDENCE_MARKUP_REPAIR_PROMPT
           : TEXT_TOOL_INVOCATION_REPAIR_PROMPT);
-        assembly = await contextAssembler.assemble(messages, modelStepDefinitions, options.signal);
+        assembly = await assembleForModelStep();
         continue;
       }
       break;
@@ -2212,7 +2279,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       );
     }
 
-    const prepareRejectionSignature = allPrepareRejectionSignature(outcomes);
+    const prepareRejectionSignature = allPrepareRejectionSignature(outcomes.map(outcome => ({ ...outcome,
+      call: toolCallWithoutDecisionContext(outcome.call, contextTransport.names),
+    })));
     if (prepareRejectionSignature !== undefined) {
       if (prepareRejectionSignature === previousPrepareRejectionSignature) {
         consecutivePrepareRejectionSteps += 1;
@@ -2231,7 +2300,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
             step,
             phase: "execution",
             toolSignature: prepareRejectionSignature,
-            reason: "Tool calls repeatedly failed argument validation before execution",
+            reason: "Tool calls repeatedly failed preparation with unchanged prerequisites before execution",
             stalled,
           },
         });
@@ -2242,7 +2311,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
             .filter((item) => !item.isError && item.operationStatus === "succeeded")
             .map((item) => item.resultRef?.resultId ?? item.toolCallId))];
           const feedback = [
-            "The same Tool arguments were rejected before execution three times.",
+            "The same Tool operation and prerequisites were rejected before execution three times.",
             "The rejected operation had no external effect. Preserve committed Results and let Runtime recovery replace the exhausted local execution strategy.",
             ...outcomes.map((outcome) => `${outcome.call.name}: ${outcome.content}`),
           ].join(" ");
@@ -3234,6 +3303,7 @@ interface StreamingDispatchContext {
   readonly emit: RuntimeEventSink;
   readonly step: number;
   readonly contextRevision: number;
+  readonly contextEpoch: number;
   readonly runtimePromptAugmentationIds: readonly string[];
   readonly signal: AbortSignal | undefined;
   readonly grant: CapabilityGrant;
@@ -3361,6 +3431,7 @@ async function completeWithStreamingAndDispatch(
         phase: "execution",
         step: context.step,
         contextRevision: context.contextRevision,
+        contextEpoch: context.contextEpoch,
         runtimePromptAugmentationIds: context.runtimePromptAugmentationIds,
       },
       onToolCallReady: async (call) => {
@@ -3612,7 +3683,7 @@ function allPrepareRejectionSignature(outcomes: readonly ToolOutcome[]): string 
     .map((outcome) => {
       const serialized = typeof outcome.call.arguments === "string"
         ? outcome.call.arguments
-        : JSON.stringify(outcome.call.arguments) ?? "";
+        : stableOperationArguments(outcome.call.arguments);
       return [
         outcome.call.name,
         createHash("sha256").update(serialized).digest("hex"),
@@ -4126,4 +4197,26 @@ function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) {
     throw new AppError("CANCELLED", "Run was cancelled", 409);
   }
+}
+
+function stableOperationArguments(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableOperationArguments).join(",")}]`;
+  if (value !== null && typeof value === "object") return `{${Object.keys(value).sort().map(key =>
+    `${JSON.stringify(key)}:${stableOperationArguments((value as Record<string, unknown>)[key])}`).join(",")}}`;
+  return JSON.stringify(value) ?? "null";
+}
+
+function artifactRepairStatusCandidate(view: CurrentDecisionView): string {
+  const state = view.evidence;
+  return [
+    state?.workProduct.status === "accepted"
+      ? "The artifact has been generated and its recorded physical checks passed."
+      : state?.workProduct.status === "deliverable_available"
+        ? "The artifact has been generated; its required checks are not yet established."
+        : "The requested artifact is not yet complete according to the current committed observations.",
+    state?.pendingComputation === undefined ? "No pending computation repair is recorded." : "A computation repair remains pending.",
+    `Missing tool evidence: ${state?.missingToolEvidenceKinds.join(", ") || "none"}.`,
+    `Unbound targets: ${view.currentGap.unboundDeliveryTargetIds.join(", ") || "none"}.`,
+    "Semantic completion and formal delivery remain subject to Assessment. Historical failed operations are retained as audit evidence, not proof that current files are missing.",
+  ].join(" ");
 }

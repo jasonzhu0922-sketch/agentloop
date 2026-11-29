@@ -1,0 +1,40 @@
+✔ Kernel additions, removals and renames never create host exclusions (11.20075ms)
+✔ exact exclusions do not match case, prefix, alias, or delegated operation (3.6525ms)
+✔ missing exclusions survive settings saves and can be explicitly removed (5.901333ms)
+✔ old allowlists migrate with backups without inferring exclusions from absence (6.163791ms)
+✔ malformed exclusions, stale revisions and external edits still fail explicitly (2.508916ms)
+✔ host default allow cannot register or grant missing Kernel tools (2.508542ms)
+✔ optional plans receive the same host answer acceptance on current delivery targets only (1.212958ms)
+✔ delivery policy follows canonical surfaces, including new file targets, without filename inference (0.176125ms)
+✔ fixed application workflow binds its main Skill even outside lexical recommendations (8.718958ms)
+✔ fixed planner uses the kernel response-only plan contract for conversational follow-ups (7.131667ms)
+✔ fixed planner refuses an unavailable or wrong application capability (0.181875ms)
+✔ application rejects unsupported state dialects and the old changeset API before initialization (0.381667ms)
+✔ trusted scenario survives deterministic planning into the executable step (0.093792ms)
+✔ real DataAgent query Result -> matplotlib PNG -> character observation -> bind -> delivery and reopen (1477.763667ms)
+✔ real DataAgent query Result -> matplotlib PNG -> character observation -> bind explicitly excluded (956.897834ms)
+✔ trusted prior Result is required without forcing a fresh database receipt (2.382333ms)
+✔ fresh or unbound inputs retain strict sources: {"inputMode":"none"} (0.123458ms)
+✔ fresh or unbound inputs retain strict sources: {} (0.272917ms)
+✔ fresh or unbound inputs retain strict sources: {"evidenceDemand":"source_grounded"} (0.2365ms)
+✔ fresh or unbound inputs retain strict sources: {"evidenceStrategy":"refresh_sources"} (0.176333ms)
+✔ fresh or unbound inputs retain strict sources: {"evidenceStrategy":"source_grounded"} (0.139375ms)
+✔ optional plan adapter preserves source contracts and unrelated or accepted steps (0.277ms)
+✔ old tool allowlists migrate without inventing exclusions, preserving Skill choices and backups (21.560834ms)
+✔ corrupt old configuration remains an explicit error while unknown valid tool names do not block startup (9.335084ms)
+✔ installed actions use exact tool exclusions while Skill restrictions remain independent (34.524667ms)
+✔ explicit exclusions persist, reject stale or malformed settings, and detect corrupt configuration (3.480958ms)
+✔ kernel registry blocks disabled writes before effects, and re-enabling preserves fixed Skill protections (3.722667ms)
+✔ Skill exclusions come only from configuration and can be added, persisted, and removed (3.233667ms)
+✔ Skill selector is sourced from bundled packages and retains removed catalog selections (132.774542ms)
+✔ positive available-Skill settings preserve old restrictions and required application capability (4.799083ms)
+✔ typed action enforces scenario and output policy (739.988416ms)
+✔ typed action enforces scenario and output policy after automatic package refresh (451.3755ms)
+ℹ tests 32
+ℹ suites 0
+ℹ pass 32
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3011.95325

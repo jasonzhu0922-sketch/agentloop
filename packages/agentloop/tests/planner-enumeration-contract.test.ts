@@ -128,7 +128,7 @@ test("invalid fact arguments stay rejected and argument repair cannot loop or by
 test("an artifact edit with no factual lookup keeps its exact output requirements in goal acceptance", async () => {
   const runId = "run-artifact-edit-goal";
   const objective = "在 daz 这个 sheet 顶部增加表头行，一共三列：姓名 工号 年龄";
-  const tools = [{ name: "computer_write_file", description: "Write a workspace file" }];
+  const tools = [{ name: "computer_write_file", description: "Write a workspace file" }, { name: "verify_artifact_acceptance", description: "Verify artifact structure" }];
   const canonicalState = createCanonicalRunState({ runId, userInput: objective, now: 1,
     understanding: understandTask({ objective, toolNames: ["computer_write_file"], resolvedTaskIntent: {
       schema: "agentloop.conversationTaskIntent/v1", operation: "transform_artifact", requiresExecution: true,
@@ -148,7 +148,7 @@ test("an artifact edit with no factual lookup keeps its exact output requirement
           targetIds: ["updated-workbook"] }],
       } }] };
     },
-  }).plan({ runId, canonicalState, availableSkills: [], availableTools: tools, availableToolNames: ["computer_write_file"] });
+  }).plan({ runId, canonicalState, availableSkills: [], availableTools: tools, availableToolNames: tools.map(tool => tool.name) });
   const step = proposal.steps[0]!;
   assert.deepEqual(step.requiredFacts, []);
   const goal = step.successCriteria.find((criterion) => criterion.id === "requested_goal");

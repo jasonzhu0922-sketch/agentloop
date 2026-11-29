@@ -3,7 +3,7 @@ import { installArtifactCatalogSchema } from "../artifacts/shared-workspace-arti
 import { installAttachmentSchema } from "../attachments/shared-filesystem-attachment-broker.ts";
 import { installIdentitySchema } from "../identity/service.ts";
 import { installControlPlaneSchema } from "./control-plane-store.ts";
-import { installDeviceSchema } from "../devices/device-service.ts";
+import { installDeviceSchema } from "../devices/legacy-device-schema.ts";
 import { applyVersionedMigrations, type SchemaMigration } from "../../shared/persistence/schema-migration-ledger.ts";
 
 const MIGRATIONS: readonly SchemaMigration[] = [{

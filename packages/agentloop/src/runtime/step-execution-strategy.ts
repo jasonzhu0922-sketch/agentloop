@@ -96,6 +96,23 @@ export interface LoopStepFrame {
   readonly projectionIntent?: PromptProjectionDecision;
 }
 
+/** Model-only view; the strategy decision retains its full public shape. */
+export function projectLoopStepFrameForPrompt(decision: StepExecutionDecision) {
+  const { projectionIntent, currentStage, ...frame } = decision.loopStepFrame;
+  const { toolUsePolicy, ...stage } = currentStage;
+  return {
+    ...frame,
+    currentStage: frame.currentDecisionView !== undefined && toolUsePolicy === frame.currentDecisionView.instruction
+      ? stage
+      : currentStage,
+    // ContextAssembler presents decision.promptProjection in its own block.
+    // Custom strategies can supply a distinct frame policy; preserve it.
+    ...(projectionIntent === undefined || JSON.stringify(projectionIntent) === JSON.stringify(decision.promptProjection)
+      ? {}
+      : { projectionIntent }),
+  };
+}
+
 export interface CompactLoopEvidenceState {
   readonly nextAction: RuntimeStepEvidenceState["nextAction"];
   readonly pendingComputation?: RuntimeStepEvidenceState["pendingComputation"];
@@ -586,6 +603,7 @@ const EXPLORATORY_TOOL_NAMES = new Set([
   "computer_read_file",
   "computer_read_files",
   "computer_read_json",
+  "computer_inspect_table",
   "computer_search_text",
   "extract_source_tables",
   "read_source",

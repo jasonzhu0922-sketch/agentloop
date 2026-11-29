@@ -110,8 +110,9 @@ test("HTML continuation keeps an open style prefix across writes and verifies th
     assert.equal(await fs.readFile(join(root, "portal.html"), "utf8"), head + tail);
     const acceptance = await new ArtifactAcceptanceService().verify(executor, { artifactPath: "portal.html", checks: ["self-contained"] });
     assert.notEqual(acceptance.verdict, "rejected");
-    assert.equal(acceptance.checks.find(c => c.id === "html_document_boundary")?.status, "passed");
-    assert.equal(acceptance.checks.find(c => c.id === "self_contained_resources")?.status, "passed");
+    assert.equal(acceptance.checks.some(c => c.id === "html_document_boundary"), false);
+    assert.equal(acceptance.checks.some(c => c.id === "self_contained_resources"), false);
+    assert.equal(acceptance.checks.find(c => c.id === "self-contained")?.status, "skipped_unavailable");
   } finally { await fs.rm(root, { recursive: true, force: true }); }
 });
 

@@ -1,9 +1,6 @@
 import { renderProcess } from "../../../../packages/agentloop-conversation-ui/process.js";
 import { renderHumanLoop as renderInlineHumanLoop, bindHumanLoop } from "../../../../packages/agentloop-conversation-ui/human-loop.js";
 import { createSteerDrafts, createSteerQueueView, renderSteerMessages } from "./ui/steer-queue.js";
-import { createLocalModelSettings } from "./local-runtime/local-model-settings.js";
-import { createLocalMemorySettings } from "./local-runtime/local-memory-settings.js";
-import { createLocalConnectorSettings } from "./local-runtime/local-connector-settings.js";
 import { clearToast, showToast } from "./ui/toast.js";
 import { hasIncompleteCompletedPlan, liveProgressForEvent, mergeRuntimeEvents, projectAssistantEvent, replayAssistantEvents } from "./projections/assistant-event-projection.js";
 import { conversationMessagesFromTurns } from "./projections/conversation-history.js";
@@ -29,16 +26,9 @@ import { createModelCatalog } from "./state/model-catalog.js";
 import { createModelSelection } from "./state/model-selection.js";
 import { observeAssignment } from "./api/assignment-stream.js";
 import { createRouterClient, routerProxyPath } from "./api/router-client.js";
-import { createLocalAgentClient } from "./local-runtime/local-agent-client.js";
-import { conversationRuntimeBinding } from "./local-runtime/conversation-runtime-binding.js";
-import { loadLocalRuntimePreference, localRuntimePreferenceKey, saveLocalRuntimePreference } from "./local-runtime/local-runtime-preference.js";
-import { createLocalRuntimeState } from "./local-runtime/local-runtime-state.js";
-import { localRuntimeListMarkup, localRuntimeOptions, localRuntimeViewModel } from "./local-runtime/local-runtime-view-model.js";
-import { parseRuntimeMcpConfiguration, runtimeMcpConfigurationExample } from "./local-runtime/mcp-json-config.js";
 
 const api = String(globalThis.AGENTLOOP_ROUTER_URL || "http://127.0.0.1:8788").replace(/\/+$/, "");
 const publicRouterUrl = String(globalThis.AGENTLOOP_ROUTER_PUBLIC_URL || (api.startsWith("http") ? api : location.origin)).replace(/\/+$/, "");
-const localAgentApi = String(globalThis.AGENTLOOP_LOCAL_AGENT_URL || "http://127.0.0.1:8790").replace(/\/+$/, "");
 const $ = (id) => document.getElementById(id);
 const STORAGE_KEY = "agentloop.multi-runtime.sessions.v1";
 const AUTH_TOKEN_KEY = "agentloop.multi-runtime.auth-token.v1";
@@ -47,10 +37,6 @@ const WORKSPACE_WIDTH_KEY = "agentloop.multi-runtime.artifact-width.v1";
 const MAX_PENDING_ATTACHMENTS = 20;
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 const CONVERSATION_PAGE_SIZE = 30;
-const LOCAL_AGENT_PROTOCOL_VERSION = "1";
-const LOCAL_SESSION_REFRESH_AHEAD_MS = 5 * 60 * 1000;
-const LOCAL_AGENT_RETRY_DELAY_MS = 1_500;
-const LOCAL_AGENT_HEALTH_INTERVAL_MS = 10_000;
 const ROUTER_STARTUP_RETRY_DELAYS_MS = [250, 500, 1_000, 2_000, 4_000, 8_000];
 const ARTIFACT_PRODUCING_TOOLS = new Set([
   "computer_write_file",
@@ -61,7 +47,6 @@ const ARTIFACT_PRODUCING_TOOLS = new Set([
 ]);
 const conversationState = createConversationState(CONVERSATION_PAGE_SIZE);
 const sessionState = createSessionState({ storage: sessionStorage, authTokenKey: AUTH_TOKEN_KEY, activeUserKey: ACTIVE_USER_KEY });
-const localRuntimeState = createLocalRuntimeState();
 const runState = createRunState();
 let renderedConversationId;
 let inlineArtifactPreview;
@@ -69,33 +54,16 @@ let inlineArtifactPreviewUrl;
 let artifactPanelOpen = false;
 let artifactPanelWidth = loadArtifactPanelWidth();
 let resizeState;
-let localSkillPackages = [];
-let localSkillPackagesLoaded = false;
-let editingSkillPackageId;
 let availableModels = [];
 let modelsLoading = false;
-let localDeviceRecovery;
 const modelSelection = createModelSelection({ storage: localStorage });
 const liveUpdates = createCoalescedUpdater({ render: renderPendingLiveAssistantMessages, persist: saveSessions });
 
 const nativeFetch = window.fetch.bind(window);
 const routerClient = createRouterClient({ baseUrl: api, fetchImpl: nativeFetch, tokenProvider: () => sessionStorage.getItem(AUTH_TOKEN_KEY) || undefined });
-const localAgentClient = createLocalAgentClient({
-  baseUrl: localAgentApi,
-  fetchImpl: nativeFetch,
-  session: {
-    ensureValid: async () => {
-      if (!sessionState.localSessionToken || sessionState.localSessionExpiresAt - Date.now() <= LOCAL_SESSION_REFRESH_AHEAD_MS) await refreshLocalSessionOnce();
-    },
-    token: () => sessionState.localSessionToken,
-    refresh: refreshLocalSessionOnce,
-  },
-});
 const modelCatalog = createModelCatalog({
   async fetchModels(context) {
-    const response = context.local
-      ? await localAgentFetch("/v1/local-models")
-      : await routerClient.request("/v1/models");
+    const response = await routerClient.request("/v1/models");
     if (!response.ok) throw new Error(`model_catalog_unavailable:${response.status}`);
     const body = await response.json();
     return Array.isArray(body.models) ? body.models : [];
@@ -111,7 +79,7 @@ const modelCatalog = createModelCatalog({
   },
 });
 // Compatibility bridge for the legacy page functions that still call fetch()
-// directly. New transport code must use routerClient/localAgentClient; this
+// directly. New transport code must use routerClient; this
 // bridge keeps the existing DOM workflow authenticated while migration is
 // completed incrementally.
 window.fetch = (input, init = {}) => {
@@ -142,7 +110,7 @@ themeButton.addEventListener('click', () => {
   localStorage.setItem(themeKey, themes[themeIndex].id);
   applyTheme();
 });
-$("new-chat").addEventListener("click", () => { conversationState.activeId = newConversation().id; resetArtifactWorkspace(); updateLocalControls(); render(); $("input").focus(); });
+$("new-chat").addEventListener("click", () => { conversationState.activeId = newConversation().id; resetArtifactWorkspace(); updateComposerControls(); render(); $("input").focus(); });
 $("composer").addEventListener("submit", (event) => { event.preventDefault(); void runComposerAction(); });
 $("submit").addEventListener("click", () => void runComposerAction());
 $("model-select").addEventListener("change", () => {
@@ -168,105 +136,6 @@ $("input").addEventListener("keydown", (event) => {
 });
 $("input").addEventListener("input", () => autoResizeComposerInput($("input")));
 $("auth-logout").addEventListener("click", () => void logoutUser());
-$("enable-local-runtime").addEventListener("click", () => void enableLocalRuntime());
-$("local-agent-settings").addEventListener("click", () => void openLocalAgentSettings());
-$("agent-storage-pick").addEventListener("click", () => void pickSharedStorage());
-$("agent-upload-storage-pick").addEventListener("click", () => void pickUploadStorage());
-$("agent-settings-close").addEventListener("click", closeLocalAgentSettings);
-$("agent-settings-close-icon").addEventListener("click", closeLocalAgentSettings);
-document.querySelectorAll("[data-agent-settings-view]").forEach((button) => button.addEventListener("click", () => activateAgentSettingsView(button.dataset.agentSettingsView)));
-$("agent-install-cancel").addEventListener("click", closeLocalAgentInstall);
-$("runtime-config-cancel").addEventListener("click", closeConfigureLocalRuntime);
-$("runtime-config-form").addEventListener("submit", (event) => { event.preventDefault(); void saveLocalRuntimeConfiguration(); });
-$("skill-metadata-cancel").addEventListener("click", closeSkillMetadataEditor);
-$("skill-metadata-form").addEventListener("submit", (event) => { event.preventDefault(); void saveSkillMetadata(); });
-for (const prefix of ["runtime-create", "runtime-config"]) {
-  const help = document.createElement("details");
-  help.className = "local-model-json-help runtime-mcp-json-help";
-  help.innerHTML = '<summary>JSON 配置示例与字段说明</summary><pre></pre><p><code>aliases</code> 填写服务别名，<code>capabilities</code> 声明服务能力。可选字段：<code>protocolVersion</code>、<code>timeoutMs</code>、<code>toolAllowlist</code>、<code>toolBlocklist</code>、<code>trust</code>。无服务时填写 <code>[]</code>。</p><p>认证 <code>auth.kind</code>：<code>none</code>；<code>bearer</code> + <code>token</code>；<code>api_key_header</code> + <code>headerName</code> / <code>value</code>；<code>basic</code> + <code>username</code> / <code>password</code>；<code>query_parameter</code> + <code>parameterName</code> / <code>value</code>；<code>custom_headers</code> + <code>headers</code> 对象。</p>';
-  help.querySelector("pre").textContent = JSON.stringify(runtimeMcpConfigurationExample, null, 2);
-  $(`${prefix}-mcp-panel`).append(help);
-  $(`${prefix}-mcp-format`).addEventListener("click", () => formatRuntimeMcpJson(prefix));
-  $(`${prefix}-mcp-test`).addEventListener("click", () => void testRuntimeMcpJson(prefix));
-  $(`${prefix}-mcp-json`).addEventListener("input", () => {
-    $(`${prefix}-mcp-error`).textContent = "";
-    $(`${prefix}-mcp-test-result`).textContent = "";
-  });
-}
-$("local-skill-upload").addEventListener("click", () => $("local-skill-file").click());
-$("local-skill-directory-upload").addEventListener("click", () => $("local-skill-directory").click());
-$("local-skill-file").addEventListener("change", () => void uploadRuntimeSkill("local"));
-$("local-skill-directory").addEventListener("change", () => void uploadRuntimeSkill("local", "directory"));
-document.querySelectorAll("[data-runtime-capability-tab]").forEach((button) => {
-  button.addEventListener("click", () => activateRuntimeCapabilityTab(button.closest(".runtime-capability-card"), button.dataset.runtimeCapabilityTab));
-  button.addEventListener("keydown", (event) => {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    const tabs = [...button.closest('[role="tablist"]').querySelectorAll('[role="tab"]')];
-    const offset = event.key === "ArrowRight" ? 1 : -1;
-    const next = tabs[(tabs.indexOf(button) + offset + tabs.length) % tabs.length];
-    event.preventDefault();
-    activateRuntimeCapabilityTab(button.closest(".runtime-capability-card"), next.dataset.runtimeCapabilityTab, true);
-  });
-});
-$("use-local-runtime").addEventListener("change", () => {
-  const binding = applyConversationRuntimeBinding();
-  if (binding !== undefined) {
-    setStatus(runtimeBindingMessage(binding), "ok");
-    updateLocalControls();
-    render();
-    return;
-  }
-  const localDevice = localRuntimeState.device;
-  saveLocalRuntimePreference(localStorage, sessionState.user?.id, localDevice?.id, isLocalExecution());
-  refreshRuntimeOptions();
-  updateLocalControls();
-  if (isLocalExecution()) {
-    void loadLocalScopes();
-    setStatus("本机运行：由所选本机 Runtime 执行", "ok");
-  } else setStatus("云端运行：由云端自动选择 Runtime", "ok");
-  render();
-});
-$("runtime").addEventListener("change", () => {
-  const binding = applyConversationRuntimeBinding();
-  if (binding !== undefined) {
-    setStatus(runtimeBindingMessage(binding), "ok");
-    updateLocalControls();
-    render();
-    return;
-  }
-  if (isLocalExecution()) {
-    localRuntimeState.runtimeId = $("runtime").value;
-    syncLocalRuntimeManager();
-    void loadLocalScopes();
-  }
-  updateLocalControls();
-  render();
-});
-$("directory-scope").addEventListener("click", () => void addDirectoryScope());
-$("local-runtime-list").addEventListener("click", (event) => {
-  const button = event.target.closest("[data-local-runtime-action]");
-  if (!button || button.disabled) return;
-  const runtimeId = button.dataset.runtimeId;
-  if (!runtimeId) return;
-  button.closest("details")?.removeAttribute("open");
-  const action = button.dataset.localRuntimeAction;
-  if (action === "select") void selectLocalRuntime(runtimeId);
-  if (action === "view") void openLocalRuntimeDetails(runtimeId);
-  if (action === "configure") { selectLocalRuntime(runtimeId); openConfigureLocalRuntime(runtimeId); }
-  if (action === "delete") void deleteLocalRuntime(runtimeId);
-  if (action === "drain") void applyLocalRuntimeLifecycle("drain", runtimeId);
-  if (action === "restart") void applyLocalRuntimeLifecycle("restart", runtimeId);
-  if (action === "toggle") void toggleLocalRuntimeStarted(runtimeId);
-});
-$("local-runtime-create").addEventListener("click", openCreateLocalRuntime);
-$("runtime-create-cancel").addEventListener("click", closeCreateLocalRuntime);
-$("runtime-create-modal").addEventListener("click", (event) => { if (event.target === event.currentTarget) closeCreateLocalRuntime(); });
-$("runtime-create-form").addEventListener("submit", (event) => { event.preventDefault(); void createLocalRuntime(); });
-$("runtime-detail-close").addEventListener("click", closeLocalRuntimeDetails);
-$("runtime-detail-modal").addEventListener("click", (event) => { if (event.target === event.currentTarget) closeLocalRuntimeDetails(); });
-document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") { closeCreateLocalRuntime(); closeLocalRuntimeDetails(); closeLocalAgentSettings(); closeLocalAgentInstall(); closeConfigureLocalRuntime(); }
-});
 window.addEventListener("focus", reconcileRunsAfterPageReturn);
 window.addEventListener("online", reconcileRunsAfterPageReturn);
 document.addEventListener("visibilitychange", () => {
@@ -309,11 +178,7 @@ function sessionKey(userId) { return `${STORAGE_KEY}.${encodeURIComponent(userId
 async function bootstrapAuthenticatedApp() {
   if (!(await restoreIdentitySession())) return;
   render();
-  // Recover the device/session before a local model catalog is requested.
-  // Otherwise a refresh can race the first local request and misreport the
-  // still-valid device as not paired.
-  localDeviceRecovery = loadDevices();
-  await Promise.all([loadModels(), localDeviceRecovery, loadConversationPage(true)]);
+  await Promise.all([loadModels(), loadConversationPage(true)]);
 }
 
 async function restoreIdentitySession() {
@@ -344,10 +209,7 @@ function applyAuthenticatedIdentity(value) {
   const user = value.user; const tenant = value.tenant;
   if (!user || typeof user.id !== "string" || typeof user.email !== "string" || !tenant || typeof tenant.id !== "string") throw new Error("identity_response_invalid");
   if (sessionState.user?.id !== user.id) {
-    conversationState.clear(); localRuntimeState.clear();
-    clearLocalSession();
-    localSkillPackages = [];
-    localSkillPackagesLoaded = false;
+    conversationState.clear();
   }
   sessionState.setUser(user);
   $("user-id").value = user.id; $("tenant-id").value = tenant.id; $("identity-label").textContent = user.email;
@@ -357,986 +219,24 @@ function applyAuthenticatedIdentity(value) {
 
 function clearAuthState() {
   sessionState.clearIdentity(); conversationState.clear();
-  localRuntimeState.clear();
-  localSkillPackages = [];
-  localSkillPackagesLoaded = false;
-  clearLocalSession();
   $("user-id").value = ""; $("tenant-id").value = ""; $("identity-label").textContent = "";
   redirectToLogin();
 }
 
 async function logoutUser() { try { await routerClient.request("/v1/auth/logout", { method: "POST" }); } catch {} clearAuthState(); }
 
-async function enableLocalRuntime() {
-  const button = $("enable-local-runtime");
-  if (!sessionState.user) { redirectToLogin(); return; }
-  button.disabled = true;
-  try {
-    await probeLocalAgent();
-    if (localRuntimeState.agentStatus === "not_installed") {
-      await offerLocalAgentInstall();
-      return;
-    }
-    if (localRuntimeState.agentStatus === "installed_stopped") {
-      await startInstalledLocalAgent();
-      return;
-    }
-    if (localRuntimeState.agentStatus === "unreachable") {
-      await startInstalledLocalAgent();
-      return;
-    }
-    if (localRuntimeState.agentStatus === "incompatible") { await offerLocalAgentInstall(); return; }
-    if (localRuntimeState.agentStatus !== "online_unpaired" && localRuntimeState.agentStatus !== "online" && localRuntimeState.agentStatus !== "router_disconnected") throw new Error("Local Runtime Agent 尚未就绪");
-    if (localRuntimeState.agentHealth?.registered === true) {
-      await connectRegisteredLocalAgent();
-      return;
-    }
-    const authorization = await call("/v1/devices/registration-tokens", {});
-    if (typeof authorization.token !== "string") throw new Error("设备注册授权无效");
-    const response = await localAgentClient.register(authorization.token);
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok || typeof body.device?.id !== "string") throw new Error(typeof body.error === "string" ? body.error : `Local Agent HTTP ${response.status}`);
-    localRuntimeState.device = body.device;
-    await refreshLocalSession();
-    await localAgentFetch("/v1/agent/reconnect", { method: "POST" });
-    await loadLocalRuntimes();
-    await loadLocalScopes();
-    updateLocalControls();
-    await probeLocalAgent();
-    setStatus(`Local Runtime Agent 已配对：${body.device.displayName || body.device.id}`, "ok");
-  } catch (error) {
-    setStatus(`本机能力不可用：${error instanceof Error ? error.message : String(error)}`, "error");
-  } finally { button.disabled = false; }
+function retiredDeviceConversation(conversation = activeConversation()) {
+  return ["local", "strict_local"].includes(conversation?.executionLocation)
+    || (conversation?.messages || []).some(message => ["local", "strict_local"].includes(message.executionLocation));
 }
-
-async function loadDevices({ skipAgentProbe = false } = {}) {
-  if (!skipAgentProbe) await probeLocalAgent();
-  try {
-    const response = await routerClient.request("/v1/devices");
-    if (response.ok) {
-      const body = await response.json();
-      const device = (body.devices || []).find((item) => item.id === localRuntimeState.agentHealth?.deviceId && item.status === "active");
-      if (device?.id !== localRuntimeState.device?.id) {
-        localSkillPackages = [];
-        localSkillPackagesLoaded = false;
-      }
-      localRuntimeState.device = device;
-      // A browser refresh is also the recovery entry point for an already
-      // paired Agent. Health alone cannot restore its outbound Router socket;
-      // ask the loopback Agent to reconnect using the browser's local session.
-      if (localRuntimeState.device && (localRuntimeState.agentStatus === "online" || localRuntimeState.agentStatus === "router_disconnected")) await connectRegisteredLocalAgent();
-    }
-  } catch {}
-  scheduleLocalAgentReprobe();
-  updateLocalControls();
-}
-
-function scheduleLocalAgentReprobe() {
-  if (localRuntimeState.agentReprobe) return;
-  if (!["checking", "starting", "unreachable", "online_unpaired", "online", "router_disconnected"].includes(localRuntimeState.agentStatus)) return;
-  const delay = localRuntimeState.agentStatus === "online" || localRuntimeState.agentStatus === "online_unpaired"
-    ? LOCAL_AGENT_HEALTH_INTERVAL_MS
-    : LOCAL_AGENT_RETRY_DELAY_MS;
-  localRuntimeState.agentReprobe = setTimeout(() => void (async () => {
-    localRuntimeState.agentReprobe = undefined;
-    const wasReachable = localRuntimeState.agentHealth !== undefined;
-    await probeLocalAgent();
-    // A process can appear after the first probe during system startup. Once
-    // it does, hydrate the already-paired device without requiring a page
-    // refresh; keep steady-state checks passive so we do not churn its socket.
-    if (localRuntimeState.agentStatus === "router_disconnected" ||
-      (!wasReachable && (localRuntimeState.agentStatus === "online" || localRuntimeState.agentStatus === "online_unpaired"))) {
-      await loadDevices({ skipAgentProbe: true });
-    }
-    scheduleLocalAgentReprobe();
-  })(), delay);
-}
-
-async function connectRegisteredLocalAgent() {
-  if (!localRuntimeState.device?.id) return;
-  if (!localRuntimeState.agentReconnect) {
-    const reconnect = (async () => {
-      // localAgentFetch ensures an initial browser session and retries once
-      // after an invalidated session. Do not mint a new session for every
-      // health observation: the Router deliberately keeps one browser
-      // binding per device.
-      const reconnect = await localAgentFetch("/v1/agent/reconnect", { method: "POST" });
-      const reconnectBody = await reconnect.json().catch(() => ({}));
-      if (!reconnect.ok || reconnectBody.routerConnected !== true) throw new Error("router_connection_pending");
-      await loadLocalRuntimes();
-      await loadLocalScopes();
-      await reconcileStrictLocalRuns();
-      await loadLocalAgentConfig();
-      updateLocalControls();
-    })();
-    const shared = reconnect.finally(() => {
-      if (localRuntimeState.agentReconnect === shared) localRuntimeState.agentReconnect = undefined;
-    });
-    localRuntimeState.agentReconnect = shared;
-  }
-  await localRuntimeState.agentReconnect;
-}
-
-async function probeLocalAgent() {
-  localRuntimeState.agentStatus = "checking";
-  renderLocalAgentState();
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 1_500);
-  try {
-    const response = await localAgentClient.health({ signal: controller.signal });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok || body.status !== "ready") throw new Error(`Local Agent HTTP ${response.status}`);
-    localRuntimeState.agentHealth = body;
-    localStorage.setItem("agentloop.local-agent-seen.v1", "1");
-    localRuntimeState.agentStatus = body.protocolVersion !== LOCAL_AGENT_PROTOCOL_VERSION ? "incompatible"
-      : !body.router?.configured ? "router_not_configured"
-      : !body.registered ? "online_unpaired"
-      : body.routerConnected ? "online" : "router_disconnected";
-  } catch {
-    localRuntimeState.agentHealth = undefined;
-    localRuntimeState.agentStatus = "unreachable";
-  } finally {
-    clearTimeout(timeout);
-    renderLocalAgentState();
-    updateLocalControls();
-  }
-}
-
-function renderLocalAgentState() {
-  const copy = {
-    checking: ["检查中", "正在检查 Local Runtime Agent。", "正在检查本机 Agent 状态。"],
-    starting: ["正在启动", "已请求系统启动 Local Runtime Agent，Web 会自动等待连接。", "已发送启动请求，正在等待 Agent 上线；无需刷新页面。"],
-    not_installed: ["未安装 · 安装", "安装后可在本机安全地访问已授权目录。", "安装完成后此处会自动继续连接。"],
-    router_not_configured: ["需重新安装", "此安装包未配置当前服务端。", "请更新或重新安装与当前服务端匹配的 Agent。"],
-    installed_stopped: ["未启动 · 启动", "已安装的 Agent 将通过系统启动协议恢复。", "点击后将启动 Agent，并自动等待连接。"],
-    unreachable: ["等待 Agent", "暂时无法访问本机 Agent；Web 正在自动重试。", "暂时无法访问本机 Agent，正在自动重试；无需刷新页面。"],
-    online_unpaired: ["未配对 · 配对", "配对后 Router 才可调度本机 Runtime。", "Agent 已启动，下一步请完成设备配对。"],
-    online: ["已连接", "本机 Agent 已连接；本机目录和产物默认不上传云端。", "本机 Agent 和 Router 已连接，可使用本机 Runtime。"],
-    router_disconnected: ["正在重连", "Agent 正在自动重连 Router；恢复后才可调度本机 Runtime。", "Agent 已启动，正在自动重连 Router；无需刷新页面。"],
-    incompatible: ["需更新", "当前 Agent 与 Web 控制协议不兼容。", "请更新 Local Runtime Agent 后重试。"],
-  }[localRuntimeState.agentStatus] || ["未就绪 · 重试", "请检查本机 Agent。", "正在等待本机 Agent 就绪。"];
-  $("local-agent-state-label").textContent = copy[0];
-  $("enable-local-runtime").title = copy[1];
-  $("enable-local-runtime").setAttribute("aria-label", `本机能力：${copy[0]}。${copy[1]}`);
-  $("local-agent-hint").textContent = copy[2];
-  $("local-agent-state-dot").className = localRuntimeState.agentStatus;
-  $("local-agent-version").textContent = localRuntimeState.agentHealth?.agentVersion ? `v${localRuntimeState.agentHealth.agentVersion}` : "";
-  $("enable-local-runtime").classList.toggle("ready", localRuntimeState.agentStatus === "online");
-  $("local-agent-settings").disabled = localRuntimeState.agentStatus !== "online";
-}
-
-async function offerLocalAgentInstall() {
-  $("agent-install-modal").hidden = false;
-  $("agent-install-description").textContent = "在下载页选择适合你的系统、芯片和版本。下载页将在新标签页打开，当前会话会保留。";
-  $("agent-install-detail").innerHTML = "";
-  const download = $("agent-install-download");
-  download.href = "/downloads";
-  download.target = "_blank";
-  download.rel = "noopener noreferrer";
-  download.removeAttribute("download");
-  download.textContent = "前往下载页";
-  download.hidden = false;
-  download.onclick = () => beginLocalAgentInstallPolling();
-}
-
-function beginLocalAgentInstallPolling() {
-  if (localRuntimeState.agentInstallPoll) clearInterval(localRuntimeState.agentInstallPoll);
-  localRuntimeState.agentInstallPoll = setInterval(() => void (async () => {
-    await probeLocalAgent();
-    if (localRuntimeState.agentStatus === "online" || localRuntimeState.agentStatus === "online_unpaired") {
-      clearInterval(localRuntimeState.agentInstallPoll); localRuntimeState.agentInstallPoll = undefined; closeLocalAgentInstall();
-      if (localRuntimeState.agentStatus === "online") await loadDevices();
-    }
-  })(), 2_000);
-}
-
-async function startInstalledLocalAgent() {
-  localRuntimeState.agentStatus = "starting";
-  renderLocalAgentState();
-  openLocalAgentProtocol("start");
-  beginLocalAgentInstallPolling();
-  scheduleLocalAgentReprobe();
-  setStatus("已请求系统启动 Local Runtime Agent，正在等待它上线…", "ok");
-}
-
-async function configureLocalAgentRouter(value = publicRouterUrl) {
-  let routerUrl;
-  try {
-    routerUrl = new URL(value || publicRouterUrl);
-    if (routerUrl.protocol !== "https:" && routerUrl.protocol !== "http:") throw new Error("协议必须为 HTTPS 或 HTTP");
-    if (routerUrl.username || routerUrl.password || routerUrl.pathname !== "/" || routerUrl.search || routerUrl.hash) throw new Error("请填写服务端根地址，例如 https://router.example.com");
-  } catch (error) {
-    setStatus(`服务端地址无效：${error instanceof Error ? error.message : String(error)}`, "error");
-    return;
-  }
-  openLocalAgentProtocol("configure", routerUrl.toString());
-  beginLocalAgentInstallPolling();
-  scheduleLocalAgentReprobe();
-  setStatus("已请求 Local Runtime Agent 保存服务端地址并重连…", "ok");
-}
-
-function openLocalAgentProtocol(action, routerUrl = publicRouterUrl) {
-  const target = new URL(`agentloop-local-runtime://${action}`);
-  target.searchParams.set("routerUrl", routerUrl);
-  target.searchParams.set("webOrigin", location.origin);
-  window.location.href = target.toString();
-}
-
-function closeLocalAgentInstall() { $("agent-install-modal").hidden = true; }
-
-async function refreshLocalSession() {
-  const deviceId = localRuntimeState.device?.id;
-  const userId = sessionState.user?.id;
-  if (!deviceId || !userId) throw new Error("本机 Runtime 尚未与当前登录用户配对");
-  const body = await call(`/v1/devices/${encodeURIComponent(deviceId)}/local-sessions`, {});
-  if (sessionState.user?.id !== userId || localRuntimeState.device?.id !== deviceId) throw new Error("本机 Runtime 登录身份已更新，请重试");
-  if (typeof body.token !== "string" || !Number.isSafeInteger(body.expiresAt) || body.expiresAt <= Date.now()) throw new Error("本机 Runtime 会话授权无效");
-  sessionState.setLocalSession(body.token, body.expiresAt);
-  scheduleLocalSessionRefresh(deviceId, userId);
-}
-
-function clearLocalSession() {
-  sessionState.clearLocalSession();
-  if (localRuntimeState.sessionRefreshTimer) clearTimeout(localRuntimeState.sessionRefreshTimer);
-  localRuntimeState.sessionRefreshTimer = undefined;
-}
-
-function scheduleLocalSessionRefresh(deviceId, userId) {
-  if (localRuntimeState.sessionRefreshTimer) clearTimeout(localRuntimeState.sessionRefreshTimer);
-  const delay = Math.max(1_000, sessionState.localSessionExpiresAt - Date.now() - LOCAL_SESSION_REFRESH_AHEAD_MS);
-  localRuntimeState.sessionRefreshTimer = setTimeout(() => {
-    localRuntimeState.sessionRefreshTimer = undefined;
-    if (localRuntimeState.device?.id !== deviceId || sessionState.user?.id !== userId) return;
-    void refreshLocalSessionOnce().catch(() => undefined);
-  }, delay);
-}
-
-/**
- * The browser-to-Agent credential is separately scoped from the device
- * credential. Connection state is not authorization state: renewing it here keeps a healthy Agent
- * usable without teaching individual directory/run/artifact operations about
- * session lifetime.  A rejected request has not reached its side effect,
- * because the Agent authenticates before dispatching every protected route.
- */
-async function refreshLocalSessionOnce() {
-  if (!localRuntimeState.sessionRefresh) {
-    localRuntimeState.sessionRefresh = refreshLocalSession().finally(() => { localRuntimeState.sessionRefresh = undefined; });
-  }
-  return await localRuntimeState.sessionRefresh;
-}
-
-async function localAgentFetch(path, init = {}) {
-  return await localAgentClient.request(path, init);
-}
-
-async function agentAwareFetch(endpoint, init = {}) {
-  return endpoint.startsWith(`${localAgentApi}/`)
-    ? await localAgentFetch(endpoint.slice(localAgentApi.length), init)
-    : endpoint.startsWith(`${api}/`)
-      ? await routerClient.request(endpoint.slice(api.length), init)
-      : await nativeFetch(endpoint, init);
-}
-
-async function loadLocalRuntimes() {
-  if (!localRuntimeState.device?.id) return;
-  const response = await localAgentFetch("/v1/local-runtimes");
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || `Local Agent HTTP ${response.status}`);
-  localRuntimeState.runtimes = Array.isArray(body.runtimes) ? body.runtimes : [];
-  if (!localRuntimeState.runtimes.some((runtime) => runtime.id === localRuntimeState.runtimeId)) {
-    localRuntimeState.runtimeId = localRuntimeState.runtimes.find((runtime) => runtime.status === "ready" && runtime.isDefault)?.id
-      || localRuntimeState.runtimes.find((runtime) => runtime.status === "ready")?.id
-      || localRuntimeState.runtimes[0]?.id
-      || "";
-  }
-  syncLocalRuntimeManager();
-  refreshRuntimeOptions();
-  updateLocalControls();
-  refreshComposerAvailability();
-}
-
-// Runtime lifecycle state controls the composer too. Keep the primary action
-// in sync when a fresh Agent response changes the selected Runtime status.
-function refreshComposerAvailability() {
-  if (activeConversation()) render();
-}
-
-async function loadLocalScopes() {
-  if (!sessionState.localSessionToken || !localRuntimeState.runtimeId || !selectedLocalRuntimeRunning()) { localRuntimeState.scopes = []; renderLocalScopes(); return; }
-  const response = await localAgentFetch(`/v1/directory-scopes?runtimeId=${encodeURIComponent(localRuntimeState.runtimeId)}`);
-  if (!response.ok) { localRuntimeState.scopes = []; renderLocalScopes(); return; }
-  localRuntimeState.scopes = (await response.json()).scopes || [];
-  renderLocalScopes();
-}
-
-function updateLocalControls() {
-  const binding = applyConversationRuntimeBinding();
-  const localDevice = localRuntimeState.device;
-  const view = localRuntimeViewModel({
-    agentStatus: localRuntimeState.agentStatus,
-    device: localDevice,
-    localSessionToken: sessionState.localSessionToken,
-    runtimes: localRuntimeState.runtimes,
-    runtimeId: localRuntimeState.runtimeId,
-    localExecution: isLocalExecution(),
-  });
-  const paired = view.paired;
-  const localToggle = $("use-local-runtime");
-  localToggle.disabled = !paired || binding !== undefined;
-  localToggle.title = binding === undefined ? "" : runtimeBindingMessage(binding);
-  if (paired && binding === undefined) {
-    const preferenceKey = localRuntimePreferenceKey(sessionState.user?.id, localDevice?.id);
-    if (preferenceKey) {
-      const preference = loadLocalRuntimePreference(localStorage, sessionState.user?.id, localDevice?.id);
-      // A missing value belongs to this user/device just as much as an
-      // explicit false: never carry the previous device's DOM state across.
-      localToggle.checked = preference === true;
-      localRuntimeState.hydratedPreferenceKey = preferenceKey;
-    }
-  } else if (!paired && binding === undefined) {
-    // Losing the live pairing only suspends the UI. Do not turn this temporary
-    // safety reset into a persisted user choice, or reconnection could not
-    // restore the user's local-execution preference.
-    localRuntimeState.hydratedPreferenceKey = "";
-    if (localToggle.checked) localToggle.checked = false;
-    localRuntimeState.scopes = [];
-  }
-  const local = isLocalExecution();
-  const runtimeReady = view.runtimeReady;
-  const hasReadyRuntime = view.hasReadyRuntime;
-  // The Runtime selection is visible as soon as a device is paired, even when
-  // local execution is off.  It remains a preference until the checkbox opts
-  // the next submission into the selected device Runtime.
-  $("local-runtime-picker").hidden = !paired;
-  $("runtime").disabled = view.runtimeDisabled || binding !== undefined;
-  $("runtime").title = binding === undefined ? "" : runtimeBindingMessage(binding);
-  $("directory-scope")?.toggleAttribute("disabled", view.directoryScopeDisabled);
-  syncAgentSettingsView(view.paired);
-  $("upload-file").toggleAttribute("disabled", view.uploadDisabled);
-  syncLocalRuntimeManager();
-  renderLocalScopes();
-  const modelContext = modelCatalogContext();
-  // A bound local conversation can make the checkbox local during the first
-  // render, before device/session recovery starts. Do not turn that expected
-  // ordering gap into a false "not paired" model error.
-  if (!modelContext.local || (localRuntimeState.device?.id && sessionState.localSessionToken)) void modelCatalog.load(modelContext);
+function updateComposerControls() {
+  const blocked = retiredDeviceConversation();
+  $("input").disabled = blocked;
+  if (blocked) setStatus("旧本机会话已停止接入，请使用 Desktop；云端任务请新建会话", "error");
+  void modelCatalog.load(modelCatalogContext());
   syncModelSelection();
 }
-
-async function addDirectoryScope() {
-  if (!sessionState.localSessionToken || !localRuntimeState.runtimeId) { setStatus("请先启用并选择本机 Runtime", "error"); return; }
-  try {
-    const response = await localAgentFetch("/v1/directory-scopes/pick", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ runtimeId: localRuntimeState.runtimeId }) });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.error || `Local Agent HTTP ${response.status}`);
-    if (body.cancelled === true) return;
-    localRuntimeState.scopes = [body.scope, ...localRuntimeState.scopes.filter((scope) => scope.id !== body.scope.id)];
-    renderLocalScopes();
-    setStatus(`已授权本机目录：${body.scope.displayName}`, "ok");
-  } catch (error) { setStatus(`目录授权失败：${error instanceof Error ? error.message : String(error)}`, "error"); }
-}
-
-function renderLocalScopes() {
-  const container = $("local-directory-scopes");
-  if (!container) return;
-  // The authority endpoint returns active scopes only. Keep this filter as a
-  // client-side guard against a stale response completing after revocation.
-  const activeScopes = localRuntimeState.scopes.filter((scope) => scope.status === "active");
-  const visible = isLocalExecution() && activeScopes.length > 0;
-  container.hidden = !visible;
-  container.innerHTML = visible ? `<span class="runtime-directory-label"><span class="scope-icon" aria-hidden="true">▣</span>当前 Runtime 已授权目录</span>${activeScopes.map((scope) => `<span class="source-chip local-scope-chip"><span>${escapeHtml(scope.displayName)}</span><small>已授权</small><button type="button" data-revoke-local-scope="${escapeHtml(scope.id)}" aria-label="撤销目录 ${escapeHtml(scope.displayName)}">×</button></span>`).join("")}` : "";
-  container.querySelectorAll("[data-revoke-local-scope]").forEach((button) => button.addEventListener("click", () => void revokeLocalScope(button.dataset.revokeLocalScope)));
-}
-
-async function revokeLocalScope(scopeId) {
-  if (!scopeId || !localRuntimeState.runtimeId) return;
-  try {
-    const response = await localAgentFetch(`/v1/directory-scopes/${encodeURIComponent(scopeId)}/revoke`, {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ runtimeId: localRuntimeState.runtimeId }),
-    });
-    if (!response.ok) {
-      const body = await response.json().catch(() => ({}));
-      throw new Error(body.error || `Local Agent HTTP ${response.status}`);
-    }
-    await loadLocalScopes();
-    setStatus("已撤销本机目录授权", "ok");
-  } catch (error) { setStatus(`撤销目录失败：${error instanceof Error ? error.message : String(error)}`, "error"); }
-}
-
-async function openCreateLocalRuntime() {
-  $("runtime-create-name").value = "";
-  $("runtime-create-mcp-json").value = "[]";
-  $("runtime-create-mcp-error").textContent = "";
-  $("runtime-create-mcp-test-result").textContent = "";
-  await loadRuntimeSkillOptions("runtime-create-skills", []);
-  activateRuntimeCapabilityTab($("runtime-create-form"), "skills");
-  $("runtime-create-modal").hidden = false;
-  $("runtime-create-name").focus();
-}
-
-function closeCreateLocalRuntime() {
-  $("runtime-create-modal").hidden = true;
-  $("runtime-create-mcp-json").value = "[]";
-}
-
-async function createLocalRuntime() {
-  const displayName = $("runtime-create-name").value.trim();
-  if (!displayName?.trim()) return;
-  try {
-    const response = await localAgentFetch("/v1/local-runtimes", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ displayName, ...collectRuntimeCapabilityConfiguration("runtime-create") }),
-    });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.error || `Local Agent HTTP ${response.status}`);
-    localRuntimeState.runtimeId = body.runtime.id;
-    await loadLocalRuntimes();
-    await loadLocalScopes();
-    closeCreateLocalRuntime();
-    setStatus(`已创建 ${body.runtime.displayName}`, "ok");
-  } catch (error) { setStatus(`创建 Runtime 失败：${error instanceof Error ? error.message : String(error)}`, "error"); }
-}
-
-async function openConfigureLocalRuntime(runtimeId = localRuntimeState.runtimeId) {
-  const runtime = selectedLocalRuntime(runtimeId);
-  if (!runtime) return;
-  if (runtime.status !== "stopped") { setStatus("请先停止 Runtime 再修改扩展能力", "error"); return; }
-  localRuntimeState.runtimeId = runtime.id;
-  $("runtime-config-name").value = runtime.displayName;
-  $("runtime-config-id").textContent = runtime.id;
-  $("runtime-config-status").textContent = runtimeStatusLabel(runtime.status);
-  try {
-    const response = await localAgentFetch(`/v1/local-runtimes/${encodeURIComponent(runtime.id)}/configuration`);
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.error || `Local Agent HTTP ${response.status}`);
-    const configuration = body.configuration || {};
-    await loadRuntimeSkillOptions("runtime-config-skills", (configuration.skills || []).map((skill) => skill.packageId));
-    $("runtime-config-mcp-json").value = JSON.stringify(configuration.mcpServers || [], null, 2);
-    $("runtime-config-mcp-error").textContent = "";
-    $("runtime-config-mcp-test-result").textContent = "";
-    activateRuntimeCapabilityTab($("runtime-config-form"), "skills");
-    $("runtime-config-modal").hidden = false;
-    $("runtime-config-name").focus();
-  } catch (error) { setStatus(`读取 Runtime 配置失败：${error instanceof Error ? error.message : String(error)}`, "error"); }
-}
-
-async function openLocalRuntimeDetails(runtimeId = localRuntimeState.runtimeId) {
-  const runtime = selectedLocalRuntime(runtimeId);
-  if (!runtime) return;
-  try {
-    const response = await localAgentFetch(`/v1/local-runtimes/${encodeURIComponent(runtime.id)}/configuration`);
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.error || `Local Agent HTTP ${response.status}`);
-    renderLocalRuntimeDetails(runtime, body.configuration || {});
-    activateRuntimeCapabilityTab($("runtime-detail-card"), "skills");
-    $("runtime-detail-modal").hidden = false;
-    $("runtime-detail-close").focus();
-  } catch (error) { setStatus(`读取 Runtime 详情失败：${error instanceof Error ? error.message : String(error)}`, "error"); }
-}
-
-function closeLocalRuntimeDetails() {
-  $("runtime-detail-modal").hidden = true;
-  $("runtime-detail-skills").replaceChildren();
-  $("runtime-detail-mcp").replaceChildren();
-}
-
-function renderLocalRuntimeDetails(runtime, configuration) {
-  $("runtime-detail-name").textContent = runtime.displayName;
-  $("runtime-detail-id").textContent = runtime.id;
-  $("runtime-detail-status").textContent = runtimeStatusLabel(runtime.status);
-  const skills = Array.isArray(configuration.skills) ? configuration.skills : [];
-  $("runtime-detail-skills").innerHTML = skills.length === 0
-    ? '<p class="runtime-capability-empty">未配置扩展 Skill；Runtime 仍会加载全部内核 Skills。</p>'
-    : skills.map((skill) => `<article class="runtime-detail-item"><div><strong>${escapeHtml(skill.displayName || skill.skillName || "未命名 Skill")}</strong><small>${escapeHtml(skill.description || "暂无说明")}</small></div><span>${escapeHtml(skillSourceLabel(skill.sourceKind))}</span></article>`).join("");
-  const servers = Array.isArray(configuration.mcpServers) ? configuration.mcpServers : [];
-  $("runtime-detail-mcp").innerHTML = servers.length === 0
-    ? '<p class="runtime-capability-empty">未配置 MCP Server。</p>'
-    : servers.map((server) => `<article class="runtime-detail-item runtime-detail-mcp-item"><div><strong>${escapeHtml(server.displayName || server.key || "未命名 MCP")}</strong><small>${escapeHtml(server.url || "-")}</small></div><dl><dt>服务标识</dt><dd>${escapeHtml(server.key || "-")}</dd><dt>认证</dt><dd>${escapeHtml(mcpAuthSummary(server.auth))}</dd></dl></article>`).join("");
-}
-
-function skillSourceLabel(sourceKind) {
-  return sourceKind === "uploaded" ? "用户上传" : sourceKind === "custom_directory" ? "Custom Skills" : "扩展 Skill";
-}
-
-function mcpAuthSummary(auth = {}) {
-  const names = { none: "无认证", bearer: "Bearer Token", api_key_header: "API Key Header", basic: "Basic Auth", query_parameter: "Query 参数", custom_headers: "自定义 Headers" };
-  const configured = auth.kind === "none" ? "" : auth.credentialConfigured === true ? " · 凭据已配置" : " · 凭据未配置";
-  return `${names[auth.kind] || auth.kind || "未知"}${configured}`;
-}
-
-function closeConfigureLocalRuntime() {
-  $("runtime-config-modal").hidden = true;
-  $("runtime-config-mcp-json").value = "[]";
-  $("runtime-config-mcp-error").textContent = "";
-}
-
-function activateRuntimeCapabilityTab(card, tabName, focus = false) {
-  if (!card || !tabName) return;
-  const tabs = [...card.querySelectorAll("[data-runtime-capability-tab]")];
-  const panels = [...card.querySelectorAll("[data-runtime-capability-panel]")];
-  for (const tab of tabs) {
-    const selected = tab.dataset.runtimeCapabilityTab === tabName;
-    tab.setAttribute("aria-selected", String(selected));
-    tab.tabIndex = selected ? 0 : -1;
-    if (selected && focus) tab.focus();
-  }
-  for (const panel of panels) panel.hidden = panel.dataset.runtimeCapabilityPanel !== tabName;
-}
-
-async function saveLocalRuntimeConfiguration() {
-  const runtime = selectedLocalRuntime();
-  const displayName = $("runtime-config-name").value.trim();
-  if (!runtime || !displayName) return;
-  try {
-    const response = await localAgentFetch(`/v1/local-runtimes/${encodeURIComponent(runtime.id)}/configuration`, {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ displayName, ...collectRuntimeCapabilityConfiguration("runtime-config") }),
-    });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.error || `Local Agent HTTP ${response.status}`);
-    await loadLocalRuntimes();
-    closeConfigureLocalRuntime();
-    setStatus("已更新 Runtime 配置", "ok");
-  } catch (error) { setStatus(`更新 Runtime 配置失败：${error instanceof Error ? error.message : String(error)}`, "error"); }
-}
-
-async function loadLocalSkillPackages(force = false) {
-  if (localSkillPackagesLoaded && !force) {
-    renderLocalSkillPackageManager();
-    return;
-  }
-  const response = await localAgentFetch("/v1/local-skill-packages");
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || `Local Agent HTTP ${response.status}`);
-  localSkillPackages = Array.isArray(body.skills) ? body.skills.filter((skill) => skill.validationStatus === "valid") : [];
-  localSkillPackagesLoaded = true;
-  renderLocalSkillPackageManager();
-}
-
-function renderLocalSkillPackageManager() {
-  const container = $("local-skill-package-list");
-  if (!container) return;
-  container.innerHTML = localSkillPackages.length === 0
-    ? '<span class="runtime-capability-empty">暂无可管理的 Custom / 上传 Skill；Runtime 仍会加载全部内核 Skills。</span>'
-    : localSkillPackages.map((skill) => `<article class="local-skill-package"><div><strong>${escapeHtml(skill.displayName)}</strong><small>${escapeHtml(skill.description || skill.sourceKind || "")}</small><span class="local-skill-package-status">${skill.metadataNeedsReview ? "待维护元数据" : "元数据已确认"}</span></div><div class="local-skill-package-actions">${skill.sourceKind === "uploaded" ? `<button type="button" data-edit-skill-metadata="${escapeHtml(skill.packageId)}">维护元数据</button>` : ""}</div></article>`).join("");
-}
-
-function renderRuntimeSkillOptions(containerId, selectedPackageIds) {
-  const selected = new Set(selectedPackageIds);
-  const container = $(containerId);
-  container.innerHTML = localSkillPackages.length === 0
-    ? '<span class="runtime-capability-empty">暂无可选的 Custom / 上传 Skill；仍可仅使用内核 Skills 创建。</span>'
-    : localSkillPackages.map((skill) => `<label class="runtime-skill-option"><input type="checkbox" value="${escapeHtml(skill.packageId)}" ${selected.has(skill.packageId) ? "checked" : ""}/><span>${escapeHtml(skill.displayName)}<small>${escapeHtml(skill.description || skill.sourceKind || "")}</small></span></label>`).join("");
-}
-
-async function loadRuntimeSkillOptions(containerId, selectedPackageIds) {
-  await loadLocalSkillPackages();
-  renderRuntimeSkillOptions(containerId, selectedPackageIds);
-}
-
-$("local-skill-package-list").addEventListener("click", (event) => {
-  const button = event.target instanceof Element ? event.target.closest("[data-edit-skill-metadata]") : null;
-  if (!(button instanceof HTMLButtonElement)) return;
-  event.preventDefault();
-  event.stopPropagation();
-  void openSkillMetadataEditor(button.dataset.editSkillMetadata);
-});
-
-async function openSkillMetadataEditor(packageId) {
-  if (!packageId) return;
-  try {
-    const response = await localAgentFetch("/v1/local-skill-packages/" + encodeURIComponent(packageId) + "/metadata");
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.error || "Local Agent HTTP " + response.status);
-    editingSkillPackageId = packageId;
-    $("skill-metadata-identity").textContent = body.name + " · " + (body.source === "detected" ? "系统识别，建议维护" : body.source === "legacy-frontmatter" ? "旧 frontmatter 迁移" : "包内声明");
-    $("skill-metadata-json").value = JSON.stringify(body.declaration, null, 2);
-    $("skill-metadata-error").textContent = "";
-    $("skill-metadata-modal").hidden = false;
-    $("skill-metadata-json").focus();
-  } catch (error) {
-    setStatus("读取 Skill 元数据失败：" + (error instanceof Error ? error.message : String(error)), "error");
-  }
-}
-
-function closeSkillMetadataEditor() {
-  editingSkillPackageId = undefined;
-  $("skill-metadata-modal").hidden = true;
-}
-
-async function saveSkillMetadata() {
-  if (!editingSkillPackageId) return;
-  const errorNode = $("skill-metadata-error");
-  try {
-    const declaration = JSON.parse($("skill-metadata-json").value);
-    const response = await localAgentFetch("/v1/local-skill-packages/" + encodeURIComponent(editingSkillPackageId) + "/metadata", {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ declaration }),
-    });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.error || "Local Agent HTTP " + response.status);
-    const replacement = body.skill?.packageId;
-    const oldId = editingSkillPackageId;
-    const selectedByContainer = new Map(["runtime-create-skills", "runtime-config-skills"].map((id) => [id, [...$(id).querySelectorAll('input[type="checkbox"]:checked')].map((input) => input.value === oldId && replacement ? replacement : input.value)]));
-    closeSkillMetadataEditor();
-    await loadLocalSkillPackages(true);
-    for (const [id, selected] of selectedByContainer) renderRuntimeSkillOptions(id, selected);
-    setStatus("Skill 元数据已保存，已生成新的不可变包版本", "ok");
-  } catch (error) {
-    errorNode.textContent = "保存失败：" + (error instanceof Error ? error.message : String(error));
-  }
-}
-
-async function uploadRuntimeSkill(prefix, mode = "zip") {
-  const input = $(`${prefix}-skill-${mode === "directory" ? "directory" : "file"}`);
-  const button = $(`${prefix}-skill-${mode === "directory" ? "directory-upload" : "upload"}`);
-  const status = $(`${prefix}-skill-upload-status`);
-  if (button.disabled) return;
-  const files = [...(input.files || [])];
-  input.value = "";
-  if (files.length === 0) return;
-  const selectedByContainer = new Map(["runtime-create-skills", "runtime-config-skills"].flatMap((id) => {
-    const container = $(id);
-    return container?.querySelectorAll ? [[id, [...container.querySelectorAll('input[type="checkbox"]:checked')].map((item) => item.value)]] : [];
-  }));
-  const isDirectory = mode === "directory" || files.length > 1 || files.some((file) => file.webkitRelativePath);
-  const file = files[0];
-  button.disabled = true;
-  status.textContent = `正在上传到本机：${isDirectory ? (file.webkitRelativePath?.split("/")[0] || "Skill 目录") : file.name}…`;
-  status.dataset.tone = "running";
-  try {
-    const payload = isDirectory
-      ? { files: await Promise.all(files.map(async (entry) => ({ path: entry.webkitRelativePath || entry.name, contentBase64: await fileAsBase64(entry) }))) }
-      : { originalName: file.name, contentBase64: await fileAsBase64(file) };
-    const response = await localAgentFetch("/v1/local-skill-package-uploads", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      const messages = {
-        skill_upload_invalid: "Skill 文件无效：请检查 ZIP/目录中的 SKILL.md、文件路径和大小限制。",
-        skill_upload_package_layout_invalid: "压缩包布局无效：ZIP 或目录的根目录/各 Skill 文件夹中应包含 SKILL.md，且每个文件只能属于一个 Skill。",
-      };
-      throw new Error(messages[body.error] || body.error || `Local Agent HTTP ${response.status}`);
-    }
-    const skills = Array.isArray(body.skills) ? body.skills : (body.skill === undefined ? [] : [body.skill]);
-    if (skills.length === 0) throw new Error("上传结果中没有可用 Skill");
-    await loadLocalSkillPackages(true);
-    if (prefix !== "local") {
-      const runtimeContainer = $(`${prefix}-skills`);
-      const selected = runtimeContainer ? [...runtimeContainer.querySelectorAll('input[type="checkbox"]:checked')].map((item) => item.value) : [];
-      selected.push(...skills.map((skill) => skill.packageId));
-      renderRuntimeSkillOptions(`${prefix}-skills`, selected);
-    } else {
-      for (const [id, selected] of selectedByContainer) renderRuntimeSkillOptions(id, selected);
-    }
-    const names = skills.map((skill) => skill.displayName).join("、");
-    status.textContent = skills.length === 1
-      ? `已安装到本机：${names}。可在各 Runtime 配置中选择。`
-      : `已安装到本机（${skills.length} 个）：${names}。可在各 Runtime 配置中选择。`;
-    status.dataset.tone = "ok";
-  } catch (error) {
-    status.textContent = `上传 Skill 失败：${error instanceof Error ? error.message : String(error)}`;
-    status.dataset.tone = "error";
-  } finally { button.disabled = false; }
-}
-
-function fileAsBase64(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.addEventListener("load", () => resolve(String(reader.result).split(",", 2)[1] || ""), { once: true });
-    reader.addEventListener("error", () => reject(reader.error || new Error("读取 Skill 文件失败")), { once: true });
-    reader.readAsDataURL(file);
-  });
-}
-
-function collectRuntimeCapabilityConfiguration(prefix) {
-  const skills = [...$(`${prefix}-skills`).querySelectorAll('input[type="checkbox"]:checked')].map((input) => ({ packageId: input.value }));
-  return { skills, mcpServers: readRuntimeMcpJson(prefix) };
-}
-
-function readRuntimeMcpJson(prefix) {
-  const editor = $(`${prefix}-mcp-json`);
-  const errorMessage = $(`${prefix}-mcp-error`);
-  try {
-    const servers = parseRuntimeMcpConfiguration(editor.value);
-    errorMessage.textContent = "";
-    return servers;
-  } catch (error) {
-    errorMessage.textContent = error instanceof Error ? error.message : String(error);
-    activateRuntimeCapabilityTab(editor.closest("form"), "mcp");
-    editor.focus();
-    throw error;
-  }
-}
-
-function formatRuntimeMcpJson(prefix) {
-  try { $(`${prefix}-mcp-json`).value = JSON.stringify(readRuntimeMcpJson(prefix), null, 2); }
-  catch { /* readRuntimeMcpJson displays the validation error beside the editor. */ }
-}
-
-async function testRuntimeMcpJson(prefix) {
-  const button = $(`${prefix}-mcp-test`);
-  const result = $(`${prefix}-mcp-test-result`);
-  let servers;
-  try { servers = readRuntimeMcpJson(prefix); }
-  catch { return; }
-  if (servers.length === 0) { result.textContent = "请先填写 MCP Server 配置。"; return; }
-  button.disabled = true;
-  result.textContent = "测试中…";
-  const messages = [];
-  try {
-    for (const server of servers) {
-      try {
-        const response = await localAgentFetch("/v1/local-mcp-servers/test", {
-          method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ server }),
-        });
-        const body = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(body.error || `Local Agent HTTP ${response.status}`);
-        if (!body.ok) throw new Error(`${body.stage || "connection"}: ${body.error || "连接失败"}`);
-        messages.push(`${server.displayName}：已连接 · ${body.toolCount} tools`);
-      } catch (error) { messages.push(`${server.displayName}：${error instanceof Error ? error.message : String(error)}`); }
-      result.textContent = messages.join("\n");
-    }
-  } finally { button.disabled = false; }
-}
-
-async function deleteLocalRuntime(runtimeId = localRuntimeState.runtimeId) {
-  const runtime = selectedLocalRuntime(runtimeId);
-  if (!runtime) return;
-  if (runtime.isDefault) { setStatus("默认 Runtime 不能删除", "error"); return; }
-  if (!confirm(`删除“${runtime.displayName}”？该 Runtime 必须没有活动任务；确认后会停止并回收其独立运行记录与目录授权。设备级共享产物和 Skill 不会删除。`)) return;
-  try {
-    const response = await localAgentFetch(`/v1/local-runtimes/${encodeURIComponent(runtime.id)}`, { method: "DELETE" });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.error || `Local Agent HTTP ${response.status}`);
-    localRuntimeState.runtimeId = "";
-    await loadLocalRuntimes();
-    await loadLocalScopes();
-    setStatus("已删除 Runtime，并回收其独立状态", "ok");
-  } catch (error) { setStatus(`删除 Runtime 失败：${error instanceof Error ? error.message : String(error)}`, "error"); }
-}
-
-async function loadLocalAgentConfig() {
-  if (!localRuntimeState.device?.id) return;
-  const response = await localAgentFetch("/v1/agent/config");
-  if (!response.ok) return;
-  localRuntimeState.agentConfig = await response.json().catch(() => undefined);
-  renderLocalAgentConfig();
-}
-
-function renderLocalAgentConfig() {
-  const storage = localRuntimeState.agentConfig?.sharedStorage;
-  const uploadStorage = localRuntimeState.agentConfig?.uploadStorage;
-  $("agent-settings-version").textContent = localRuntimeState.agentConfig?.agentVersion ? `v${localRuntimeState.agentConfig.agentVersion} · 协议 ${localRuntimeState.agentConfig.protocolVersion}` : "-";
-  $("agent-settings-storage").textContent = storage?.path || "-";
-  $("agent-settings-upload-storage").textContent = uploadStorage?.path || defaultUploadStoragePath(storage?.path);
-  $("agent-router-url").textContent = localRuntimeState.agentConfig?.router?.url || localRuntimeState.agentHealth?.router?.url || publicRouterUrl;
-}
-
-function defaultUploadStoragePath(sharedStoragePath) {
-  if (typeof sharedStoragePath !== "string" || sharedStoragePath.length === 0) return "-";
-  const normalized = sharedStoragePath.replace(/[\\/]+$/, "");
-  const separator = normalized.includes("\\") ? "\\" : "/";
-  const parentEnd = normalized.lastIndexOf(separator);
-  return parentEnd < 0 ? "uploads" : `${normalized.slice(0, parentEnd)}${separator}uploads`;
-}
-
-async function openLocalAgentSettings() {
-  if (!sessionState.localSessionToken) return;
-  await loadLocalAgentConfig();
-  await loadLocalRuntimes();
-  await Promise.all([loadLocalModelConfiguration(), loadLocalMemoryConfiguration(), loadLocalConnectorConfiguration(), loadLocalSkillPackages(true)]);
-  renderLocalAgentConfig();
-  syncLocalRuntimeManager();
-  activateAgentSettingsView("models");
-  $("agent-settings-modal").hidden = false;
-}
-
-const localMemorySettings = createLocalMemorySettings({ getElement: $, request: localAgentFetch, notify: showToast });
-const localModelSettings = createLocalModelSettings({ getElement: $, request: localAgentFetch, onSaved: async () => { await loadModels(); await localMemorySettings.refreshModels(); }, notify: showToast });
-const localConnectorSettings = createLocalConnectorSettings({ getElement: $, request: localAgentFetch, getRuntimeId: () => localRuntimeState.runtimeId, notify: showToast });
-let activeAgentSettingsView = "models";
-
-async function loadLocalModelConfiguration() { await localModelSettings.load(); }
-async function loadLocalMemoryConfiguration() { await localMemorySettings.load(); }
-async function loadLocalConnectorConfiguration() { await localConnectorSettings.load(); }
-
-function activateAgentSettingsView(view) {
-  if (view !== "models" && view !== "skills" && view !== "connectors" && view !== "general" && view !== "runtimes") view = "models";
-  activeAgentSettingsView = view;
-  const paired = localRuntimeState.agentStatus === "online"
-    && Boolean(localRuntimeState.device && sessionState.localSessionToken);
-  syncAgentSettingsView(paired);
-}
-
-function syncAgentSettingsView(paired) {
-  document.querySelectorAll("[data-agent-settings-view]").forEach((button) => button.classList.toggle("active", button.dataset.agentSettingsView === activeAgentSettingsView));
-  $("agent-model-settings").hidden = activeAgentSettingsView !== "models";
-  $("agent-skill-settings").hidden = activeAgentSettingsView !== "skills";
-  $("agent-connector-settings").hidden = activeAgentSettingsView !== "connectors" || !paired;
-  $("agent-general-settings").hidden = activeAgentSettingsView !== "general";
-  $("local-runtime-manager").hidden = activeAgentSettingsView !== "runtimes" || !paired;
-}
-
-function closeLocalAgentSettings() {
-  if (!$("agent-settings-modal").hidden && localModelSettings.canClose() && localMemorySettings.canClose() && localConnectorSettings.canClose()) {
-    $("agent-settings-modal").hidden = true;
-    clearToast();
-  }
-}
-
-async function pickSharedStorage() {
-  try {
-    const response = await localAgentFetch("/v1/agent/config/shared-storage/pick", { method: "POST" });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.error || `Local Agent HTTP ${response.status}`);
-    if (body.cancelled) return;
-    localRuntimeState.agentConfig = { ...(localRuntimeState.agentConfig || {}), sharedStorage: body.sharedStorage };
-    renderLocalAgentConfig();
-    await loadLocalRuntimes();
-    await loadLocalScopes();
-    setStatus("已切换设备级共享存储，所有运行中的子 Runtime 已重新加载", "ok");
-  } catch (error) { setStatus(`切换共享存储失败：${error instanceof Error ? error.message : String(error)}`, "error"); }
-}
-
-async function pickUploadStorage() {
-  try {
-    const response = await localAgentFetch("/v1/agent/config/upload-storage/pick", { method: "POST" });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.error || `Local Agent HTTP ${response.status}`);
-    if (body.cancelled) return;
-    localRuntimeState.agentConfig = { ...(localRuntimeState.agentConfig || {}), uploadStorage: body.uploadStorage };
-    renderLocalAgentConfig();
-    await loadLocalRuntimes();
-    setStatus("已切换设备级上传源文件目录，所有运行中的子 Runtime 已重新加载", "ok");
-  } catch (error) { setStatus(`切换上传源文件目录失败：${error instanceof Error ? error.message : String(error)}`, "error"); }
-}
-
-function setLocalRuntimeLifecycleStatus(runtimeId, message = "", tone = "", pending = false) {
-  if (!runtimeId) return;
-  const clearTimers = setLocalRuntimeLifecycleStatus.clearTimers || (setLocalRuntimeLifecycleStatus.clearTimers = new Map());
-  const previousTimer = clearTimers.get(runtimeId);
-  if (previousTimer !== undefined) clearTimeout(previousTimer);
-  clearTimers.delete(runtimeId);
-  if (!message) {
-    delete localRuntimeState.lifecycleOperations[runtimeId];
-    syncLocalRuntimeManager();
-    return;
-  }
-  localRuntimeState.lifecycleOperations[runtimeId] = { message, tone, pending };
-  if (!pending && tone === "ok") {
-    const timer = setTimeout(() => {
-      const current = localRuntimeState.lifecycleOperations[runtimeId];
-      if (current?.message === message && current.tone === tone && !current.pending) {
-        delete localRuntimeState.lifecycleOperations[runtimeId];
-        syncLocalRuntimeManager();
-      }
-      clearTimers.delete(runtimeId);
-    }, 3_000);
-    clearTimers.set(runtimeId, timer);
-  }
-  syncLocalRuntimeManager();
-}
-
-async function applyLocalRuntimeLifecycle(action, runtimeId = localRuntimeState.runtimeId) {
-  if (!runtimeId) return;
-  if (localRuntimeState.lifecycleOperations[runtimeId]?.pending) return;
-  const displayName = selectedLocalRuntime(runtimeId)?.displayName || "Runtime";
-  const pendingLabels = { drain: "正在进入 Drain…", restart: "正在重启…", stop: "正在停止…", start: "正在启动…" };
-  const labels = { drain: "已进入 Drain", restart: "重启请求已提交", stop: "已停止", start: "已启动" };
-  const pendingMessage = `${displayName}：${pendingLabels[action] || "正在处理…"}`;
-  setStatus(pendingMessage, "running");
-  setLocalRuntimeLifecycleStatus(runtimeId, pendingMessage, "running", true);
-  try {
-    const response = await localAgentFetch(`/v1/local-runtimes/${encodeURIComponent(runtimeId)}/${action}`, { method: "POST" });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.error || `Local Agent HTTP ${response.status}`);
-    await loadLocalRuntimes();
-    await loadLocalScopes();
-    const message = `${body.runtime.displayName}：${labels[action]}`;
-    const failed = body.runtime.status === "failed";
-    setStatus(message, failed ? "error" : "ok");
-    setLocalRuntimeLifecycleStatus(runtimeId, message, failed ? "error" : "ok", false);
-  } catch (error) {
-    const message = `Runtime 操作失败：${error instanceof Error ? error.message : String(error)}`;
-    setStatus(message, "error");
-    setLocalRuntimeLifecycleStatus(runtimeId, message, "error", false);
-  }
-}
-
-async function toggleLocalRuntimeStarted(runtimeId = localRuntimeState.runtimeId) {
-  const runtime = selectedLocalRuntime(runtimeId);
-  if (!runtime) return;
-  await applyLocalRuntimeLifecycle(runtime.status === "stopped" || (runtime.status === "draining" && !runtime.pendingAction) ? "start" : "stop", runtime.id);
-}
-
-async function selectLocalRuntime(runtimeId) {
-  const binding = applyConversationRuntimeBinding();
-  if (binding !== undefined && binding.executionLocation !== "cloud" && binding.runtimeId !== runtimeId) {
-    setStatus(runtimeBindingMessage(binding), "ok");
-    updateLocalControls();
-    render();
-    return;
-  }
-  if (!localRuntimeState.runtimes.some((runtime) => runtime.id === runtimeId)) return;
-  localRuntimeState.runtimeId = runtimeId;
-  refreshRuntimeOptions();
-  await loadLocalScopes();
-  updateLocalControls();
-  render();
-}
-
-function selectedLocalRuntime(runtimeId = localRuntimeState.runtimeId) { return localRuntimeState.runtimes.find((runtime) => runtime.id === runtimeId); }
-function runtimeDisplayNameFor(runtimeId) { return selectedLocalRuntime(runtimeId)?.displayName; }
-function selectedLocalRuntimeRunning() { return selectedLocalRuntime()?.status !== "stopped" && selectedLocalRuntime()?.status !== "failed"; }
-function isLocalExecution() { return $("use-local-runtime")?.checked === true; }
-
-function applyConversationRuntimeBinding(conversation = activeConversation()) {
-  const binding = conversationRuntimeBinding(conversation);
-  if (binding === undefined) return undefined;
-  const local = binding.executionLocation === "local" || binding.executionLocation === "strict_local";
-  const toggle = $("use-local-runtime");
-  if (toggle) toggle.checked = local;
-  if (local) {
-    if (typeof binding.runtimeId !== "string") return undefined;
-    if (localRuntimeState.runtimeId !== binding.runtimeId) localRuntimeState.scopes = [];
-    localRuntimeState.runtimeId = binding.runtimeId;
-    const select = $("runtime");
-    if (select) select.value = binding.runtimeId;
-  }
-  return binding;
-}
-
-function runtimeBindingMessage(binding) {
-  if (binding.executionLocation === "cloud") return "当前会话已绑定云端执行；后续任务可由任意可用云端 Runtime 执行，如需改用本机 Runtime，请新建会话";
-  const displayName = runtimeDisplayNameFor(binding.runtimeId) || binding.runtimeId;
-  return `当前会话已绑定本机 Runtime ${displayName}；如需切换 Runtime，请新建会话`;
-}
-
-function localHeaders(json = false) { return { ...(json ? { "content-type": "application/json" } : {}), "x-local-session": sessionState.localSessionToken }; }
-// Kept as a compatibility helper for older page integrations. New browser
-// controls use the loopback Local Agent API directly and do not call it.
-function localAgentRouterPath(suffix) {
-  if (!localRuntimeState.device?.id) throw new Error("本机 Agent 尚未配对");
-  return `/v1/devices/${encodeURIComponent(localRuntimeState.device.id)}/local-agent${suffix}`;
-}
-
-function syncLocalRuntimeManager() {
-  const list = $("local-runtime-list");
-  if (!list) return;
-  list.innerHTML = localRuntimeListMarkup(localRuntimeState.runtimes, localRuntimeState.runtimeId, escapeHtml, runtimeStatusLabel, localRuntimeState.lifecycleOperations);
-}
-
-function runtimeStatusLabel(status) {
-  return status === "ready" ? "就绪" : status === "draining" ? "排空中" : status === "restarting" ? "重启中" : status === "stopped" ? "已停止" : "失败";
-}
+function runtimeDisplayNameFor(runtimeId) { return runtimeId; }
 
 function redirectToLogin() {
   if (location.pathname === "/login" || location.pathname === "/register") return;
@@ -1437,7 +337,6 @@ async function loadConversationPage(reset = false) {
       // reachable, refresh the active conversation so every persisted reply
       // is rebound to its authoritative Assignment artifacts.
       await selectConversation(conversationState.activeId);
-      void reconcileStrictLocalRuns();
     }
   } catch (error) {
     if (reset && conversationState.sessions.length === 0) {
@@ -1561,9 +460,7 @@ async function selectConversation(conversationId) {
   if (!conversation) return;
   resetArtifactWorkspace();
   conversationState.activeId = conversation.id;
-  updateLocalControls();
-  const selectedBinding = conversationRuntimeBinding(conversation);
-  if (selectedBinding !== undefined && selectedBinding.executionLocation !== "cloud") await loadLocalScopes();
+  updateComposerControls();
   render();
   void reconcilePersistedRuns();
   if (conversation.historyLoaded === true || conversation.historyLoading === true) return;
@@ -1583,9 +480,7 @@ async function selectConversation(conversationId) {
     const body = await response.json().catch(() => undefined);
     if (!response.ok || !Array.isArray(body?.turns)) throw new Error(body?.error || `HTTP ${response.status}`);
     conversation.messages = conversationMessagesFromTurns(body.turns, availableModels);
-    updateLocalControls();
-    const hydratedBinding = conversationRuntimeBinding(conversation);
-    if (hydratedBinding !== undefined && hydratedBinding.executionLocation !== "cloud") await loadLocalScopes();
+    updateComposerControls();
     render();
     const assistants = conversation.messages
       .filter((message) => message.role === "assistant" && typeof message.assignmentId === "string");
@@ -1809,8 +704,7 @@ function mergeDetailEvents(currentEvents, incomingEvents) {
 }
 
 function modelCatalogContext() {
-  const local = isLocalExecution();
-  return { local, userId: sessionState.user?.id, key: JSON.stringify([sessionState.user?.id, local ? "local" : "cloud", local ? localRuntimeState.device?.id : undefined, local ? Boolean(sessionState.localSessionToken) : Boolean(sessionState.authToken)]) };
+  return { local: false, userId: sessionState.user?.id, key: JSON.stringify([sessionState.user?.id, "cloud", Boolean(sessionState.authToken)]) };
 }
 
 function syncModelSelection() {
@@ -1823,45 +717,19 @@ function syncModelSelection() {
 }
 
 async function loadModels() {
-  if (isLocalExecution() && localDeviceRecovery !== undefined) await localDeviceRecovery;
   await modelCatalog.load(modelCatalogContext(), { force: true });
-}
-
-function refreshRuntimeOptions() {
-  const select = $("runtime");
-  if (!select) return;
-  const binding = applyConversationRuntimeBinding();
-  const view = localRuntimeViewModel({
-    agentStatus: localRuntimeState.agentStatus,
-    device: localRuntimeState.device,
-    localSessionToken: sessionState.localSessionToken,
-    runtimes: localRuntimeState.runtimes,
-    runtimeId: localRuntimeState.runtimeId,
-    localExecution: isLocalExecution(),
-  });
-  if (!view.paired) {
-    select.innerHTML = "";
-    select.disabled = true;
-    return;
-  }
-  select.innerHTML = localRuntimeOptions(localRuntimeState.runtimes, escapeHtml, runtimeStatusLabel);
-  select.value = localRuntimeState.runtimeId;
-  select.disabled = view.runtimeDisabled || binding !== undefined;
-  select.title = binding === undefined ? "" : runtimeBindingMessage(binding);
 }
 
 let steerQueue, steerScope;
 function steerTarget(conversation) {
-  return [...(conversation?.messages || [])].reverse().find(message => message.role === "assistant" && message.status === "running" && (message.assignmentId || message.localRunId));
+  return [...(conversation?.messages || [])].reverse().find(message => message.role === "assistant" && message.status === "running" && message.assignmentId);
 }
-function steerRunKey(message) { return message?.localRunId && message.executionLocation === "strict_local" ? `strict:${message.localRuntimeId}:${message.localRunId}` : message?.assignmentId; }
+function steerRunKey(message) { return message?.assignmentId; }
 async function steerRequest(key, input) {
-  const strict = key.startsWith("strict:");
-  const [, runtime, run] = strict ? key.split(":") : [];
-  const path = strict ? `/v1/strict-local-runs/${encodeURIComponent(runtime)}/${encodeURIComponent(run)}/messages` : `/v1/assignments/${encodeURIComponent(key)}/messages`;
+  const path = `/v1/assignments/${encodeURIComponent(key)}/messages`;
   const init = { ...(input === undefined ? {} : { method: "POST", body: JSON.stringify(input) }),
     headers: { "content-type": "application/json", "x-tenant-id": $("tenant-id").value.trim(), "x-user-id": $("user-id").value.trim() } };
-  const response = strict ? await localAgentFetch(path, init) : await fetch(`${api}${path}`, init);
+  const response = await fetch(`${api}${path}`, init);
   const body = await response.json();
   if (!response.ok) throw Object.assign(new Error(body.error || "Steer 请求失败"), { status: response.status });
   return input === undefined ? body.messages : body.message;
@@ -1888,21 +756,12 @@ async function submit() {
   const input = $("input").value.trim();
   const conversation = activeConversation();
   if (!input || !conversation) return;
-  const binding = applyConversationRuntimeBinding(conversation);
+  if (retiredDeviceConversation(conversation)) { setStatus("旧本机会话已停止接入，请使用 Desktop 或新建云端会话", "error"); return; }
   const modelContext = modelCatalogContext();
   void modelCatalog.load(modelContext);
   const requestedModelKey = $("model-select").value;
   if (!modelCatalog.accepts(modelContext, requestedModelKey)) { setStatus("请选择模型后再发送", "error"); $("model-select").focus(); return; }
-  const executionTarget = binding === undefined
-    ? isLocalExecution() ? "local" : "cloud"
-    : binding.executionLocation === "cloud" ? "cloud" : "local";
-  const selectedRuntimeId = binding?.runtimeId ?? localRuntimeState.runtimeId;
-  if (executionTarget === "local" && !sessionState.localSessionToken) { setStatus("本机运行需要先启用 Local Runtime", "error"); return; }
-  if (executionTarget === "local" && selectedLocalRuntime(selectedRuntimeId)?.status !== "ready") {
-    setStatus(binding === undefined ? "请选择处于就绪状态的本机 Runtime" : `当前会话绑定的 Runtime ${selectedRuntimeId} 暂不可用，请恢复该 Runtime 或新建会话`, "error");
-    return;
-  }
-  if (runState.activeByConversation.has(conversation.id) || conversation.messages.some((message) => message.role === "assistant" && message.status === "running" && (message.assignmentId || message.localRunId))) { setStatus("当前会话仍在发起或执行；请等待或点击停止", "error"); return; }
+  if (runState.activeByConversation.has(conversation.id) || conversation.messages.some((message) => message.role === "assistant" && message.status === "running" && message.assignmentId)) { setStatus("当前会话仍在发起或执行；请等待或点击停止", "error"); return; }
   if (uploadCount(conversation.id) > 0) { setStatus("文件仍在上传，请稍候再发送", "error"); return; }
   const tenantId = $("tenant-id").value.trim();
   const ownerUserId = $("user-id").value.trim();
@@ -1915,7 +774,7 @@ async function submit() {
   const userMessage = { id: createClientId(), role: "user", text: input, attachments, createdAt: submittedAt };
   const assistantMessage = {
     id: createClientId(), role: "assistant", text: "", reasoning: "", status: "running", events: [], plan: [], rounds: [], createdAt: submittedAt,
-    executionLocation: executionTarget,
+    executionLocation: "cloud",
     requestedModelKey,
     modelKey: requestedModelKey,
     modelDisplayName: availableModels.find((model) => model.key === requestedModelKey)?.displayName || requestedModelKey,
@@ -1932,30 +791,19 @@ async function submit() {
   render();
   setStatus("正在分配 Runtime…", "running");
   try {
-    const localSourceIds = attachments.filter((attachment) => attachment.dataPlane === "local_runtime").map((attachment) => attachment.id);
-    const cloudAttachmentIds = attachments.filter((attachment) => attachment.dataPlane !== "local_runtime").map((attachment) => attachment.id);
-    if (executionTarget === "local" && cloudAttachmentIds.length > 0) throw new Error("本机运行不能读取云端附件；请重新选择本机文件上传");
-    if (executionTarget === "cloud" && localSourceIds.length > 0) throw new Error("云端运行不能读取本机 Runtime 文件；请重新选择云端文件上传");
-    if (executionTarget === "local" && attachments.some((attachment) => attachment.dataPlane === "local_runtime" && attachment.runtimeId !== selectedRuntimeId)) {
-      throw new Error("本机文件属于另一个 Runtime；请切回其 Runtime 或重新上传");
-    }
+    if (attachments.some(attachment => attachment.dataPlane === "local_runtime")) throw new Error("旧本机附件不能上传或派发到云端，请重新选择云端附件");
     const payload = {
       conversationId: conversation.id,
       clientMessageId: userMessage.id,
       input,
-      attachmentIds: cloudAttachmentIds,
-      ...(executionTarget === "local" ? { localDirectoryScopeIds: localRuntimeState.scopes.filter((scope) => scope.status === "active").map((scope) => scope.id) } : {}),
-      ...(executionTarget === "local" && localSourceIds.length > 0 ? { localUploadedSourceIds: localSourceIds } : {}),
-      ...(executionTarget === "local" && localSourceIds.length > 0 ? { messageAttachments: attachmentSnapshots(attachments) } : {}),
+      attachmentIds: attachments.map(attachment => attachment.id),
       requestedModelKey,
     };
     activeRun.submitTimeout = setTimeout(() => { activeRun.submitTimedOut = true; activeRun.submitAbortController.abort(); }, 15_000);
     const body = await call("/v2/tasks", {
       schema: "agentloop.task/v2",
-      executionTarget: executionTarget === "local"
-        ? { kind: "local_device", deviceId: localRuntimeState.device.id, runtimeId: selectedRuntimeId }
-        : { kind: "cloud_pool" },
-      dataPolicy: { mode: executionTarget },
+      executionTarget: { kind: "cloud_pool" },
+      dataPolicy: { mode: "cloud" },
       ...payload,
     }, activeRun.submitAbortController.signal);
     clearTimeout(activeRun.submitTimeout);
@@ -1968,13 +816,11 @@ async function submit() {
       : undefined;
     if (acceptedRemoteRunId !== undefined) assistantMessage.remoteRunId = acceptedRemoteRunId;
     assistantMessage.runtimeDisplayName = runtimeDisplayNameFor(body.assignment.runtimeId);
-    assistantMessage.executionLocation = executionTarget === "local" ? "local" : "cloud";
-    if (executionTarget === "local") assistantMessage.localRuntimeId = body.assignment.runtimeId;
+    assistantMessage.executionLocation = "cloud";
     if (acceptedRemoteRunId !== undefined) {
       conversation.executionLocation = assistantMessage.executionLocation;
-      if (executionTarget === "local") conversation.boundRuntimeId = body.assignment.runtimeId;
-      else delete conversation.boundRuntimeId;
-      updateLocalControls();
+      delete conversation.boundRuntimeId;
+      updateComposerControls();
     }
     if (body.assignment.status === "failed") {
       assistantMessage.status = "failed";
@@ -1986,9 +832,7 @@ async function submit() {
       render();
       return;
     }
-    setStatus(executionTarget === "local"
-      ? `本机已分配 ${assistantMessage.runtimeDisplayName || "未命名 Runtime"} · SSE 连接中`
-      : "云端已分配 · SSE 连接中", "running");
+    setStatus("云端已分配 · SSE 连接中", "running");
     saveSessions();
     render();
     await streamAssignment(activeRun.assignmentId, conversation, assistantMessage, tenantId, ownerUserId, activeRun);
@@ -2037,23 +881,17 @@ async function uploadAttachments(fileList) {
   try {
     for (const file of uploadable) {
       try {
-        const local = isLocalExecution();
-        if (local && (!sessionState.localSessionToken || !localRuntimeState.runtimeId || selectedLocalRuntime()?.status !== "ready")) {
-          throw new Error("请先启用并选择处于就绪状态的本机 Runtime");
-        }
-        const body = local
-          ? await localUploadSource(file, conversation.id, localRuntimeState.runtimeId)
-          : await call("/v1/attachments", {
+        const body = await call("/v1/attachments", {
           conversationId: conversation.id,
           originalName: file.name,
           mediaType: file.type || "application/octet-stream",
           contentBase64: await toBase64(file),
         });
-        const attachment = local ? body?.source : body?.attachment;
+        const attachment = body?.attachment;
         if (!attachment || typeof attachment.id !== "string" || typeof attachment.originalName !== "string" || typeof attachment.byteSize !== "number") {
           throw new Error("上传服务返回的附件无效");
         }
-        conversation.pendingAttachments = [...pendingAttachments(conversation), local ? { ...attachment, dataPlane: "local_runtime", runtimeId: localRuntimeState.runtimeId } : attachment].slice(0, MAX_PENDING_ATTACHMENTS);
+        conversation.pendingAttachments = [...pendingAttachments(conversation), attachment].slice(0, MAX_PENDING_ATTACHMENTS);
         saveSessions();
       } catch (error) {
         failures.push(uploadFailureMessage(file, error));
@@ -2067,18 +905,6 @@ async function uploadAttachments(fileList) {
       setStatus(failures.length > 0 ? uploadFailureStatus(failures) : "文件已准备好", failures.length > 0 ? "error" : "ok");
     }
   }
-}
-
-async function localUploadSource(file, conversationId, runtimeId) {
-  const response = await localAgentFetch("/v1/uploads", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ runtimeId, conversationId, originalName: file.name, mediaType: file.type || "application/octet-stream", contentBase64: await toBase64(file) }),
-  });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || `Local Agent HTTP ${response.status}`);
-  if (body.runtimeId !== runtimeId) throw new Error("本机上传返回了不匹配的 Runtime");
-  return body;
 }
 
 function attachmentSizeError(file, limit = MAX_ATTACHMENT_BYTES) {
@@ -2150,90 +976,6 @@ async function streamAssignment(assignmentId, conversation, assistant, tenantId,
   });
   if (["completed", "failed", "cancelled"].includes(assistant.status)) {
     await Promise.all([refreshArtifacts(assignmentId, assistant, tenantId, userId), hydrateCommandEvidence(assistant, tenantId, userId)]);
-  }
-}
-
-async function observeStrictLocalRun(conversation, assistant, activeRun) {
-  const runtimeId = assistant.localRuntimeId;
-  const runId = assistant.localRunId;
-  if (!runtimeId || !runId) throw new Error("strict_local_run_identity_missing");
-  activeRun.abortController = new AbortController();
-  let afterSeq = Math.max(0, ...(assistant.detailEvents || []).map((event) => Number.isSafeInteger(event.seq) ? event.seq : 0));
-  let transientFailures = 0;
-  while (!activeRun.abortController.signal.aborted && assistant.status === "running") {
-    try {
-      const [eventsResponse, runResponse] = await Promise.all([
-        localAgentFetch(`/v1/strict-local-runs/${encodeURIComponent(runtimeId)}/${encodeURIComponent(runId)}/events?afterSeq=${afterSeq}`, { signal: activeRun.abortController.signal }),
-        localAgentFetch(`/v1/strict-local-runs/${encodeURIComponent(runtimeId)}/${encodeURIComponent(runId)}`, { signal: activeRun.abortController.signal }),
-      ]);
-      const [eventsBody, runBody] = await Promise.all([eventsResponse.json().catch(() => ({})), runResponse.json().catch(() => ({}))]);
-      if (!eventsResponse.ok) throw new Error(eventsBody.error || `Local Agent HTTP ${eventsResponse.status}`);
-      if (!runResponse.ok) throw new Error(runBody.error || `Local Agent HTTP ${runResponse.status}`);
-      transientFailures = 0;
-      for (const event of Array.isArray(eventsBody.events) ? eventsBody.events : []) {
-        if (Number.isSafeInteger(event.seq)) afterSeq = Math.max(afterSeq, event.seq);
-        onEvent(event, conversation, assistant);
-      }
-      applyRecoveredRunState(assistant, runBody.run);
-      if (assistant.status === "running") await refreshStrictLocalHumanLoop(assistant);
-      if (["completed", "failed", "cancelled"].includes(assistant.status)) {
-        releaseTerminalComposerLock(conversation, assistant);
-        flushTerminalAssistantUpdate(assistant);
-      }
-      else requestLiveAssistantUpdate(assistant);
-      if (assistant.status !== "running") break;
-      await waitForStrictLocalPoll(activeRun.abortController.signal);
-    } catch (error) {
-      if (activeRun.abortController.signal.aborted) break;
-      transientFailures += 1;
-      setStatus(`本机事件连接暂时中断，正在重连：${error instanceof Error ? error.message : String(error)}`, "error");
-      await waitForStrictLocalPoll(activeRun.abortController.signal, Math.min(3_000, 500 * transientFailures));
-    }
-  }
-  if (["completed", "failed", "cancelled"].includes(assistant.status)) {
-    await refreshStrictLocalArtifacts(assistant);
-    setStatus(assistant.status === "completed" ? "严格本地执行已完成" : assistant.status === "cancelled" ? "已停止" : "严格本地执行失败", assistant.status === "completed" ? "ok" : "error");
-  }
-}
-
-function waitForStrictLocalPoll(signal, delay = 700) {
-  return new Promise((resolve) => {
-    if (signal.aborted) { resolve(); return; }
-    const timer = setTimeout(done, delay);
-    function done() { signal.removeEventListener("abort", done); clearTimeout(timer); resolve(); }
-    signal.addEventListener("abort", done, { once: true });
-  });
-}
-
-async function refreshStrictLocalArtifacts(assistant) {
-  if (!assistant?.localRuntimeId || !assistant?.localRunId || !sessionState.localSessionToken) return;
-  try {
-    const response = await localAgentFetch(`/v1/local-runtimes/${encodeURIComponent(assistant.localRuntimeId)}/runs/${encodeURIComponent(assistant.localRunId)}/artifacts`);
-    if (!response.ok) return;
-    const body = await response.json();
-    assistant.artifacts = (Array.isArray(body.artifacts) ? body.artifacts : []).map((artifact) => ({ ...artifact, location: "local" }));
-    saveSessions();
-    render();
-  } catch {}
-}
-
-function resumeStrictLocalObservation(conversation, assistant) {
-  if (!sessionState.localSessionToken || !assistant?.localRuntimeId || !assistant?.localRunId || assistant.status !== "running" || runState.activeByConversation.has(conversation.id)) return;
-  const activeRun = { assignmentId: null, localRunId: assistant.localRunId, localRuntimeId: assistant.localRuntimeId, abortController: null, submitAbortController: null, assistant };
-  runState.activeByConversation.set(conversation.id, activeRun);
-  void observeStrictLocalRun(conversation, assistant, activeRun)
-    .catch(() => setStatus("严格本地观察连接中断，任务仍由本机 Runtime 执行", "error"))
-    .finally(() => {
-      if (runState.activeByConversation.get(conversation.id) === activeRun) runState.activeByConversation.delete(conversation.id);
-      saveSessions(); render();
-    });
-}
-
-async function reconcileStrictLocalRuns() {
-  for (const conversation of conversationState.sessions) {
-    for (const assistant of conversation.messages || []) {
-      if (assistant?.role === "assistant" && assistant.status === "running" && assistant.localRunId) resumeStrictLocalObservation(conversation, assistant);
-    }
   }
 }
 
@@ -2327,35 +1069,6 @@ async function refreshArtifacts(assignmentId, assistant, tenantId, userId) {
     artifactFailure = error instanceof Error ? error.message : "Router 产物查询失败";
   }
 
-  // Normal local-device Assignments are Router-owned, but their bytes and
-  // artifact projection still live in the paired Local Agent. If the Router
-  // connection is briefly unavailable (or returns an empty projection while
-  // the Agent has already settled the Run), recover through that same local
-  // data plane instead of silently rendering a text-only answer.
-  if (assistant.executionLocation === "local"
-    && assistant.localRuntimeId
-    && assistant.remoteRunId
-    && sessionState.localSessionToken
-    && (!routerArtifactsLoaded || currentArtifacts().length === 0)) {
-    try {
-      const response = await localAgentFetch(`/v1/local-runtimes/${encodeURIComponent(assistant.localRuntimeId)}/runs/${encodeURIComponent(assistant.remoteRunId)}/artifacts`);
-      if (response.ok) {
-        const body = await response.json();
-        if (Array.isArray(body.artifacts) && body.artifacts.length > 0) {
-          assistant.artifacts = body.artifacts.map((artifact) => ({ ...artifact, location: "local" }));
-        }
-        artifactFailure = undefined;
-      } else {
-        // A successful Router response with an empty list is a valid answer
-        // for ordinary conversation turns. The local request is only a
-        // best-effort recovery path for missing projections, so it cannot
-        // replace that confirmed empty result with an availability error.
-        if (!routerArtifactsLoaded) artifactFailure = `本机 Runtime 产物查询失败（HTTP ${response.status}）`;
-      }
-    } catch (error) {
-      if (!routerArtifactsLoaded) artifactFailure = error instanceof Error ? error.message : "本机 Runtime 产物查询失败";
-    }
-  }
   if (currentArtifacts().length > 0) {
     assistant.artifactState = "available";
     delete assistant.artifactError;
@@ -2377,30 +1090,6 @@ async function cancelActive() {
   if (!conversation) return;
   const target = cancellationTarget(runState.activeByConversation.get(conversation.id), conversation.messages);
   if (!target.canCancel || !target.assistant) return;
-  if (target.localRunId) {
-    const runtimeId = target.activeRun?.localRuntimeId ?? target.assistant.localRuntimeId;
-    if (!runtimeId || !sessionState.localSessionToken) { setStatus("无法停止严格本地任务：本机 Runtime 会话不可用", "error"); return; }
-    const key = `strict:${runtimeId}:${target.localRunId}`;
-    if (runState.cancellingAssignmentIds.has(key)) return;
-    runState.cancellingAssignmentIds.add(key);
-    render();
-    try {
-      const response = await localAgentFetch(`/v1/strict-local-runs/${encodeURIComponent(runtimeId)}/${encodeURIComponent(target.localRunId)}/cancel`, { method: "POST" });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.error || `Local Agent HTTP ${response.status}`);
-      applyRecoveredRunState(target.assistant, body.run);
-      target.activeRun?.abortController?.abort();
-      await refreshStrictLocalArtifacts(target.assistant);
-      saveSessions();
-      setStatus(body.run?.status === "cancelled" ? "已停止" : "任务已结束", body.run?.status === "completed" ? "ok" : "error");
-    } catch (error) {
-      setStatus(`停止失败：${error instanceof Error ? error.message : String(error)}`, "error");
-    } finally {
-      runState.cancellingAssignmentIds.delete(key);
-      render();
-    }
-    return;
-  }
   if (!target.assignmentId) {
     if (target.activeRun?.assistant) {
       target.activeRun.assistant.status = "cancelled";
@@ -2526,18 +1215,18 @@ function render() {
   const selectedAssistant = selectedAssistantMessage(conversation, messages);
   const activeRun = runState.activeByConversation.get(conversation.id);
   const cancelTarget = cancellationTarget(activeRun, messages);
-  const localTargetUnavailable = isLocalExecution() && selectedLocalRuntime()?.status !== "ready";
-  const cancellingKey = cancelTarget.localRunId ? `strict:${cancelTarget.activeRun?.localRuntimeId ?? cancelTarget.assistant?.localRuntimeId}:${cancelTarget.localRunId}` : cancelTarget.assignmentId;
+  const deviceConversationRetired = retiredDeviceConversation(conversation);
+  const cancellingKey = cancelTarget.assignmentId;
   const primaryAction = $("submit");
   const stopping = cancelTarget.canCancel;
-  primaryAction.disabled = uploadCount(conversation.id) > 0 || (!stopping && (activeRun !== undefined || localTargetUnavailable));
+  primaryAction.disabled = uploadCount(conversation.id) > 0 || (!stopping && (activeRun !== undefined || deviceConversationRetired));
   primaryAction.classList.remove("is-stop"); primaryAction.textContent = "↑";
   primaryAction.setAttribute("aria-label", stopping ? "加入待处理队列" : "发送任务"); primaryAction.title = stopping ? "加入待处理队列" : "发送任务";
   let stop = $("steer-stop");
   if (!stop) { stop = document.createElement("button"); stop.id = "steer-stop"; stop.type = "button"; stop.textContent = "■"; stop.title = "停止当前任务"; stop.setAttribute("aria-label", "停止当前任务"); stop.onclick = () => void cancelActive(); primaryAction.before(stop); }
   stop.hidden = !stopping; stop.disabled = cancellingKey !== undefined && runState.cancellingAssignmentIds.has(cancellingKey);
   renderSteerQueue(conversation);
-  $("upload-file").disabled = (isLocalExecution() && selectedLocalRuntime()?.status !== "ready") || activeRun !== undefined || uploadCount(conversation.id) > 0 || pendingAttachments(conversation).length >= MAX_PENDING_ATTACHMENTS;
+  $("upload-file").disabled = deviceConversationRetired || activeRun !== undefined || uploadCount(conversation.id) > 0 || pendingAttachments(conversation).length >= MAX_PENDING_ATTACHMENTS;
   renderPendingAttachments(conversation);
   // The artifact pane has its own selection: while a new turn is running the
   // user can still preview a product from any earlier assistant reply. Do not
@@ -2642,9 +1331,6 @@ async function deleteConversation(conversationId) {
     return;
   }
   const hasRouterConversation = Number(conversation.runCount || 0) > 0 || (conversation.messages || []).some((message) => typeof message.assignmentId === "string");
-  const strictLocalRuntimeIds = [...new Set((conversation.messages || [])
-    .filter((message) => typeof message.localRunId === "string" && typeof message.assignmentId !== "string" && typeof message.localRuntimeId === "string")
-    .map((message) => message.localRuntimeId))];
   runState.deletingConversationIds.add(conversationId);
   render();
   try {
@@ -2652,10 +1338,6 @@ async function deleteConversation(conversationId) {
     if (hasRouterConversation) {
       deletions.push(fetch(`${api}/v1/conversations/${encodeURIComponent(conversationId)}`, { method: "DELETE", headers: { "x-tenant-id": $("tenant-id").value.trim(), "x-user-id": $("user-id").value.trim() } })
         .then(async (response) => { if (!response.ok) { const body = await response.json().catch(() => ({})); throw new Error(body.error || `HTTP ${response.status}`); } }));
-    }
-    for (const runtimeId of strictLocalRuntimeIds) {
-      deletions.push(localAgentFetch(`/v1/local-runtimes/${encodeURIComponent(runtimeId)}/conversations/${encodeURIComponent(conversationId)}`, { method: "DELETE" })
-        .then(async (response) => { if (!response.ok) { const body = await response.json().catch(() => ({})); throw new Error(body.error || `Local Agent HTTP ${response.status}`); } }));
     }
     await Promise.all(deletions);
     conversationState.sessions = conversationState.sessions.filter((item) => item.id !== conversationId);
@@ -2834,12 +1516,6 @@ async function copyText(text) {
   if (!copied) throw new Error("Clipboard copy was rejected");
 }
 
-async function refreshStrictLocalHumanLoop(assistant) {
-  const response = await localAgentFetch(`/v1/strict-local-runs/${encodeURIComponent(assistant.localRuntimeId)}/${encodeURIComponent(assistant.localRunId)}/human-loop/current`);
-  const body = await readJsonResponse(response);
-  assistant.humanLoop = body.request?.status === "open" ? body.request : undefined;
-}
-
 async function refreshHumanLoop(assignmentId, assistant, tenantId, userId) {
   try {
     const response = await fetch(`${api}/v1/assignments/${encodeURIComponent(assignmentId)}/human-loop/current`, { headers: { "x-tenant-id": tenantId, "x-user-id": userId } });
@@ -2930,16 +1606,14 @@ async function submitHumanLoop(messageId, request, value) {
   const conversation = activeConversation();
   const assistant = (conversation?.messages || []).find(message => message.id === messageId);
   if (!assistant || assistant.humanLoop?.id !== request.id || assistant.humanLoop?.revision !== request.revision) throw new Error("这个问题已发生变化，请等待同步。");
-  const path = assistant.executionLocation === "strict_local"
-    ? `/v1/strict-local-runs/${encodeURIComponent(assistant.localRuntimeId)}/${encodeURIComponent(assistant.localRunId)}/human-loop/${encodeURIComponent(request.id)}/respond`
-    : `/v1/assignments/${encodeURIComponent(assistant.assignmentId)}/human-loop/${encodeURIComponent(request.id)}/respond`;
+  const path = `/v1/assignments/${encodeURIComponent(assistant.assignmentId)}/human-loop/${encodeURIComponent(request.id)}/respond`;
   const init = { method: "POST", headers: { "content-type": "application/json", "x-tenant-id": $("tenant-id").value.trim(), "x-user-id": $("user-id").value.trim() }, body: JSON.stringify({ value, expectedRevision: request.revision }) };
-  const response = assistant.executionLocation === "strict_local" ? await localAgentFetch(path, init) : await fetch(`${api}${path}`, init);
+  const response = await fetch(`${api}${path}`, init);
   const body = await response.json();
   if (!response.ok) {
     const error = new Error(body.error || `HTTP ${response.status}`); error.status = response.status;
     if (response.status === 409) {
-      const sync = assistant.executionLocation === "strict_local" ? refreshStrictLocalHumanLoop(assistant) : refreshHumanLoop(assistant.assignmentId, assistant, $("tenant-id").value.trim(), $("user-id").value.trim());
+      const sync = refreshHumanLoop(assistant.assignmentId, assistant, $("tenant-id").value.trim(), $("user-id").value.trim());
       void sync.then(() => render()).catch(() => {});
     }
     throw error;
@@ -3036,7 +1710,7 @@ async function downloadArtifact(artifactId, assistantId) {
   const artifact = (assistant.artifacts || []).find((item) => item.id === artifactId);
   if (!artifact) return;
   const transport = artifactTransport(assistant, artifact);
-  const response = await agentAwareFetch(transport.endpoint(), { headers: transport.headers() });
+  const response = await fetch(transport.endpoint(), { headers: transport.headers() });
   if (!response.ok) return;
   const blob = await response.blob(); const link = document.createElement("a"); link.href = URL.createObjectURL(blob); link.download = response.headers.get("content-disposition")?.split("filename*=UTF-8''")[1] ? decodeURIComponent(response.headers.get("content-disposition").split("filename*=UTF-8''")[1]) : "artifact"; link.click(); URL.revokeObjectURL(link.href);
 }
@@ -3069,35 +1743,23 @@ async function previewArtifact(artifactId, assistantId) {
 }
 
 function artifactTransport(assistant, artifact) {
-  // A Router-assigned local Runtime is reachable only through the Agent's
-  // outbound WebSocket. Keep the browser on the authenticated Router route;
-  // `strict_local` has no Assignment and is the sole loopback-only path.
   if (assistant.assignmentId) {
     return {
       endpoint: (suffix = "") => `${api}/v1/assignments/${encodeURIComponent(assistant.assignmentId)}/artifacts/${encodeURIComponent(artifact.id)}${suffix}`,
       headers: () => ({ "x-tenant-id": $("tenant-id").value.trim(), "x-user-id": $("user-id").value.trim() }),
     };
   }
-  if (artifact.location === "local") {
-    const runId = assistant.localRunId || assistant.remoteRunId;
-    const runtimeId = assistant.localRuntimeId || assistant.runtimeId;
-    if (!runId || !runtimeId) throw new Error("本机产物运行标识不可用");
-    return {
-      endpoint: (suffix = "") => `${localAgentApi}/v1/local-runtimes/${encodeURIComponent(runtimeId)}/runs/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(artifact.id)}${suffix}`,
-      headers: () => localHeaders(),
-    };
-  }
   throw new Error("产物没有可访问的数据面");
 }
 
 async function fetchBytes(endpoint, headers) {
-  const response = await agentAwareFetch(endpoint(), { headers: headers() });
+  const response = await fetch(endpoint(), { headers: headers() });
   if (!response.ok) throw new Error(`无法读取产物（HTTP ${response.status}）`);
   return response;
 }
 
 async function fetchStructuredPreview(endpoint, headers) {
-  const response = await agentAwareFetch(endpoint("/preview"), { headers: headers() });
+  const response = await fetch(endpoint("/preview"), { headers: headers() });
   if (!response.ok) throw new Error(`无法生成预览（HTTP ${response.status}）`);
   return await response.json();
 }

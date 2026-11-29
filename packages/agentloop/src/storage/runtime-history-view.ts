@@ -43,7 +43,9 @@ export class RuntimeHistoryView {
   async readProcessArtifact(owner:string,id:string,artifactId:string) {
     const snapshot=await this.getRun(owner,id);
     if(snapshot.dataSource==='runtime')return await this.live.readProcessArtifact(owner,id,artifactId);
-    const artifact=snapshot.run.artifacts?.find(a=>a.id===artifactId);
+    const matches=snapshot.run.artifacts?.filter(a=>a.id===artifactId) ?? [];
+    if(matches.length>1)throw new AppError('CONFLICT','History artifact identity matches multiple versions',409);
+    const artifact=matches[0];
     if(!artifact)throw new AppError('NOT_FOUND','Artifact',404);
     if(artifact.storageKind!=='archive' || !this.archives?.get)throw new AppError('CONFLICT','产物正在归档，请稍后重试',503);
     const content=Buffer.from(await this.archives.get(artifact.storageRef));

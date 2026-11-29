@@ -82,6 +82,10 @@ export class WorkProductContext {
   capture(event: RuntimeEvent): RuntimeEvent { return this.observe(event, true); }
 
   private observe(event: RuntimeEvent, committed: boolean): RuntimeEvent {
+    if (event.type === "recovery.work_product_observed") {
+      event = { ...event, type: "tool.completed", data: { ...event.data, toolName: "kernel_recovery_observe_file",
+        invocationStatus: "completed", operationStatus: "succeeded", result: JSON.stringify(event.data.observation) } };
+    }
     const data = event.data;
     if (["tool.completed", "tool.failed", "tool.rejected"].includes(event.type)
       && typeof data.toolCallId === "string" && typeof data.toolName === "string") {
@@ -97,7 +101,9 @@ export class WorkProductContext {
       };
       const sequence = { seq: this.events.length + 1, sequenceKind: "loop_observation" as const, sequenceScope: this.options.goalId };
       if (committed) {
-        this.events.push({ runId: this.runId, workspaceId: this.options.workspaceId, ...sequence, evidence });
+        const origin = data.workProductOrigin as WorkProductToolEvent["origin"];
+        this.events.push({ runId: this.runId, workspaceId: this.options.workspaceId, ...sequence,
+          ...(origin === undefined ? {} : { origin }), evidence });
         this.cached = undefined;
       }
       return { ...event, data: { ...data, workProductSequence: sequence } };
@@ -171,7 +177,7 @@ export class WorkProductContext {
         observationWarnings: facts.issues.length, rejectedDeclarations: semantics.rejected.length },
       omitted: { objects: objects.length, issues: issues.length, failedOperations: failures.length },
       ...(fullStateRef === undefined ? {} : { fullStateRef,
-        readInstruction: "摘要未列出的状态仍在 fullStateRef。按需用 computer_read_file(path, characterOffset, characterLimit<=12000) 或 computer_read_json 的 JSON Pointer 数组窗口读取；Runtime 会计算读取内容的摘要。不要为补摘要重跑生成命令。" }),
+        readInstruction: "摘要未列出的状态仍在 fullStateRef。按需用 computer_read_file(path, select) 的 characters 或 json 模式读取，复制 nextRead 续读；Runtime 校验文件版本。不要为补摘要重跑生成命令。" }),
       declarationRejections: semantics.rejected.slice(-3),
     };
     // Reserve budget across categories; never slice the facts before deriving semantics.

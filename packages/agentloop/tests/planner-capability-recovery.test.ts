@@ -29,7 +29,8 @@ const tools: readonly PlanningToolSummary[] = [
     },
   },
   { name: "materialize_result_json", description: "Materialize an authorized JSON Result." },
-  { name: "computer_aggregate_table_artifact", description: "Calculate a distribution from a structured extraction artifact." },
+  { name: "computer_inspect_table", description: "Inspect structured table records and coverage." },
+  { name: "computer_compute_table", description: "Calculate over explicitly selected table records." },
   { name: "computer_run_command", description: "Compute over a materialized workspace input." },
 ];
 

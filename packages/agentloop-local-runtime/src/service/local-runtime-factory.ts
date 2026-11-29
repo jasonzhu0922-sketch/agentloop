@@ -315,6 +315,7 @@ export class LocalRuntimeFactory {
         { environment: integrationEnvironment },
       );
       const runs = new RunService({
+        enableGoalEvaluationContract: integrationEnvironment.AGENTLOOP_GOAL_EVALUATION_CONTRACT_ENABLED === "true",
         executionRuntimeId,
         skillLoadDiagnostics: configuration.skillDiagnostics,
         requireExplicitModel: true,

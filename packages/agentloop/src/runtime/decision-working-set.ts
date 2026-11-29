@@ -119,6 +119,8 @@ export function deriveDecisionWorkingSet(input: {
   readonly materializeObservations?: boolean;
   readonly evidenceBudgetCharacters?: number;
   readonly evidenceEntryCharacters?: number;
+  /** Effectful first consumption uses the actual native action/result continuation. */
+  readonly retainUnconsumedEffects?: boolean;
 }) {
   const batches = exchanges(input.messages);
   const inScope = (identity: CurrentDecisionView["identity"] | undefined) => identity?.runId === input.runId
@@ -366,7 +368,11 @@ export function deriveDecisionWorkingSet(input: {
   // of a value. Carry retires inactive detail; current dependencies keep exact
   // bounded content. Large dependencies retain their native read lifecycle.
   const carriedDetail = new Set([...absorbed].filter(id => !required.has(id)));
+  const frontier = records.checkpoints.filter(checkpoint => inScope(checkpoint.basis?.identity)).at(-1);
+  const unconsumed = input.retainUnconsumedEffects
+    ? new Set(frontier?.toolCalls.filter(call => frontier.basis?.toolEffects[call.name] === "write").map(call => call.id)) : undefined;
   const exact = deriveCurrentEvidence({ records, currentView: input.currentView, candidates, carried: carriedDetail, required,
+    nativeToolCallIds: unconsumed,
     materialize: input.materializeObservations === true,
     maxCharacters: input.evidenceBudgetCharacters, maxEntryCharacters: input.evidenceEntryCharacters });
   for (const id of required) if (exact.nativeFallback.has(id)) absorbed.delete(id);

@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { packagedPythonRequirementsProbe } from '../../agentloop-multi-runtime/scripts/packaged-python-requirements.mjs';
+import { packagedPythonRequirementsProbe } from '../scripts/packaged-python-requirements.mjs';
 
 // Use real importlib.metadata resolution with small installed-distribution
 // fixtures. No pip, network, database or production account is required.

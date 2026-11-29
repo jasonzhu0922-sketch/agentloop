@@ -1,8 +1,8 @@
 import type { Server } from "node:http";
-export function runtimeConfigScript(apiUrl: string, agentUrl?: string): string;
+export function runtimeConfigScript(apiUrl: string, runtimeControl?: { devMode?: boolean; devToken?: string }): string;
 export function staticFilePath(pathname: string): string | undefined;
 export function createWebServer(options?: {
-  installerDirectory?: string;
+  desktopUpdateDirectory?: string;
   runtimeControlSocket?: string;
   runtimeControlDevMode?: boolean;
   runtimeControlDevRoot?: string;

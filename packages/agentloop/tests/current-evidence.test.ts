@@ -16,7 +16,7 @@ import { committedEventsForMessages } from "./runtime-test-helpers.ts";
 
 const identity = { runId: "exact-evidence", planId: "plan", stepId: "leaf", eventWatermark: 0,
   reducerVersion: "v1" as const, viewId: "view", decisionBasisDigest: "basis" };
-const basis = { identity, contextArgumentTools: ["inspect"], toolEffects: { inspect: "read" as const, computer_read_json: "read" as const, mutate: "write" as const } };
+const basis = { identity, contextArgumentTools: ["inspect"], toolEffects: { inspect: "read" as const, computer_read_file: "read" as const, computer_read_json: "read" as const, mutate: "write" as const } };
 const reader = createResultTool({} as never);
 const definition = { name: reader.name, description: reader.description, inputSchema: reader.inputSchema };
 const model: ModelAdapter = { completedExchangePolicy: "releasable", limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 },
@@ -119,7 +119,7 @@ test("scope, windows, versions, failed conditions and distinct conflicts are nev
 
 test("current file hash retires consumed old reads, while a new unconsumed stale read remains explicit", async () => {
   const read = (n: number, version: string) => pair(n, { path: "code.json", queries: [{ pointer: "/validation" }] },
-    { schema: "agentloop.jsonRead/v1", path: "code.json", sha256: hash(version), queries: [{ pointer: "/validation", value: { version, status: version === "r1" ? "failed" : "passed" } }] }, "computer_read_json");
+    { schema: "agentloop.jsonRead/v1", path: "code.json", sha256: hash(version), queries: [{ pointer: "/validation", value: { version, status: version === "r1" ? "failed" : "passed" } }] }, "computer_read_file");
   const messages = [...read(1, "r1"), ...read(2, "r2")];
   const base = deriveCurrentDecisionView({ runId: identity.runId });
   const view = { ...base, identity, workProducts: { ...base.workProducts, objects: [{ path: "code.json", presence: "present" as const,
@@ -163,6 +163,22 @@ test("oversized exact evidence remains native without a truncated state entry or
   assert.equal(instance.decisionWorkingSet?.pendingToolCallIds.length, 0, "transport budget does not change semantic membership");
   assert.deepEqual(instance.decisionWorkingSet?.evidenceInventory.map(entry => entry.toolCallId), ["source-1"]);
   assert.ok(result.messages.some(v => v.role === "tool"));
+});
+
+test("an unconsumed effect retains its native call/result once, then releases without duplicating its receipt", async () => {
+  const messages = pair(1, { request: { multiplier: 2 } }, { exitCode: 0, stdout: '{"rows":3,"total":2794}' }, "mutate");
+  const instance = assembler();
+  const first = await instance.assemble(messages, [definition]);
+  assert.deepEqual(first.messages, messages, "the next decision sees the actual completed effect beside its call");
+  assert.deepEqual(instance.decisionWorkingSet?.currentEvidence, [], "the native receipt is not copied into structured state");
+  assert.deepEqual(instance.decisionWorkingSet?.evidenceInventory.map(entry => entry.toolCallId), ["source-1"], "semantic membership is independent of transport");
+  const resumed = assembler(model, committedEventsForMessages(messages));
+  assert.deepEqual((await resumed.assemble(messages, [definition])).messages, first.messages, "restart preserves first-consumption protection");
+
+  const continued = await instance.assemble([...messages, ...pair(2, {}, { confirmation: "consumed" })], [definition]);
+  assert.ok(!continued.messages.some(message => message.role === "tool" && message.toolCallId === "source-1"));
+  assert.deepEqual(instance.decisionWorkingSet?.currentEvidence?.map(entry => entry.toolCallId), ["source-1", "source-2"]);
+  assert.match(instance.decisionWorkingSet!.currentEvidence![0].result, /2794/);
 });
 
 test("one oversized batch member retains the entire native batch without duplicating a sibling", async () => {

@@ -23,8 +23,8 @@ export type {
   ArtifactAcceptanceProviderRequest,
   ArtifactAcceptanceProviderResult,
 } from "./acceptance/artifact-acceptance-provider.ts";
-export { createPlaywrightArtifactAcceptanceProvider } from "./acceptance/playwright-artifact-acceptance-provider.ts";
-export type { PlaywrightArtifactAcceptanceProviderOptions } from "./acceptance/playwright-artifact-acceptance-provider.ts";
+export type { ArtifactVerificationCapability } from "./acceptance/verification-capabilities.ts";
+export type { GoalEvaluationContract } from "./planning/evaluation-contract.ts";
 export { collectRenderEnvironmentEvidence } from "./acceptance/render-environment.ts";
 export type {
   BinaryProbe,
@@ -442,3 +442,8 @@ export { streamRuntimeRun } from "./runtime/runtime-run-stream.ts";
 export * from "./storage/runtime-history.ts";
 export * from "./storage/runtime-history-factory.ts";
 export * from "./storage/runtime-history-view.ts";
+
+export type { TableSourceRef, TableSelection, TableDataDocument } from "./tools/table-tools.ts";
+
+export { DELIVERY_BINDING_CAPABILITY } from "./tools/delivery-binding-tool.ts";
+export type { RuntimeToolCapability } from "./runtime/run-service.ts";

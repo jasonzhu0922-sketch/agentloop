@@ -16,7 +16,7 @@ agentloop/
 ├── packages/agentloop-identity/  独立账号权威与共享认证协议
 ├── packages/agentloop-plan-template/
 │                                 可选的 Plan Template / fast-path 插件
-├── apps/agentloop-multi-runtime/ 多 Runtime 参考应用：Web、Router、Runtime Host 与 Local Runtime Agent
+├── apps/agentloop-multi-runtime/ 多 Runtime 参考应用：Web、Router 与云端 Runtime Host
 ├── apps/agentloop-desktop/       Desktop App：标准 Local Runtime 的独立本机宿主
 ├── apps/agentloop-account-service/ Desktop 独立云端账号服务（本机可联调）
 └── docs/                         架构、集成、运维和设计文档
@@ -29,15 +29,15 @@ agentloop/
 | 入口 | 定位 | 运行边界 | 适用场景 |
 |---|---|---|---|
 | [`apps/agentloop-desktop`](apps/agentloop-desktop/) | **Desktop App** | 独立的本机 Local Runtime 宿主，通过 Account Service 认证，账号数据和工作区保存在设备上；界面在浏览器中运行。 | 个人设备上的本机任务与目录操作。 |
-| [`apps/agentloop-multi-runtime`](apps/agentloop-multi-runtime/) | **多 Runtime 参考应用** | Web 以同一会话工作台表达云端与已配对设备上的本机执行；Router 负责云端会话入口、附件与调度；多个 Runtime Host 分别加载内核并完整执行一个 Run，共享状态库和任务工作区。本机数据仍留在 Local Runtime Agent 的设备数据面。 | 需要按会话分流、扩展 Host 容量，或把控制面与执行面分离，同时保留受控本机执行的部署。 |
+| [`apps/agentloop-multi-runtime`](apps/agentloop-multi-runtime/) | **云端多 Runtime 应用** | Router 管理云端会话、附件与调度；多个 Runtime Host 加载内核并完整执行 Run，共享执行状态和任务工作区。 | 多用户访问、集中部署与 Host 容量扩展。 |
 
-两者各自拥有入口、配置和运行数据。Multi Runtime 的一个 Run 始终由一个 Host 完整执行，不会将同一 Run 的 Plan 或 Step 拆到多个 Host，也不支持运行中的 Run 在 Host 间迁移。云端与本机的统一交互不会隐式同步附件、目录或工作区；云端 `attachmentIds` 与设备 `localUploadedSourceIds` 是两条受控数据面。第三方业务系统应依赖 `@zhujun/agentloop` 内核包，而不是把应用当作 SDK。
+两者各自拥有入口、配置和运行数据。Multi Runtime 的一个 Run 始终由一个 Host 完整执行，不会将同一 Run 的 Plan 或 Step 拆到多个 Host，也不支持运行中的 Run 在 Host 间迁移。Desktop 与云端不自动同步会话、附件、目录或工作区。第三方业务系统应依赖 `@zhujun/agentloop` 内核包，而不是把应用当作 SDK。
 
 Data Agent 已在独立的 `data-agent` 项目中维护，通过内核包集成 AgentLoop。本仓库已于 2026-11-28 移除原 `apps/agentloop-data-agent` 及其专用业务维护脚本；启动、测试、业务 Skill 和数据配置由独立项目管理。历史验证文档与日志保留当时的路径和结果。
 
-Multi Runtime 采用独立进程边界：`Router API` 只负责 HTTP 接入、身份、会话、附件、Assignment 和 Runtime 控制；`RouterService` 负责调度、容量、状态观察和持久化端口编排；`Runtime Host API` 只接收 Router 的受控 dispatch，并由 `RuntimeHostService` 驱动 AgentLoop 内核完整执行 Run；`Local Runtime Agent API` 只负责设备侧配对、目录授权、上传源、子 Runtime 生命周期和本机 Run。Router 与 Runtime Host 通过版本化的 `src/shared/contracts.ts` 交互，Router 不直接导入 Host 实现，Host 也不直接导入 Router 实现；Local Runtime Agent 只依赖共享契约和内核，不依赖云端角色。
+Multi Runtime 采用独立进程边界：`Router API` 只负责 HTTP 接入、身份、会话、附件、Assignment 和 Runtime 控制；`RouterService` 负责调度、容量、状态观察和持久化端口编排；`Runtime Host API` 只接收 Router 的受控 dispatch，并由 `RuntimeHostService` 驱动 AgentLoop 内核完整执行 Run。Router 与 Runtime Host 通过版本化的 `src/shared/contracts.ts` 交互，Router 不直接导入 Host 实现，Host 也不直接导入 Router 实现。
 
-Multi Runtime Web 是其业务工作台，但不是执行权威。本机 Runtime 的选择、目录授权、上传和执行展示通过 Router 的受控设备接口或明确的 `strict_local` loopback 路径访问 Local Runtime Agent。Desktop 则是独立宿主，不依赖 Router 或设备配对。
+Multi Runtime Web 负责云端工作台，Desktop 是唯一的设备端宿主。旧 Local Agent 及其配对、Web 本机执行和独立发布链已退役；公共 `packages/agentloop-local-runtime` 继续供 Desktop 使用。未来远程控制通过 Multi Runtime 接入已授权的 Desktop 实现，目前尚未接入。详见[应用边界](docs/MULTI-RUNTIME-DESKTOP-BOUNDARY.md)。
 
 可按下文启动 Desktop App 或 Multi Runtime 本地拓扑；分角色启动和部署方式见 [Multi Runtime README](apps/agentloop-multi-runtime/README.md)。
 

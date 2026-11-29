@@ -1,3 +1,5 @@
+import { selectRecoveryWorkProducts, refreshRecoveryWorkProducts, recoveryWorkProductPaths } from "./recovery-work-products.ts";
+import { DELIVERY_BINDING_CAPABILITY } from "../tools/delivery-binding-tool.ts";
 import { DurableRunEventSubscriptions } from "./durable-run-event-subscription.ts";
 import { RedisRunEventJournal } from "./redis-run-event-journal.ts";
 import { readRunEvents } from "../storage/run-event-store.ts";
@@ -12,6 +14,7 @@ import { basename, isAbsolute, resolve } from "node:path";
 import { ComputerExecutor } from "../computer/computer-executor.ts";
 import type { ComputerDriver } from "../computer/computer-driver.ts";
 import { ArtifactAcceptanceService } from "../acceptance/artifact-acceptance.ts";
+import { assertCurrentArtifactBytes } from "../planning/evaluation-contract.ts";
 import type { ArtifactAcceptanceProvider } from "../acceptance/artifact-acceptance-provider.ts";
 import { admitPlan, bindRequiredSkillCompanions, reusableSourceEvidenceKindsForTurn } from "../planning/admission.ts";
 import { enforceAdmittedAssessment, ModelStepAssessor, ProfiledRuleStepAssessor } from "../planning/assessor.ts";
@@ -443,6 +446,15 @@ export interface RunStartPersistence {
   persist(run: { readonly id: string; readonly ownerUserId: string; readonly conversationId?: string }): Promise<void>;
 }
 
+export interface RuntimeToolCapability {
+  readonly name: string;
+  readonly dangerous: boolean;
+  readonly description: string;
+  readonly scope: "run" | "step";
+  /** Discovery only; current grants and host execution plugins remain authoritative. */
+  readonly availability: "registered" | "admitted_artifact_targets";
+}
+
 export class RunService {
   private readonly continuations = new Map<string, Set<Promise<unknown>>>();
   private readonly executionIdle = new Map<string, Promise<void>>();
@@ -514,8 +526,11 @@ export class RunService {
   private readonly toolExecutionPlugins: readonly ToolExecutionPlugin[];
   private readonly practiceProfileCatalog?: PracticeProfileCatalog;
   private readonly memory?: AgentLoopMemoryPlugin;
+  private readonly enableGoalEvaluationContract: boolean;
 
   constructor(options: {
+    /** Controlled rollout for newly created Runs; persisted Runs retain their version. */
+    enableGoalEvaluationContract?: boolean;
     database: RuntimePersistenceInput;
     /** Stable deployment partition. Control commands must reach the persisted executor; no automatic takeover. */
     executionRuntimeId?: string;
@@ -590,6 +605,7 @@ export class RunService {
     this.maxRounds = roundLimit(options.maxRounds);
     this.defaultModelKey = options.defaultModelKey;
     this.requireExplicitModel = options.requireExplicitModel === true;
+    this.enableGoalEvaluationContract = options.enableGoalEvaluationContract === true;
     this.allowedModelKeys = options.modelKeys === undefined ? undefined : new Set(options.modelKeys);
     const skillReadOnlyRoots = [
       ...options.skills.skillDirectories,
@@ -702,6 +718,15 @@ export class RunService {
       options.database,
       this.maxRounds,
       async (runId) => this.enqueueMemorySettlement(runId, (event) => this.appendRunEvent(runId, event)),
+      async plan => {
+        const run = await this.runs.get(plan.runId);
+        if (run === undefined) throw new AppError("NOT_FOUND", "Run missing at artifact commit", 404);
+        const executor = new ComputerExecutor(this.runWorkspaceRoot({ ownerUserId: run.owner_user_id,
+          ...(run.conversation_id === null ? {} : { conversationId: run.conversation_id }) }));
+        for (const step of plan.steps) if (step.retiredAt === undefined && step.executionBinding.evaluationContract !== undefined && step.evidence !== undefined) {
+          await assertCurrentArtifactBytes(step.executionBinding.evaluationContract, step.evidence, executor);
+        }
+      },
     );
     this.checkpoints = new RunCheckpointRepository(options.database);
     this.runEventLogSink = options.runEventLogSink;
@@ -1873,12 +1898,12 @@ export class RunService {
     });
   }
 
-  toolCatalog(): Array<{ name: string; dangerous: boolean; description: string }> {
-    return this.coreTools.map((tool) => ({
+  toolCatalog(): RuntimeToolCapability[] {
+    return [...this.coreTools.map((tool) => ({
       name: tool.name,
       dangerous: DANGEROUS_COMPUTER_TOOL_NAMES.has(tool.name),
-      description: tool.description,
-    }));
+      description: tool.description, scope: "run" as const, availability: "registered" as const,
+    })), DELIVERY_BINDING_CAPABILITY];
   }
 
   /**
@@ -2565,6 +2590,7 @@ export class RunService {
         workset: conversationWorkingSet,
       });
       let canonicalState = existingCanonicalState ?? await this.canonicalStates.create(createCanonicalRunState({
+        enableGoalEvaluationContract: this.enableGoalEvaluationContract,
         runId,
         userInput: input,
         runtimeClock,
@@ -3747,7 +3773,14 @@ export class RunService {
       const stepSkillIds = stepSkills.map((skill) => skill.id);
       await this.skills.assertIntegrity(stepSkills);
       const skillExecutionRoots = skillExecutionRootsForSkills(stepSkills);
-      const recovery = input.initialRecovery?.steps.get(activeStep.id);
+      let recovery = input.initialRecovery?.steps.get(activeStep.id);
+      // Rebuild carries from the journal after a process restart as well as an in-process revision.
+      if (recovery === undefined) {
+        const events = await this.runtimeEvents(input.runId);
+        if (events.some(event => event.type === "recovery.work_products_carried" && event.data.stepId === activeStep.id)) {
+          recovery = reconstructRecoveryTranscript({ userInput: canonicalState.intent.userInput, stepId: activeStep.id, events });
+        }
+      }
       const userAuthority = await this.userAuthority(input.runId, canonicalState);
       const decisionLedger = userAuthority.decisionLedger;
       const skillManifests = new Map<string, Awaited<ReturnType<typeof readSkillExecutionManifest>>>();
@@ -3807,6 +3840,7 @@ export class RunService {
         resolvedOperationBindings,
         workflowEvidenceBindings,
         artifactTargetIds: (activeStep.executionBinding.artifactTargets ?? []).map((target) => target.id),
+        evaluationContract: activeStep.executionBinding.evaluationContract,
         allowedToolNames: [...stepAllowedToolNames, ...actionTools.map(tool => tool.name)],
         allowedSkillIds: stepSkillIds,
       });
@@ -3830,6 +3864,21 @@ export class RunService {
           ...(recovery === undefined ? {} : { recovered: true }),
         },
       });
+      if (recovery?.workProductEvents !== undefined) {
+        const journal = await this.runtimeEvents(input.runId);
+        if (!journal.some(event => event.type === "recovery.work_products_carried" && event.data.stepId === activeStep.id)) {
+          await input.emit({ type: "recovery.work_products_carried", data: { stepId: activeStep.id,
+            planId: plan.id, workspaceId: input.rootGrant.workspaceRoot ?? this.workspaceRoot,
+            events: recovery.workProductEvents, messages: recovery.messages, toolEvidence: recovery.toolEvidence } });
+        }
+      }
+      if (recovery?.workProductEvents !== undefined) {
+        const refreshed = await refreshRecoveryWorkProducts({ workspaceRoot: input.rootGrant.workspaceRoot ?? this.workspaceRoot,
+          paths: recoveryWorkProductPaths(recovery.workProductEvents, input.runId, input.rootGrant.workspaceRoot ?? this.workspaceRoot),
+          stepId: activeStep.id });
+        for (const event of refreshed) await input.emit(event);
+        recovery = { ...recovery, workProductEvents: [...recovery.workProductEvents, ...refreshed] };
+      }
       let assessmentAttempt = (await this.plans.assessments(plan.id))
         .filter((assessment) => assessment.stepId === activeStep.id).length;
       const assessedCandidates = new Map<string, SkillComplianceAssessment>();
@@ -3885,9 +3934,12 @@ export class RunService {
           },
         });
       }
+      const refreshEvidence: AgentLoopToolEvidence[] = (recovery?.workProductEvents ?? []).flatMap(event =>
+        event.type !== "recovery.work_product_observed" ? [] : [{ toolCallId: String(event.data.toolCallId),
+          toolName: "kernel_recovery_observe_file", result: JSON.stringify(event.data.observation), isError: false,
+          invocationStatus: "completed" as const, operationStatus: "succeeded" as const }]);
       const initialToolEvidence = mergeAssessmentToolEvidence(
-        recovery?.toolEvidence ?? [],
-        conversationToolEvidence,
+        mergeAssessmentToolEvidence(recovery?.toolEvidence ?? [], conversationToolEvidence), refreshEvidence,
       );
       // A visible directory is intentionally not preclassified from its path.
       // Only a committed structured source summary/extraction can refine the
@@ -4224,6 +4276,7 @@ export class RunService {
             assessmentProfile: "deterministic",
             assessmentMethod: "rule",
             approved: false,
+            ...(activeStep.executionBinding.evaluationContract === undefined ? {} : { evaluationContractDigest: activeStep.executionBinding.evaluationContract.digest }),
             criteria: [],
             skills: [],
             evidenceDigest: createHash("sha256").update(JSON.stringify({
@@ -4292,6 +4345,7 @@ export class RunService {
             await commitAssessment({
               id: randomUUID(), planId: plan.id, stepId: activeStep.id, attempt: assessmentAttempt,
               assessmentProfile: "deterministic", assessmentMethod: "rule", approved: false,
+              ...(activeStep.executionBinding.evaluationContract === undefined ? {} : { evaluationContractDigest: activeStep.executionBinding.evaluationContract.digest }),
               criteria: [], skills: [], feedback, failedBoundary,
               evidenceDigest: createHash("sha256").update(JSON.stringify({
                 unreadDependencyResultIds, toolCalls: candidate.toolEvidence, output: candidate.output,
@@ -4747,18 +4801,33 @@ export class RunService {
     }
     const { privateSkills, visibleDirectories, sources, canonicalState, availableToolNames, availableToolSummaries } = input.catalog;
     const normalizedRevision = buildRecoveryRevision(input.decision.planRevision, input.currentPlan);
-    const planRevision = { ...normalizedRevision, ...(normalizedRevision.roundScope !== undefined ? {} : input.currentPlan.roundScope === undefined ? {} : { roundScope: input.currentPlan.roundScope }) };
+    let planRevision = { ...normalizedRevision, ...(normalizedRevision.roundScope !== undefined ? {} : input.currentPlan.roundScope === undefined ? {} : { roundScope: input.currentPlan.roundScope }) };
     const gapId = stringField(input.action.metadata, "canonicalGapId");
     const repairGap = canonicalState.gaps.find((gap) => gap.id === gapId && gap.status === "open");
     if (gapId !== undefined && repairGap === undefined) throw new AppError("CONFLICT", "Recovery revision has no open canonical Gap", 409);
     if (repairGap !== undefined && canonicalGapRepairAttempts(repairGap) >= MAX_AUTOMATIC_REPAIRS_PER_GAP) {
       throw new AppError("STEP_NOT_COMPLETED", "The canonical GoalGap exhausted its automatic revision budget", 422);
     }
+    const availableResults = await this.results.listPlanResults({ runId: input.run.id, planId: input.currentPlan.id, actorUserId: input.actorUserId });
+    if (repairGap !== undefined) {
+      const sourceStepIds = new Set([repairGap.stepId, ...(repairGap.repairStepIds ?? [])]);
+      planRevision = { ...planRevision, steps: planRevision.steps.map(step => {
+        const targetIds = new Set(step.targetIds ?? []);
+        const refs = availableResults.filter(result => sourceStepIds.has(result.producer.stepId)
+          && Array.isArray(parseJsonRecord(result.payload.content)?.outputBindings)
+          && (parseJsonRecord(result.payload.content)!.outputBindings as Array<{ targetId?: string }>).some(binding => binding.targetId !== undefined
+            && (targetIds.has(binding.targetId) || input.currentPlan!.steps.some(source => sourceStepIds.has(source.id)
+              && source.executionBinding.artifactTargets?.some(target => target.id === binding.targetId && targetIds.has(target.deliveryTargetId ?? target.id))))))
+          .map(result => result.ref);
+        return refs.length === 0 ? step : { ...step, inputResultRefs: [...new Map([...(step.inputResultRefs ?? []), ...refs]
+          .map(ref => [ref.resultId, ref])).values()] };
+      }) };
+    }
     const admitted = admitPlan({
       runId: input.run.id,
       proposal: planRevision,
       currentPlan: input.currentPlan,
-      availableResultRefs: (await this.results.listPlanResults({ runId: input.run.id, planId: input.currentPlan.id, actorUserId: input.actorUserId })).map(result => result.ref),
+      availableResultRefs: availableResults.map(result => result.ref),
       availableSkills: privateSkills,
       availableToolNames,
       availableTools: availableToolSummaries,
@@ -4943,7 +5012,7 @@ export class RunService {
     // Continue from committed exchanges, not rejected prose. Keep the source
     // Results, Skill activation, and retrieval counts across the repair chain.
     const recoveryEvents = repairGap === undefined ? [] : await this.runtimeEvents(input.run.id);
-    const transcripts = repairGap === undefined ? [] : (repairGap!.repairStepIds ?? [repairGap!.stepId!]).map((stepId) =>
+    const transcripts = repairGap === undefined ? [] : [...new Set([repairGap!.stepId!, ...(repairGap!.repairStepIds ?? [])])].map((stepId) =>
       reconstructRecoveryTranscript({ userInput: input.run.input, stepId, events: recoveryEvents }));
     const toolCallUsage = [...new Map(transcripts.flatMap(transcript => transcript.toolEvidence)
       .map(({ toolCallId, toolName }) => [toolCallId, { toolCallId, toolName }])).values()];
@@ -4958,8 +5027,12 @@ export class RunService {
           if (call.name === "load_skill" && args?.skillId !== undefined && step.skillIds.includes(args.skillId)) selectedCalls.add(call.id);
         }
       }
+      const carried = selectRecoveryWorkProducts({ runId: input.run.id, workspaceId: runWorkspaceRoot,
+        events: recoveryEvents, sourceStepIds: [...new Set([repairGap!.stepId!, ...(repairGap!.repairStepIds ?? [])])],
+        targetIds: (step.executionBinding.artifactTargets ?? []).map(target => target.id), selectedCallIds: selectedCalls });
+      for (const id of carried.toolCallIds) selectedCalls.add(id);
       const exchanges = selectRecoveryExchanges({ transcripts, toolCallIds: selectedCalls, userInput: input.run.input });
-      return [step.id, { ...exchanges,
+      return [step.id, { ...exchanges, workProductEvents: carried.events,
         toolCallUsage,
         facts: { canonicalGapId: repairGap!.id,
           // Historical rejection belongs to the shared Gap, not the prerequisite's
@@ -6474,6 +6547,15 @@ function failedBoundaryRecoveryDecision(
     ...(failedBoundary.unmetCriteria ?? []).flatMap(criterion => criterion.evidenceRefs),
     ...(failedBoundary.evidenceConcerns ?? []).flatMap(concern => [...concern.evidenceRefs, ...concern.affectedEvidenceRefs]),
   ]);
+  // Target-associated observations and computation provenance are reusable
+  // inputs even when the assessor named only the remaining source gap.
+  for (const result of availableResults) {
+    if (result.producer.stepId !== target.id && !canonicalState?.gaps.some(gap => gap.stepId === target.id
+      && gap.repairStepIds?.includes(result.producer.stepId ?? ""))) continue;
+    const value = parseJsonRecord(result.payload.content);
+    const bindings = Array.isArray(value?.outputBindings) ? value.outputBindings as Array<{ targetId?: string }> : [];
+    if (bindings.some(binding => target.executionBinding.artifactTargets?.some(item => item.id === binding.targetId))) selected.add(result.ref.resultId);
+  }
   const inputResultRefs = [...new Map([
     ...(target.executionBinding.inputResultRefs ?? []),
     ...availableResults.filter(result => selected.has(result.ref.resultId)
@@ -7766,6 +7848,7 @@ function toolSummaries(
       ...(tool.effect === undefined ? {} : { effect: tool.effect }),
       dangerous: DANGEROUS_COMPUTER_TOOL_NAMES.has(tool.name),
       ...(tool.source === undefined ? {} : { source: tool.source }),
+      ...(tool.artifactVerification === undefined ? {} : { artifactVerification: tool.artifactVerification }),
     }))
     .sort((left, right) => left.name.localeCompare(right.name, "en"));
 }
@@ -8058,8 +8141,7 @@ function shouldUseFinalFileConvergence(
 }
 
 function stepRequiresArtifactAcceptance(step: ExecutionPlan["steps"][number]): boolean {
-  return stepHasTool(step, "verify_artifact_acceptance")
-    || (step.evidenceContract?.requiredKinds.includes("artifact_acceptance") ?? false);
+  return step.evidenceContract?.requiredKinds.includes("artifact_acceptance") ?? false;
 }
 
 function hasSuccessfulArtifactAcceptance(evidence: readonly AgentLoopToolEvidence[]): boolean {
@@ -8754,36 +8836,7 @@ function stepEvidenceSupportsRuntimeEvidenceGate(
     && evidence.candidateOutput.trim().length > 0
     && requiredKinds.length > 0
     && requiredKinds.every((kind) => RUNTIME_RECEIPT_ASSESSMENT_KINDS.has(kind))
-    && evidence.toolCalls.some((toolCall) => toolCallHasRuntimeEvidenceReceipt(toolCall))
-    && (!requiresTableArtifactCoverage(step, evidence) || hasTableArtifactCoverageEvidence(evidence.toolCalls));
-}
-
-function requiresTableArtifactCoverage(step: ExecutionPlan["steps"][number], evidence: StepEvidence): boolean {
-  const text = [
-    step.objective,
-    ...step.successCriteria.map((criterion) => criterion.description),
-    evidence.candidateOutput,
-  ].join("\n");
-  return /(?:table extraction artifact|table artifact summary|computer_summarize_table_artifact|all tables|全部表|全量表|所有表|manifest table entries)/iu.test(text);
-}
-
-function hasTableArtifactCoverageEvidence(toolCalls: readonly ToolEvidence[]): boolean {
-  return toolCalls.some((toolCall) => {
-    if (toolCall.isError) return false;
-    const parsed = parseToolResult(toolCall.result);
-    const record = isPlainRecord(parsed) ? parsed : undefined;
-    if (record === undefined) return false;
-    const topSchema = typeof record.schema === "string" ? record.schema : undefined;
-    if (topSchema !== "agentloop.tableArtifactSummary/v1") return false;
-    const receipt = isPlainRecord(record.evidenceReceipt) ? record.evidenceReceipt : undefined;
-    const kinds = receipt === undefined ? undefined : receiptKinds(receipt);
-    const facts = Array.isArray(receipt?.facts) ? receipt.facts : [];
-    const fullCoverage = facts.some((fact) => {
-      const factRecord = isPlainRecord(fact) ? fact : undefined;
-      return factRecord !== undefined && factRecord.fullTableCoverage === true;
-    });
-    return fullCoverage && kinds?.has("table_coverage") === true;
-  });
+    && evidence.toolCalls.some((toolCall) => toolCallHasRuntimeEvidenceReceipt(toolCall));
 }
 
 /**
@@ -8872,9 +8925,7 @@ function isProfiledRuleAssessmentProfile(
 
 function stepUsesRuntimeEvidenceGate(step: ExecutionPlan["steps"][number]): boolean {
   const requiredKinds = step.evidenceContract?.requiredKinds ?? [];
-  return stepHasTool(step, "verify_artifact_acceptance")
-    || requiredKinds.includes("artifact_acceptance")
-    || requiredKinds.some((kind) => RUNTIME_RECEIPT_ASSESSMENT_KINDS.has(kind));
+  return requiredKinds.some((kind) => RUNTIME_RECEIPT_ASSESSMENT_KINDS.has(kind));
 }
 
 function stepUsesOnlyDirectDelivery(step: ExecutionPlan["steps"][number]): boolean {
@@ -8901,12 +8952,7 @@ function runtimeArtifactDeliveryRequiredKinds(requiredKinds: readonly string[]):
 
 function stepUsesArtifactDeliveryEvidenceGate(step: ExecutionPlan["steps"][number]): boolean {
   const requiredKinds = runtimeArtifactDeliveryRequiredKinds(step.evidenceContract?.requiredKinds ?? []);
-  if (
-    !stepHasTool(step, "verify_artifact_acceptance")
-    && !requiredKinds.includes("artifact_acceptance")
-  ) {
-    return false;
-  }
+  if (requiredKinds.length === 0) return false;
   if (requiredKinds.length > 0 && !requiredKinds.every((kind) => ARTIFACT_DELIVERY_EVIDENCE_KINDS.has(kind))) {
     return false;
   }

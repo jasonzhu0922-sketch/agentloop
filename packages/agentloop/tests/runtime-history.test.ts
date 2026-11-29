@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn,type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { RedisRuntimeRecords } from '../src/storage/redis-runtime-records.ts';
 import { RuntimeRedisClient } from '../src/storage/runtime-redis-client.ts';
 import { SqliteConnection } from '../src/storage/sqlite-connection.ts';
@@ -54,7 +54,7 @@ test('terminal partial results, plans, revisions, artifacts and archive referenc
    await f.state.records.update('runs',{id:'r'},()=>({status:'failed',output:'valid partial',finished_at:4}));
   });
   await maintenance.archiveNow();await f.worker.drain();
-  const run=await f.sink.getRun('owner','r');assert.equal(run.output,'valid partial');assert.equal(run.plans.length,1);assert.equal(run.steps.length,1);assert.equal(run.revisions.length,1);assert.equal(run.results.length,1);assert.ok(run.artifacts.length>0);assert.ok(run.archives.length>0);
+  const run=await f.sink.getRun('owner','r');assert.equal(run.output,'valid partial');assert.equal(run.plans.length,1);assert.equal(run.steps.length,1);assert.equal(run.revisions.length,1);assert.equal(run.results.length,1);assert.ok(run.artifactReferences.length>0);assert.ok(run.archives.length>0);
   assert.equal((await f.db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name='run_events'").get<any>())!.n,0);
   assert.equal(await f.sink.getRun('other','r'),undefined);
  }finally{await maintenance.close();await f.worker.close();await f.state.close();}});
@@ -114,6 +114,30 @@ test('immutable metadata payload preserves nested empty arrays through Lua, retr
   let tasks=await f.state.historyOutbox.pending(100);assert.deepEqual(tasks.find(t=>t.kind==='artifacts')!.payload,payload);
   await f.state.historyOutbox.retry(tasks,'offline',1);tasks=await f.state.historyOutbox.pending(100,Date.now()+100);
   assert.deepEqual(tasks.find(t=>t.kind==='artifacts')!.payload,payload);
-  await f.sink.writeBatch(f.namespace,tasks);assert.deepEqual((await f.sink.getRun('owner','r'))!.artifacts![0].verification,{targetIds:[],limitations:[]});
+  await f.sink.writeBatch(f.namespace,tasks);assert.deepEqual((await f.sink.getRun('owner','r'))!.artifactReferences![0].verification,{targetIds:[],limitations:[]});
  }finally{await f.worker.close();await f.state.close();}
+});
+
+
+test('archive writer retains hash versions across maintenance restart with the same producer ID',async()=>{
+ const f=await fixture(),archive=new FileRuntimeArchiveStore(join(directory,randomUUID()));
+ let bytes=Buffer.from('first archive version');
+ const descriptor=()=>({runId:'r',id:'stable-producer',path:'version.txt',name:'version.txt',bytes:bytes.length,
+   sha256:createHash('sha256').update(bytes).digest('hex'),mimeType:'text/plain',role:'process' as const,sourceTool:'computer_write_file' as const,previewable:true});
+ const open=()=>new RuntimeRecordMaintenance({state:f.state,namespace:f.namespace,archive,artifacts:async()=>[descriptor()],artifactContent:async()=>bytes});
+ let maintenance=open();
+ try{
+  await admit(f.state);
+  await f.state.records.insert('run_outcomes',{run_id:'r',plan_id:null,status:'completed',reason_code:'fixture',output:'done',committed_at:6});
+  await f.state.records.update('runs',{id:'r'},()=>({status:'completed',output:'done',finished_at:6}));
+  await maintenance.archiveNow();await f.worker.drain();
+  const first=(await f.sink.getRun('owner','r'))!.artifacts![0];
+  await maintenance.close();bytes=Buffer.from('second archive version');maintenance=open();
+  await maintenance.archiveNow();await f.worker.drain();
+  const run=(await f.sink.getRun('owner','r'))!;
+  assert.equal(run.artifacts!.length,2);
+  assert.deepEqual(new Set(run.artifacts!.map(a=>a.sha256)),new Set([first.sha256,descriptor().sha256]));
+  assert.equal(run.artifactConflicts![0].code,'ambiguous_id');
+  for(const artifact of run.artifacts!)assert.equal(createHash('sha256').update(await archive.get(artifact.storageRef)).digest('hex'),artifact.sha256);
+ }finally{await maintenance.close();await f.worker.close();await f.state.close();}
 });

@@ -1,4 +1,5 @@
 import { roundEvidenceFingerprints } from "./round-evidence.ts";
+import { assertGoalEvaluationContract, evaluateArtifactRequirement, isAdvisoryContractIssue } from "../planning/evaluation-contract.ts";
 import { RunInputRepository } from "./run-input-repository.ts";
 import { AppError } from "../shared/errors.ts";
 import type { PlanRepository } from "../planning/plan-repository.ts";
@@ -24,6 +25,7 @@ export class TerminalCommitter {
   private readonly connection: RuntimePersistence;
   private readonly maxRounds: number;
   private readonly afterTerminalCommit?: (runId: string) => Promise<void>;
+  private readonly verifyCurrentArtifacts?: (plan: Awaited<ReturnType<PlanRepository["get"]>>) => Promise<void>;
 
   constructor(
     plans: PlanRepository,
@@ -33,6 +35,7 @@ export class TerminalCommitter {
     connection: RuntimePersistenceInput,
     maxRounds = 8,
     afterTerminalCommit?: (runId: string) => Promise<void>,
+    verifyCurrentArtifacts?: (plan: Awaited<ReturnType<PlanRepository["get"]>>) => Promise<void>,
   ) {
     this.plans = plans;
     this.outcomes = outcomes;
@@ -41,6 +44,7 @@ export class TerminalCommitter {
     this.connection = runtimePersistence(connection);
     this.maxRounds = maxRounds;
     this.afterTerminalCommit = afterTerminalCommit;
+    this.verifyCurrentArtifacts = verifyCurrentArtifacts;
   }
 
   async commitCompleted(runId: string, planId: string, output: string): Promise<void> {
@@ -229,6 +233,29 @@ export class TerminalCommitter {
     expectedDecision: Extract<ReturnType<typeof decideRoundProgress>, { kind: "complete_goal" | "next_round" }> = { kind: "complete_goal" },
   ): Promise<Awaited<ReturnType<CanonicalRunStateRepository["get"]>>> {
     const state = await this.canonicalStates.get(plan.runId);
+    await this.verifyCurrentArtifacts?.(plan);
+    for (const step of activeLeafSteps(plan)) {
+      const contract = step.executionBinding.evaluationContract;
+      if (contract === undefined) continue;
+      const assessment = assessments.findLast(item => item.stepId === step.id);
+      assertGoalEvaluationContract(contract, step.successCriteria, step.executionBinding.artifactTargets ?? []);
+      if (contract.intentId !== state.intent.id || contract.intentRevision !== state.intent.revision
+        || assessment?.evaluationContractDigest !== contract.digest
+        || step.evidence?.publishedResult?.publication.assessmentRef !== assessment?.id
+        || assessment?.criteria.some(criterion => criterion.blocking !== false && !criterion.satisfied)) {
+        throw new AppError("ASSESSMENT_ERROR", "Terminal commit requires the current satisfied evaluation contract", 409);
+      }
+      for (const criterion of step.successCriteria.filter(criterion => criterion.blocking !== false)) {
+        const judged = assessment?.criteria.find(item => item.criterionId === criterion.id);
+        if (judged?.blocking === false && isAdvisoryContractIssue(criterion, judged)) continue;
+        // Semantic result properties may carry partial physical observations;
+        // the published request-matching assessment owns their final judgment.
+        if (step.evidence === undefined || (criterion.verification !== "model_judged" || criterion.checksRequired === true)
+          && evaluateArtifactRequirement(contract, criterion.id, step.evidence, state)?.satisfied === false) {
+          throw new AppError("ASSESSMENT_ERROR", "Terminal artifact evidence no longer satisfies the evaluation contract", 409);
+        }
+      }
+    }
     const progress = decideRoundProgress(plan, state);
     if (progress.kind !== expectedDecision.kind) {
       throw new AppError("ASSESSMENT_ERROR", `Round progress changed from ${expectedDecision.kind} to ${progress.kind}`, 409, { progress });

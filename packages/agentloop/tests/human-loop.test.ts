@@ -703,7 +703,12 @@ test("resumed Human-in-the-Loop artifact delivery updates canonical targets befo
 
     assert.equal(completed.status, "completed");
     assert.equal(outcome?.status, "completed");
-    assert.equal(outcome?.reason_code, "plan_assessed_and_completed");
+    assert.equal(outcome?.reason_code, "completed_with_unverified_quality");
+    const plan = (await new PlanRepository(database).getByRun(started.id))!;
+    const assessments = await new PlanRepository(database).assessments(plan.id);
+    const format = assessments.at(-1)!.criteria.find(criterion => criterion.criterionId === "format_matches_request")!;
+    assert.equal(format.status, "unverified");
+    assert.equal(format.blocking, false);
     assert.equal(state.targets?.["hil-report"]?.status, "accepted");
     assert.equal(state.gaps?.some((gap) => gap.targetId === "hil-report" && gap.status === "open"), false);
     assert.equal(events.some((event) => event.type === "human_loop.resume_failed"), false);

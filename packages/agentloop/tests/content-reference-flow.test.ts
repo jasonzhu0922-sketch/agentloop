@@ -109,7 +109,7 @@ test("web snapshot -> projected ref -> exact read -> consumed summary -> restore
   assert.equal(initial.content, undefined);
   assert.equal(initial.sourceContent.text, source);
   assert.equal(initial.sourceContent.complete, true);
-  assert.match(initial.instruction, /Runtime computes the content digest/);
+  assert.match(initial.instruction, /select.kind=characters or json/);
 
   const args = { path: initial.contentLocation.path, characterOffset: 0, characterLimit: 12000 };
   const read = await execute("computer_read_file", args);
@@ -130,10 +130,10 @@ test("web snapshot -> projected ref -> exact read -> consumed summary -> restore
   }
   assert.equal(fetches, 1);
 
-  const jsonArgs = { path: args.path, queries: [{ pointer: "/items", offset: 8, limit: 2 }] };
-  const jsonRead = await execute("computer_read_json", jsonArgs);
-  append(messages, "computer_read_json", jsonArgs, jsonRead);
-  const selected = projected((await context.assemble(messages, [])).messages, "computer_read_json");
+  const jsonArgs = { path: args.path, select: { kind: "json", queries: [{ pointer: "/items", itemOffset: 8, itemCount: 2 }] } };
+  const jsonRead = await execute("computer_read_file", jsonArgs);
+  append(messages, "computer_read_file", jsonArgs, jsonRead);
+  const selected = projected((await context.assemble(messages, [])).messages, "computer_read_file");
   assert.equal(selected.queries[0].value[1].id, 9);
   assert.equal(selected.queries[0].totalItems, 10);
 });
@@ -175,8 +175,8 @@ test("ContextAssembler retains non-overlapping windows and exposes neutral cover
     coveredCharacterRanges: [{ start: 0, end: source.length }],
     complete: true,
   }]);
-  assert.match(context.readProtocol, /not read_result/);
-  assert.match(context.readProtocol, /12000/);
+  assert.match(context.readProtocol, /computer_read_file\(path, select\) for raw files/);
+  assert.match(context.readProtocol, /nextRead/);
 });
 
 test("command refs survive 2048/800 projection for both small and large stdout/stderr", async (t) => {
@@ -286,7 +286,7 @@ test("oversized web tool serialization retains a readable ref through the agent 
     runId: "large-ref", input: "Read the final record", systemPrompt: "Read from references.",
     tools: new ToolRegistry(tools), availableSkills: [], maxSteps: 4,
     grant: createCapabilityGrant({ actorUserId: "test", runId: "large-ref", depth: 0, workspaceRoot: root,
-      allowedToolNames: ["webfetch", "computer_read_json"], allowedSkillIds: [] }),
+      allowedToolNames: ["webfetch", "computer_read_file"], allowedSkillIds: [] }),
     contextPolicy: { largeToolResultProjectionCharacters: 2048, largeToolResultPreviewCharacters: 800 },
     model: {
       limits: { contextWindowTokens: 128_000, maxOutputTokens: 16_384 },
@@ -297,12 +297,12 @@ test("oversized web tool serialization retains a readable ref through the agent 
           const evidence = projected(input.messages, "webfetch");
           assert.equal(evidence.contentSummary.properties.records.count, 200);
           assert.equal(await fs.readFile(join(root, evidence.contentLocation.path), "utf8"), source);
-          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "read", name: "computer_read_json", arguments: {
+          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "read", name: "computer_read_file", arguments: {
             path: evidence.contentLocation.path,
-            queries: [{ pointer: "/records", offset: 199, limit: 1 }],
+            select: { kind: "json", queries: [{ pointer: "/records", itemOffset: 199, itemCount: 1 }] },
           } }] };
         }
-        const read = projected(input.messages, "computer_read_json");
+        const read = projected(input.messages, "computer_read_file");
         assert.equal(read.queries[0].value[0].id, 199);
         return { content: "Final record: 199", finishReason: "stop", toolCalls: [] };
       },

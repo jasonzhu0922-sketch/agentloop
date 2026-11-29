@@ -294,8 +294,20 @@ export function modelInvocationComposition(invocation: ModelInvocation): Readonl
     totalEstimatedTokens,
     totalReferences,
     decisionContextDiagnostics: decisionContextDiagnostics(invocation),
+    skillInstructionDiagnostics: skillInstructionDiagnostics(invocation),
     ...(runtimeDiagnostics === undefined || Object.keys(runtimeDiagnostics).length === 0 ? {} : { runtimeContextDiagnostics: runtimeDiagnostics }),
   };
+}
+
+/** Subcomponent of runtimeContext, not added a second time to composition totals. */
+function skillInstructionDiagnostics(invocation: ModelInvocation): Record<string, unknown> {
+  const content = invocation.runtimeContext?.content.match(/<active_skill_instructions source="server" encoding="json">\n([\s\S]*?)\n<\/active_skill_instructions>/)?.[1];
+  if (!content) return { residency: "protected_runtime_context", count: 0, characters: 0, skills: [] };
+  try {
+    const skills = JSON.parse(content) as import("./skill-activation.ts").ActiveSkillInstructions[];
+    return { residency: "protected_runtime_context", count: skills.length, characters: skills.reduce((sum, skill) => sum + skill.body.length, 0),
+      skills: skills.map(({ body, ...identity }) => ({ ...identity, characters: body.length })) };
+  } catch { return { residency: "invalid_runtime_context", count: 0 }; }
 }
 
 /** Subcomponent diagnostics, never added to the mutually exclusive top-level totals. */

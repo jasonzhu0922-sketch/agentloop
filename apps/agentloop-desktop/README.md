@@ -2,6 +2,8 @@
 
 Desktop 是标准 `@zhujun/agentloop-local-runtime` 的独立宿主，不依赖 Multi Runtime 的 Router、配对或内部模块。前端沿用 Multi Runtime 的展示效果；包括开发态在内均使用独立 [Account Service](../agentloop-account-service/README.md) 注册、登录，不回退为开发身份。支持源码开发预览和独立原生托盘包；界面统一在 Google Chrome 中运行。
 
+Desktop 是唯一设备端宿主。Multi Runtime 已收敛为云端应用；未来远程任务由 Router 经设备明确授权后提交到 Desktop，当前尚未实现。旧 Local Agent 不再作为独立产品维护，旧设备数据不自动导入 Desktop。详见[应用边界与退役说明](../../docs/MULTI-RUNTIME-DESKTOP-BOUNDARY.md)。
+
 ## 启动
 
 仓库依赖已安装，要求 Node.js 26+ 和本机 Python 3。在仓库根目录执行：
@@ -211,7 +213,7 @@ Desktop 是 **macOS 菜单栏 / Windows 系统托盘应用**，由原生托盘�
 
 ```sh
 # 本机 macOS（Apple Silicon 或 Intel，要求与目标架构一致）
-# 与 Local Agent 一样，指定带 pip 的可重定位 Python 3.12 发行目录，不能使用 venv
+# 指定带 pip 的可重定位 Python 3.12 发行目录，不能使用 venv
 AGENTLOOP_PACKAGED_PYTHON_ROOT=/path/to/python-3.12-standalone npm run package:desktop:mac:local
 
 # Windows 原生主机（Node 26、.NET 8 SDK、PowerShell）
@@ -230,7 +232,7 @@ npm run package:desktop:win -- --account-service https://accounts.example.com
 - 默认 channel 为 `production`，必须指定 HTTPS 账号地址；local / production 使用不同的应用标识及数据目录。开发预览仍使用原来的 Development 目录和端口 8796，托盘包分配空闲 loopback 端口，避免与其冲突。
 - macOS 数据位于 `~/Library/Application Support/AgentLoop Desktop Local/runtime-data`；Windows 位于 `%LOCALAPPDATA%\AgentLoop Desktop Local\runtime-data`。正式包去掉 ` Local`。运行摘要和错误写入同级 `logs/backend.log`，也可通过托盘菜单“查看日志”打开目录；日志不写入应用安装目录。日志在启动时超过 5 MiB 会轮转保留上一份。
 - 构建输出位于 `release/<channel>-<mac|win>-<arch>/`，macOS 可显式选择 `--target dmg`、`--target zip` 或 `--target dir`；Windows 默认仍为 ZIP。PKG 升级先请求目标安装路径下的后端正常退出，再停止托盘；若任务仍在运行且后端拒绝退出，会中止安装，不强杀任务。只管理同一 channel 的安装路径，不操作 Local Agent、源码预览或其他 channel，也不修改用户数据。安装后以当前登录用户启动托盘；没有登录用户或安装到其他卷时不自动启动。后置脚本只确认托盘与后端进程已启动，不代表真实登录或模型 Run 验收。通过 DMG/ZIP 或构建产物目录启动的其他副本须先手动退出，以免占用同一 channel 的单实例锁。
-- macOS 与 Windows 默认强制包含官方 Node 26.0.0、可重定位 Python 3.12、生产 Node 依赖、内置 Skill、三个 Connector 和预构建界面。Python 复用 Local Agent 的 `preparePackagedPythonRuntime` 和 `requirements.local-agent.txt`，包含 markitdown 0.1.7、pandas、openpyxl、pypdf、reportlab、Pillow，以及数据查询使用的 `psycopg[binary,pool]`、`sqlglot` 等同一套依赖基线；构建时没有 Python 输入即失败，不会生成缺 Python 的精简包。包内不含模型密钥、账号数据、自定义 Skill 或开发配置。LibreOffice、Poppler、Tesseract 可执行程序、FFmpeg 等外部工具与 Local Agent 一样不属于此默认依赖包。
+- macOS 与 Windows 默认强制包含官方 Node 26.0.0、可重定位 Python 3.12、生产 Node 依赖、内置 Skill、三个 Connector 和预构建界面。Python 使用 Desktop 自有的 `scripts/package-runtime.mjs` 与 `requirements.txt`，包含 markitdown 0.1.7、pandas、openpyxl、pypdf、reportlab、Pillow，以及数据查询使用的 `psycopg[binary,pool]`、`sqlglot` 等同一套依赖基线；构建时没有 Python 输入即失败，不会生成缺 Python 的精简包。包内不含模型密钥、账号数据、自定义 Skill 或开发配置。LibreOffice、Poppler、Tesseract 可执行程序、FFmpeg 等外部工具不属于此默认依赖包。
 - `desktop-config.json` 记录账号地址、源码提交、工作区是否含未提交改动、Node 校验和、Python 版本与依赖基线校验和及构建时间；`runtime-python/packages.json` 记录实际 Python 包版本。工具执行使用宿主传入的包内 PATH / NODE_PATH / Python 配置，已禁用用户 site-packages，并隔离继承的 PYTHONHOME、PYTHONPATH。打包使用当前工作区，包含尚未提交的源代码修改。
 
 验证示例（不注册测试账号、不配置真实模型）：
@@ -255,4 +257,4 @@ node apps/agentloop-desktop/scripts/smoke-package.mjs "apps/agentloop-desktop/re
 
 Runtime 状态后端更新：设备 Desktop/Local Runtime/Local Agent 默认磁盘 SQLite；服务端 Runtime Host 默认内核原生 Redis（`AGENTLOOP_RUNTIME_STATE_BACKEND=sqlite|redis`）。Router/身份/业务 SQL 配置保持独立。旧文中 Runtime SQL 部署参数只适用于历史数据迁移。共享工作目录和归档卷必须持久化，Redis 需要 AOF、appendfsync always、noeviction；无故障降级、无启动自动迁移、无自动清理历史。完整接入、迁移与验证见仓库 `docs/RUNTIME-NATIVE-RECORDS-STATUS.md`。
 
-可选 Redis：Desktop 在设备 `.env` 设置 `AGENTLOOP_RUNTIME_STATE_BACKEND=redis`、`AGENTLOOP_RUNTIME_REDIS_URL`、`AGENTLOOP_RUNTIME_REDIS_NAMESPACE` 后重启；设备 base namespace 应唯一，应用继续按账户和 Runtime 隔离。Local Runtime 可通过类型化 `stateConfig(definition)` 传入内核配置，Local Agent 支持同名环境变量。默认仍是磁盘 SQLite；本机配置和 Memory 库独立，执行证据均从统一状态接口读取。切换不自动复制历史，须使用内核离线迁移命令；安装包提供 `agentloop-runtime-state`。
+可选 Redis：Desktop 在设备 `.env` 设置 `AGENTLOOP_RUNTIME_STATE_BACKEND=redis`、`AGENTLOOP_RUNTIME_REDIS_URL`、`AGENTLOOP_RUNTIME_REDIS_NAMESPACE` 后重启；设备 base namespace 应唯一，应用继续按账户和 Runtime 隔离。Local Runtime 可通过类型化 `stateConfig(definition)` 传入内核配置，默认仍是磁盘 SQLite；本机配置和 Memory 库独立，执行证据均从统一状态接口读取。切换不自动复制历史，须使用内核离线迁移命令；安装包提供 `agentloop-runtime-state`。

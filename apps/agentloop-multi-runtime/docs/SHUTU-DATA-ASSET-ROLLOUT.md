@@ -1,3 +1,5 @@
+> Historical rollout record. The former Local Agent integration below retired on 2026-11-28; use cloud Host MCP configuration or Desktop settings. Remote Desktop control is not yet implemented.
+
 # Shutu Data Asset Skill Rollout
 
 This release adds a deliberately small, evidence-oriented Shutu set to

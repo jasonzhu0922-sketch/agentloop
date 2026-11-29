@@ -4,10 +4,10 @@ import test from "node:test";
 import { runAgentLoop } from "../src/runtime/agent-loop.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import type { ModelAdapter, ModelResponse, RuntimeEvent } from "../src/runtime/contracts.ts";
-import { artifactStepToolProgressPolicy, deriveRuntimeStepEvidenceState } from "../src/runtime/tool-progress-policy.ts";
+import { deriveRuntimeStepEvidenceState } from "../src/runtime/tool-progress-policy.ts";
 import type { WorkProductToolEvent } from "../src/runtime/work-product-observations.ts";
 import { ToolRegistry } from "../src/tools/tool-registry.ts";
-import { TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
+import { artifactProgressPolicyForTest, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 
 interface ReplayFixture {
   runId: string;
@@ -16,7 +16,7 @@ interface ReplayFixture {
   emptyModelResponses: { seq: number; originalPayloadSha256: string; response: ModelResponse }[];
 }
 const fixture = (id: string): ReplayFixture => JSON.parse(readFileSync(new URL(`./fixtures/work-product/${id}.json`, import.meta.url), "utf8"));
-const policy = artifactStepToolProgressPolicy(["artifact_path", "artifact_non_empty", "artifact_acceptance"], { expectedArtifactKind: "presentation" });
+const policy = artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance"], [{ id: "artifact", kind: "presentation", terminalRequired: true }]);
 
 // Characterization only. These assertions freeze the pre-stage-3 consumer;
 // they document defects, not the desired semantics of the new offline reducer.

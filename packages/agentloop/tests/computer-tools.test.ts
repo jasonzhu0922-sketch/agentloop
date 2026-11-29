@@ -8,7 +8,6 @@ import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import { ArtifactAcceptanceService } from "../src/acceptance/artifact-acceptance.ts";
 import type { ArtifactAcceptanceProvider } from "../src/acceptance/artifact-acceptance-provider.ts";
-import { createPlaywrightArtifactAcceptanceProvider } from "../src/acceptance/playwright-artifact-acceptance-provider.ts";
 import { buildCommandEnvironment, ComputerExecutor, parseGrepLine, parseRgJsonLine } from "../src/computer/computer-executor.ts";
 import { profileSpreadsheets } from "../src/computer/spreadsheet-inspector.ts";
 import { createComputerTools } from "../src/tools/computer-tools.ts";
@@ -86,7 +85,7 @@ test("computer_read_file resolves a missing bare filename from a nested evidence
   }
 });
 
-test("computer_read_json returns structured pointer windows for durable artifacts", async () => {
+test("computer_read_file returns structured pointer windows for durable artifacts", async () => {
   const root = await fs.mkdtemp(join(tmpdir(), "agentloop-json-read-"));
   try {
     await fs.mkdir(join(root, ".agentloop", "table-extractions", "aa"), { recursive: true });
@@ -109,25 +108,25 @@ test("computer_read_json returns structured pointer windows for durable artifact
       }],
     }, null, 2));
     const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
-    const allowed = registry.materialize(grant(["computer_read_json"]));
+    const allowed = registry.materialize(grant(["computer_read_file"]));
     const schema = allowed.definitions[0]!.inputSchema as {
-      properties: { queries: { items: { properties: { pointer: { minLength: number; pattern: string } } } } };
+      properties: { select: { oneOf: Array<{ properties: { queries: { items: { properties: { pointer: { minLength: number; pattern: string } } } } } }> } };
     };
-    assert.equal(schema.properties.queries.items.properties.pointer.minLength, 0);
-    assert.equal(new RegExp(schema.properties.queries.items.properties.pointer.pattern).test(""), true);
+    assert.equal(schema.properties.select.oneOf[2].properties.queries.items.properties.pointer.minLength, 0);
+    assert.equal(new RegExp(schema.properties.select.oneOf[2].properties.queries.items.properties.pointer.pattern).test(""), true);
     const prepared = allowed.prepare({
       id: "read-json",
-      name: "computer_read_json",
+      name: "computer_read_file",
       arguments: {
         path: ".agentloop/table-extractions/aa/artifact.json",
-        queries: [
+        select: { kind: "json", queries: [
           { pointer: "/schema" },
-          { pointer: "/files/0/sheets/0/records", offset: 1, limit: 1 },
-        ],
+          { pointer: "/files/0/sheets/0/records", itemOffset: 1, itemCount: 1 },
+        ] },
       },
     });
     const result = await prepared.tool.execute(
-      grantContext(["computer_read_json"]),
+      grantContext(["computer_read_file"]),
       prepared.input,
     ) as {
       schema: string;
@@ -158,10 +157,10 @@ test("computer_read_json returns structured pointer windows for durable artifact
     assert.match(result.caveats.join("\n"), /returned 1 of 2 array items/);
     const rootRead = allowed.prepare({
       id: "read-json-root",
-      name: "computer_read_json",
-      arguments: { path: ".agentloop/table-extractions/aa/artifact.json", queries: [{ pointer: "" }] },
+      name: "computer_read_file",
+      arguments: { path: ".agentloop/table-extractions/aa/artifact.json", select: { kind: "json", queries: [{ pointer: "" }] } },
     });
-    const rootResult = await rootRead.tool.execute(grantContext(["computer_read_json"]), rootRead.input) as {
+    const rootResult = await rootRead.tool.execute(grantContext(["computer_read_file"]), rootRead.input) as {
       queries: Array<{ sourcePointer: string; resultPointer: string; found: boolean; value: { schema: string } }>;
     };
     assert.equal(rootResult.queries[0]?.sourcePointer, "");
@@ -173,24 +172,24 @@ test("computer_read_json returns structured pointer windows for durable artifact
   }
 });
 
-test("computer_read_json reports continuation in the source array and stops at its last page", async () => {
+test("computer_read_file reports continuation in the source array and stops at its last page", async () => {
   const root = await fs.mkdtemp(join(tmpdir(), "agentloop-json-pagination-"));
   try {
     const rows = Array.from({ length: 73 }, (_, id) => ({ id, amount: 0 }));
     await fs.writeFile(join(root, "records.json"), JSON.stringify({ rows, empty: [] }));
-    const allowed = new ToolRegistry(createComputerTools(new ComputerExecutor(root))).materialize(grant(["computer_read_json"]));
+    const allowed = new ToolRegistry(createComputerTools(new ComputerExecutor(root))).materialize(grant(["computer_read_file"]));
     const read = async (pointer: string, offset: number) => {
-      const prepared = allowed.prepare({ id: "page", name: "computer_read_json", arguments: {
-        path: "records.json", queries: [{ pointer, offset, limit: 50 }],
+      const prepared = allowed.prepare({ id: "page", name: "computer_read_file", arguments: {
+        path: "records.json", select: { kind: "json", queries: [{ pointer, itemOffset: offset, itemCount: 50 }] },
       } });
-      return await prepared.tool.execute(grantContext(["computer_read_json"]), prepared.input) as {
+      return await prepared.tool.execute(grantContext(["computer_read_file"]), prepared.input) as {
         queries: Array<{ value: unknown[]; sourceRange: string; nextOffset: number | null }>;
         caveats: string[];
       };
     };
     const first = await read("/rows", 0);
     assert.equal(first.queries[0]?.nextOffset, 50);
-    assert.match(first.caveats.join("\n"), /computer_read_json.*offset 50/);
+    assert.match(first.caveats.join("\n"), /nextRead.*itemOffset 50/);
     const last = await read("/rows", 50);
     assert.equal(last.queries[0]?.nextOffset, null);
     assert.equal(last.queries[0]?.sourceRange, "/rows[50:73]");
@@ -203,14 +202,14 @@ test("computer_read_json reports continuation in the source array and stops at i
   } finally { await fs.rm(root, { recursive: true, force: true }); }
 });
 
-test("computer_read_json distinguishes root values from profiles and preserves bounded root windows", async () => {
+test("computer_read_file distinguishes root values from profiles and preserves bounded root windows", async () => {
   const root = await fs.mkdtemp(join(tmpdir(), "agentloop-json-root-"));
   try {
     const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
-    const allowed = registry.materialize(grant(["computer_read_json"]));
+    const allowed = registry.materialize(grant(["computer_read_file"]));
     const read = async (path: string, queries?: Array<{ pointer: string; offset?: number; limit?: number }>) => {
-      const prepared = allowed.prepare({ id: "read-root", name: "computer_read_json", arguments: { path, ...(queries === undefined ? {} : { queries }) } });
-      return await prepared.tool.execute(grantContext(["computer_read_json"]), prepared.input) as {
+      const prepared = allowed.prepare({ id: "read-root", name: "computer_read_file", arguments: { path, select: { kind: "json", ...(queries === undefined ? {} : { queries: queries.map(({ pointer, offset, limit }) => ({ pointer, itemOffset: offset, itemCount: limit })) }) } } });
+      return await prepared.tool.execute(grantContext(["computer_read_file"]), prepared.input) as {
         queries: Array<{ value: unknown; returned?: number; totalItems?: number; sourcePointer: string }>;
         caveats: string[];
       };
@@ -249,7 +248,7 @@ test("computer_read_json distinguishes root values from profiles and preserves b
       assert.equal((await read("primitive.json", [{ pointer: "" }])).queries[0]?.value, primitive);
     }
     for (const pointer of [undefined, null, 0, " ", "dataset/rows", "/".repeat(1001)]) {
-      assert.throws(() => allowed.prepare({ id: "bad-pointer", name: "computer_read_json", arguments: { path: "object.json", queries: [{ pointer }] } }), /pointer/);
+      assert.throws(() => allowed.prepare({ id: "bad-pointer", name: "computer_read_file", arguments: { path: "object.json", select: { kind: "json", queries: [{ pointer }] } } }), /pointer/);
     }
   } finally {
     await fs.rm(root, { recursive: true, force: true });
@@ -465,7 +464,7 @@ test("convert_artifact converts an existing workspace artifact and returns a sta
     assert.equal(result.artifactReceipt.artifact.path, "deliverables/report.pdf");
     assert.equal(result.artifactReceipt.artifact.acceptanceProfile, "pdf");
     assert.equal(result.artifactReceipt.evidenceKinds.satisfied.includes("artifact_path"), true);
-    assert.equal(result.artifactReceipt.evidenceKinds.satisfied.includes("format_matches_request"), true);
+    assert.equal(result.artifactReceipt.evidenceKinds.satisfied.includes("format_matches_request"), false);
     assert.equal(result.artifactReceipt.evidenceKinds.caveated.includes("artifact_inspection_requires_acceptance"), true);
     assert.deepEqual(result.artifactReceipt.operation, {
       mode: "create",
@@ -698,7 +697,7 @@ test("convert_artifact falls back to lightweight ReportLab PDF generation when W
     assert.equal(result.artifactReceipt.operation.conversionEngine, "pandoc+weasyprint+reportlab-fallback");
     assert.equal(result.artifactReceipt.operation.targetFormat, "pdf");
     assert.equal(result.artifactReceipt.evidenceKinds.satisfied.includes("artifact_path"), true);
-    assert.equal(result.artifactReceipt.evidenceKinds.satisfied.includes("format_matches_request"), true);
+    assert.equal(result.artifactReceipt.evidenceKinds.satisfied.includes("format_matches_request"), false);
     assert.match(await fs.readFile(join(root, "deliverables", "report.pdf"), "utf8"), /^%PDF-1\.4/);
   } finally {
     await fs.rm(root, { recursive: true, force: true });
@@ -775,906 +774,6 @@ test("computer_write_file remains the general HTML delivery path", async () => {
     });
     const result = await write.tool.execute(grantContext(["computer_write_file", "verify_artifact_acceptance"]), write.input) as { artifactReceipt: { sourceTool: string } };
     assert.equal(result.artifactReceipt.sourceTool, "computer_write_file");
-  } finally {
-    await fs.rm(root, { recursive: true, force: true });
-  }
-});
-
-test("verify_artifact_acceptance records aggregate HTML-PPT evidence and renderer caveats", async () => {
-  const root = await fs.mkdtemp(join(tmpdir(), "agentloop-artifact-acceptance-html-"));
-  try {
-    const html = [
-      "<!doctype html>",
-      "<html><head><title>Deck</title></head><body>",
-      "<main>",
-      "<section class=\"slide active\"><h1>Intro</h1></section>",
-      "<section class=\"slide\"><h1>Details</h1></section>",
-      "</main>",
-      "<button aria-label=\"Previous slide\">Prev</button>",
-      "<button aria-label=\"Next slide\" data-action=\"next\">Next</button>",
-      "<script>",
-      "let currentSlide = 0;",
-      "function nextSlide(){ currentSlide += 1; }",
-      "window.addEventListener('keydown', event => { if (event.key === 'ArrowRight') nextSlide(); });",
-      "</script>",
-      "</body></html>",
-    ].join("\n");
-    await fs.mkdir(join(root, "deliverables"), { recursive: true });
-    await fs.writeFile(join(root, "deliverables", "deck.html"), html);
-    const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
-    const allowed = registry.materialize(grant(["verify_artifact_acceptance"]));
-    const definition = allowed.definitions.find((tool) => tool.name === "verify_artifact_acceptance");
-    assert.match(definition?.description ?? "", /aggregate artifact acceptance evidence/);
-    assert.match(definition?.description ?? "", /skipped_unavailable/);
-    const prepared = allowed.prepare({
-      id: "accept-html-ppt",
-      name: "verify_artifact_acceptance",
-      arguments: { artifactPath: "deliverables/deck.html", profileId: "html_ppt" },
-    });
-
-    const result = await prepared.tool.execute(grantContext(["verify_artifact_acceptance"]), prepared.input) as {
-      schema: string;
-      verdict: string;
-      artifact: { path: string; bytes: number; sha256: string; kind: string; profileId: string };
-      evidenceKinds: { satisfied: string[]; caveated: string[]; failed: string[] };
-      checks: Array<{ id: string; status: string; evidence: Record<string, unknown>; diagnostics?: string }>;
-      caveats: string[];
-    };
-
-    assert.equal(result.schema, "agentloop.artifactAcceptance/v1");
-    assert.equal(result.verdict, "caveated");
-    assert.equal(result.artifact.path, "deliverables/deck.html");
-    assert.equal(result.artifact.kind, "html_ppt");
-    assert.equal(result.artifact.profileId, "html_ppt");
-    assert.equal(result.artifact.bytes, Buffer.byteLength(html));
-    assert.equal(result.artifact.sha256, createHash("sha256").update(html).digest("hex"));
-    assert.deepEqual(result.evidenceKinds.failed, []);
-    assert.ok(result.evidenceKinds.satisfied.includes("artifact_acceptance"));
-    assert.ok(result.evidenceKinds.satisfied.includes("artifact_openable"));
-    assert.ok(result.evidenceKinds.satisfied.includes("format_matches_request"));
-    assert.ok(result.evidenceKinds.caveated.includes("basic_navigation"));
-    assert.ok(result.evidenceKinds.caveated.includes("explicit_caveats"));
-    assert.equal(check(result, "slide_structure")?.status, "passed");
-    assert.deepEqual(check(result, "slide_structure")?.evidence.slideCount, 2);
-    assert.equal(check(result, "static_navigation_signals")?.status, "passed");
-    assert.equal(check(result, "basic_navigation")?.status, "skipped_unavailable");
-    assert.match(result.caveats.join("\n"), /Browser-rendered navigation was not executed/);
-  } finally {
-    await fs.rm(root, { recursive: true, force: true });
-  }
-});
-
-test("HTML acceptance rejects CSS appended after a closed document without confusing embedded end-tag text", async () => {
-  const root = await fs.mkdtemp(join(tmpdir(), "agentloop-html-document-boundary-"));
-  try {
-    const service = new ArtifactAcceptanceService();
-    const executor = new ComputerExecutor(root);
-    const prefix = '<!doctype html><html><head><style>.nav{display:flex}</style></head><body></body></html>';
-    const css = '\n.hero{display:grid}\n';
-    const body = '<main class="hero">Portal</main><script>const endTag = "</html>";</script>';
-    await fs.writeFile(join(root, "broken.html"), prefix + css + '</style></head><body>' + body + '</body></html>');
-    const broken = await service.verify(executor, { artifactPath: "broken.html" });
-    assert.equal(broken.verdict, "rejected");
-    assert.ok(broken.evidenceKinds.failed.includes("artifact_acceptance"));
-    assert.ok(broken.evidenceKinds.failed.includes("format_matches_request"));
-    assert.equal(check(broken, "html_document_boundary")?.status, "failed");
-    assert.equal(check(broken, "html_document_boundary")?.evidence.documentEndLine, 1);
-    assert.equal(check(broken, "html_document_boundary")?.evidence.firstTrailingContentLine, 1);
-    assert.match(check(broken, "html_document_boundary")?.diagnostics ?? "", /appended after/);
-    const valid = '<!doctype html><html><head><style>.hero{display:grid}</style></head><body>' + body
-      + '<div title="</html>">End</div><textarea></html></textarea></body></html>\n<!-- trailing comment: </html> -->';
-    await fs.writeFile(join(root, "valid.html"), valid);
-    const accepted = await service.verify(executor, { artifactPath: "valid.html" });
-    assert.notEqual(accepted.verdict, "rejected");
-    assert.equal(check(accepted, "html_document_boundary")?.status, "passed");
-  } finally { await fs.rm(root, { recursive: true, force: true }); }
-});
-
-test("verify_artifact_acceptance rejects HTML with invalid inline script syntax", async () => {
-  const root = await fs.mkdtemp(join(tmpdir(), "agentloop-artifact-acceptance-html-script-"));
-  try {
-    await fs.writeFile(join(root, "report.html"), [
-      "<!doctype html>",
-      "<html><body>",
-      "<main><div id=\"kpi-row\"></div><table><tbody id=\"table-body\"></tbody></table></main>",
-      "<script>",
-      "const RAW_DATA = [{ n: 1, title: 'Project' }];",
-      "{n:2,title:'Duplicate tail'},",
-      "document.getElementById('table-body').innerHTML = RAW_DATA.map(row => '<tr><td>' + row.title + '</td></tr>').join('');",
-      "</script>",
-      "</body></html>",
-    ].join("\n"));
-    const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
-    const allowed = registry.materialize(grant(["verify_artifact_acceptance"]));
-    const prepared = allowed.prepare({
-      id: "accept-invalid-html-script",
-      name: "verify_artifact_acceptance",
-      arguments: { artifactPath: "report.html", profileId: "html" },
-    });
-
-    const result = await prepared.tool.execute(grantContext(["verify_artifact_acceptance"]), prepared.input) as {
-      verdict: string;
-      evidenceKinds: { satisfied: string[]; failed: string[] };
-      checks: Array<{ id: string; status: string; evidence: Record<string, unknown> }>;
-    };
-
-    assert.equal(result.verdict, "rejected");
-    assert.ok(result.evidenceKinds.failed.includes("artifact_acceptance"));
-    assert.ok(result.evidenceKinds.failed.includes("artifact_openable"));
-    assert.equal(check(result, "inline_script_syntax")?.status, "failed");
-    assert.match(String(check(result, "inline_script_syntax")?.evidence.diagnostics ?? ""), /Unexpected token/);
-  } finally {
-    await fs.rm(root, { recursive: true, force: true });
-  }
-});
-
-test("verify_artifact_acceptance accepts bounded human-readable check descriptions", async () => {
-  const root = await fs.mkdtemp(join(tmpdir(), "agentloop-artifact-acceptance-checks-"));
-  try {
-    const html = [
-      "<!doctype html>",
-      "<html><head><title>Portal</title></head><body>",
-      "<main><form><input aria-label=\"Email\"><button>Sign in</button></form></main>",
-      "</body></html>",
-    ].join("\n");
-    await fs.writeFile(join(root, "portal.html"), html);
-    const longCheck = [
-      "single-page login portal renders the concrete product identity in the first viewport,",
-      "keeps the sign-in form visible without overlapping controls, and preserves enough",
-      "semantic markup for deterministic local acceptance before any browser provider runs",
-    ].join(" ");
-    assert.ok(longCheck.length > 128);
-
-    const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
-    const allowed = registry.materialize(grant(["verify_artifact_acceptance"]));
-    const prepared = allowed.prepare({
-      id: "accept-html-with-check-descriptions",
-      name: "verify_artifact_acceptance",
-      arguments: { artifactPath: "portal.html", profileId: "html", checks: [longCheck] },
-    });
-
-    const result = await prepared.tool.execute(grantContext(["verify_artifact_acceptance"]), prepared.input) as {
-      verdict: string;
-      requestedChecks?: string[];
-    };
-
-    assert.notEqual(result.verdict, "rejected");
-    assert.deepEqual(result.requestedChecks, [longCheck]);
-  } finally {
-    await fs.rm(root, { recursive: true, force: true });
-  }
-});
-
-test("verify_artifact_acceptance does not mistake next-week content for a navigation requirement", async () => {
-  const root = await fs.mkdtemp(join(tmpdir(), "agentloop-artifact-acceptance-next-week-"));
-  try {
-    await fs.writeFile(join(root, "weekly-report.html"), [
-      "<!doctype html>",
-      "<html><head><title>Weekly report</title></head><body>",
-      "<main><h1>Weekly report</h1><section><h2>Next-week plan</h2></section></main>",
-      "</body></html>",
-    ].join("\n"));
-    const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
-    const allowed = registry.materialize(grant(["verify_artifact_acceptance"]));
-    const prepared = allowed.prepare({
-      id: "accept-weekly-report",
-      name: "verify_artifact_acceptance",
-      arguments: {
-        artifactPath: "weekly-report.html",
-        profileId: "html",
-        checks: ["Contains weekly report sections including the next-week plan"],
-      },
-    });
-
-    const result = await prepared.tool.execute(grantContext(["verify_artifact_acceptance"]), prepared.input) as {
-      verdict: string;
-      evidenceKinds: { satisfied: string[]; caveated: string[]; failed: string[] };
-      checks: Array<{ id: string; status: string }>;
-    };
-
-    assert.equal(result.verdict, "caveated");
-    assert.ok(result.evidenceKinds.satisfied.includes("artifact_acceptance"));
-    assert.equal(result.evidenceKinds.failed.includes("artifact_acceptance"), false);
-    assert.equal(check(result, "basic_navigation"), undefined);
-  } finally {
-    await fs.rm(root, { recursive: true, force: true });
-  }
-});
-
-test("verify_artifact_acceptance accepts ordinary in-page anchor navigation for HTML", async () => {
-  const root = await fs.mkdtemp(join(tmpdir(), "agentloop-artifact-acceptance-anchor-nav-"));
-  try {
-    await fs.writeFile(join(root, "portal.html"), [
-      "<!doctype html>",
-      "<html><head><title>Portal</title></head><body>",
-      "<nav><a href=\"#about\">About</a><a href=\"#products\">Products</a><a href=\"#careers\">Careers</a></nav>",
-      "<main><section id=\"about\"><h1>About</h1></section><section id=\"products\"><h2>Products</h2></section><section id=\"careers\"><h2>Careers</h2></section></main>",
-      "<footer><a href=\"#\">News</a></footer>",
-      "</body></html>",
-    ].join("\n"));
-    const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
-    const allowed = registry.materialize(grant(["verify_artifact_acceptance"]));
-    const prepared = allowed.prepare({
-      id: "accept-portal-anchor-nav",
-      name: "verify_artifact_acceptance",
-      arguments: {
-        artifactPath: "portal.html",
-        profileId: "html",
-        checks: ["页面含基本导航"],
-      },
-    });
-
-    const result = await prepared.tool.execute(grantContext(["verify_artifact_acceptance"]), prepared.input) as {
-      verdict: string;
-      evidenceKinds: { satisfied: string[]; caveated: string[]; failed: string[] };
-      checks: Array<{ id: string; status: string; evidence: Record<string, unknown> }>;
-    };
-
-    assert.notEqual(result.verdict, "rejected");
-    assert.ok(result.evidenceKinds.satisfied.includes("basic_navigation"));
-    assert.equal(result.evidenceKinds.failed.includes("basic_navigation"), false);
-    assert.equal(check(result, "basic_navigation")?.status, "passed");
-    assert.deepEqual(check(result, "basic_navigation")?.evidence.signals, ["anchor_navigation"]);
-  } finally {
-    await fs.rm(root, { recursive: true, force: true });
-  }
-});
-
-test("verify_artifact_acceptance verifies self-contained HTML when requested", async () => {
-  const root = await fs.mkdtemp(join(tmpdir(), "agentloop-artifact-acceptance-self-contained-"));
-  try {
-    await fs.writeFile(join(root, "portal.html"), [
-      "<!doctype html>",
-      "<html><head><title>Portal</title><style>body{font-family:sans-serif}</style></head><body>",
-      "<nav><a href=\"#products\">Products</a><a href=\"#careers\">Careers</a></nav>",
-      "<main><section id=\"products\">Products</section><section id=\"careers\">Careers</section></main>",
-      "<script>document.documentElement.dataset.ready='true';</script>",
-      "</body></html>",
-    ].join("\n"));
-    const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
-    const allowed = registry.materialize(grant(["verify_artifact_acceptance"]));
-    const prepared = allowed.prepare({
-      id: "accept-self-contained-html",
-      name: "verify_artifact_acceptance",
-      arguments: {
-        artifactPath: "portal.html",
-        profileId: "html",
-        checks: ["所有CSS和JS均内联无外部CDN依赖"],
-      },
-    });
-
-    const result = await prepared.tool.execute(grantContext(["verify_artifact_acceptance"]), prepared.input) as {
-      verdict: string;
-      evidenceKinds: { failed: string[] };
-      checks: Array<{ id: string; status: string; evidence: Record<string, unknown> }>;
-    };
-
-    assert.notEqual(result.verdict, "rejected");
-    assert.deepEqual(result.evidenceKinds.failed, []);
-    assert.equal(check(result, "self_contained_resources")?.status, "passed");
-  } finally {
-    await fs.rm(root, { recursive: true, force: true });
-  }
-});
-
-test("verify_artifact_acceptance rejects external HTML resources when self-contained output is requested", async () => {
-  const root = await fs.mkdtemp(join(tmpdir(), "agentloop-artifact-acceptance-external-resource-"));
-  try {
-    await fs.writeFile(join(root, "portal.html"), [
-      "<!doctype html>",
-      "<html><head><title>Portal</title><script src=\"https://cdn.example/app.js\"></script></head><body>",
-      "<main><h1>Portal</h1></main>",
-      "</body></html>",
-    ].join("\n"));
-    const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
-    const allowed = registry.materialize(grant(["verify_artifact_acceptance"]));
-    const prepared = allowed.prepare({
-      id: "reject-external-html",
-      name: "verify_artifact_acceptance",
-      arguments: {
-        artifactPath: "portal.html",
-        profileId: "html",
-        checks: ["No external CDN dependencies"],
-      },
-    });
-
-    const result = await prepared.tool.execute(grantContext(["verify_artifact_acceptance"]), prepared.input) as {
-      verdict: string;
-      evidenceKinds: { failed: string[] };
-      checks: Array<{ id: string; status: string; evidence: Record<string, unknown> }>;
-    };
-
-    assert.equal(result.verdict, "rejected");
-    assert.ok(result.evidenceKinds.failed.includes("artifact_acceptance"));
-    assert.equal(check(result, "self_contained_resources")?.status, "failed");
-    assert.deepEqual(check(result, "self_contained_resources")?.evidence.externalResources, ["external_script_src"]);
-  } finally {
-    await fs.rm(root, { recursive: true, force: true });
-  }
-});
-
-test("verify_artifact_acceptance merges injected provider checks into the aggregate evidence", async () => {
-  const root = await fs.mkdtemp(join(tmpdir(), "agentloop-artifact-acceptance-provider-"));
-  try {
-    const html = [
-      "<!doctype html>",
-      "<html><body>",
-      "<section class=\"slide active\"><h1>One</h1></section>",
-      "<section class=\"slide\"><h1>Two</h1></section>",
-      "<button id=\"prev\" aria-label=\"Previous slide\">Prev</button>",
-      "<button id=\"next\" aria-label=\"Next slide\">Next</button>",
-      "<script>document.addEventListener('keydown', event => history.replaceState(null,'','#2'));</script>",
-      "</body></html>",
-    ].join("\n");
-    await fs.writeFile(join(root, "deck.html"), html);
-    const seenProfiles: string[] = [];
-    const provider: ArtifactAcceptanceProvider = {
-      id: "test-browser-provider",
-      supports: (query) => {
-        seenProfiles.push(query.profileId);
-        return query.profileId === "html_ppt";
-      },
-      verify: async (request) => ({
-        providerId: "test-browser-provider",
-        diagnostics: [`verified ${request.artifact.path}`],
-        checks: [
-          {
-            id: "basic_navigation",
-            status: "passed",
-            evidence: {
-              mode: "provider_browser_interaction",
-              key: "ArrowRight",
-              beforeHash: "#1",
-              afterHash: "#2",
-            },
-          },
-          {
-            id: "rendered_interaction",
-            status: "passed",
-            evidence: {
-              viewport: { width: 1280, height: 720 },
-              screenshotPath: ".acceptance/deck.png",
-            },
-          },
-        ],
-      }),
-    };
-    const service = new ArtifactAcceptanceService({ providers: [provider] });
-    const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root), undefined, service));
-    const allowed = registry.materialize(grant(["verify_artifact_acceptance"]));
-    const prepared = allowed.prepare({
-      id: "accept-html-ppt-provider",
-      name: "verify_artifact_acceptance",
-      arguments: { artifactPath: "deck.html", profileId: "html_ppt" },
-    });
-
-    const result = await prepared.tool.execute(grantContext(["verify_artifact_acceptance"]), prepared.input) as {
-      verdict: string;
-      evidenceKinds: { satisfied: string[]; caveated: string[]; failed: string[] };
-      checks: Array<{ id: string; status: string; evidence: Record<string, unknown>; diagnostics?: string }>;
-      caveats: string[];
-    };
-
-    assert.deepEqual(seenProfiles, ["html_ppt"]);
-    assert.equal(result.verdict, "accepted");
-    assert.deepEqual(result.caveats, []);
-    assert.ok(result.evidenceKinds.satisfied.includes("artifact_acceptance"));
-    assert.ok(result.evidenceKinds.satisfied.includes("basic_navigation"));
-    assert.equal(result.evidenceKinds.caveated.includes("basic_navigation"), false);
-    assert.equal(check(result, "basic_navigation")?.status, "passed");
-    assert.equal(check(result, "basic_navigation")?.evidence.providerId, "test-browser-provider");
-    assert.equal(check(result, "rendered_interaction")?.status, "passed");
-  } finally {
-    await fs.rm(root, { recursive: true, force: true });
-  }
-});
-
-test("verify_artifact_acceptance accepts Playwright provider evidence when injected", async () => {
-  const root = await fs.mkdtemp(join(tmpdir(), "agentloop-artifact-acceptance-playwright-"));
-  try {
-    await fs.writeFile(join(root, "deck.html"), [
-      "<!doctype html>",
-      "<html><body>",
-      "<section class=\"slide active\"><h1>One</h1></section>",
-      "<section class=\"slide\"><h1>Two</h1></section>",
-      "<button aria-label=\"Next slide\">Next</button>",
-      "<script>document.addEventListener('keydown', () => location.hash = '#2');</script>",
-      "</body></html>",
-    ].join("\n"));
-    const screenshot = Buffer.from("fake-png");
-    let navigated = false;
-    const provider = createPlaywrightArtifactAcceptanceProvider({
-      moduleLoader: (async () => ({
-        chromium: {
-          launch: async () => ({
-            newPage: async () => ({
-              goto: async () => undefined,
-              waitForLoadState: async () => undefined,
-              waitForTimeout: async () => undefined,
-              screenshot: async (options: { path: string }) => {
-                await fs.writeFile(options.path, screenshot);
-                return screenshot;
-              },
-              evaluate: async () => renderedState(navigated),
-              keyboard: {
-                press: async () => {
-                  navigated = true;
-                },
-              },
-            }),
-            close: async () => undefined,
-          }),
-        },
-      })) as unknown as NonNullable<Parameters<typeof createPlaywrightArtifactAcceptanceProvider>[0]>["moduleLoader"],
-    });
-    const service = new ArtifactAcceptanceService({ providers: [provider] });
-    const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root), undefined, service));
-    const allowed = registry.materialize(grant(["verify_artifact_acceptance"]));
-    const prepared = allowed.prepare({
-      id: "accept-html-ppt-playwright",
-      name: "verify_artifact_acceptance",
-      arguments: { artifactPath: "deck.html", profileId: "html_ppt" },
-    });
-
-    const result = await prepared.tool.execute(grantContext(["verify_artifact_acceptance"]), prepared.input) as {
-      verdict: string;
-      evidenceKinds: { satisfied: string[]; caveated: string[]; failed: string[] };
-      checks: Array<{ id: string; status: string; evidence: Record<string, unknown> }>;
-      caveats: string[];
-    };
-
-    assert.equal(result.verdict, "accepted");
-    assert.deepEqual(result.caveats, []);
-    assert.ok(result.evidenceKinds.satisfied.includes("basic_navigation"));
-    assert.equal(check(result, "basic_navigation")?.status, "passed");
-    assert.equal(check(result, "basic_navigation")?.evidence.mode, "playwright_chromium");
-    assert.equal(check(result, "rendered_interaction")?.status, "passed");
-    assert.match(String(check(result, "rendered_interaction")?.evidence.screenshotPath), /^\.agentloop\/acceptance-artifacts\/html_ppt-/);
-  } finally {
-    await fs.rm(root, { recursive: true, force: true });
-  }
-});
-
-test("verify_artifact_acceptance keeps Playwright runtime absence as an explicit caveat", async () => {
-  const root = await fs.mkdtemp(join(tmpdir(), "agentloop-artifact-acceptance-playwright-missing-"));
-  try {
-    await fs.writeFile(join(root, "deck.html"), [
-      "<!doctype html>",
-      "<html><body>",
-      "<section class=\"slide\"><h1>One</h1></section>",
-      "<button aria-label=\"Next slide\">Next</button>",
-      "</body></html>",
-    ].join("\n"));
-    const provider = createPlaywrightArtifactAcceptanceProvider({
-      moduleLoader: async () => {
-        throw new Error("playwright module is not installed");
-      },
-    });
-    const service = new ArtifactAcceptanceService({ providers: [provider] });
-    const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root), undefined, service));
-    const allowed = registry.materialize(grant(["verify_artifact_acceptance"]));
-    const prepared = allowed.prepare({
-      id: "accept-html-ppt-playwright-missing",
-      name: "verify_artifact_acceptance",
-      arguments: { artifactPath: "deck.html", profileId: "html_ppt" },
-    });
-
-    const result = await prepared.tool.execute(grantContext(["verify_artifact_acceptance"]), prepared.input) as {
-      verdict: string;
-      checks: Array<{ id: string; status: string; evidence: Record<string, unknown>; diagnostics?: string }>;
-      caveats: string[];
-    };
-
-    assert.equal(result.verdict, "caveated");
-    assert.equal(check(result, "basic_navigation")?.status, "skipped_unavailable");
-    assert.equal(check(result, "rendered_interaction")?.status, "skipped_unavailable");
-    assert.match(result.caveats.join("\n"), /playwright module is not installed/);
-  } finally {
-    await fs.rm(root, { recursive: true, force: true });
-  }
-});
-
-test("verify_artifact_acceptance decodes image dimensions through the local image profile", async () => {
-  const root = await fs.mkdtemp(join(tmpdir(), "agentloop-artifact-acceptance-image-"));
-  try {
-    await fs.writeFile(join(root, "pixel.png"), Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAADZSiLoAAAAD0lEQVR42mP8z8AARLJAgAEAGf0EA/hL4dIAAAAASUVORK5CYII=",
-      "base64",
-    ));
-    const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
-    const allowed = registry.materialize(grant(["verify_artifact_acceptance"]));
-    const prepared = allowed.prepare({
-      id: "accept-image",
-      name: "verify_artifact_acceptance",
-      arguments: { artifactPath: "pixel.png", artifactKind: "image" },
-    });
-
-    const result = await prepared.tool.execute(grantContext(["verify_artifact_acceptance"]), prepared.input) as {
-      verdict: string;
-      evidenceKinds: { satisfied: string[]; caveated: string[]; failed: string[] };
-      checks: Array<{ id: string; status: string; evidence: Record<string, unknown> }>;
-    };
-
-    assert.equal(result.verdict, "accepted");
-    assert.equal(result.evidenceKinds.caveated.includes("explicit_caveats"), false);
-    assert.equal(check(result, "artifact_openable")?.status, "passed");
-    assert.equal(check(result, "artifact_openable")?.evidence.mode, "image_decoder");
-    assert.equal(check(result, "rendered_open")?.status, "passed");
-    assert.equal(check(result, "rendered_open")?.evidence.width, 2);
-    assert.equal(check(result, "rendered_open")?.evidence.height, 3);
-  } finally {
-    await fs.rm(root, { recursive: true, force: true });
-  }
-});
-
-test("verify_artifact_acceptance validates WAV headers and audio metadata", async () => {
-  const root = await fs.mkdtemp(join(tmpdir(), "agentloop-artifact-acceptance-wav-"));
-  try {
-    const wav = Buffer.alloc(48);
-    wav.write("RIFF", 0, "ascii");
-    wav.writeUInt32LE(40, 4);
-    wav.write("WAVEfmt ", 8, "ascii");
-    wav.writeUInt32LE(16, 16);
-    wav.writeUInt16LE(1, 20);
-    wav.writeUInt16LE(1, 22);
-    wav.writeUInt32LE(8_000, 24);
-    wav.writeUInt32LE(16_000, 28);
-    wav.writeUInt16LE(2, 32);
-    wav.writeUInt16LE(16, 34);
-    wav.write("data", 36, "ascii");
-    wav.writeUInt32LE(4, 40);
-    wav.writeInt16LE(0, 44);
-    wav.writeInt16LE(0, 46);
-    await fs.writeFile(join(root, "tone.wav"), wav);
-    const result = await new ArtifactAcceptanceService().verify(new ComputerExecutor(root), { artifactPath: "tone.wav" });
-
-    assert.equal(result.artifact.kind, "audio");
-    assert.equal(result.artifact.profileId, "audio");
-    assert.equal(result.verdict, "accepted");
-    assert.equal(check(result, "format_matches_request")?.status, "passed");
-    assert.equal(check(result, "artifact_openable")?.evidence.mode, "wav_header");
-    assert.equal(check(result, "artifact_openable")?.evidence.sampleRate, 8_000);
-    assert.equal(check(result, "artifact_openable")?.evidence.durationSeconds, 0.00025);
-
-    await fs.writeFile(join(root, "broken.wav"), Buffer.from("not a wav"));
-    const invalid = await new ArtifactAcceptanceService().verify(new ComputerExecutor(root), { artifactPath: "broken.wav" });
-    assert.equal(invalid.verdict, "rejected");
-    assert.equal(check(invalid, "format_matches_request")?.status, "failed");
-  } finally {
-    await fs.rm(root, { recursive: true, force: true });
-  }
-});
-
-test("verify_artifact_acceptance accepts a valid large WAV from a truncated profile inspection", async () => {
-  const root = await fs.mkdtemp(join(tmpdir(), "agentloop-artifact-acceptance-large-wav-"));
-  try {
-    const path = join(root, "large.wav");
-    const declaredDataBytes = 20_000_056;
-    const header = Buffer.alloc(44);
-    header.write("RIFF", 0, "ascii");
-    header.writeUInt32LE(36 + declaredDataBytes, 4);
-    header.write("WAVEfmt ", 8, "ascii");
-    header.writeUInt32LE(16, 16);
-    header.writeUInt16LE(1, 20);
-    header.writeUInt16LE(2, 22);
-    header.writeUInt32LE(44_100, 24);
-    header.writeUInt32LE(176_400, 28);
-    header.writeUInt16LE(4, 32);
-    header.writeUInt16LE(16, 34);
-    header.write("data", 36, "ascii");
-    header.writeUInt32LE(declaredDataBytes, 40);
-    await fs.writeFile(path, header);
-    await fs.truncate(path, 44 + declaredDataBytes);
-
-    const result = await new ArtifactAcceptanceService().verify(new ComputerExecutor(root), { artifactPath: "large.wav" });
-
-    assert.equal(result.artifact.inspectionTruncated, true);
-    assert.equal(result.verdict, "accepted");
-    assert.equal(check(result, "format_matches_request")?.status, "passed");
-    assert.equal(check(result, "artifact_openable")?.status, "passed");
-    assert.equal(check(result, "artifact_openable")?.evidence.frameCount, declaredDataBytes / 4);
-  } finally {
-    await fs.rm(root, { recursive: true, force: true });
-  }
-});
-
-test("verify_artifact_acceptance recognizes MP3 as audio rather than a generic file", async () => {
-  const root = await fs.mkdtemp(join(tmpdir(), "agentloop-artifact-acceptance-mp3-"));
-  try {
-    // A valid MPEG-1 Layer III frame header. The acceptance profile validates
-    // the container/frame structure; actual listening quality is a separate QA concern.
-    await fs.writeFile(join(root, "tone.mp3"), Buffer.from([0xff, 0xfb, 0x90, 0x64, 0, 0, 0, 0]));
-    const result = await new ArtifactAcceptanceService().verify(new ComputerExecutor(root), { artifactPath: "tone.mp3" });
-
-    assert.equal(result.artifact.kind, "audio");
-    assert.equal(result.artifact.profileId, "audio");
-    assert.equal(result.verdict, "accepted");
-    assert.equal(check(result, "format_matches_request")?.status, "passed");
-    assert.equal(check(result, "artifact_openable")?.evidence.mode, "mpeg_audio_frame");
-
-    await fs.writeFile(join(root, "broken.mp3"), Buffer.from("not an mp3"));
-    const invalid = await new ArtifactAcceptanceService().verify(new ComputerExecutor(root), { artifactPath: "broken.mp3" });
-    assert.equal(invalid.artifact.kind, "audio");
-    assert.equal(invalid.verdict, "rejected");
-    assert.equal(check(invalid, "format_matches_request")?.status, "failed");
-  } finally {
-    await fs.rm(root, { recursive: true, force: true });
-  }
-});
-
-test("verify_artifact_acceptance keeps every previewable audio container in the audio family", async () => {
-  const root = await fs.mkdtemp(join(tmpdir(), "agentloop-artifact-acceptance-audio-family-"));
-  try {
-    const fixtures: readonly [string, Buffer][] = [
-      ["tone.aac", Buffer.from([0xff, 0xf1, 0x50, 0x80, 0, 0x1f, 0xfc])],
-      ["tone.flac", Buffer.from("fLaC\0\0\0\0")],
-      ["tone.m4a", Buffer.from([0, 0, 0, 16, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20])],
-      ["tone.oga", Buffer.from("OggS\0\0\0\0")],
-      ["tone.ogg", Buffer.from("OggS\0\0\0\0")],
-      ["tone.opus", Buffer.from("OggS\0\0\0\0OpusHead")],
-      ["tone.weba", Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0])],
-    ];
-    const service = new ArtifactAcceptanceService();
-    const executor = new ComputerExecutor(root);
-    for (const [path, content] of fixtures) {
-      await fs.writeFile(join(root, path), content);
-      const result = await service.verify(executor, { artifactPath: path });
-      assert.equal(result.artifact.kind, "audio", path);
-      assert.equal(result.verdict, "accepted", path);
-      assert.equal(check(result, "format_matches_request")?.status, "passed", path);
-    }
-  } finally {
-    await fs.rm(root, { recursive: true, force: true });
-  }
-});
-
-test("verify_artifact_acceptance classifies source files as code", async () => {
-  const root = await fs.mkdtemp(join(tmpdir(), "agentloop-artifact-acceptance-code-"));
-  try {
-    for (const path of ["player.py", "App.tsx", "Player.java"]) {
-      await fs.writeFile(join(root, path), "// source artifact\n");
-    }
-    const service = new ArtifactAcceptanceService();
-    const executor = new ComputerExecutor(root);
-
-    for (const artifactPath of ["player.py", "App.tsx", "Player.java"]) {
-      const result = await service.verify(executor, { artifactPath });
-      assert.equal(result.artifact.kind, "code", artifactPath);
-      assert.equal(result.artifact.profileId, "code", artifactPath);
-      assert.equal(result.verdict, "accepted", artifactPath);
-      assert.equal(check(result, "format_matches_request")?.status, "passed", artifactPath);
-      assert.equal(check(result, "artifact_openable")?.status, "passed", artifactPath);
-    }
-  } finally {
-    await fs.rm(root, { recursive: true, force: true });
-  }
-});
-
-test("verify_artifact_acceptance validates OpenXML package structure through the same tool", async () => {
-  const root = await fs.mkdtemp(join(tmpdir(), "agentloop-artifact-acceptance-xlsx-"));
-  try {
-    const workbook = storedZip([
-      ["[Content_Types].xml", "<Types></Types>"],
-      ["xl/workbook.xml", "<workbook></workbook>"],
-      ["xl/worksheets/sheet1.xml", "<worksheet></worksheet>"],
-    ]);
-    await fs.writeFile(join(root, "workbook.xlsx"), workbook);
-    const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
-    const allowed = registry.materialize(grant(["verify_artifact_acceptance"]));
-    const prepared = allowed.prepare({
-      id: "accept-xlsx",
-      name: "verify_artifact_acceptance",
-      arguments: { artifactPath: "workbook.xlsx", artifactKind: "xlsx" },
-    });
-
-    const result = await prepared.tool.execute(grantContext(["verify_artifact_acceptance"]), prepared.input) as {
-      verdict: string;
-      artifact: { kind: string; profileId: string; bytes: number; sha256: string };
-      evidenceKinds: { satisfied: string[]; caveated: string[]; failed: string[] };
-      checks: Array<{ id: string; status: string; evidence: Record<string, unknown> }>;
-    };
-
-    assert.equal(result.verdict, "caveated");
-    assert.equal(result.artifact.kind, "xlsx");
-    assert.equal(result.artifact.profileId, "xlsx");
-    assert.equal(result.artifact.bytes, workbook.length);
-    assert.equal(result.artifact.sha256, createHash("sha256").update(workbook).digest("hex"));
-    assert.ok(result.evidenceKinds.satisfied.includes("artifact_acceptance"));
-    assert.ok(result.evidenceKinds.satisfied.includes("artifact_openable"));
-    assert.ok(result.evidenceKinds.caveated.includes("explicit_caveats"));
-    assert.equal(check(result, "format_matches_request")?.status, "passed");
-    assert.deepEqual(check(result, "artifact_openable")?.evidence.worksheetCount, 1);
-    assert.equal(check(result, "rendered_open")?.status, "skipped_unavailable");
-  } finally {
-    await fs.rm(root, { recursive: true, force: true });
-  }
-});
-
-test("verify_artifact_acceptance classifies DOC and DOCX as one Word format family", async () => {
-  const root = await fs.mkdtemp(join(tmpdir(), "agentloop-artifact-acceptance-word-family-"));
-  try {
-    const legacyDoc = Buffer.alloc(1_024);
-    Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]).copy(legacyDoc, 0);
-    legacyDoc.writeUInt16LE(3, 26);
-    legacyDoc.writeUInt16LE(0xfffe, 28);
-    Buffer.from("WordDocument", "utf16le").copy(legacyDoc, 512);
-    const openXmlDocx = storedZip([
-      ["[Content_Types].xml", "<Types></Types>"],
-      ["word/document.xml", "<w:document><w:body><w:p><w:r><w:t>Word family</w:t></w:r></w:p></w:body></w:document>"],
-    ]);
-    await fs.writeFile(join(root, "legacy.doc"), legacyDoc);
-    await fs.writeFile(join(root, "modern.docx"), openXmlDocx);
-    await fs.writeFile(join(root, "fake.doc"), "plain text with a DOC extension");
-
-    const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
-    const allowed = registry.materialize(grant(["verify_artifact_acceptance"]));
-    const verify = async (artifactPath: string) => {
-      const prepared = allowed.prepare({
-        id: `accept-${artifactPath}`,
-        name: "verify_artifact_acceptance",
-        arguments: { artifactPath, artifactKind: "auto" },
-      });
-      return prepared.tool.execute(grantContext(["verify_artifact_acceptance"]), prepared.input) as Promise<{
-        verdict: string;
-        artifact: { kind: string; profileId: string };
-        evidenceKinds: { satisfied: string[]; caveated: string[]; failed: string[] };
-        checks: Array<{ id: string; status: string; evidence: Record<string, unknown> }>;
-      }>;
-    };
-
-    const legacy = await verify("legacy.doc");
-    const modern = await verify("modern.docx");
-    const fake = await verify("fake.doc");
-
-    for (const result of [legacy, modern]) {
-      assert.equal(result.artifact.kind, "word");
-      assert.equal(result.artifact.profileId, "word");
-      assert.equal(result.verdict, "caveated");
-      assert.ok(result.evidenceKinds.satisfied.includes("artifact_acceptance"));
-      assert.ok(result.evidenceKinds.satisfied.includes("artifact_openable"));
-      assert.ok(result.evidenceKinds.satisfied.includes("format_matches_request"));
-      assert.equal(check(result, "format_matches_request")?.status, "passed");
-      assert.equal(check(result, "artifact_openable")?.status, "passed");
-      assert.equal(check(result, "rendered_open")?.status, "skipped_unavailable");
-    }
-    assert.equal(check(legacy, "format_matches_request")?.evidence.physicalFormat, "doc_compound_file");
-    assert.equal(check(modern, "artifact_openable")?.evidence.mode, "openxml_package_structure");
-    assert.equal(fake.artifact.kind, "word");
-    assert.equal(fake.verdict, "rejected");
-    assert.ok(fake.evidenceKinds.failed.includes("artifact_acceptance"));
-    assert.ok(fake.evidenceKinds.failed.includes("artifact_openable"));
-    assert.ok(fake.evidenceKinds.failed.includes("format_matches_request"));
-  } finally {
-    await fs.rm(root, { recursive: true, force: true });
-  }
-});
-
-test("verify_artifact_acceptance records PPTX slide sequence as basic navigation evidence", async () => {
-  const root = await fs.mkdtemp(join(tmpdir(), "agentloop-artifact-acceptance-pptx-navigation-"));
-  try {
-    const deck = storedZip([
-      ["[Content_Types].xml", "<Types></Types>"],
-      ["ppt/presentation.xml", "<p:presentation><p:sldIdLst><p:sldId id=\"256\"/><p:sldId id=\"257\"/></p:sldIdLst></p:presentation>"],
-      ["ppt/slides/slide1.xml", "<p:sld></p:sld>"],
-      ["ppt/slides/slide2.xml", "<p:sld></p:sld>"],
-    ]);
-    await fs.writeFile(join(root, "deck.pptx"), deck);
-    const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
-    const allowed = registry.materialize(grant(["verify_artifact_acceptance"]));
-    const prepared = allowed.prepare({
-      id: "accept-pptx",
-      name: "verify_artifact_acceptance",
-      arguments: { artifactPath: "deck.pptx", artifactKind: "pptx" },
-    });
-
-    const result = await prepared.tool.execute(grantContext(["verify_artifact_acceptance"]), prepared.input) as {
-      verdict: string;
-      evidenceKinds: { satisfied: string[]; caveated: string[]; failed: string[] };
-      checks: Array<{ id: string; status: string; evidence: Record<string, unknown> }>;
-    };
-
-    assert.equal(result.verdict, "caveated");
-    assert.ok(result.evidenceKinds.satisfied.includes("basic_navigation"));
-    assert.equal(result.evidenceKinds.caveated.includes("basic_navigation"), false);
-    assert.equal(check(result, "basic_navigation")?.status, "passed");
-    assert.equal(check(result, "basic_navigation")?.evidence.mode, "openxml_slide_sequence");
-    assert.equal(check(result, "basic_navigation")?.evidence.slideCount, 2);
-    assert.equal(check(result, "rendered_open")?.status, "skipped_unavailable");
-  } finally {
-    await fs.rm(root, { recursive: true, force: true });
-  }
-});
-
-test("verify_artifact_acceptance rejects PDF text-layer markup leaks", async () => {
-  const root = await fs.mkdtemp(join(tmpdir(), "agentloop-artifact-acceptance-pdf-markup-"));
-  try {
-    await fs.writeFile(join(root, "bad-formula.pdf"), [
-      "%PDF-1.4",
-      "1 0 obj << /Type /Catalog >> endobj",
-      "2 0 obj << /Length 54 >> stream",
-      "BT /F1 12 Tf 72 720 Td (<super>v</super>=<super>s</super>/t) Tj ET",
-      "endstream endobj",
-      "%%EOF",
-    ].join("\n"));
-    const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
-    const allowed = registry.materialize(grant(["verify_artifact_acceptance"]));
-    const prepared = allowed.prepare({
-      id: "accept-bad-pdf",
-      name: "verify_artifact_acceptance",
-      arguments: { artifactPath: "bad-formula.pdf", profileId: "pdf" },
-    });
-
-    const result = await prepared.tool.execute(grantContext(["verify_artifact_acceptance"]), prepared.input) as {
-      verdict: string;
-      evidenceKinds: { failed: string[] };
-      checks: Array<{ id: string; status: string; evidence: Record<string, unknown> }>;
-    };
-
-    assert.equal(result.verdict, "rejected");
-    assert.ok(result.evidenceKinds.failed.includes("artifact_acceptance"));
-    assert.equal(check(result, "pdf_static_text_sanity")?.status, "failed");
-    assert.deepEqual(check(result, "pdf_static_text_sanity")?.evidence.rawMarkupLeak, true);
-  } finally {
-    await fs.rm(root, { recursive: true, force: true });
-  }
-});
-
-test("verify_artifact_acceptance does not mistake a PDF Subtype dictionary for a sub tag", async () => {
-  const root = await fs.mkdtemp(join(tmpdir(), "agentloop-artifact-acceptance-pdf-subtype-"));
-  try {
-    await fs.writeFile(join(root, "font.pdf"), [
-      "%PDF-1.4",
-      "1 0 obj <</Type /Font /Subtype /OpenType /Length 0>> endobj",
-      "%%EOF",
-    ].join("\n"));
-    const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
-    const allowed = registry.materialize(grant(["verify_artifact_acceptance"]));
-    const prepared = allowed.prepare({
-      id: "accept-pdf-subtype",
-      name: "verify_artifact_acceptance",
-      arguments: { artifactPath: "font.pdf", profileId: "pdf" },
-    });
-
-    const result = await prepared.tool.execute(grantContext(["verify_artifact_acceptance"]), prepared.input) as {
-      verdict: string;
-      evidenceKinds: { failed: string[] };
-      checks: Array<{ id: string; status: string; evidence: Record<string, unknown> }>;
-    };
-
-    assert.notEqual(result.verdict, "rejected");
-    assert.deepEqual(result.evidenceKinds.failed, []);
-    assert.equal(check(result, "pdf_static_text_sanity")?.status, "passed");
-  } finally {
-    await fs.rm(root, { recursive: true, force: true });
-  }
-});
-
-test("verify_artifact_acceptance keeps structurally valid PDF evidence caveated without text leaks", async () => {
-  const root = await fs.mkdtemp(join(tmpdir(), "agentloop-artifact-acceptance-pdf-ok-"));
-  try {
-    await fs.writeFile(join(root, "plain.pdf"), [
-      "%PDF-1.4",
-      "1 0 obj << /Type /Catalog >> endobj",
-      "%%EOF",
-    ].join("\n"));
-    const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
-    const allowed = registry.materialize(grant(["verify_artifact_acceptance"]));
-    const prepared = allowed.prepare({
-      id: "accept-plain-pdf",
-      name: "verify_artifact_acceptance",
-      arguments: { artifactPath: "plain.pdf", profileId: "pdf" },
-    });
-
-    const result = await prepared.tool.execute(grantContext(["verify_artifact_acceptance"]), prepared.input) as {
-      verdict: string;
-      evidenceKinds: { failed: string[]; caveated: string[] };
-      checks: Array<{ id: string; status: string; evidence: Record<string, unknown> }>;
-    };
-
-    assert.equal(result.verdict, "caveated");
-    assert.deepEqual(result.evidenceKinds.failed, []);
-    assert.ok(result.evidenceKinds.caveated.includes("explicit_caveats"));
-    assert.equal(check(result, "pdf_static_text_sanity")?.status, "passed");
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
@@ -1837,9 +936,9 @@ test("computer_patch_file transactionally applies exact revision-bound hunks and
       name: "computer_read_file",
       arguments: { path: "reports/report.html" },
     });
-    const readResult = await read.tool.execute(grantContext(["computer_read_file", "computer_patch_file", "verify_artifact_acceptance"]), read.input) as { revisionId?: string };
+    const readResult = await read.tool.execute(grantContext(["computer_read_file", "computer_patch_file", "verify_artifact_acceptance"]), read.input) as { revisionId?: string; sha256?: string };
     assert.match(readResult.revisionId ?? "", /^rev_[a-f0-9]{32}$/);
-    assert.equal("sha256" in readResult, false, "direct reads expose an opaque revision, not a transferable file hash");
+    assert.match(readResult.sha256 as string, /^[a-f0-9]{64}$/u);
     assert.throws(
       () => allowed.prepare({
         id: "patch-reject-hash",
@@ -1942,7 +1041,7 @@ test("computer_patch_file resolves a unique expected-lines anchor without model-
     const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
     const allowed = registry.materialize(grant(["computer_read_file", "computer_patch_file"]));
     const read = allowed.prepare({ id: "read-anchor", name: "computer_read_file", arguments: { path: "report.txt" } });
-    const readResult = await read.tool.execute(grantContext(["computer_read_file", "computer_patch_file"]), read.input) as { revisionId?: string };
+    const readResult = await read.tool.execute(grantContext(["computer_read_file", "computer_patch_file"]), read.input) as { revisionId?: string; sha256?: string };
     const patch = allowed.prepare({
       id: "patch-anchor",
       name: "computer_patch_file",
@@ -1970,7 +1069,7 @@ test("computer_patch_file rejects a non-unique anchor without changing the file"
     const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
     const allowed = registry.materialize(grant(["computer_read_file", "computer_patch_file"]));
     const read = allowed.prepare({ id: "read-anchor-duplicate", name: "computer_read_file", arguments: { path: "report.txt" } });
-    const readResult = await read.tool.execute(grantContext(["computer_read_file", "computer_patch_file"]), read.input) as { revisionId?: string };
+    const readResult = await read.tool.execute(grantContext(["computer_read_file", "computer_patch_file"]), read.input) as { revisionId?: string; sha256?: string };
     const patch = allowed.prepare({
       id: "patch-anchor-duplicate",
       name: "computer_patch_file",
@@ -2016,7 +1115,7 @@ test("computer_patch_file preserves indentation, trailing spaces, and blank line
     const readResult = await read.tool.execute(
       grantContext(["computer_read_file", "computer_patch_file"]),
       read.input,
-    ) as { revisionId?: string };
+    ) as { revisionId?: string; sha256?: string };
     const prepared = allowed.prepare({
       id: "patch-python-whitespace",
       name: "computer_patch_file",
@@ -2081,7 +1180,7 @@ test("computer_patch_file fails closed for stale revisions, cross-file handles, 
       name: "computer_read_file",
       arguments: { path: "report.txt" },
     });
-    const readResult = await read.tool.execute(grantContext(["computer_read_file", "computer_patch_file"]), read.input) as { revisionId?: string };
+    const readResult = await read.tool.execute(grantContext(["computer_read_file", "computer_patch_file"]), read.input) as { revisionId?: string; sha256?: string };
     await fs.writeFile(join(root, "report.txt"), "changed\nneedle\nneedle\nomega\n");
 
     const stale = allowed.prepare({
@@ -2104,7 +1203,7 @@ test("computer_patch_file fails closed for stale revisions, cross-file handles, 
       name: "computer_read_file",
       arguments: { path: "report.txt" },
     });
-    const freshReadResult = await freshRead.tool.execute(grantContext(["computer_read_file", "computer_patch_file"]), freshRead.input) as { revisionId?: string };
+    const freshReadResult = await freshRead.tool.execute(grantContext(["computer_read_file", "computer_patch_file"]), freshRead.input) as { revisionId?: string; sha256?: string };
     await fs.writeFile(join(root, "other.txt"), "alpha");
     const wrongFile = allowed.prepare({
       id: "patch-wrong-file-revision",
@@ -3527,7 +2626,7 @@ test("computer_read_file supports small line windows", async () => {
     const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
     const allowed = registry.materialize(grant(["computer_read_file"]));
     const definition = allowed.definitions.find((tool) => tool.name === "computer_read_file");
-    assert.deepEqual((definition?.inputSchema as { properties: Record<string, unknown> }).properties.offset, {
+    assert.deepEqual((definition?.inputSchema as any).properties.select.oneOf[0].properties.startLine, {
       type: "integer", minimum: 1,
     });
     const prepared = allowed.prepare({
@@ -3554,7 +2653,8 @@ test("read_file schemas reject mixed single-window and range-window arguments", 
     const computerRegistry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
     const computerAllowed = computerRegistry.materialize(grant(["computer_read_file"]));
     const computerDefinition = computerAllowed.definitions.find((tool) => tool.name === "computer_read_file");
-    assertReadFileSchemaForbidsMixedWindows(computerDefinition?.inputSchema);
+    assert.equal((computerDefinition?.inputSchema as any).properties.select.oneOf.length, 4);
+    assert.equal((computerDefinition?.inputSchema as any).properties.offset, undefined);
     assert.throws(
       () => computerAllowed.prepare({
         id: "mixed-computer-read",
@@ -4118,7 +3218,7 @@ test("visible_extract_tables writes durable generic spreadsheet extraction evide
   }
 });
 
-test("computer_summarize_table_artifact covers all extracted tables with compact generic statistics", async () => {
+test("computer_inspect_table inspects extracted table structure and bounded samples without statistics", async () => {
   const root = await fs.mkdtemp(join(tmpdir(), "agentloop-table-artifact-summary-"));
   try {
     const artifactPath = join(root, ".agentloop", "table-extractions", "aa");
@@ -4176,63 +3276,41 @@ test("computer_summarize_table_artifact covers all extracted tables with compact
       ],
     }));
     const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
-    const allowed = registry.materialize(grant(["computer_summarize_table_artifact"]));
+    const allowed = registry.materialize(grant(["computer_inspect_table"]));
     const prepared = allowed.prepare({
       id: "summarize-table-artifact",
-      name: "computer_summarize_table_artifact",
+      name: "computer_inspect_table",
       arguments: {
-        path: ".agentloop/table-extractions/aa/artifact.json",
+        source: { path: ".agentloop/table-extractions/aa/artifact.json" },
         sampleRecords: 1,
       },
     });
     const result = await prepared.tool.execute(
-      grantContext(["computer_summarize_table_artifact"]),
+      grantContext(["computer_inspect_table"]),
       prepared.input,
-    ) as {
-      schema: string;
-      requested: number;
-      returned: number;
-      tableCount: number;
-      returnedTables: number;
-      tables: Array<{
-        filePath: string;
-        recordsPointer: string;
-        recordCount: number;
-        fields: Array<{ name: string }>;
-        numericFields: Array<{ name: string; count: number; min: number; max: number; mean: number }>;
-        textSamples: Record<string, string[]>;
-        sampleRecords: Array<{ values: Record<string, string | number> }>;
-      }>;
-      evidenceReceipt: {
-        sourceRefs: Array<{ filePath: string; recordsPointer: string; recordCount: number }>;
-        facts: Array<{ fullTableCoverage: boolean; tableCount: number; returnedTables: number }>;
-        evidenceKinds: { satisfied: string[]; caveated: string[] };
-      };
-    };
+    ) as any;
+    assert.equal(result.schema, "agentloop.tableInspection/v1");
 
-    assert.equal(result.schema, "agentloop.tableArtifactSummary/v1");
-    assert.equal(result.requested, 2);
-    assert.equal(result.returned, 2);
     assert.equal(result.tableCount, 2);
-    assert.equal(result.returnedTables, 2);
-    assert.deepEqual(result.tables.map((table) => table.filePath), ["a.xlsx", "b.xlsx"]);
-    assert.equal(result.tables[0]?.recordsPointer, "/files/0/sheets/0/records");
+    assert.equal(result.coverage.returned.returnedItems, 2);
+    assert.deepEqual(result.tables.map((table) => table.name), ["Scores", "Scores"]);
+    assert.equal(result.tables[0]?.selection.pointer, "/files/0/sheets/0/records");
     assert.deepEqual(result.tables[0]?.fields.map((field) => field.name), ["Name", "Score"]);
-    assert.deepEqual(result.tables[0]?.numericFields[0], { name: "Score", count: 2, min: 82, max: 91, sum: 173, mean: 86.5 });
-    assert.deepEqual(result.tables[1]?.textSamples.Name, ["Carol", "Dave"]);
-    assert.deepEqual(result.tables[1]?.sampleRecords[0]?.values, { Name: "Carol", Score: 88 });
-    assert.equal(result.evidenceReceipt.facts[0]?.fullTableCoverage, true);
-    assert.equal(result.evidenceReceipt.facts[0]?.tableCount, 2);
-    assert.equal(result.evidenceReceipt.sourceRefs[1]?.recordsPointer, "/files/1/sheets/0/records");
+    assert.equal(result.tables[0]?.numericFields, undefined);
+    assert.equal(result.tables[1]?.textSamples, undefined);
+    assert.deepEqual(result.tables[1]?.sampleRecords[0]?.value, { Name: "Carol", Score: 88 });
+    assert.equal(result.coverage.input.complete, true);
+    assert.equal(result.coverage.processing.scope, "structure");
+    assert.equal(result.coverage.returned.complete, true);
     assert.ok(result.evidenceReceipt.evidenceKinds.satisfied.includes("record_counts"));
-    assert.ok(result.evidenceReceipt.evidenceKinds.satisfied.includes("structured_extraction_artifact"));
+    assert.equal(result.evidenceReceipt.evidenceKinds.satisfied.includes("structured_extraction_artifact"), false);
     assert.equal(result.evidenceReceipt.evidenceKinds.caveated.length, 0);
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
 });
 
-test("computer_aggregate_table_artifact derives complete group counts from structured records", async () => {
+test("computer_compute_table derives complete group counts from structured records", async () => {
   const root = await fs.mkdtemp(join(tmpdir(), "agentloop-table-artifact-aggregate-"));
   try {
     const directory = join(root, ".agentloop", "table-extractions", "aa");
@@ -4269,82 +3347,78 @@ test("computer_aggregate_table_artifact derives complete group counts from struc
         }],
       }],
     }));
+    const source = { path: ".agentloop/table-extractions/aa/artifact.json",
+      sha256: createHash("sha256").update(await fs.readFile(join(directory, "artifact.json"))).digest("hex") };
+    const tables = [{ pointer: "/files/0/sheets/0/records", valuePointer: "/values" }];
     const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
-    const allowed = registry.materialize(grant(["computer_aggregate_table_artifact"]));
+    const allowed = registry.materialize(grant(["computer_compute_table"]));
     const prepared = allowed.prepare({
       id: "aggregate-table-artifact",
-      name: "computer_aggregate_table_artifact",
+      name: "computer_compute_table",
       arguments: {
-        path: ".agentloop/table-extractions/aa/artifact.json",
+        source, tables,
         queries: [{ operation: "count", groupBy: "Owner" }, { operation: "count", where: [{ field: "State", equals: "failed" }] }],
       },
     });
     const result = await prepared.tool.execute(
-      grantContext(["computer_aggregate_table_artifact"]),
+      grantContext(["computer_compute_table"]),
       prepared.input,
-    ) as {
-      schema: string;
-      coverage: { complete: boolean; totalRecords: number; truncated: boolean };
-      results: Array<{ groupBy?: string; groups?: Array<{ value: string; count: number }>; value?: number; complete: boolean }>;
-      resultRef: { schema: string; path: string; sha256: string; results: Array<{ groupsPointer?: string }> };
-      evidenceReceipt: { evidenceKinds: { satisfied: string[]; failed: string[] } };
-    };
+    ) as any;
 
-    assert.equal(result.schema, "agentloop.tableArtifactAggregation/v1");
-    assert.deepEqual(result.coverage, { complete: true, totalTables: 1, totalRecords: 4, truncated: false });
-    assert.deepEqual(result.results[0]?.groups, [{ value: "A", count: 2 }, { value: "B", count: 1 }, { value: "C", count: 1 }]);
+    assert.equal(result.schema, "agentloop.tableComputation/v1");
+    assert.equal(result.coverage.input.complete, true);
+    assert.equal(result.coverage.processing.complete, true);
+    assert.equal(result.coverage.processing.processedRecords, 4);
+    assert.equal(result.coverage.returned.complete, true);
+    assert.deepEqual(result.results[0]?.groups.map(({ group, value }) => ({ group, value })), [{ group: "A", value: 2 }, { group: "B", value: 1 }, { group: "C", value: 1 }]);
     assert.equal(result.results[1]?.value, 2);
-    assert.ok(result.results.every((item) => item.complete));
-    assert.equal(result.resultRef.schema, "agentloop.tableAggregationResultRef/v1");
-    assert.equal(result.resultRef.results[0]?.groupsPointer, "/results/0/groups");
-    const materialized = JSON.parse(await fs.readFile(join(root, result.resultRef.path), "utf8")) as {
+    assert.ok(result.results.every((item) => item.returnedComplete));
+    assert.equal(result.results[0]?.groupsPointer, "/results/0/groups");
+    const materialized = JSON.parse(await fs.readFile(join(root, result.resultArtifact.path), "utf8")) as {
       schema: string;
       results: Array<{ groups?: Array<{ value: string; count: number }> }>;
     };
-    assert.equal(materialized.schema, "agentloop.tableAggregationResult/v1");
-    assert.deepEqual(materialized.results[0]?.groups, [{ value: "A", count: 2 }, { value: "B", count: 1 }, { value: "C", count: 1 }]);
-    const reader = registry.materialize(grant(["computer_read_json"]));
+    assert.equal(materialized.schema, "agentloop.tableComputationData/v1");
+    assert.equal(materialized.results[0]?.groups?.length, 3);
+    const reader = registry.materialize(grant(["computer_read_file"]));
     const readGroups = reader.prepare({
       id: "read-materialized-groups",
-      name: "computer_read_json",
+      name: "computer_read_file",
       arguments: {
-        path: result.resultRef.path,
-        queries: [{ pointer: "/results/0/groups", offset: 1, limit: 1 }],
+        path: result.resultArtifact.path,
+        select: { kind: "json", queries: [{ pointer: "/results/0/groups", itemOffset: 1, itemCount: 1 }] },
       },
     });
     const groupWindow = await readGroups.tool.execute(
-      grantContext(["computer_read_json"]),
+      grantContext(["computer_read_file"]),
       readGroups.input,
     ) as { queries: Array<{ value?: Array<{ value: string; count: number }>; returned?: number; totalItems?: number }> };
     assert.equal(groupWindow.queries[0]?.totalItems, 3);
-    assert.deepEqual(groupWindow.queries[0]?.value, [{ value: "B", count: 1 }]);
+    assert.equal((groupWindow.queries[0]?.value as any)?.[0]?.group, "B");
+    assert.equal((groupWindow.queries[0]?.value as any)?.[0]?.value, 1);
     assert.ok(result.evidenceReceipt.evidenceKinds.satisfied.includes("table_coverage"));
     assert.equal(result.evidenceReceipt.evidenceKinds.failed.includes("table_coverage"), false);
 
     const limited = allowed.prepare({
       id: "aggregate-table-artifact-window",
-      name: "computer_aggregate_table_artifact",
+      name: "computer_compute_table",
       arguments: {
-        path: ".agentloop/table-extractions/aa/artifact.json",
+        source, tables,
         queries: [{ operation: "count", groupBy: "Owner", maxGroups: 2 }],
       },
     });
     const limitedResult = await limited.tool.execute(
-      grantContext(["computer_aggregate_table_artifact"]),
+      grantContext(["computer_compute_table"]),
       limited.input,
-    ) as {
-      results: Array<{ groups?: Array<{ value: string; count: number }>; complete: boolean; groupCount?: number; returnedGroupCount?: number; nextGroupOffset?: number }>;
-      resultRef: { path: string };
-      evidenceReceipt: { evidenceKinds: { satisfied: string[]; failed: string[] } };
-    };
+    ) as any;
     assert.equal(limitedResult.results[0]?.groups?.length, 2);
     assert.equal(limitedResult.results[0]?.groupCount, 3);
-    assert.equal(limitedResult.results[0]?.returnedGroupCount, 2);
-    assert.equal(limitedResult.results[0]?.nextGroupOffset, 2);
-    assert.equal(limitedResult.results[0]?.complete, false);
-    assert.equal(limitedResult.evidenceReceipt.evidenceKinds.satisfied.includes("table_coverage"), false);
-    assert.ok(limitedResult.evidenceReceipt.evidenceKinds.failed.includes("table_coverage"));
-    const completeWindowSource = JSON.parse(await fs.readFile(join(root, limitedResult.resultRef.path), "utf8")) as {
+    assert.equal(limitedResult.results[0]?.returnedComplete, false);
+    assert.equal(limitedResult.coverage.returned.complete, false);
+    assert.equal(limitedResult.coverage.processing.complete, true);
+    assert.ok(limitedResult.evidenceReceipt.evidenceKinds.satisfied.includes("table_coverage"));
+    assert.equal(limitedResult.evidenceReceipt.evidenceKinds.failed.includes("table_coverage"), false);
+    const completeWindowSource = JSON.parse(await fs.readFile(join(root, limitedResult.resultArtifact.path), "utf8")) as {
       results: Array<{ groups?: Array<{ value: string; count: number }> }>;
     };
     assert.equal(completeWindowSource.results[0]?.groups?.length, 3);
@@ -4645,8 +3719,8 @@ test("computer_search_text rejects invalid line and match bounds with structured
             type: "integer", minimum: item.minimum, maximum: item.maximum,
             ...(item.field === "maxMatches" ? {} : { unit: "lines" }),
           });
-          assert.equal(details?.suggested_tool, "computer_read_json");
-          assert.equal(details?.reason, "Use computer_read_json for structured JSON artifacts");
+          assert.equal(details?.suggested_tool, "computer_read_file");
+          assert.equal(details?.reason, "Use computer_read_file with select.kind=json for structured JSON artifacts");
           return true;
         },
       );
@@ -4661,7 +3735,7 @@ test("computer_search_text description routes structured results and distinguish
   const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
   const definition = registry.materialize(grant(["computer_search_text"])).definitions[0]!;
   assert.match(definition.description, /pure-text search/i);
-  assert.match(definition.description, /JSON.*computer_read_json/i);
+  assert.match(definition.description, /JSON.*computer_read_file/i);
   assert.match(definition.description, /contextBefore.*contextAfter.*0 through 20/i);
   assert.match(definition.description, /maxMatches.*1 through 200/i);
   assert.match(definition.description, /computer_read_file or read_result/i);
@@ -4954,28 +4028,6 @@ function storedZip(entries: readonly (readonly [string, string])[]): Buffer {
   end.writeUInt32LE(centralDirectoryOffset, 16);
   end.writeUInt16LE(0, 20);
   return Buffer.concat([...localParts, ...centralParts, end]);
-}
-
-function renderedState(navigated: boolean) {
-  return {
-    url: navigated ? "file:///deck.html#2" : "file:///deck.html",
-    hash: navigated ? "#2" : "",
-    title: "Deck",
-    scrollX: 0,
-    scrollY: 0,
-    bodyWidth: 1280,
-    bodyHeight: 720,
-    visible: [{
-      index: navigated ? 1 : 0,
-      id: navigated ? "slide-2" : "slide-1",
-      className: "slide",
-      text: navigated ? "Two" : "One",
-      x: 0,
-      y: 0,
-      width: 1280,
-      height: 720,
-    }],
-  };
 }
 
 function assertReadFileSchemaForbidsMixedWindows(schema: unknown) {

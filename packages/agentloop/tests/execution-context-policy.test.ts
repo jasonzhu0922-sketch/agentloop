@@ -79,7 +79,7 @@ test("writing a helper without a prior failed computation creates no execution o
   assert.equal(state?.nextAction, "submit_completion_candidate");
 });
 
-test("fact-acquisition progress policy keeps observable source evidence obligations", () => {
+test("fact-acquisition progress policy keeps only source receipts with admitted producers", () => {
   const step = planStep({
     id: "extract-source",
     kind: "leaf",
@@ -110,7 +110,9 @@ test("fact-acquisition progress policy keeps observable source evidence obligati
   assert.notEqual(policy?.artifactDeliveryRequired, true);
   assert.equal(policy?.expectedArtifactKind, undefined, "global artifact hints do not assign file delivery to this Step");
   assert.equal(policy?.expectedArtifactFormat, undefined);
-  assert.deepEqual(policy?.requiredEvidenceKinds, ["source_summary", "record_counts", "structured_extraction_artifact", "delivery_receipt"]);
+  assert.deepEqual(policy?.requiredEvidenceKinds, ["source_summary", "delivery_receipt"]);
+  assert.deepEqual(step.evidenceContract?.requiredKinds, ["source_summary", "record_counts", "structured_extraction_artifact", "explicit_caveats", "delivery_receipt"],
+    "unbound semantic requirements remain part of the original Assessment contract");
   assert.equal(policy?.maxExploratoryPrimarySteps, 8);
   assert.equal(policy?.exploratoryToolNames.includes("read_source"), true);
   assert.equal(policy?.evidenceProducingToolNames.includes("computer_write_file"), true);
@@ -189,6 +191,50 @@ test("artifact progress policy retains the admitted concrete format beside its s
 
   assert.equal(policy?.expectedArtifactKind, "document");
   assert.equal(policy?.expectedArtifactFormat, "pdf");
+});
+
+test("admitted artifact targets own format and current-version acceptance despite stale profile hints", () => {
+  for (const format of ["html", "pdf"]) {
+    const target = { id: "report", kind: "document", format, terminalRequired: true };
+    const step = planStep({ id: "produce-report", kind: "leaf", position: 0,
+      objective: `Produce the requested ${format} report.`, dependencies: [], role: "produce",
+      refinementState: "not_refinable", requiredFacts: [], skillIds: [],
+      targetIds: [target.id], artifactTargets: [target],
+      requiredCapabilities: ["workspace_artifact_write", "artifact_acceptance"],
+      evidenceContract: { requiredKinds: ["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], caveatPolicy: "none" },
+      successCriteria: [], status: "pending" });
+    const policy = buildStepToolProgressPolicy({ step, requiresFileOutput: true,
+      artifactTargets: step.executionBinding.artifactTargets,
+      taskProfile: buildTaskProfile({ phase: "execution", intent: "execute", artifactKind: "spreadsheet" }),
+      expectedArtifactFormat: "xlsx" });
+    assert.deepEqual(policy?.artifactTargets, [target]);
+    const path = `report.${format}`;
+    const write = { ...artifactEvidence("write", path, format, 128), result: JSON.stringify({
+      path, bytes: 128, sha256: "current-sha", artifactReceipt: {
+        schema: "agentloop.artifactReceipt/v1", artifact: { path, kind: format, bytes: 128, sha256: "current-sha" },
+        evidenceKinds: { satisfied: ["artifact_path", "artifact_non_empty"], caveated: [], failed: [] },
+      },
+    }) };
+    const acceptance = (artifactPath: string, sha256: string): AgentLoopToolEvidence => ({
+      toolCallId: "verify", toolName: "verify_artifact_acceptance", isError: false,
+      result: JSON.stringify({ schema: "agentloop.artifactAcceptance/v1",
+        artifact: { path: artifactPath, kind: format, bytes: 128, sha256 }, verdict: "accepted",
+        evidenceKinds: { satisfied: ["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], caveated: [], failed: [] } }),
+    });
+    const missing = deriveRuntimeStepEvidenceState({ policy, evidence: [write] });
+    assert.equal(missing?.workProduct.status, "deliverable_available");
+    assert.ok(missing?.missingToolEvidenceKinds.includes("artifact_acceptance"));
+    const current = deriveRuntimeStepEvidenceState({ policy, evidence: [write, acceptance(path, "current-sha")] });
+    assert.equal(current?.workProduct.status, "accepted");
+    assert.deepEqual(current?.missingToolEvidenceKinds, []);
+    const stale = deriveRuntimeStepEvidenceState({ policy,
+      evidence: [acceptance(path, "old-sha"), { ...write, toolCallId: "rewrite-current" }] });
+    assert.ok(stale?.missingToolEvidenceKinds.includes("artifact_acceptance"));
+    const mismatch = deriveRuntimeStepEvidenceState({ policy,
+      evidence: [artifactEvidence("wrong-format", "report.xlsx", "xlsx", 128)] });
+    assert.equal(mismatch?.workProduct.status, "process_artifact_available");
+    assert.deepEqual(mismatch?.workProduct.deliverableArtifacts, []);
+  }
 });
 
 test("an unexecuted acceptance rejection does not diagnose the produced artifact as defective", () => {
@@ -944,10 +990,10 @@ test("execution context prefers structured JSON reads for table extraction artif
     requiresFileOutput: false,
   }).content);
 
-  assert.match(payload.structuredArtifactConsumptionDiscipline, /manifest table entries/);
-  assert.match(payload.structuredArtifactConsumptionDiscipline, /computer_summarize_table_artifact/);
-  assert.match(payload.structuredArtifactConsumptionDiscipline, /computer_read_json/);
-  assert.match(payload.structuredArtifactConsumptionDiscipline, /Use computer_search_text only/);
+  assert.match(payload.structuredArtifactConsumptionDiscipline, /structure and samples/);
+  assert.match(payload.structuredArtifactConsumptionDiscipline, /computer_inspect_table/);
+  assert.match(payload.structuredArtifactConsumptionDiscipline, /computer_read_file/);
+  assert.match(payload.structuredArtifactConsumptionDiscipline, /computer_search_text when the needed location is unknown/);
   assert.equal("derivedAggregationDiscipline" in payload, false);
   assert.match(payload.toolSelectionPolicy.beforeAcquiringEvidence, /current-stage evidence for this stage/i);
   assert.match(payload.stageEvidencePrecedence, /dependency evidence is input, not a veto/i);
@@ -1271,8 +1317,8 @@ function planStep(
     "computer_search_text",
     "computer_read_file",
     "computer_read_json",
-    "computer_summarize_table_artifact",
-    "computer_aggregate_table_artifact",
+    "computer_inspect_table",
+    "computer_compute_table",
     "materialize_result_json",
     "computer_write_file",
     "computer_patch_file",

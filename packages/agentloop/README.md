@@ -140,6 +140,90 @@ retained in the published answer's provenance. History summaries are not full
 Result content. Replies with Tool access use semantic assessment against the
 latest request and evidence rather than accepting any non-empty answer.
 
+## Reading files and committed evidence
+
+The model sees two read entries: `computer_read_file` for workspace/Skill files,
+and `read_result` for authorized committed Runtime evidence. File JSON reads use
+`select.kind="json"`; `computer_read_json` is no longer registered. Historical
+JSON receipts remain readable through their original Result identity.
+
+```js
+computer_read_file({ path: "data.json", select: {
+  kind: "json", queries: [{ pointer: "/rows", itemOffset: 0, itemCount: 50 }]
+} })
+computer_read_file({ path: "main.ts", select: {
+  kind: "lines", startLine: 20, lineCount: 40
+} })
+computer_read_file({ path: "source.txt", select: {
+  kind: "characters", characterOffset: 0, characterCount: 12000
+} })
+read_result({ resultId: "rr_00000000-0000-0000-0000-000000000123" })
+```
+
+Omit `select` for a text file read. JSON selection without `queries` returns a
+profile; a query with `pointer:""` selects the root. Selector branches reject
+mixed units and unknown fields. Old file line/range/character arguments remain
+executable for existing calls but are absent from the advertised schema.
+
+Copy the returned `nextRead` call for pagination (per query for JSON). File
+continuations include `expectedSha256`; a changed file fails explicitly rather
+than mixing pages from different versions. Direct workspace and JSON reads
+retain `revisionId` for revision-bound patches. Hashes cannot replace it.
+Result continuations retain the original authorized Result identity and history
+view, and do not publish another Result. File source pointers and Result envelope
+pointers remain separate; use the returned `resultPointer` to recover stored
+query values.
+
+## Table inspection and computation
+
+`computer_inspect_table` returns field structure/types, counts and bounded samples;
+it does not compute statistics. `computer_compute_table` executes explicit
+count/sum/average/min/max queries, optionally grouped and equality-filtered.
+Both share `source: {path, sha256?}` and
+`tables: [{pointer, valuePointer?, itemOffset?, itemCount?}]`.
+Computation requires a pinned SHA-256 and explicit tables. It never chooses a
+cross-table union. Copy selections from inspection or an existing exact reference;
+inspection is optional when those references are already known.
+
+Inputs may be root object arrays, arbitrary nested JSON arrays selected by pointer,
+or the optional `agentloop.tableData/v1` envelope (exported as `TableDataDocument`).
+The existing `visibleTableExtraction/v1` format has a structural adapter; computation
+uses the common object-array contract. `valuePointer` unwraps rows such as
+`{values:{...}}`. Exact field keys are preserved. Unknown documents' ordinary
+fields named `complete` or `columns` have no control meaning.
+
+```js
+computer_inspect_table({ source: { path: "tables.json" } })
+// Copy the returned source identity and selected table reference:
+computer_compute_table({
+  source: { path: "tables.json", sha256: "<exact returned digest>" },
+  tables: [{ pointer: "/tables/0/records" }],
+  queries: [{ operation: "sum", field: "amount", groupBy: "category" }]
+})
+```
+
+`count` counts rows without field and non-null values with field. Numeric operations
+use finite numbers only and report missing/null/non-numeric counts; no coercion,
+rounding, joins, unit conversion or business rules are inferred. Missing requested
+fields in a selected table fail explicitly. All-null numeric input returns null;
+row count for empty input is zero. `maxGroups` bounds the inline response only.
+
+`coverage.input` describes selected stored arrays and declared incompleteness,
+`coverage.processing` describes processing, and `coverage.returned` describes the
+inline catalog or values. None proves upstream acquisition, business correctness,
+or model consumption. Complete processing may coexist with partial returned output.
+`resultArtifact` pins full computed JSON and does not shadow Runtime `resultRef`.
+Copy per-query `nextRead` to retrieve omitted groups. Inspection catalog paging
+also returns version-pinned `nextRead`. Neither tool attests delivery or acceptance.
+
+The retired `computer_summarize_table_artifact` and
+`computer_aggregate_table_artifact` are not registered aliases. Historical receipts
+remain durable evidence; callers must migrate to invoke the new contract.
+Inspection belongs to `workspace_structured_artifact_read`; computation belongs to
+`workspace_table_computation` and reports workspace write for its internal result
+artifact. Assessment follows admitted receipt contracts rather than prose or a
+particular summary schema.
+
 ## Build & test
 
 ```sh
@@ -149,6 +233,13 @@ npm run test:unit
 npm run test:kernel
 npm run test:full # extended suite; includes environment-dependent coverage
 ```
+
+Artifact loop fixtures declare explicit `ArtifactTarget` objects through the
+test-only `artifactProgressPolicyForTest` helper. The unused internal
+`artifactStepToolProgressPolicy` convenience entry point has been retired;
+target-free or format-only fixtures must not establish a parallel artifact
+delivery contract. Production hosts continue to derive progress policy from
+the admitted Step through `buildStepToolProgressPolicy`.
 
 ## Runtime performance diagnostics
 
@@ -205,6 +296,44 @@ Redis requires healthy AOF, `appendfsync always`, and `noeviction`; connection/p
 Use the explicit offline `scripts/transfer-runtime-state.mjs` from the source package for checksummed migration or archive restore. Configuration switches do not copy history. See [backend contracts, host defaults, migration and limitations](../../docs/RUNTIME-NATIVE-RECORDS-STATUS.md).
 
 Common contracts: `npm run test:runtime-records --workspace @zhujun/agentloop`. Real Redis tests create their own AOF service, namespace and files. Performance evidence is under `verification/runtime-records`; short local benchmarks are not production capacity guarantees.
+
+## Goal evaluation contract preview
+
+The default delivery policy is a usable first version followed by user feedback.
+Result properties remain semantic request-matching conditions; attached physical
+checks prove only their recorded scope. Optional checks and rejected planner-added
+quality obligations remain observations. Explicit pre-delivery checks, current
+artifact identity, defects established by task/Skill evidence and execution authority remain enforced.
+Verification requirements follow current Runtime target bindings, never file format
+alone. See [light delivery implementation](../../docs/ARTIFACT-LIGHT-DELIVERY-IMPLEMENTATION-20261128.md)
+for regression evidence and release limitations.
+
+`RunService({ enableGoalEvaluationContract: true, ... })` pins
+`agentloop.goalEvaluationContract/v1` on new Runs. The default is disabled while
+release acceptance remains incomplete. A persisted Run keeps its original
+`evaluationContractVersion` through restart; absence means the legacy evaluation
+path and cannot be silently upgraded by a replacement host. This is an internal
+acceptance data contract, not a network protocol.
+
+Admission binds each requested artifact check to declared ready verifier
+capabilities. Runtime propagates the frozen contract digest through the grant,
+receipt, assessment and final commit. Current target/version/hash bindings and
+terminal byte inspection prevent another file or stale bytes from satisfying
+the requirement. Blocking conditions survive recovery; an assessor cannot
+silently reclassify an admitted blocking content requirement as advisory.
+
+The unified artifact evidence entrypoint records current file identity, byte count,
+readability and SHA-256. It does not validate HTML/Office/PDF/CSV/media structure,
+render documents or test controls. Those checks belong to Skills. Routing labels
+and file extensions are not format proof. Requested unsupported checks remain
+explicitly unverified; no browser QA provider is registered by the Host by default.
+Bounded untrusted contentInspection supports evidence-grounded task/Skill
+assessment without certifying its content. Existing externally supplied provider
+receipts retain their provenance and version binding; this change adds no new
+Skill registration protocol.
+
+See [implementation and acceptance evidence](../../docs/GOAL-EVALUATION-CONTRACT-IMPLEMENTATION-20261128.md)
+for known semantic misses, model failures and remaining release conditions.
 
 ## Current decision working set
 

@@ -523,6 +523,7 @@ function parseStep(value: unknown, index: number, canonicalState: CanonicalRunSt
       ...(row.basis === undefined ? {} : { basis: parseModelCriterionBasis(row.basis, "criterion basis", canonicalState) }),
       ...(row.blocking === undefined ? {} : { blocking: parseBoolean(row.blocking, "criterion blocking") }),
       ...(row.verification === undefined ? {} : { verification: parseCriterionVerification(row.verification) }),
+      ...(row.checks === undefined ? {} : { checks: requireStringArray(row.checks, "criterion checks", 32) }),
     };
   });
   const criterionIds = successCriteria.map((criterion) => criterion.id);
@@ -666,6 +667,7 @@ function planProposalSchema(): Record<string, unknown> {
       source: { type: "string", enum: ["task", "planner"] }, targetId: { type: "string" },
       basis: MODEL_CRITERION_BASIS_SCHEMA, blocking: { type: "boolean" },
       verification: { type: "string", enum: ["deterministic", "model_judged", "decision_context"] },
+      checks: { type: "array", maxItems: 32, items: { type: "string" } },
     },
   };
   const step = {

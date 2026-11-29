@@ -64,32 +64,3 @@ test("failed refresh removes the previously accepted catalog", async () => {
   await catalog.load(context, { force: true });
   assert.equal(catalog.accepts(context, "local:fast"), false);
 });
-
-test("restoring a local preference synchronizes the catalog after resolving the effective execution location", async () => {
-  const app = await readFile(new URL("../web/client/app.js", import.meta.url), "utf8");
-  const start = app.indexOf("function updateLocalControls() {");
-  const end = app.indexOf("\nasync function addDirectoryScope()", start);
-  const toggle = { checked: false };
-  let loadedLocal = false;
-  const nodes = new Map<string, object>([["use-local-runtime", toggle]]);
-  const sandbox = {
-    $: (id: string) => {
-      if (!nodes.has(id)) nodes.set(id, { toggleAttribute() {} });
-      return nodes.get(id);
-    },
-    applyConversationRuntimeBinding: () => undefined,
-    localRuntimeViewModel: () => ({ paired: true }),
-    localRuntimeState: { device: { id: "device" } },
-    sessionState: { user: { id: "user" } },
-    localRuntimePreferenceKey: () => "user:device",
-    loadLocalRuntimePreference: () => true,
-    localStorage: {},
-    isLocalExecution: () => toggle.checked,
-    modelCatalogContext: () => ({ local: toggle.checked }),
-    modelCatalog: { load: (context: { local: boolean }) => { loadedLocal = context.local; } },
-    syncAgentSettingsView() {}, syncLocalRuntimeManager() {}, renderLocalScopes() {}, syncModelSelection() {},
-  };
-  vm.runInNewContext(`${app.slice(start, end)}\nupdateLocalControls();`, sandbox);
-  assert.equal(toggle.checked, true);
-  assert.equal(loadedLocal, true);
-});

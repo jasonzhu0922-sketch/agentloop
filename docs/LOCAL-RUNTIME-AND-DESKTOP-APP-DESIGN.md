@@ -1,5 +1,7 @@
 # 标准本机 Runtime 与 Desktop App 设计方案
 
+> 2026-11-28 边界更新：本文涉及旧 Local Agent 的部分属于历史设计或部署记录。当前 Multi Runtime 仅执行云端任务，Desktop 是唯一设备端宿主；未来远程控制目标为 Desktop，尚未实现。现行边界见 [应用边界与退役说明](MULTI-RUNTIME-DESKTOP-BOUNDARY.md)。
+
 日期：2026-11-01
 
 状态：阶段 A 已完成三批实现；阶段 B 已落地 Desktop 开发宿主、loopback Web/API、本机业务闭环及本机模型配置，前端按 Multi Runtime 现有展示效果实现。验证记录见第 10～14 节；真实模型、账号授权与发行尚未完成。

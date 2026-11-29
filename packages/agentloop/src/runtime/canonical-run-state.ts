@@ -52,6 +52,7 @@ export interface CanonicalGoalGap {
 }
 
 export interface CanonicalStepProgress {
+  readonly evaluationContractDigest?: string;
   readonly stepId: string;
   readonly targetIds: readonly string[];
   readonly status: CanonicalStepStatus;
@@ -61,6 +62,8 @@ export interface CanonicalStepProgress {
 }
 
 export interface CanonicalDeliveryTarget {
+  /** Admitted result obligations survive replacement of their producing Step. */
+  readonly requirements?: readonly import("../planning/contracts.ts").SuccessCriterion[];
   readonly targetId: string;
   readonly purpose: string;
   readonly surface: "conversation" | "workspace_artifact";
@@ -98,6 +101,8 @@ export interface CanonicalDeliveryTarget {
 }
 
 export interface CanonicalRunState {
+  /** Absent only on persisted legacy Runs; never inferred from a new host. */
+  readonly evaluationContractVersion?: "agentloop.goalEvaluationContract/v1";
   readonly schema: "agentloop.canonicalRunState/v1";
   readonly stateId: string;
   readonly runId: string;
@@ -133,6 +138,7 @@ export interface CanonicalRunState {
 }
 
 export function createCanonicalRunState(input: {
+  readonly enableGoalEvaluationContract?: boolean;
   readonly runId: string;
   readonly userInput: string;
   readonly runtimeClock?: RuntimeClock;
@@ -168,6 +174,7 @@ export function createCanonicalRunState(input: {
     openedAt: now,
   }));
   const state: CanonicalRunState = Object.freeze({
+    ...(input.enableGoalEvaluationContract === true ? { evaluationContractVersion: "agentloop.goalEvaluationContract/v1" as const } : {}),
     schema: "agentloop.canonicalRunState/v1",
     stateId: randomUUID(),
     runId: input.runId,
@@ -276,6 +283,7 @@ export function bindCanonicalPlan(
   if (plan.runId !== state.runId) throw conflict("Canonical state cannot bind a Plan from another Run");
   const steps = Object.fromEntries(plan.steps.map((step) => [step.id, {
     stepId: step.id,
+    ...(step.executionBinding.evaluationContract === undefined ? {} : { evaluationContractDigest: step.executionBinding.evaluationContract.digest }),
     targetIds: Object.freeze([...step.executionBinding.targetIds]),
     status: "pending" as const,
     evidenceRefs: Object.freeze([] as string[]),
@@ -360,6 +368,7 @@ export function reviseCanonicalPlan(
     if (current !== undefined) continue;
     steps[step.id] = Object.freeze({
       stepId: step.id,
+      ...(step.executionBinding.evaluationContract === undefined ? {} : { evaluationContractDigest: step.executionBinding.evaluationContract.digest }),
       targetIds: Object.freeze([...step.executionBinding.targetIds]),
       status: "pending" as const,
       evidenceRefs: Object.freeze([] as string[]),
@@ -408,12 +417,15 @@ export function startCanonicalStep(state: CanonicalRunState, stepId: string, now
 
 export function recordCanonicalAssessment(
   state: CanonicalRunState,
-  assessment: Pick<SkillComplianceAssessment, "id" | "stepId" | "approved" | "criteria" | "failedBoundary" | "concernResolutions">,
+  assessment: Pick<SkillComplianceAssessment, "id" | "stepId" | "approved" | "criteria" | "failedBoundary" | "concernResolutions" | "evaluationContractDigest">,
   evidence: StepEvidence,
   now = Date.now(),
 ): CanonicalRunState {
   assertMutable(state);
   const step = requiredStep(state, assessment.stepId);
+  if (step.evaluationContractDigest !== undefined && step.evaluationContractDigest !== assessment.evaluationContractDigest) {
+    throw conflict("Assessment does not reference this canonical Step evaluation contract");
+  }
   const evidenceRefs = canonicalEvidenceRefs(evidence);
   const currentGap = state.gaps.find((gap) => gap.targetId === undefined && (gap.stepId === assessment.stepId || gap.repairScopeStepIds?.includes(assessment.stepId)) && gap.status === "open");
   // Assessment owns the request-matching judgment. Historical evidence
@@ -422,6 +434,8 @@ export function recordCanonicalAssessment(
     .filter((criterion) => criterion.satisfied && criterion.targetId !== undefined)
     .map((criterion) => criterion.targetId!)
     .filter((targetId) => step.targetIds.includes(targetId))
+    .filter((targetId) => step.evaluationContractDigest === undefined || assessment.criteria.every(criterion =>
+      criterion.blocking !== true || criterion.satisfied || criterion.targetId !== undefined && criterion.targetId !== targetId))
     .filter((targetId) => deliveryClaimMatchesCurrentTargetBinding(
       state.targets[targetId],
       evidence.deliveryCandidate?.deliveryClaims.find((claim) => claim.targetId === targetId),
@@ -647,7 +661,16 @@ function bindTargetOwners(
       if (plannedOwners.some((id) => !target.ownerStepIds.includes(id))) throw conflict(`Plan cannot reassign accepted delivery target ${targetId}`);
       return [targetId, target];
     }
-    return [targetId, Object.freeze({ ...target, ownerStepIds: Object.freeze(plannedOwners) })];
+    const requirements = steps.filter(step => step.executionBinding.targetIds.includes(targetId)).flatMap(step => step.executionBinding.evaluationContract?.requirements
+      .filter(requirement => (requirement.targetId === undefined || requirement.targetId === targetId
+        || step.executionBinding.artifactTargets?.some(artifact => artifact.id === requirement.targetId && artifact.deliveryTargetId === targetId))
+        && (requirement.criterion.targetId === undefined || requirement.criterion.targetId === targetId))
+      .map(requirement => ({ ...requirement.criterion, targetId,
+        ...(requirement.criterion.basis === undefined ? {} : { basis: { ...requirement.criterion.basis, targetIds: [targetId] } }) })) ?? [])
+      .filter(criterion => !criterion.id.startsWith("delivery_target:"));
+    return [targetId, Object.freeze({ ...target, ownerStepIds: Object.freeze(plannedOwners),
+      ...(requirements.length === 0 ? {} : { requirements: Object.freeze([...new Map([...(target.requirements ?? []), ...requirements]
+        .map(criterion => [JSON.stringify(criterion), criterion])).values()]) }) })];
   })));
 }
 

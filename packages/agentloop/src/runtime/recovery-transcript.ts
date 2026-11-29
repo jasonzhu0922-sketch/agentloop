@@ -1,4 +1,5 @@
 import type { AgentLoopToolEvidence, ModelMessage, ModelToolCall, RuntimeEvent } from "./contracts.ts";
+import { isSkillLifecycleEvent } from "./skill-activation.ts";
 import type { ExecutionHistoryBasis } from "./execution-history-projection.ts";
 import { parseRuntimeResultRef, type RuntimeResultRef } from "./runtime-result.ts";
 import { decisionCommitsFromEvents, type RuntimeDecisionCommit } from "./decision-ledger.ts";
@@ -16,7 +17,7 @@ export interface RecoveryEvent {
 }
 
 export interface RecoveryTranscript {
-  /** Same-leaf committed observations/declarations; never inherited by a replacement leaf. */
+  /** Same-leaf committed observations/declarations; selectively inherited through an admitted recovery carry record. */
   readonly workProductEvents?: readonly RuntimeEvent[];
   readonly messages: readonly ModelMessage[];
   readonly toolEvidence: readonly AgentLoopToolEvidence[];
@@ -120,7 +121,12 @@ export function reconstructRecoveryTranscript(input: {
   const toolCallCommitted = new Map<string, { name: string; arguments: unknown; seq: number }>();
   const coveredToolCallIds = new Set<string>();
   const committedResultRefs = new Map<string, RuntimeResultRef>();
+  const admittedFacts = new Map<string, readonly string[]>();
   for (const event of scope) {
+    if (event.type === "runtime.evidence_facts_committed" && event.data.schema === "agentloop.runtimeEvidenceFacts/v1"
+      && typeof event.data.toolCallId === "string" && Array.isArray(event.data.evidenceKinds)) {
+      admittedFacts.set(event.data.toolCallId, event.data.evidenceKinds.filter((kind): kind is string => typeof kind === "string"));
+    }
     if (event.type === "loop.output_budget.updated" && event.data.schema === "agentloop.outputBudgetState/v1") {
       outputBudgetState = parseOutputBudgetState(event.data) ?? outputBudgetState;
     }
@@ -353,10 +359,15 @@ export function reconstructRecoveryTranscript(input: {
     });
   }
 
+  const carry = scope.find(event => event.type === "recovery.work_products_carried");
+  const carriedMessages = Array.isArray(carry?.data.messages) ? carry.data.messages as ModelMessage[] : [];
+  const carriedEvidence = Array.isArray(carry?.data.toolEvidence) ? carry.data.toolEvidence as AgentLoopToolEvidence[] : [];
   return {
-    messages,
-    toolEvidence,
-    workProductEvents: scope.filter(event => ["assistant.committed", "tool.result_committed", "tool.completed", "tool.failed", "tool.rejected", "skill.activated"].includes(event.type)),
+    messages: carriedMessages.length ? [...carriedMessages, ...messages.slice(1)] : messages,
+    toolEvidence: [...new Map([...carriedEvidence, ...toolEvidence].map(item => [item.toolCallId, item])).values()]
+      .map(item => ({ ...item, ...(admittedFacts.has(item.toolCallId) ? { admittedEvidenceKinds: admittedFacts.get(item.toolCallId)! } : {}) })),
+    workProductEvents: scope.flatMap(event => event.type === "recovery.work_products_carried" && Array.isArray(event.data.events)
+      ? event.data.events as RuntimeEvent[] : [event]).filter(event => ["assistant.committed", "tool.result_committed", "tool.completed", "tool.failed", "tool.rejected", "recovery.work_product_observed"].includes(event.type) || isSkillLifecycleEvent(event)),
     facts: {
       stepId: input.stepId,
       ...(checkpointEventSeq === undefined ? {} : { checkpointEventSeq }),

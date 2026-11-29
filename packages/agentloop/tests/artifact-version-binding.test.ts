@@ -14,11 +14,10 @@ import { collectProcessArtifacts, readProcessArtifact } from "../src/runtime/pro
 import { deriveCurrentDecisionView } from "../src/runtime/current-decision-view.ts";
 import { runAgentLoop } from "../src/runtime/agent-loop.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
-import { artifactStepToolProgressPolicy } from "../src/runtime/tool-progress-policy.ts";
 import { ToolRegistry } from "../src/tools/tool-registry.ts";
 import type { RuntimeEvent } from "../src/runtime/contracts.ts";
 import type { StoredRunEvent } from "../src/runtime/run-service.ts";
-import { TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
+import { artifactProgressPolicyForTest, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 
 const runId = "version-contract", workspaceId = "workspace", goalId = "goal";
 const target = { targetId: "report", purpose: "Complete report and attachments", kind: "document", format: "markdown" };
@@ -187,7 +186,7 @@ test("unbound observed files can be verified and selected as a bundle without ch
     initialWorkProductEvents: [initialEvent], initialToolEvidence: [initial.evidence],
     workProductContext: { goalId, workspaceId, goal: target.purpose, deliveryTargets: [target], storeSnapshot },
     deliveryTargets: Object.values(canonical().targets),
-    progressPolicy: artifactStepToolProgressPolicy(["artifact_path", "artifact_non_empty", "artifact_acceptance"], { artifactTargets: [{ id: "report", kind: "document", format: "markdown" }] }),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance"], [{ id: "report", kind: "document", format: "markdown", terminalRequired: true }]),
     grant: createCapabilityGrant({ runId, depth: 0, allowedToolNames: ["verify_artifact_acceptance", "noop"], allowedSkillIds: [] }),
     tools: new ToolRegistry([
       { name: "verify_artifact_acceptance", description: "Inspect file", inputSchema: { type: "object" }, parse: input => input as { artifactPath: string },
@@ -241,7 +240,7 @@ test("automatic verifier does not reuse same-path same-hash acceptance from an o
     initialWorkProductEvents: initial.map(event => ({ type: "tool.completed", data: { ...event.evidence } })), initialToolEvidence: initial.map(event => event.evidence),
     deliveryTargets: Object.values(canonical().targets),
     workProductContext: { goalId, workspaceId, goal: target.purpose, deliveryTargets: [target], storeSnapshot: async () => ({ kind: "content_addressed", path: "snapshot.json", sha256: hash("x"), bytes: 1, characters: 1, format: "json" }) },
-    progressPolicy: artifactStepToolProgressPolicy(["artifact_path", "artifact_non_empty", "artifact_acceptance"], { artifactTargets: [{ id: "report", kind: "document", format: "markdown" }] }),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance"], [{ id: "report", kind: "document", format: "markdown", terminalRequired: true }]),
     grant: createCapabilityGrant({ runId, depth: 0, allowedToolNames: ["computer_run_command", "verify_artifact_acceptance"], allowedSkillIds: [] }),
     tools: new ToolRegistry([
       { name: "computer_run_command", description: "Rewrite report", inputSchema: { type: "object" }, parse: input => input,

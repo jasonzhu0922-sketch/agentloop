@@ -206,3 +206,143 @@ test("cancellation before committing a completed loader return leaves no recover
   }), (error: any) => error.code === "CANCELLED");
   await f.run(request => { assert.deepEqual(actionNames(request), []); return stop(); }, { initialWorkProductEvents: JSON.parse(JSON.stringify(f.events)) });
 });
+
+const compactedSummary = "## Goal\nContinue fixture work.\n## Constraints & Preferences\nPreserve exact instructions.\n## Progress\n### Done\nLoaded package.\n## Evidence\nHistorical results remain in the ledger.\n## Next Steps\nUse the selected action.\n## Critical Context\nOnly Runtime load facts authorize instructions.";
+
+function protectedInstructions(request: ModelInvocation): { activation: { skillId: string; activationId: string }; body: string }[] {
+  return JSON.parse(request.runtimeContext?.content.match(/<active_skill_instructions[^>]*>\n([\s\S]*?)\n<\/active_skill_instructions>/)?.[1] ?? "[]");
+}
+
+test("missing acknowledged body closes request and execution until a successful exact reload", async t => {
+  const f = await fixture(t);
+  await f.run((_request, turn) => turn === 1 ? call("original", "load_skill", { name: f.skills[0]!.name }) : stop());
+  const events = structuredClone(f.events);
+  delete events.find(event => event.type === "tool.completed" && event.data.toolCallId === "original")!.data.result;
+  await f.run((request, turn) => {
+    if (turn <= 2) {
+      assert.deepEqual(actionNames(request), []);
+      assert.deepEqual(protectedInstructions(request), []);
+      assert.match(request.runtimeContext!.content, /acknowledged_body_unavailable/);
+    } else {
+      assert.equal(protectedInstructions(request)[0]!.activation.activationId, "reload");
+      assert.equal(actionNames(request).length, 2);
+    }
+    if (turn === 1) return call("closed-action", f.actions[0]!.name, { text: "cannot run" });
+    if (turn === 2) return call("reload", "load_skill", { name: f.skills[0]!.id });
+    if (turn === 3) return call("restored-action", f.actions[0]!.name, { text: "run" });
+    return stop();
+  }, { initialWorkProductEvents: events, initialMessages: [{ role: "user", content: "Continue from durable facts" }] });
+  assert.equal(f.effects(), 1);
+  assert.ok(f.events.some(event => event.type === "tool.rejected" && event.data.toolCallId === "closed-action"));
+  assert.equal(f.events.some(event => event.type === "tool.dispatched" && event.data.toolCallId === "closed-action"), false);
+});
+
+test("each selection updates protected bodies and action schemas together without accumulating historical bodies", async t => {
+  const f = await fixture(t);
+  const selections = [[], [0], [0, 1], [1], [0]];
+  await f.run((request, turn) => {
+    const selected = selections[turn - 1]!;
+    assert.deepEqual(protectedInstructions(request).map(skill => skill.activation.skillId), selected.map(i => f.skills[i]!.id));
+    assert.equal(actionNames(request).length, selected.length * 2);
+    if (turn === 1) return call("a1", "load_skill", { name: f.skills[0]!.name });
+    if (turn === 2) return call("b1", "load_skill", { name: f.skills[1]!.name, retainSkills: [f.skills[0]!.name] });
+    if (turn === 3) return call("b2", "load_skill", { name: f.skills[1]!.name });
+    if (turn === 4) return call("a2", "load_skill", { name: f.skills[0]!.name });
+    assert.equal(protectedInstructions(request)[0]!.activation.activationId, "a2");
+    return stop();
+  });
+});
+
+for (const boundary of ["assembly", "checkpoint", "repair"]) test(`revocation at ${boundary} stabilizes both request body and dispatch catalog`, async t => {
+  const f = await fixture(t);
+  await f.run((_request, turn) => turn === 1 ? call("a1", "load_skill", { name: f.skills[0]!.name }) : stop());
+  const initialEvents = structuredClone(f.events);
+  const allowedSkillIds = new Set(f.grant.allowedSkillIds);
+  let assembled = false;
+  let requests = 0;
+  await f.run(request => {
+    requests++;
+    if (boundary === "repair" && requests === 1) {
+      assert.equal(protectedInstructions(request).length, 1);
+      return { content: "", toolCalls: [], finishReason: "stop" };
+    }
+    assert.deepEqual(actionNames(request), []);
+    assert.deepEqual(protectedInstructions(request), []);
+    return stop();
+  }, { initialWorkProductEvents: initialEvents, grant: { ...f.grant, allowedSkillIds },
+    initialMessages: [{ role: "user", content: "Continue without replaying old native messages." }],
+    checkpoint: () => { if (boundary === "checkpoint" && assembled) allowedSkillIds.clear(); },
+    emit: event => {
+      if (event.type === "context.assembled") { assembled = true; if (boundary === "assembly") allowedSkillIds.clear(); }
+      if (boundary === "repair" && event.type === "candidate.rejected") allowedSkillIds.clear();
+      f.events.push({ ...event, seq: f.events.length + 1 });
+    },
+  });
+  assert.equal(requests, boundary === "repair" ? 2 : 1);
+});
+
+test("early streamed actions are rechecked after the request, while an already-started effect keeps its completed receipt", async t => {
+  const f = await fixture(t);
+  await f.run((_request, turn) => turn === 1 ? call("a1", "load_skill", { name: f.skills[0]!.name }) : stop());
+  const initialEvents = structuredClone(f.events);
+  const allowedSkillIds = new Set(f.grant.allowedSkillIds);
+  let turn = 0;
+  await f.run(() => stop(), { initialWorkProductEvents: initialEvents, grant: { ...f.grant, allowedSkillIds },
+    model: { limits: TEST_MODEL_LIMITS, complete: async () => stop(), streamComplete: async (_request, sink) => {
+      if (++turn > 1) return stop();
+      allowedSkillIds.clear();
+      const response = call("stale-ready", f.actions[0]!.name, { text: "must not start" });
+      await sink({ type: "tool_call_ready", index: 0, ...response.toolCalls[0]! });
+      return response;
+    } },
+  });
+  assert.equal(f.effects(), 0);
+  assert.ok(f.events.some(event => event.data.toolCallId === "stale-ready" && event.data.errorDetails
+    && (event.data.errorDetails as any).executionReceipt?.startState === "not_started")
+    || f.events.some(event => event.data.toolCallId === "stale-ready" && event.type === "tool.failed"));
+  allowedSkillIds.add(f.skills[0]!.id);
+  const command = { ...f.command, execute: async (...args: Parameters<typeof f.command.execute>) => {
+    const result = await f.command.execute(...args); allowedSkillIds.clear(); return result;
+  } };
+  const actions = createSkillActionTools({ commandTool: command, skills: f.skills, manifests: f.manifests, scope });
+  await f.run((_request, next) => next === 1 ? call("started", actions[0]!.name, { text: "started effect" }) : stop(), {
+    initialWorkProductEvents: initialEvents, grant: { ...f.grant, allowedSkillIds }, tools: new ToolRegistry([command, f.loader, ...actions]),
+  });
+  assert.equal(f.effects(), 1);
+  assert.ok(f.events.some(event => event.type === "tool.completed" && event.data.toolCallId === "started" && event.data.operationStatus === "succeeded"));
+});
+
+for (const selected of [0, 1]) for (const streaming of [false, true]) test(`exact selected body and callable actions survive whole-exchange compaction (${selected}, streaming=${streaming})`, async t => {
+  const f = await fixture(t);
+  await f.run((_request, turn) => turn === 1 ? call("load-protected", "load_skill", { name: f.skills[selected]!.name }) : stop());
+  const initialEvents = structuredClone(f.events);
+  const body = initialEvents.find(event => event.type === "tool.completed" && event.data.toolCallId === "load-protected")!.data.result as string;
+  const initialMessages: ModelInvocation["messages"] = [
+    { role: "user", content: "Continue fixture work." },
+    { role: "assistant", content: "", toolCalls: [{ id: "load-protected", name: "load_skill", arguments: { name: f.skills[selected]!.name } }] },
+    { role: "tool", toolCallId: "load-protected", name: "load_skill", content: body, isError: false },
+    ...Array.from({ length: 12 }, (_, i) => ({ role: "assistant" as const, content: `Historical observation ${i}: ${"neutral history ".repeat(400)}` })),
+    { role: "user", content: "Perform the selected inspection now." },
+  ];
+  let turns = 0;
+  const complete = async (request: ModelInvocation): Promise<ModelResponse> => {
+    if (request.phase === "compaction") return { content: compactedSummary, toolCalls: [], finishReason: "stop" };
+    assert.ok(f.events.some(event => event.type === "context.compacted"), "the load exchange must actually cross a compaction boundary");
+    assert.deepEqual(actionNames(request), f.actions.slice(selected * 2, selected * 2 + 2).map(tool => tool.name).sort());
+    const protectedBodies = JSON.parse(request.runtimeContext!.content.match(/<active_skill_instructions[^>]*>\n([\s\S]*?)\n<\/active_skill_instructions>/)?.[1] ?? "[]");
+    assert.deepEqual(protectedBodies.map((entry: { body: string }) => entry.body), [body], "exact acknowledged body must reside whenever its actions are callable");
+    assert.equal(request.messages.filter(message => message.content === body).length, 0, "protected body is not duplicated in the transcript");
+    return ++turns === 1 ? call("after-compaction", f.actions[selected * 2]!.name, { text: "inspect" }) : stop();
+  };
+  await f.run(() => stop(), { initialMessages, initialWorkProductEvents: initialEvents,
+    contextPolicy: { proactiveCompactionTokens: 12_000, preserveRecentTokens: 100, pruneProtectTokens: 100, deferProactiveCompactionForArtifactEvidence: false },
+    model: { limits: { contextWindowTokens: 64_000, maxOutputTokens: 2_000 }, complete,
+      ...(streaming ? { streamComplete: async (request, sink) => {
+        const response = await complete(request);
+        for (const [index, toolCall] of response.toolCalls.entries()) await sink({ type: "tool_call_ready", index, ...toolCall });
+        return response;
+      } } : {}),
+    },
+  });
+  assert.equal(f.effects(), 1);
+});

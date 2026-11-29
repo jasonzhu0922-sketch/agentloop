@@ -90,8 +90,8 @@ export class AssessmentEvidenceBundleVerifier {
         ...(input.actorUserId === undefined ? {} : { actorUserId: input.actorUserId }),
         ...(input.conversationId === undefined ? {} : { conversationId: input.conversationId }),
       })));
-      if (sources.some((source) => source?.payload.contentFormat !== "json")) {
-        rejected.push({ toolCallId: toolCall.toolCallId, reason: "one or more bundled source Results are unavailable or not JSON" });
+      if (sources.some((source) => source === undefined)) {
+        rejected.push({ toolCallId: toolCall.toolCallId, reason: "one or more bundled source Results are unavailable" });
         continue;
       }
       const records = sources.filter((source): source is NonNullable<typeof source> => source !== undefined);

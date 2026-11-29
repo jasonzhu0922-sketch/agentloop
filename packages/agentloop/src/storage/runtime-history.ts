@@ -1,3 +1,4 @@
+import { reconstructHistoryArtifacts, type HistoryArtifactConflict } from './history-artifacts.ts';
 import type { SqlConnection } from './connection.ts';
 import type { RuntimePersistence } from './runtime-records.ts';
 import type { RuntimeArchiveStore } from './runtime-record-maintenance.ts';
@@ -28,6 +29,7 @@ export interface RuntimeHistoryRun {
   createdAt: number; finishedAt?: number | null; historyVersion?: number; dataSource?: string;
   plans?: readonly Record<string, any>[]; steps?: readonly Record<string, any>[]; revisions?: readonly Record<string, any>[];
   outcome?: Record<string, any>; results?: readonly Record<string, any>[]; artifacts?: readonly Record<string, any>[];
+  artifactReferences?: readonly Record<string, any>[]; artifactConflicts?: readonly HistoryArtifactConflict[];
   archives?: readonly { key: string; sha256: string; lastEventSeq: number }[]; usage?: Record<string, number>;
 }
 export interface RuntimeHistoryReader {
@@ -56,7 +58,7 @@ export function historyUpdates(table: string, identity: string, before: any, row
     const visit = (value: any) => {
       if (!value || typeof value !== 'object') return;
       if (typeof value.path === 'string' && typeof value.sha256 === 'string' && typeof value.bytes === 'number') {
-        updates.push({ ...base, objectId: `${identity}:artifact:${Buffer.from(value.path).toString('base64url')}`, kind: 'artifacts',
+        updates.push({ ...base, objectId: `${identity}:artifact:${Buffer.from(JSON.stringify([value.path,value.sha256])).toString('base64url')}`, kind: 'artifact_references',
           payload: { name: value.path.split('/').at(-1), type: value.path.split('.').at(-1), bytes: value.bytes, sha256: value.sha256, storageRef: value.path, ...value } });
       }
       for (const [key, child] of Object.entries(value)) {
@@ -233,17 +235,23 @@ export class SqlRuntimeHistoryStore implements RuntimeHistoryStore {
     const row = (await this.entities('runs', 'AND owner_id=? AND run_id=?', [ownerId, id]))[0];
     if (!row) return undefined;
     const raw = row.payload;
-    const plans = await this.entities('plans', 'AND run_id=?', [id]);
-    const planSteps = (await Promise.all(plans.map(plan => this.entities('plan_steps', 'AND plan_id=?', [plan.payload.id])))).flat();
-    const outcome = (await this.entities('run_outcomes', 'AND run_id=?', [id]))[0]?.payload;
-    const artifactRows = [...await this.entities('artifacts', 'AND run_id=?', [id]), ...(await Promise.all(plans.map(plan => this.entities('artifacts', 'AND plan_id=?', [plan.payload.id])))).flat()];
-    const artifacts = [...new Map(artifactRows.map(row=>[`${row.payload.path ?? row.payload.storageRef}:${row.payload.sha256}`,row.payload])).values()];
+    // Plan-owned legacy rows have no owner/run columns. Resolve only through this
+    // owner's Run and its Plans; explicit foreign owners/runs never enter the view.
+    const runEntities = (kind: string) => this.entities(kind, "AND run_id=? AND (owner_id=? OR owner_id='')", [id, ownerId]);
+    const plans = await this.entities('plans', "AND run_id=? AND (owner_id=? OR owner_id='')", [id, ownerId]);
+    const planEntities = async (kind: string) => (await Promise.all(plans.map(plan => this.entities(kind,
+      "AND plan_id=? AND (owner_id=? OR owner_id='') AND (run_id=? OR run_id='')", [plan.payload.id, ownerId, id])))).flat();
+    const planSteps = await planEntities('plan_steps');
+    const outcome = (await runEntities('run_outcomes'))[0]?.payload;
+    const artifactRows = [...await runEntities('artifacts'), ...await planEntities('artifacts'),
+      ...await runEntities('artifact_references'), ...await planEntities('artifact_references')];
+    const reconstructed = reconstructHistoryArtifacts(artifactRows, id);
     return { id, ownerUserId: ownerId, conversationId: raw.conversation_id, parentRunId: raw.parent_run_id, depth: raw.depth, modelKey: raw.model_key, status: raw.status,
       usage: raw.usage, input: raw.input, output: raw.output, errorCode: raw.error_code, createdAt: raw.created_at, finishedAt: raw.finished_at,
-      plans: plans.map(r => r.payload), steps: planSteps.map(r => r.payload), outcome, artifacts,
-      results: [...await this.entities('results', 'AND run_id=?', [id]), ...(await Promise.all(plans.map(plan => this.entities('results', 'AND plan_id=?', [plan.payload.id])))).flat()].map(r => r.payload),
-      revisions: (await Promise.all(plans.map(plan => this.entities('plan_revision_snapshots', 'AND plan_id=?', [plan.payload.id])))).flat().map(r => r.payload),
-      archives: (await this.entities('archives', 'AND run_id=?', [id])).map(r => r.payload), historyVersion: Number(row.version), dataSource: 'history' };
+      plans: plans.map(r => r.payload), steps: planSteps.map(r => r.payload), outcome, ...reconstructed,
+      results: [...await runEntities('results'), ...await planEntities('results')].map(r => r.payload),
+      revisions: (await planEntities('plan_revision_snapshots')).map(r => r.payload),
+      archives: (await runEntities('archives')).map(r => r.payload), historyVersion: Number(row.version), dataSource: 'history' };
   }
   async close() { const connection = this.connection; this.connection = undefined; if (connection) await (await connection).close(); }
 }

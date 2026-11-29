@@ -12,6 +12,7 @@ import type {
   StepEvidence,
 } from "./contracts.ts";
 import { parseRuntimeResult, parseRuntimeResultBinding, parseRuntimeResultRef } from "../runtime/runtime-result.ts";
+import { assertGoalEvaluationContract } from "./evaluation-contract.ts";
 import type { RuntimeResultBinding } from "../runtime/runtime-result.ts";
 import type { CanonicalRunStateRef } from "../runtime/canonical-run-state.ts";
 import { parseRoundScope } from "./round-scope.ts";
@@ -168,9 +169,9 @@ export class PlanRepository {
       attempt: assessment.attempt, assessment_profile: assessment.assessmentProfile ?? "result_judged", assessment_method: assessment.assessmentMethod ?? "model",
       approved: assessment.approved ? 1 : 0, criteria_json: JSON.stringify(assessment.criteria), skills_json: JSON.stringify(assessment.skills),
       claim_dependencies_json: JSON.stringify(assessment.claimDependencies ?? []),
-      inspection_json: assessment.evidenceReferenceAudit === undefined && assessment.concernResolutions === undefined ? null
+      inspection_json: assessment.evidenceReferenceAudit === undefined && assessment.concernResolutions === undefined && assessment.evaluationContractDigest === undefined ? null
         : JSON.stringify({ schema: "agentloop.assessmentInspection/v1", evidenceReferenceAudit: assessment.evidenceReferenceAudit,
-          concernResolutions: assessment.concernResolutions }),
+          concernResolutions: assessment.concernResolutions, evaluationContractDigest: assessment.evaluationContractDigest }),
       evidence_digest: assessment.evidenceDigest, feedback: assessment.feedback,
       failed_boundary_json: assessment.failedBoundary === undefined ? null : JSON.stringify(assessment.failedBoundary),
       decision_bindings_json: JSON.stringify(assessment.decisionBindings ?? []), created_at: assessment.createdAt });
@@ -196,6 +197,7 @@ export class PlanRepository {
         claimDependencies: JSON.parse(row.claim_dependencies_json ?? "[]"),
         ...(referenceState?.evidenceReferenceAudit === undefined ? {} : { evidenceReferenceAudit: referenceState.evidenceReferenceAudit }),
         ...(referenceState?.concernResolutions === undefined ? {} : { concernResolutions: referenceState.concernResolutions }),
+        ...(referenceState?.evaluationContractDigest === undefined ? {} : { evaluationContractDigest: referenceState.evaluationContractDigest }),
         evidenceDigest: row.evidence_digest,
         feedback: row.feedback,
         ...(row.failed_boundary_json === null ? {} : { failedBoundary: JSON.parse(row.failed_boundary_json) }),
@@ -411,6 +413,8 @@ function toStep(row: StepRow): PlanStep {
     throw new Error(`Plan step ${row.step_id} lacks execution binding; replan required`);
   }
   const executionBinding = JSON.parse(row.execution_binding_json);
+  if (executionBinding.evaluationContract !== undefined) assertGoalEvaluationContract(executionBinding.evaluationContract,
+    JSON.parse(row.success_criteria_json), executionBinding.artifactTargets ?? []);
   if (
     executionBinding.schema !== "agentloop.stepExecutionBinding/v1"
     || !Array.isArray(executionBinding.requiredCapabilities)

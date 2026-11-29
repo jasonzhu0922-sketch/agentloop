@@ -1,5 +1,7 @@
 # Multi Runtime 统一本地与云端架构设计
 
+> 2026-11-28 边界更新：本文涉及旧 Local Agent 的部分属于历史设计或部署记录。当前 Multi Runtime 仅执行云端任务，Desktop 是唯一设备端宿主；未来远程控制目标为 Desktop，尚未实现。现行边界见 [应用边界与退役说明](MULTI-RUNTIME-DESKTOP-BOUNDARY.md)。
+
 > 状态：实施中（2026-09-25）
 >
 > 本文把 AgentLoop 的单机能力、本地目录能力和云端多 Runtime 能力统一到一条产品架构中。后续产品开发以 `agentloop-multi-runtime` 为唯一主线；`agentloop-app` 暂停新增功能，保留为迁移参考和历史实现。

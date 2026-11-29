@@ -14,6 +14,14 @@ import { activationMatchesGrant, type SkillActivation, type SkillIdentity } from
 export interface ToolExecutionContext {
   readonly grant: CapabilityGrant;
   readonly signal?: AbortSignal;
+  /** Current Runtime-selected file realizations, resolved immediately before execution. */
+  readonly artifactBindings?: readonly {
+    readonly targetId: string;
+    readonly deliveryTargetId: string;
+    readonly path: string;
+    readonly versionId: string;
+    readonly sha256: string;
+  }[];
 }
 
 /**
@@ -52,6 +60,7 @@ export interface ToolSourceDescriptor {
 }
 
 export interface RuntimeTool<TInput = unknown> {
+  readonly artifactVerification?: readonly import("../acceptance/verification-capabilities.ts").ArtifactVerificationCapability[];
   readonly name: string;
   /** Registration and Grant do not imply successful Skill loading. */
   readonly requiresSkillActivation?: Pick<SkillActivation, "skillId" | "contentHash" | "packageHash">;
@@ -208,8 +217,8 @@ export class ToolRegistry {
             && details?.code === "invalid_tool_argument"
             && isStructuredJsonPath(call.arguments)) {
             Object.assign(details, {
-              suggested_tool: "computer_read_json",
-              reason: "Use computer_read_json for structured JSON artifacts",
+              suggested_tool: "computer_read_file",
+              reason: "Use computer_read_file with select.kind=json for structured JSON artifacts",
             });
           }
           if (error instanceof Error) throw badRequest(`Invalid arguments for ${call.name}: ${error.message}`, details);
@@ -242,20 +251,31 @@ export class ToolRegistry {
           }
         }
         const execute = async (context: ToolExecutionContext): Promise<unknown> => {
-          try {
-            if (tool.isAvailableInGrant?.(context.grant) === false) throw forbidden(`Tool "${call.name}" is not bound to this execution scope`);
-            if (retainedSkills.length > 0 || tool.requiresSkillActivation !== undefined) {
-              const currentActivations = options.currentSkillActivations?.() ?? options.skillActivations;
-              assertRetainedSkills(currentActivations);
-              const required = tool.requiresSkillActivation;
-              if (required !== undefined && !currentActivations?.some(activation => activationMatchesGrant(activation, context.grant)
-                && activation.skillId === required.skillId && activation.contentHash === required.contentHash && activation.packageHash === required.packageHash)) {
-                throw new AppError("TOOL_POLICY_DENIED", `Skill tools were unloaded before ${call.name} could start; load the Skill again if it is still needed`, 403, {
-                  policyCode: "skill_tools_unloaded", toolName: call.name, skillId: required.skillId,
-                  executionReceipt: { schema: "agentloop.skillLoadExecution/v1", startState: "not_started" },
-                });
+          const assertCurrentActivation = (): void => {
+            if (!context.grant.allowedToolNames.has(tool.name)
+              || tool.executionDelegate && !context.grant.allowedToolNames.has(operation.name)
+              || tool.isAvailableInGrant?.(context.grant) === false) throw forbidden(`Tool "${call.name}" is not bound to this execution scope`);
+            const currentActivations = options.currentSkillActivations?.() ?? options.skillActivations;
+            assertRetainedSkills(currentActivations);
+            const required = tool.requiresSkillActivation;
+            const expected = options.skillActivations?.find(activation => activation.skillId === required?.skillId);
+            if (required !== undefined && !currentActivations?.some(activation => activationMatchesGrant(activation, context.grant)
+              && activation.skillId === required.skillId && activation.contentHash === required.contentHash
+              && activation.packageHash === required.packageHash && activation.activationId === expected?.activationId)) {
+              throw new AppError("TOOL_POLICY_DENIED", `Skill tools were unloaded before ${call.name} could start; load the Skill again if it is still needed`, 403, {
+                policyCode: "skill_tools_unloaded", toolName: call.name, skillId: required.skillId,
+                executionReceipt: { schema: "agentloop.skillLoadExecution/v1", startState: "not_started" },
+              });
+            }
+            for (const skill of retainedSkills) {
+              const expectedRetained = options.skillActivations?.find(activation => activation.skillId === skill.id);
+              if (!currentActivations?.some(activation => activation.skillId === skill.id && activation.activationId === expectedRetained?.activationId)) {
+                throw forbidden(`Skill ${skill.name} was reloaded before it could be retained`);
               }
             }
+          };
+          try {
+            assertCurrentActivation();
             for (const policyTool of tool.executionDelegate === undefined ? [tool] : [tool, operation]) {
               for (const plugin of this.plugins) {
                 let decision;
@@ -296,6 +316,9 @@ export class ToolRegistry {
               }
             }
             await tool.preflight?.(context, input);
+            // Policy and preflight may await external work. Recheck at the
+            // actual effect boundary, including the exact load instance.
+            assertCurrentActivation();
           } catch (error) {
             throw markActionFailedBeforeEffect(error);
           }

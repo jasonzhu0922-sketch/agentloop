@@ -1,3 +1,4 @@
+import { assertCloudTask } from "./cloud-task-policy.ts";
 import { randomUUID } from "node:crypto";
 import type {
   RuntimeAssignment,
@@ -18,9 +19,7 @@ interface RegisteredRuntime {
   reservedRuns: number;
 }
 
-type ConversationRuntimeBinding =
-  | { readonly kind: "cloud" }
-  | { readonly kind: "local"; readonly runtimeId: string; readonly deviceId?: string };
+type ConversationRuntimeBinding = { readonly kind: "cloud" };
 
 /**
  * Control-plane router. It selects one complete AgentLoop Runtime for one
@@ -36,12 +35,13 @@ export class MultiRuntimeRouter {
   private readonly dispatchingConversations = new Set<string>();
 
   register(instance: RuntimeInstance, endpoint: RuntimeControlPort): void {
+    if (instance.kind === "local") throw new TypeError("device Runtime registration has retired; use Desktop");
     if (instance.maxConcurrentRuns < 1) throw new TypeError("maxConcurrentRuns must be positive");
     this.runtimes.set(instance.id, { instance, endpoint, reservedRuns: 0 });
   }
 
   submit(task: SubmitConversationTask): Promise<RuntimeAssignment> {
-    rejectVisibleDirectoryInput(task);
+    assertCloudTask(task);
     const key = [task.tenantId, task.ownerUserId, task.conversationId, task.clientMessageId].join("\u0000");
     const existing = this.assignmentsByMessage.get(key);
     if (existing !== undefined) return existing;
@@ -109,16 +109,11 @@ export class MultiRuntimeRouter {
     const binding = this.runtimeBindingByConversation.get(conversationKey);
     try {
       this.assertBindingMatchesTarget(binding, task);
-      const target = task.executionTarget ?? { kind: "cloud_pool" as const };
-      const requestedRuntimeId = binding?.kind === "local"
-        ? binding.runtimeId
-        : target.kind === "local_device" ? target.runtimeId : task.requestedRuntimeId;
+      const requestedRuntimeId = task.requestedRuntimeId;
       const selected = this.selectRuntime(
         requestedRuntimeId,
         task.requestedProfile,
         task.requiredCapabilities ?? [],
-        binding?.kind === "local",
-        target,
       );
       selected.reservedRuns += 1;
       const assignmentId = `assignment_${randomUUID()}`;
@@ -137,13 +132,10 @@ export class MultiRuntimeRouter {
         ...(task.requestedModelKey === undefined ? {} : { requestedModelKey: task.requestedModelKey }),
         allowDangerousTools: task.allowDangerousTools !== false,
         resourceRefs: task.resourceRefs ?? [],
-        ...(task.connectorConnectionIds === undefined ? {} : { connectorConnectionIds: task.connectorConnectionIds }),
       };
       try {
         const accepted = await selected.endpoint.dispatch(envelope);
-        this.runtimeBindingByConversation.set(conversationKey, selected.instance.kind === "local"
-          ? { kind: "local", runtimeId: selected.instance.id, ...(selected.instance.deviceId === undefined ? {} : { deviceId: selected.instance.deviceId }) }
-          : { kind: "cloud" });
+        this.runtimeBindingByConversation.set(conversationKey, { kind: "cloud" });
         return {
           id: assignmentId,
           runtimeId: selected.instance.id,
@@ -165,18 +157,14 @@ export class MultiRuntimeRouter {
   private assertBindingMatchesTarget(binding: ConversationRuntimeBinding | undefined, task: SubmitConversationTask): void {
     if (binding === undefined) return;
     const target = task.executionTarget ?? { kind: "cloud_pool" as const };
-    const matches = binding.kind === "local"
-      ? target.kind === "local_device" && binding.deviceId === target.deviceId && binding.runtimeId === target.runtimeId
-      : target.kind === "cloud_pool";
-    if (!matches) throw new ConversationRuntimeBindingError(binding.kind === "local" ? binding.runtimeId : "cloud", "conflict");
+    const matches = binding.kind === "cloud" && target.kind === "cloud_pool";
+    if (!matches) throw new ConversationRuntimeBindingError("cloud", "conflict");
   }
 
   private selectRuntime(
     requestedRuntimeId: string | undefined,
     profile: RuntimeProfile | undefined,
     required: readonly string[],
-    bound = false,
-    target: SubmitConversationTask["executionTarget"] = { kind: "cloud_pool" },
   ): RegisteredRuntime {
     if (requestedRuntimeId !== undefined && !this.runtimes.has(requestedRuntimeId)) {
       throw new TypeError(`Runtime \"${requestedRuntimeId}\" is not registered`);
@@ -185,14 +173,9 @@ export class MultiRuntimeRouter {
       .filter(({ instance, reservedRuns }) =>
         instance.status === "ready"
         && (requestedRuntimeId === undefined || instance.id === requestedRuntimeId)
-        && (target.kind === "local_device"
-          ? instance.kind === "local" && instance.deviceId === target.deviceId && instance.id === target.runtimeId
-          : instance.kind !== "local")
+        && instance.kind !== "local"
         && (profile === undefined || instance.profile === profile)
-        // Local MCP/Skill admission belongs to the local Runtime. Router
-        // capability advertisements are scheduling metadata for cloud Hosts,
-        // not the authority for a device-local dispatch.
-        && (target.kind === "local_device" || required.every((capability) => instance.capabilities.includes(capability)))
+        && required.every(capability => instance.capabilities.includes(capability))
         && instance.activeRunCount + reservedRuns < instance.maxConcurrentRuns,
       )
       .sort((left, right) =>
@@ -202,7 +185,6 @@ export class MultiRuntimeRouter {
       );
     const selected = candidates[0];
     if (selected === undefined && requestedRuntimeId !== undefined) {
-      if (bound) throw new ConversationRuntimeBindingError(requestedRuntimeId, "unavailable");
       throw new RuntimeCapacityError(`Runtime \"${requestedRuntimeId}\" is not ready or has no reservable capacity slot`);
     }
     if (selected === undefined) throw new RuntimeCapacityError("No ready Runtime satisfies this task's profile, capabilities, and capacity");
@@ -211,10 +193,3 @@ export class MultiRuntimeRouter {
 }
 
 export class RuntimeCapacityError extends Error {}
-
-function rejectVisibleDirectoryInput(input: unknown): void {
-  if (input === null || typeof input !== "object") return;
-  if (Object.hasOwn(input, "visibleDirectories")) {
-    throw new TypeError("visibleDirectories are disabled for the cloud multi-runtime application");
-  }
-}

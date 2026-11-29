@@ -7,19 +7,21 @@ export interface PersistedConversationTurn {
   readonly assignment?: {
     readonly id: string;
     readonly runtimeId?: string;
-    readonly hasRun: boolean;
+    readonly hasRun: boolean; readonly remoteRunId?: string;
     readonly executionLocation?: string;
     readonly errorMessage?: string;
   };
   readonly finalTurn?: {
     readonly status?: string;
-    readonly modelKey?: string;
+    readonly assistantOutput?: string; readonly modelKey?: string;
     readonly modelDisplayName?: string;
     readonly completedAt?: number;
   };
 }
 
 export interface PersistedConversationMessage {
+  readonly remoteRunId?: string;
+  readonly localRuntimeId?: string;
   readonly id: string;
   readonly role: "user" | "assistant";
   readonly text: string;
@@ -27,7 +29,7 @@ export interface PersistedConversationMessage {
   readonly assignmentId?: string;
   readonly runtimeId?: string;
   readonly status?: string;
-  readonly modelKey?: string;
+  readonly assistantOutput?: string; readonly modelKey?: string;
   readonly requestedModelKey?: string;
   readonly modelDisplayName?: string;
   readonly error?: string;

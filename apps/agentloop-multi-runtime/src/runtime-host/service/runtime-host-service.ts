@@ -238,7 +238,6 @@ export class RuntimeHostService implements RuntimeControlPort {
       return await this.runs.startConversation(envelope.subject.userId, envelope.input, {
           conversationId: envelope.conversationId,
           sourceIds,
-          ...(envelope.connectorConnectionIds === undefined ? {} : { connectorConnectionIds: envelope.connectorConnectionIds }),
           allowDangerousTools: envelope.allowDangerousTools,
           ...(envelope.requestedModelKey === undefined ? {} : { modelKey: envelope.requestedModelKey }),
         }, { persist: async record => { await this.dispatchStore?.accept(envelope.dispatchKey, record.id); } });
@@ -290,12 +289,17 @@ export function assertRuntimeDispatchEnvelope(input: unknown): asserts input is 
     throw new TypeError("visibleDirectories are disabled for cloud Runtime Hosts");
   }
   if (Object.hasOwn(input, "localUploadedSourceIds")) {
-    throw new TypeError("localUploadedSourceIds are Local Agent-owned and cannot be dispatched to cloud Runtime Hosts");
+    throw new TypeError("localUploadedSourceIds belong to Desktop and cannot be dispatched to cloud Runtime Hosts");
   }
   if (Object.hasOwn(input, "connectorConnectionIds")) {
-    throw new TypeError("personal Connector connections are Local Agent-owned and cannot be dispatched to cloud Runtime Hosts");
+    throw new TypeError("personal Connector connections belong to Desktop and cannot be dispatched to cloud Runtime Hosts");
   }
   const value = input as Record<string, unknown>;
+  if (Object.hasOwn(value, "messageAttachments")) throw new TypeError("messageAttachments belong to Desktop");
+  if (Object.hasOwn(value, "localDirectoryScopeIds")) throw new TypeError("localDirectoryScopeIds belong to Desktop");
+  if (value.executionTarget !== undefined && (!isRecord(value.executionTarget) || value.executionTarget.kind !== "cloud_pool")) throw new TypeError("cloud_pool execution is required");
+  if (value.dataPolicy !== undefined && (!isRecord(value.dataPolicy) || value.dataPolicy.mode !== "cloud")) throw new TypeError("cloud data policy is required");
+  if (typeof value.requestedModelKey === "string" && value.requestedModelKey.startsWith("local:")) throw new TypeError("Desktop is required for local models");
   if (value.schema !== "agentloop.runtimeDispatch/v1") throw new TypeError("unsupported runtime dispatch schema");
   for (const field of ["assignmentId", "dispatchKey", "conversationId", "input"]) {
     if (typeof value[field] !== "string" || value[field].length === 0) throw new TypeError(`${field} must be a non-empty string`);
@@ -309,18 +313,7 @@ export function assertRuntimeDispatchEnvelope(input: unknown): asserts input is 
   if (!isRecord(value.subject) || nonEmptyString(value.subject.tenantId) === undefined || nonEmptyString(value.subject.userId) === undefined) {
     throw new TypeError("subject must contain tenantId and userId");
   }
-  if (Object.hasOwn(value, "connectorConnectionIds")) {
-    if (!Array.isArray(value.connectorConnectionIds) || value.connectorConnectionIds.length > 20) {
-      throw new TypeError("connectorConnectionIds must be an array with at most 20 entries");
-    }
-    const connectorConnectionIds = value.connectorConnectionIds;
-    if (connectorConnectionIds.some((item) => nonEmptyString(item) === undefined)) {
-      throw new TypeError("connectorConnectionIds must contain non-empty strings");
-    }
-    if (new Set(connectorConnectionIds).size !== connectorConnectionIds.length) {
-      throw new TypeError("connectorConnectionIds must not contain duplicates");
-    }
-  }
+
   if (!Array.isArray(value.resourceRefs)) throw new TypeError("resourceRefs must be an array");
   for (const [index, resource] of value.resourceRefs.entries()) {
     if (!isRecord(resource)) throw new TypeError(`resourceRefs[${index}] must be an object`);

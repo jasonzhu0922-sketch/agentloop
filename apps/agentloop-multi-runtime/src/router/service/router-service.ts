@@ -1,5 +1,5 @@
+import { assertCloudTask } from "./cloud-task-policy.ts";
 import type { RuntimeArtifact, RuntimeCommandOutput, RuntimeControlPort, RuntimeDispatchEnvelope, RuntimeModelSummary, RuntimeRecoveryDetail, RuntimeRoundHistoryEntry, RuntimeRunEvent, RuntimeRunStatus, RuntimeToolArguments, SubmitConversationTask } from "../../shared/contracts.ts";
-import type { ModelInvocation, ModelResponse, ModelRetryReporter, ModelStreamSink } from "@zhujun/agentloop";
 import {
   RuntimeCapacityError,
   RuntimeDispatchOutcomeUnknownError,
@@ -41,7 +41,10 @@ export class RouterService {
     readonly onDispatchFailure?: (event: RouterDispatchFailureLog) => void;
   }) {
     this.store = input.store;
-    this.endpointFactory = input.endpointFactory;
+    this.endpointFactory = endpoint => {
+      if (!/^https?:\/\//.test(endpoint)) throw Object.assign(new Error("retired_device_runtime: use Desktop for device execution"), { statusCode: 410 });
+      return input.endpointFactory(endpoint);
+    };
     this.heartbeatTtlMs = input.heartbeatTtlMs ?? 15_000;
     this.reservationTtlMs = input.reservationTtlMs ?? 30_000;
     this.now = input.now ?? Date.now;
@@ -50,7 +53,7 @@ export class RouterService {
   }
 
   async submit(task: SubmitConversationTask): Promise<StoredAssignment> {
-    rejectVisibleDirectoryInput(task);
+    assertCloudTask(task);
     let assignment = await this.store.reserve(task, {
       heartbeatTtlMs: this.heartbeatTtlMs,
       reservationTtlMs: this.reservationTtlMs,
@@ -84,36 +87,12 @@ export class RouterService {
 
   async models(tenantId?: string, ownerUserId?: string): Promise<readonly RuntimeModelSummary[]> {
     const seen = new Map<string, RuntimeModelSummary>();
-    // The browser uses this catalog for cloud execution. Device-owned models
-    // are available only through the selected Local Agent's catalog.
+    // Only cloud Host catalogs participate in the Web model selection.
     const catalogs = await Promise.all((await this.store.runtimeEndpoints()).map(async (runtime) => {
       try { return await this.endpointFactory(runtime.endpoint).models?.() ?? []; } catch { return []; }
     }));
     for (const models of catalogs) for (const model of models) if (!seen.has(model.key)) seen.set(model.key, model);
     return [...seen.values()].sort((left, right) => left.key.localeCompare(right.key));
-  }
-
-  async cloudModels(tenantId: string, ownerUserId: string): Promise<readonly RuntimeModelSummary[]> {
-    return await this.models(tenantId, ownerUserId);
-  }
-
-  async completeCloudModel(tenantId: string, ownerUserId: string, modelKey: string, invocation: ModelInvocation, signal?: AbortSignal): Promise<ModelResponse> {
-    return await this.completeCloudModelStream(tenantId, ownerUserId, modelKey, invocation, async () => undefined, undefined, signal);
-  }
-
-  async completeCloudModelStream(tenantId: string, ownerUserId: string, modelKey: string, invocation: ModelInvocation, sink: ModelStreamSink, onRetry?: ModelRetryReporter, signal?: AbortSignal): Promise<ModelResponse> {
-    const endpoints = await this.store.runtimeEndpoints();
-    for (const runtime of endpoints) {
-      const endpoint = this.endpointFactory(runtime.endpoint) as RuntimeControlPort & {
-        completeModelStream?: (key: string, input: ModelInvocation, sink: ModelStreamSink, onRetry?: ModelRetryReporter, signal?: AbortSignal) => Promise<ModelResponse>;
-      };
-      if (endpoint.completeModelStream === undefined) continue;
-      let hasModel = false;
-      try { hasModel = (await endpoint.models?.() ?? []).some((model) => model.key === modelKey); }
-      catch { continue; }
-      if (hasModel) return await endpoint.completeModelStream(modelKey, invocation, sink, onRetry, signal);
-    }
-    throw new Error("cloud_model_unavailable");
   }
 
   /** Reconcile projection only. Never dispatch, resume, cancel, or infer failure from transport errors. */
@@ -129,6 +108,7 @@ export class RouterService {
       this.observationCursor = "";
       assignments = await this.store.unsettledAssignments("", limit);
     }
+    assignments = assignments.filter(assignment => !assignment.runtimeEndpoint.startsWith("local-runtime://"));
     for (let offset = 0; offset < assignments.length; offset += 4) {
       await Promise.all(assignments.slice(offset, offset + 4).map(async (assignment) => {
         let run: RuntimeRunStatus | undefined;
@@ -165,7 +145,7 @@ export class RouterService {
   async assignment(id: string): Promise<{ readonly assignment: StoredAssignment; readonly run?: RuntimeRunStatus } | undefined> {
     const assignment = await this.store.assignment(id);
     if (assignment === undefined) return undefined;
-    if (assignment.remoteRunId.length === 0) return { assignment };
+    if (assignment.remoteRunId.length === 0 || assignment.runtimeEndpoint.startsWith("local-runtime://")) return { assignment };
     try {
       const run = await this.endpointFactory(assignment.runtimeEndpoint).getRun?.(assignment.remoteRunId);
       if (run !== undefined && run.remoteRunId === assignment.remoteRunId) await this.observeHostRun(assignment, run);
@@ -186,7 +166,6 @@ export class RouterService {
     const catalogued = await this.artifactsCatalog?.list(assignment.id) ?? [];
     if (catalogued.length > 0) return { assignment, artifacts: catalogued };
     const artifacts = await this.endpointFactory(assignment.runtimeEndpoint).artifacts?.(assignment.remoteRunId) ?? [];
-    if (assignment.runtimeEndpoint.startsWith("local-runtime://")) return { assignment, artifacts };
     return { assignment, artifacts: await this.captureArtifacts(assignment, artifacts) };
   }
 
@@ -449,14 +428,5 @@ function toEnvelope(task: SubmitConversationTask, assignment: StoredAssignment):
     ...(task.requestedModelKey === undefined ? {} : { requestedModelKey: task.requestedModelKey }),
     allowDangerousTools: task.allowDangerousTools !== false,
     resourceRefs: task.resourceRefs ?? [],
-    ...(task.connectorConnectionIds === undefined ? {} : { connectorConnectionIds: task.connectorConnectionIds }),
-    ...(task.localDirectoryScopeIds === undefined ? {} : { localDirectoryScopeIds: task.localDirectoryScopeIds }),
-    ...(task.localUploadedSourceIds === undefined ? {} : { localUploadedSourceIds: task.localUploadedSourceIds }),
   };
-}
-
-function rejectVisibleDirectoryInput(input: unknown): void {
-  if (input !== null && typeof input === "object" && Object.hasOwn(input, "visibleDirectories")) {
-    throw new TypeError("visibleDirectories are disabled for the cloud multi-runtime application");
-  }
 }

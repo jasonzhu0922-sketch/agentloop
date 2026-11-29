@@ -38,7 +38,7 @@ for (const mode of ["complete", "stream"] as const) {
           };
         },
       };
-      const allowedNames = ["collect_source", "computer_read_json", "computer_read_file"];
+      const allowedNames = ["collect_source", "computer_read_file"];
       const grant: CapabilityGrant = {
         actorUserId: "user-1", runId: "completion-read", depth: 0,
         allowedToolNames: new Set(allowedNames), allowedSkillIds: new Set(),
@@ -56,7 +56,7 @@ for (const mode of ["complete", "stream"] as const) {
           assert.match(request.runtimeContext?.content ?? "", /runtime_convergence/);
           return {
             content: "", finishReason: "tool_calls",
-            toolCalls: [{ id: "read-json", name: "computer_read_json", arguments: { path: "result.json", queries: [{ pointer: "/rows" }] } }],
+            toolCalls: [{ id: "read-json", name: "computer_read_file", arguments: { path: "result.json", select: { kind: "json", queries: [{ pointer: "/rows" }] } } }],
           };
         }
         assert.equal(modelCalls, 3, "the read must not require resubmitting its call");

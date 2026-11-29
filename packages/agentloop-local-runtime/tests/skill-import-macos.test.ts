@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -35,6 +35,16 @@ test("metadata is still path-validated and unrelated files still reject the arch
     await assert.rejects(importSkillFiles(root, [{ path: "__MACOSX/._SKILL.md", content: Buffer.from("x") }]), { code: "skill_import_invalid" });
     await assert.rejects(importSkillFiles(root, [skill, { path: "data-analysis/agentloop.executors.json", content: Buffer.from('{"schema":"invalid"}') }]), { code: "skill_import_invalid" });
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("legacy execution manifests report migration without publishing a partial package", async t => {
+  const root = await mkdtemp(join(tmpdir(), "skill-manifest-migration-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await assert.rejects(importSkillFiles(root, [
+    { path: "legacy/SKILL.md", content: Buffer.from("---\nname: legacy\ndescription: Legacy probe\n---\n") },
+    { path: "legacy/agentloop.executors.json", content: Buffer.from(JSON.stringify({ schema: "agentloop.skillExecutors/v1", executors: [] })) },
+  ]), { status: 400, code: "skill_manifest_v2_required" });
+  assert.deepEqual(await readdir(root), []);
 });
 
 test("ZIP and directory imports share model recognition and publish the same declaration to Runtime discovery", async t => {

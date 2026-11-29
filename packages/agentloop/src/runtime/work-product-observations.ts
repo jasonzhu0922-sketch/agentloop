@@ -11,6 +11,7 @@ export interface WorkProductToolEvent {
   readonly seq: number;
   readonly sequenceKind?: "persisted_event" | "loop_observation";
   readonly sequenceScope?: string;
+  readonly origin?: { readonly stepId: string; readonly eventSeq: number; readonly sequence?: unknown };
   readonly evidence: AgentLoopToolEvidence;
 }
 
@@ -25,6 +26,7 @@ export interface WorkProductSource {
   /** Digest of the supplied raw result, never a digest of the artifact. */
   readonly resultSha256: string;
   readonly pointer: string;
+  readonly origin?: WorkProductToolEvent["origin"];
 }
 
 export interface WorkProductObservation {
@@ -108,6 +110,7 @@ export function normalizeWorkProductObservations(event: WorkProductToolEvent): {
   const source: WorkProductSource = {
     runId: event.runId, workspaceId: event.workspaceId, seq: event.seq, toolCallId: evidence.toolCallId,
     toolName: evidence.toolName, resultSha256: digest(evidence.result), pointer: "",
+    ...(event.origin === undefined ? {} : { origin: event.origin }),
     ...(event.sequenceKind === undefined ? {} : { sequenceKind: event.sequenceKind }),
     ...(event.sequenceScope === undefined ? {} : { sequenceScope: event.sequenceScope }),
   };
@@ -186,12 +189,32 @@ export function normalizeWorkProductObservations(event: WorkProductToolEvent): {
       if (artifact !== undefined && binding !== undefined) add({ ...artifact, deliveryTargetId: binding.targetId }, `/outputArtifacts/${index}`, "observed", "receipt");
     });
   }
+  // Computation inputs were physically captured by the command executor.
+  const computation = record(root.computationReceipt);
+  if (status === "succeeded" && evidence.toolName === "computer_run_command"
+    && computation?.schema === "agentloop.commandComputationReceipt/v1" && Array.isArray(computation.sourceRefs)) {
+    computation.sourceRefs.forEach((value, index) => {
+      const ref = record(value);
+      if (ref !== undefined) add(ref, `/computationReceipt/sourceRefs/${index}`, "observed", "receipt");
+    });
+  }
   if (status === "succeeded" && evidence.toolName === "computer_write_file") {
     add(root, "", root.mode === "create" ? "created" : "modified", "file_metadata");
   } else if (status === "succeeded" && evidence.toolName === "computer_patch_file") {
     add({ ...record(root.after), path: root.path }, "/after", "modified", "file_metadata");
   } else if (status === "succeeded" && FILE_METADATA_TOOLS.has(evidence.toolName) && root.path !== undefined) {
-    add(root, "", "observed", "file_metadata");
+    // Legacy character adapters hashed decoded text, not physical bytes.
+    // Keep their transport contentRef for audit but never replace a known file incarnation.
+    if (!(root.schema === "agentloop.contentReferenceRead/v1" && root.bytes === undefined)) {
+      add(root, "", root.presence === "deleted" ? "deleted" : "observed", "file_metadata");
+    }
+  }
+
+  if (status === "succeeded" && ["computer_inspect_table", "computer_compute_table"].includes(evidence.toolName)) {
+    const source = record(root.source);
+    if (source !== undefined) add(source, "/source", "observed", "file_metadata");
+    const resultArtifact = record(root.resultArtifact);
+    if (resultArtifact !== undefined && evidence.toolName === "computer_compute_table") add(resultArtifact, "/resultArtifact", "observed", "file_metadata");
   }
 
   // A receipt remains a reference unless its originating Runtime tool actually
@@ -325,7 +348,7 @@ export function deriveWorkProductObservations(input: {
   };
 }
 
-const FILE_METADATA_TOOLS = new Set(["computer_read_json", "materialize_source_file"]);
+const FILE_METADATA_TOOLS = new Set(["computer_read_file", "computer_read_json", "materialize_source_file", "kernel_recovery_observe_file"]);
 const RECEIPT_TOOLS = new Set(["computer_write_file", "computer_patch_file", "convert_artifact"]);
 
 function deliveryTargetId(value: Record<string, unknown> | undefined): string | undefined {

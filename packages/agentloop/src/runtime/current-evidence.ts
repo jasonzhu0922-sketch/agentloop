@@ -45,6 +45,8 @@ export function deriveCurrentEvidence(input: {
   readonly maxCharacters?: number;
   /** Large explicit reads keep the existing native read-window lifecycle. */
   readonly maxEntryCharacters?: number;
+  /** Keep the unconsumed call/result exchange in Provider-native order. */
+  readonly nativeToolCallIds?: ReadonlySet<string>;
 }) {
   const entries = new Map<string, CurrentEvidence>();
   const owners = new Map<string, CommittedDecisionRecords["checkpoints"][number]>();
@@ -114,6 +116,11 @@ export function deriveCurrentEvidence(input: {
   const current = new Set(inventory.filter(entry => entry.disposition === "current").map(entry => entry.toolCallId));
   let remaining = input.materialize === false ? 0 : input.maxCharacters ?? Number.POSITIVE_INFINITY;
   const selected = [...entries.values()].filter(entry => {
+    if (input.nativeToolCallIds?.has(entry.toolCallId)) {
+      materialized.delete(entry.toolCallId);
+      nativeFallback.add(entry.toolCallId);
+      return false;
+    }
     const characters = JSON.stringify(entry).length;
     if (characters <= remaining && entry.result.length <= (input.maxEntryCharacters ?? Number.POSITIVE_INFINITY)) {
       remaining -= characters; return true;
@@ -137,10 +144,11 @@ export function deriveCurrentEvidence(input: {
 
 function readVersion(name: string, value: Record<string, unknown> | undefined): { path: string; sha256: string } | undefined {
   // These are kernel-owned read receipts, not arbitrary host stdout fields.
-  if (!["computer_read_json", "computer_read_file"].includes(name) || !value) return undefined;
+  if (!["computer_read_json", "computer_read_file", "computer_inspect_table"].includes(name) || !value) return undefined;
   const location = record(value.contentLocation);
-  const path = value.schema === "agentloop.jsonRead/v1" ? value.path : location?.path ?? value.path;
-  const sha256 = value.schema === "agentloop.jsonRead/v1" ? value.sha256 : location?.sha256 ?? value.sha256;
+  const tableSource = name === "computer_inspect_table" ? record(value.source) : undefined;
+  const path = value.schema === "agentloop.jsonRead/v1" ? value.path : tableSource?.path ?? location?.path ?? value.path;
+  const sha256 = value.schema === "agentloop.jsonRead/v1" ? value.sha256 : tableSource?.sha256 ?? location?.sha256 ?? value.sha256;
   return typeof path === "string" && typeof sha256 === "string" && /^[a-f0-9]{64}$/.test(sha256) ? { path, sha256 } : undefined;
 }
 function stripContext(value: unknown): unknown {

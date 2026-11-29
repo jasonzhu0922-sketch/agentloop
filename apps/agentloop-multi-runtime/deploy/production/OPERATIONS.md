@@ -14,7 +14,6 @@
 | 新增环境变量的注入、不同 Runtime 的独立并发 | Compose 对应服务的 `environment` | 修改部署定义，再重建服务 | 仅改 Compose 不需要；走精确提交发布时会缓存构建 |
 | 云端 Runtime 数量 / 每实例并发 | `/opt/agentloop/.env` 的 `RUNTIME_COUNT` / `MAX_CONCURRENT_RUNS` | `configure-cloud.sh` 或新版本 `deploy.sh up`，见第 6 节 | 否 |
 | Web / Router / Runtime 代码 | 审阅后的 Git 提交 | `release-cloud.sh --ref … --apply` | 是，复用层缓存 |
-| macOS 安装包 | 指定提交和新版本号 | `package-local-agent.sh`，下载清单另行发布 | 独立打包，不更新云端服务 |
 
 **换 Key 后需要让 Runtime 重新加载。** `update-cloud-llm.sh --apply` 已包含此步骤，无需再手动重启。手工修改文件时执行 `up --force-recreate`；`docker restart` / `compose restart` 不会重新读取 `env_file`。当前模型目录在进程启动时加载，修改 JSON 也应重建 Runtime。重建会影响执行中任务，先暂停新任务入口并等待已有任务结束。
 
@@ -384,26 +383,11 @@ server {
 
 修改前备份宿主机配置；执行 `nginx -t` 成功后再执行 `systemctl reload nginx`，无需重建应用容器。验证 HTTP 响应为 308、`Location` 保留目标端口和完整 URI，并确认 HTTPS 首页与配置页仍返回 200。域名或公开端口变更时同步修改跳转目标。
 
-## 8. 云端代码发布与 macOS 独立打包
+## 8. 云端代码与设备端发布
 
-本机仓库根目录执行，`S` 沿用第 3 节：
+云端继续使用 `release-cloud.sh` 及其当前状态后端约束。旧 `package-local-agent.sh` 已移除；设备安装包改由 Desktop 的发布链维护，见 [Desktop README](../../../agentloop-desktop/README.md)。Web 保留 `/downloads/desktop/` 和 `/desktop-updates/` 托管。
 
-```bash
-# 精确已提交版本；未提交的代码和文档均不进入 git archive
-bash "$S/release-cloud.sh" --ref HEAD --dry-run
-bash "$S/release-cloud.sh" --ref HEAD --apply
-
-# 单独打包；替换为本次尚未发布的新版本号
-bash "$S/package-local-agent.sh" --ref HEAD --version 0.1.4
-```
-
-生产发布复用上一版 manifest 中固定摘要的 Node 镜像和 BuildKit 缓存，备份两个 PostgreSQL 库后切换；“增量”指镜像层复用，不是差分源码包或零停机。发布会从同一提交的 `apps/agentloop-multi-runtime/custom-skills.zip` 使用新镜像内的共享审核器校验并替换宿主机 Skill 目录，再重建全部已部署 Runtime；仍存在 Skill 的服务器 `.env` 会保留，缺少归档或审核失败时不会切换任何生产文件。首次部署、非当前 PostgreSQL 两库布局不适用；当前脚本动态覆盖全部已部署 Runtime。构建 / 服务就绪检查成功仍需第 9 节的新 Run 验收。
-
-macOS 脚本要求 Apple Silicon、Node 26+、Xcode 命令行工具、Python 3 及依赖网络访问；在临时构建副本中修改版本。产物默认在 `release/local-agent/<版本>-<SHA前12位>/`，包含 PKG 和构建 manifest。
-
-打包默认内置 Router `https://47.101.178.145:5001`、Web `https://47.101.178.145:3001`；必须与实际 TLS 入口一致，必要时用 `--router-url` / `--web-origin` 覆盖。这个脚本只打包，不更新服务器下载目录或 releases catalog；正式下载发布沿用 `scripts/publish-local-agent.mjs` 的不可变版本流程。原生安装、覆盖升级、配对和真实本机 Run 需要独立验收，App 签名检查不等于 PKG 已签名 / 公证。
-
-用户电脑的 Local Runtime 数量通过设备的 Runtime 管理功能创建 / 停止，设备 Supervisor 在 Agent 进程中管理独立实例，并非一个本机 Runtime 对应一个云端容器。设备启动环境 `LOCAL_RUNTIME_MAX_CONCURRENT_RUNS` 控制每个本机 Runtime 的准入上限，默认 10；不能在云端 `.env` 调整它，也不能用它设置服务进程数。云端模型更新不会更新设备 Key。安装版的配置根由 `LOCAL_AGENT_RUNTIME_CONFIG_ROOT` 或设备 data root 下的 `agent-loop-runtime` 决定，设备设置与重启操作应在对应设备完成。
+当前云端仅调度 Cloud Runtime Host，不连接旧 Agent。未来远程目标为已授权 Desktop，协议尚未实现；不能把旧设备 token 或旧本机 Runtime 当作新的云端 Host。
 
 ## 9. 验证、验收与回滚记录
 
@@ -448,6 +432,5 @@ done
 - `src/runtime-host/main.ts`、`src/runtime-host/service/runtime-host-service.ts`：服务进程、启动配置、准入与心跳。
 - `src/shared/persistence/state-database.ts`：角色数据库与连接池。
 - `deploy/production/server-operations.sh`：预检、当前部署服务发现、生效与回滚。
-- `local-agent-runtime/src/main.ts`、`src/service/runtime-supervisor.ts`：设备端独立实例与并发。
 
 本目录 [README](README.md) 保留独立脚本的快速命令；完整配置操作以本手册为入口。

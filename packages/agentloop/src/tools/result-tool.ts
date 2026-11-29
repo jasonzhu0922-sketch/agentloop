@@ -21,17 +21,10 @@ interface ReadResultInput {
 
 /** Read a bounded exact window from an authorized Runtime-owned result. */
 export function createResultTool(repository: RuntimeResultRepository, options?: { readonly resolveEventData: (data: Readonly<Record<string, unknown>>, context: import("./tool-registry.ts").ToolExecutionContext) => Promise<Readonly<Record<string, unknown>>> }): RuntimeTool<ReadResultInput> {
-  return {
+  const tool: RuntimeTool<ReadResultInput> = {
     name: RESULT_READER_NAME,
     effect: "read",
-    description: [
-      "Read exact values from a committed Tool result, an assessed dependency Step result, an explicitly bound earlier Round result, or an explicitly bound completed Run result through one opaque Runtime result ref.",
-      'For current-Step history, use view="step_history", pointer="/entries", offset/limit to locate original toolCallIds. Then use view="producer_exchange" and toolCallId with the same anchor resultId to read the exact assistant statement, arguments and committed outcome. JSON pointers and character windows apply to these views too. History access never grants access to another Step or Run; default view="result" retains existing Result semantics.',
-      "Pass resultId from agentloop.resultRef/v1; never supply a filesystem path or digest.",
-      "For JSON results, use a pointer rooted in the persisted result envelope and optional array offset/limit. For agentloop.jsonRead/v1, use the returned resultPointer such as /queries/0/value; the displayed sourcePointer belongs to the original file and must not be passed to read_result. Omit pointer for a bounded serialized character window. If a pointer is accidentally sent for a text result, Runtime returns the exact text window with pointerApplied=false and a repair diagnostic; do not retry another pointer.",
-      "For command output, pointer /stdout or /stderr selects the original stream in this same Result. String selections support characterOffset/characterLimit and nextCharacterOffset; no file path or digest is needed.",
-      "Array offset and nextOffset address only the selected persisted Result window, starting at zero. A sourceWindow describes the original computer_read_json source range: use computer_read_json with its path, sourcePointer and nextOffset for later original-file items; read_result cannot fetch items outside the stored window.",
-    ].join(" "),
+    description: "Read authorized committed Runtime evidence by opaque resultId, never a path. Omit selectors for a bounded text window; pointer selects JSON values (/stdout or /stderr for commands), offset/limit page arrays in the persisted Result window, characterOffset/characterLimit page strings (max 12000). Copy nextRead to continue. JSON file-read receipts expose resultPointer for this stored envelope; sourcePointer addresses the original file. view=step_history with pointer=/entries locates current-Step calls; view=producer_exchange plus toolCallId reads their exact exchange. History views do not consume dependency results.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -63,6 +56,8 @@ export function createResultTool(repository: RuntimeResultRepository, options?: 
     parse(input: unknown): ReadResultInput {
       if (input === null || typeof input !== "object" || Array.isArray(input)) throw badRequest("arguments must be an object");
       const value = input as Record<string, unknown>;
+      const unknown = Object.keys(value).find(key => !["resultId", "view", "toolCallId", "assistantEventSeq", "pointer", "offset", "limit", "characterOffset", "characterLimit"].includes(key));
+      if (unknown !== undefined) throw badRequest(`read_result.${unknown} is not allowed; file paths and selectors belong to computer_read_file`);
       const resultId = typeof value.resultId === "string" ? value.resultId.trim() : "";
       if (!isRuntimeResultId(resultId)) {
         throw badRequest("resultId must be the complete opaque Runtime result id from agentloop.resultRef/v1; abbreviated prefixes are invalid");
@@ -186,6 +181,20 @@ export function createResultTool(repository: RuntimeResultRepository, options?: 
       };
     },
   };
+  return { ...tool, async execute(context, input) {
+    const result = await tool.execute(context, input) as Record<string, unknown>;
+    const character = typeof result.nextCharacterOffset === "number";
+    const next = character ? result.nextCharacterOffset : result.nextOffset;
+    return { ...result, nextRead: typeof next === "number" ? {
+      name: RESULT_READER_NAME,
+      arguments: { resultId: input.resultId, ...(input.view === "result" ? {} : { view: input.view }),
+        ...(input.toolCallId === undefined ? {} : { toolCallId: input.toolCallId }),
+        ...(input.assistantEventSeq === undefined ? {} : { assistantEventSeq: input.assistantEventSeq }),
+        ...(result.pointerApplied === false || input.pointer === undefined ? {} : { pointer: input.pointer }),
+        ...(character ? { characterOffset: next, characterLimit: input.characterLimit }
+          : { offset: next, limit: input.limit }) },
+    } : null };
+  } };
 }
 
 function oversizedJsonSelection(pointer: string, value: unknown, characters: number) {
@@ -297,7 +306,7 @@ function jsonResultPointerDiagnostic(document: unknown, pointer: string) {
   const matchingIndex = queries.findIndex((query) => query.pointer === pointer);
   if (matchingIndex >= 0) {
     return badRequest(
-      `pointer does not exist in the Runtime result envelope: ${pointer}; this is a sourcePointer. Use resultPointer /queries/${matchingIndex}/value with read_result, or call computer_read_json with the sourcePointer directly`,
+      `pointer does not exist in the Runtime result envelope: ${pointer}; this is a sourcePointer. Use resultPointer /queries/${matchingIndex}/value with read_result, or use computer_read_file select.kind=json with a query for that sourcePointer`,
       { namespace: "runtime_result_envelope", sourcePointer: pointer, resultPointer: `/queries/${matchingIndex}/value` },
     );
   }

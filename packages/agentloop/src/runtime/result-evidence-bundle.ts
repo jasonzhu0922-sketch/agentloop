@@ -9,6 +9,7 @@ export interface RuntimeResultEvidenceBundleDocument {
     readonly sourceResultRef: RuntimeResultRecord["ref"];
     readonly source: {
       readonly kind: RuntimeResultRecord["kind"];
+      readonly contentFormat?: "text";
       readonly toolName?: string;
       readonly resultSchema?: string;
       readonly sha256: string;
@@ -25,11 +26,12 @@ export function buildRuntimeResultEvidenceBundle(records: readonly RuntimeResult
       sourceResultRef: record.ref,
       source: {
         kind: record.kind,
+        ...(record.payload.contentFormat === "text" ? { contentFormat: "text" as const } : {}),
         ...(record.producer.toolName === undefined ? {} : { toolName: record.producer.toolName }),
         ...(record.payload.resultSchema === undefined ? {} : { resultSchema: record.payload.resultSchema }),
         sha256: record.payload.sha256,
       },
-      value: JSON.parse(record.payload.content) as unknown,
+      value: record.payload.contentFormat === "json" ? JSON.parse(record.payload.content) as unknown : record.payload.content,
     })),
   };
 }

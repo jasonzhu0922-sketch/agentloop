@@ -1,7 +1,18 @@
 import { randomUUID } from "node:crypto";
-import type { Planner, StepAssessor } from "../src/planning/contracts.ts";
+import type { ArtifactTarget, Planner, StepAssessor } from "../src/planning/contracts.ts";
 import { planningCapabilitiesFromToolNames } from "../src/planning/step-execution-binding.ts";
 import type { ModelMessage, RuntimeEvent } from "../src/runtime/contracts.ts";
+import { runtimeStepToolProgressPolicy } from "../src/runtime/tool-progress-policy.ts";
+
+/** Low-level loop fixtures declare the same structured targets as an admitted Step.
+ * No default kind/format inference or target-free artifact compatibility path.
+ */
+export function artifactProgressPolicyForTest(requiredKinds: readonly string[], targets: readonly ArtifactTarget[]) {
+  if (targets.length === 0) throw new TypeError("Artifact fixtures require an explicit Step target");
+  return runtimeStepToolProgressPolicy(requiredKinds, {
+    scope: "artifact", targetIds: targets.map(target => target.id), artifactTargets: targets,
+  });
+}
 
 export function committedEventsForMessages(messages: readonly ModelMessage[]): RuntimeEvent[] {
   return messages.flatMap((message): RuntimeEvent[] => {

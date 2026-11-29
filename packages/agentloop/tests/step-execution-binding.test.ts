@@ -34,6 +34,7 @@ const tools: readonly PlanningToolSummary[] = [
   },
   { name: "load_skill", description: "Load the selected Skill" },
   { name: "computer_write_file", description: "Write an artifact" },
+  { name: "verify_artifact_acceptance", description: "Verify artifact structure" },
   { name: "materialize_result_json", description: "Materialize an authorized JSON Runtime Result" },
 ];
 
