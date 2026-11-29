@@ -5673,6 +5673,8 @@ const TERMINAL_EVENT_TYPES = new Set([
   "plan.step.failed",
   "loop.started",
   "loop.convergence_requested",
+  "loop.artifact_acceptance_stopped",
+  "runtime.artifact_acceptance.reused",
   "loop.convergence_reopened",
   "loop.limit_exceeded",
   "loop.no_progress",

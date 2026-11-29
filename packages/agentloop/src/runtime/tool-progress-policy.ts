@@ -798,6 +798,10 @@ function collectKnownArtifacts(evidence: readonly AgentLoopToolEvidence[]): Runt
   for (const item of evidence) {
     if (item.isError) continue;
     for (const parsed of runtimeEvidenceRecordsFromToolResult(item.result)) {
+      // Delivery selection refers to existing observed versions. Its output
+      // artifacts are references, not new physical observations or producers.
+      // Merging them would erase provenance and could revive stale identities.
+      if (parsed.schema === "agentloop.deliverySelection/v1") continue;
       if (parsed.presence === "deleted" && typeof parsed.path === "string") { byPath.delete(parsed.path); continue; }
       // Broken historical character reads do not attest physical identity.
       if (parsed.schema === "agentloop.contentReferenceRead/v1" && parsed.bytes === undefined) continue;

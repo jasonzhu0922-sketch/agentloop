@@ -1397,6 +1397,79 @@ test("accepted artifact receipts allow a final semantic completion candidate", a
   assert.equal(events.filter((event) => event.type === "candidate.approved").length, 1);
 });
 
+test("repeating the same accepted artifact check after candidate rejection stops with a bounded reason", async () => {
+  let modelCalls = 0;
+  let verifications = 0;
+  let assessments = 0;
+  const events: RuntimeEvent[] = [];
+  const tools = new ToolRegistry([
+    {
+      name: "computer_write_file", description: "Write artifact", effect: "write", inputSchema: { type: "object" },
+      executionMode: "exclusive", replaySafe: false, parse: value => value,
+      execute: async () => ({ path: "report.html", bytes: 24, sha256: "a".repeat(64), artifactReceipt: {
+        schema: "agentloop.artifactReceipt/v1", artifact: { path: "report.html", kind: "html", bytes: 24, sha256: "a".repeat(64) },
+        evidenceKinds: { satisfied: ["artifact_path", "artifact_non_empty"], caveated: [], failed: [] },
+      } }),
+    },
+    {
+      name: "verify_artifact_acceptance", description: "Verify artifact", inputSchema: { type: "object" },
+      executionMode: "parallel", replaySafe: true, parse: value => value,
+      execute: async () => {
+        verifications += 1;
+        return {
+          schema: "agentloop.artifactAcceptance/v1",
+          artifact: { path: "report.html", requestedPath: "report.html", kind: "html", profileId: "html", bytes: 24, sha256: "a".repeat(64) },
+          verdict: "accepted", requestedChecks: ["format_matches_request"],
+          evidenceKinds: { satisfied: ["artifact_acceptance", "format_matches_request"], caveated: [], failed: [] },
+          checks: [{ id: "format_matches_request", status: "passed", evidence: {} }], caveats: [],
+        };
+      },
+    },
+  ]);
+  const grant = makeGrant(["computer_write_file", "verify_artifact_acceptance"]);
+  await assert.rejects(() => runAgentLoop({
+    runId: grant.runId, input: "Create and check report.html.", systemPrompt: "Create and check the report.",
+    model: { limits: TEST_MODEL_LIMITS, complete: async request => {
+      modelCalls += 1;
+      if (modelCalls === 1) return { content: "", finishReason: "tool_calls", toolCalls: [
+        { id: "write-report", name: "computer_write_file", arguments: { path: "report.html" } },
+      ] };
+      if ([2, 3, 5].includes(modelCalls)) return { content: "", finishReason: "tool_calls", toolCalls: [
+        { id: `verify-report-${modelCalls}`, name: "verify_artifact_acceptance", arguments: {
+          artifactPath: "report.html", profileId: "html", checks: ["format_matches_request"],
+        } },
+      ] };
+      if (modelCalls === 4) assert.match(request.runtimeContext?.content ?? "", /already passed for this exact file version and configuration/);
+      else assert.match(request.runtimeContext?.content ?? "", /Completion was rejected/);
+      return { content: "report.html is complete and passed the requested format check.", finishReason: "stop", toolCalls: [] };
+    } },
+    tools, grant, maxSteps: 8,
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance"], [
+      { id: "report", kind: "html", format: "html", terminalRequired: true },
+    ]),
+    emit: event => { events.push(event); },
+    evaluateCandidate: async candidate => {
+      assessments += 1;
+      assert.match(candidate.output, /report\.html is complete/);
+      assert.equal(candidate.toolEvidence.filter(item => item.toolName === "verify_artifact_acceptance" && !item.isError
+        && item.result.includes('"schema":"agentloop.artifactAcceptance/v1"')).length, 1,
+        "The cached repeat is not promoted to a second acceptance receipt");
+      return { approved: false, feedback: "The report content does not satisfy the requested semantics." };
+    },
+  }), error => {
+    assert.ok(error instanceof AppError);
+    assert.equal(error.details?.reason, "repeated_artifact_acceptance");
+    assert.equal(error.details?.repairExhausted, true);
+    return true;
+  });
+  assert.equal(verifications, 1);
+  assert.equal(assessments, 1);
+  assert.ok(modelCalls <= 6, `bounded repeated-check stop used ${modelCalls} model calls: ${events.map(event => event.type).join(",")}`);
+  assert.equal(events.filter(event => event.type === "runtime.artifact_acceptance.reused").length, 2);
+  assert.equal(events.filter(event => event.type === "loop.artifact_acceptance_stopped").length, 1);
+  assert.equal(events.filter(event => event.type === "candidate.rejected").length, 1);
+});
+
 test("automatic artifact acceptance derives a Word profile from the final path instead of forwarding document semantics", async () => {
   let verifyInput: unknown;
   const writeTool: RuntimeTool<unknown> = {

@@ -46,6 +46,11 @@ export interface ArtifactAcceptanceInput {
   readonly checks?: readonly string[];
 }
 
+/** Shared routing normalization for execution and Runtime receipt identity. */
+export function resolveArtifactAcceptanceProfile(input: ArtifactAcceptanceInput): Exclude<ArtifactAcceptanceKind, "auto"> {
+  return resolveArtifactKind(input.artifactPath, input.artifactKind ?? "auto", input.profileId);
+}
+
 export interface ArtifactAcceptanceCheck {
   readonly capabilityRefs?: readonly { readonly id: string; readonly version: string }[];
   readonly id: string;
@@ -109,7 +114,7 @@ export class ArtifactAcceptanceService {
     const requestedPath = input.artifactPath;
     const inspection = await executor.inspectFile(requestedPath);
     const bytes = await executor.readFileBytes(requestedPath, MAX_ARTIFACT_BYTES_FOR_PROFILE_INSPECTION);
-    const kind = resolveArtifactKind(requestedPath, input.artifactKind ?? "auto", input.profileId);
+    const kind = resolveArtifactAcceptanceProfile(input);
     const profileId = resolveProfileId(kind, input.profileId);
     const artifact: ArtifactAcceptanceEvidence["artifact"] = {
       path: inspection.path,

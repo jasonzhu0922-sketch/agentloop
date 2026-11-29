@@ -2,6 +2,7 @@ import type { CurrentDecisionView } from "./current-decision-view.ts";
 import { isDecisionRecordEvent } from "./committed-decision-records.ts";
 import { decisionContextEvidenceReferences, decisionContextReferenceBindings } from "./decision-context-transport.ts";
 import { createHash } from "node:crypto";
+import { posix } from "node:path";
 import { AppError } from "../shared/errors.ts";
 import { isArtifactAcceptanceKind } from "../acceptance/artifact-acceptance.ts";
 import { OrderedExecutionScheduler } from "../shared/concurrency.ts";
@@ -9,7 +10,7 @@ import { buildSkillReferenceMap } from "../skills/skill-identity.ts";
 import { ContextAssembler, type ContextPolicy } from "./context-assembler.ts";
 import { decisionContextToolDefinitions, toolCallWithoutDecisionContext } from "./decision-context-transport.ts";
 import { isCommandResult } from "./command-result-projection.ts";
-import { acceptedArtifactVersions, appendDeliveryCandidateCaveats, buildRuntimeDeliveryCandidate, normalizeDeliveryCandidate } from "./delivery-candidate.ts";
+import { appendDeliveryCandidateCaveats, buildRuntimeDeliveryCandidate, normalizeDeliveryCandidate } from "./delivery-candidate.ts";
 import type {
   AgentLoopResult,
   AgentLoopToolEvidence,
@@ -72,6 +73,8 @@ import {
 } from "./current-decision-view.ts";
 import { CompletionFailure } from "./completion-failure.ts";
 import { ArtifactRepairProgress, artifactRepairCheckpointAdvice, type ArtifactRepairCheckpoint } from "./artifact-repair-progress.ts";
+import { acceptanceDigest, acceptanceObservations, acceptedArtifactCheck, artifactAcceptanceIdentity, type ArtifactAcceptanceIdentity } from "./artifact-acceptance-progress.ts";
+import { resolveArtifactAcceptanceProfile, type ArtifactAcceptanceInput } from "../acceptance/artifact-acceptance.ts";
 import { boundedAuthoringContext, parseOutputBudgetState, toolContentBudget, type OutputBudgetState, type ToolContentBudgetPolicy } from "./tool-content-budget.ts";
 import { deriveSkillLifecycle, isSkillLifecycleEvent, type SkillIdentity } from "./skill-activation.ts";
 
@@ -284,28 +287,28 @@ function automaticArtifactAcceptanceCall(input: {
   readonly availableToolNames: readonly string[];
   readonly attemptedArtifactKeys: ReadonlySet<string>;
   readonly checkedPaths?: ReadonlySet<string>;
-  readonly evidence: readonly AgentLoopToolEvidence[];
-  readonly observations?: CurrentDecisionWorkProductFacts["observations"];
   readonly currentTargetBindings?: readonly { readonly targetId: string; readonly path: string; readonly versionId: string; readonly sha256: string; readonly observedByToolCallId?: string }[];
+  readonly configurationKey: string;
+  readonly alreadyAccepted: (path: string) => boolean;
 }): AutomaticArtifactAcceptanceCall | undefined {
   const state = input.stepEvidenceState;
   if (!input.availableToolNames.includes("verify_artifact_acceptance")) return undefined;
   // A canonical file target is verified by its current realization, never by
   // progress inferred from an older same-kind receipt in recovery history.
-  const acceptances = acceptedArtifactVersions(input.evidence, input.currentTargetBindings, input.observations);
   const artifact: { readonly path: string; readonly sha256?: string; readonly toolCallId?: string; readonly acceptanceProfile?: string; readonly versionId?: string } | undefined =
     input.currentTargetBindings !== undefined
-      ? input.currentTargetBindings.findLast((binding) => !acceptances.has(`${binding.path}\u0000${binding.sha256.toLowerCase()}`)
+      ? input.currentTargetBindings.findLast((binding) => !input.alreadyAccepted(binding.path)
         && !input.checkedPaths?.has(binding.path)
-        && !input.attemptedArtifactKeys.has([binding.path, binding.versionId, binding.sha256].join("#")))
+        && !input.attemptedArtifactKeys.has([binding.path, binding.versionId, binding.sha256, input.configurationKey].join("#")))
       : input.convergenceOnly || state?.nextAction !== "verify_existing_artifact" || state.workProduct.status !== "deliverable_available"
         ? undefined
         : state.workProduct.deliverableArtifacts.findLast((candidate) => artifactMatchesExpectedTarget(candidate,
           state.workProduct.expectedArtifactKind, state.workProduct.expectedArtifactFormat)
+          && !input.alreadyAccepted(candidate.path)
           && !input.checkedPaths?.has(candidate.path)
-          && !input.attemptedArtifactKeys.has([candidate.path, candidate.sha256 ?? candidate.toolCallId].join("#")));
+          && !input.attemptedArtifactKeys.has([candidate.path, candidate.sha256 ?? candidate.toolCallId, input.configurationKey].join("#")));
   if (artifact === undefined) return undefined;
-  const artifactKey = [artifact.path, ...(artifact.versionId === undefined ? [] : [artifact.versionId]), artifact.sha256 ?? artifact.toolCallId].join("#");
+  const artifactKey = [artifact.path, ...(artifact.versionId === undefined ? [] : [artifact.versionId]), artifact.sha256 ?? artifact.toolCallId, input.configurationKey].join("#");
   // `artifactKind` is a Runtime/Planner semantic label (for example
   // `document`), whereas verifier profiles are concrete inspection kinds
   // (`word`, `docx`, `pdf`, ...). Never pass that semantic label across the
@@ -739,6 +742,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   let computationRewriteTurns = 0;
   let stalled = false;
   let requestedConvergenceReason: string | undefined;
+  const duplicateAcceptanceSteps = new Map<string, number>();
   const currentLimit = (): number =>
     currentHardLimit(options.maxSteps, graceSteps, grantedCandidateRepairGraceSteps, grantedFinalConvergenceGraceSteps);
   const grantCandidateRepairGrace = async (step: number, feedback: string): Promise<void> => {
@@ -1227,6 +1231,31 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 
     // Ported from OpenCode's materialization boundary: each model step gets a
     // fresh authorized snapshot, and preparation remains tied to that snapshot.
+    const reusedArtifactChecks: { identity: ArtifactAcceptanceIdentity; sourceToolCallId: string }[] = [];
+    const acceptanceConfiguration = (artifactPath?: string, profileId?: string) => {
+      const facts = workProducts?.derive();
+      const current = artifactPath === undefined ? undefined : facts?.observations.objects.find(object => object.path === artifactPath);
+      const currentVersion = current?.versions.find(version => version.id === current.currentVersionId);
+      const bindings = facts?.semantics.deliveryTargets?.filter(binding => artifactPath === undefined
+        || (binding.path === artifactPath && binding.sha256 === currentVersion?.sha256)) ?? [];
+      const boundTargetIds = new Set(bindings.flatMap(binding => [binding.targetId, binding.deliveryTargetId]));
+      const requiredChecks = options.grant.evaluationContract?.requirements.filter(requirement => {
+        const target = options.grant.evaluationContract!.targets.find(target => target.id === requirement.targetId);
+        return target !== undefined && (boundTargetIds.has(target.id) || boundTargetIds.has(target.deliveryTargetId ?? target.id));
+      }).filter(requirement => requirement.criterion.blocking !== false
+        && (requirement.method !== "model_judged" || requirement.criterion.checksRequired === true)
+      ).flatMap(requirement => requirement.checks) ?? [];
+      return {
+        evaluationContract: options.grant.evaluationContract?.digest,
+        capabilities: options.tools.getTool("verify_artifact_acceptance")?.artifactVerification?.filter(capability =>
+          profileId === undefined || capability.profiles.includes("generic_file") || capability.profiles.includes(profileId)),
+        requiredChecks: [...new Set(requiredChecks)].sort(),
+      };
+    };
+    const acceptanceIdentity = (input: ArtifactAcceptanceInput) => artifactAcceptanceIdentity({
+      arguments: input, configuration: acceptanceConfiguration(posix.normalize(input.artifactPath.replaceAll("\\", "/")), resolveArtifactAcceptanceProfile(input)),
+      observations: workProducts?.derive().observations ?? acceptanceObservations(options.runId, committedDecisionEvents),
+    });
     const prepareWithArtifactTarget = (call: ModelToolCall): PreparedToolCall => {
       call = toolCallWithoutDecisionContext(call, contextTransport.names);
       assertArtifactAcceptanceCallEligibility(
@@ -1235,9 +1264,36 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         workProducts?.derive(),
       );
       const prepared = grantedMaterialized.prepare(call);
-      return { ...prepared, execute: context => prepared.execute({ ...context,
-        artifactBindings: workProducts?.derive().semantics.deliveryTargets ?? [],
-      }) };
+      const verifying = options.tools.operationNameOf(call.name) === "verify_artifact_acceptance";
+      return { ...prepared,
+        // A verifier and workspace mutations share a barrier. Check only after
+        // earlier effects and their receipts commit, including streaming calls.
+        ...(verifying ? { tool: { ...prepared.tool, executionMode: "exclusive" as const } } : {}),
+        execute: async context => {
+          const identity = verifying ? acceptanceIdentity(prepared.input as ArtifactAcceptanceInput) : undefined;
+          const accepted = acceptedArtifactCheck(committedDecisionEvents, identity,
+            workProducts?.derive().observations ?? acceptanceObservations(options.runId, committedDecisionEvents));
+          if (identity !== undefined && accepted !== undefined) {
+            reusedArtifactChecks.push({ identity, sourceToolCallId: accepted.toolCallId });
+            await emit({ type: "runtime.artifact_acceptance.reused", data: {
+              step, toolCallId: call.id, sourceToolCallId: accepted.toolCallId, identity,
+            } });
+            return {
+              schema: "agentloop.artifactAcceptanceReuse/v1", sourceToolCallId: accepted.toolCallId,
+              ...(accepted.resultRef === undefined ? {} : { sourceResultRef: accepted.resultRef }),
+              identity,
+              guidance: "This exact file version and acceptance configuration already passed. No new check was executed. Reuse the original evidence. Resolve any remaining canonical gap or submit a completion candidate for independent semantic Assessment and Terminal Committer delivery; physical checks do not prove task completion.",
+            };
+          }
+          const result = await prepared.execute({ ...context,
+            artifactBindings: workProducts?.derive().semantics.deliveryTargets ?? [],
+          });
+          if (identity !== undefined && isPlainRecord(result) && result.schema === "agentloop.artifactAcceptance/v1"
+            && isPlainRecord(result.artifact) && result.artifact.path === identity.path
+            && result.artifact.sha256 === identity.sha256) return { ...result, acceptanceIdentity: identity };
+          return result;
+        },
+      };
     };
     const normalizeToolCall = async (call: ModelToolCall): Promise<ModelToolCall> => {
       const normalization = normalizeObservedArtifactWriteCall({
@@ -1386,8 +1442,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           availableToolNames: grantedMaterialized.definitions.map((tool) => tool.name),
           attemptedArtifactKeys: automaticArtifactAcceptanceAttempts,
           checkedPaths,
-          evidence: toolEvidence,
-          ...(facts === undefined ? {} : { observations: facts.observations }),
+          configurationKey: acceptanceDigest(acceptanceConfiguration()),
+          alreadyAccepted: path => acceptedArtifactCheck(committedDecisionEvents, acceptanceIdentity({ artifactPath: path }),
+            workProducts?.derive().observations ?? acceptanceObservations(options.runId, committedDecisionEvents)) !== undefined,
           ...(!artifactDeliveryTargetsEnabled ? {} : { currentTargetBindings: view.workProducts.deliveryTargets.filter(binding => binding.versionId.length > 0) }),
         });
         if (automaticAcceptance === undefined) break;
@@ -2147,6 +2204,33 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           activatedSkillNames.add(skill.name);
         }
       }
+    }
+    if (reusedArtifactChecks.length > 0) {
+      const facts = workProducts?.derive();
+      const view = deriveCurrentDecisionView({
+        runId: options.runId, context: options.currentDecisionContext?.(), resultBindings: options.runtimeContext?.resultBindings,
+        stepSemanticFrame: options.stepSemanticFrame,
+        evidence: deriveRuntimeStepEvidenceState({ policy: options.progressPolicy, evidence: toolEvidence }), toolEvidence,
+        ...(facts === undefined ? {} : { workProducts: facts }),
+      });
+      const repeated = reusedArtifactChecks.find(check => duplicateAcceptanceSteps.has(acceptanceDigest(check.identity)));
+      for (const check of reusedArtifactChecks) duplicateAcceptanceSteps.set(acceptanceDigest(check.identity), step);
+      if (repeated !== undefined) {
+        await emit({ type: "loop.artifact_acceptance_stopped", data: {
+          step, reason: "repeated_artifact_acceptance", ...repeated, currentGap: view.currentGap,
+        } });
+        throw new AppError("STEP_NOT_COMPLETED", "The model repeated an already-passed artifact check after being asked to submit a completion candidate or resolve the remaining gap. No new file version or acceptance configuration was supplied.", 422, {
+          reason: "repeated_artifact_acceptance", repairExhausted: true, ...repeated, currentGap: view.currentGap,
+        });
+      }
+      requestedConvergenceReason = view.candidateReadiness.readyForAssessment ? "accepted_artifact_check_reused" : undefined;
+      setCandidateRepairDirective([
+        "The requested artifact acceptance already passed for this exact file version and configuration. Its original receipt remains the check evidence; repeating it cannot advance this step.",
+        view.candidateReadiness.readyForAssessment
+          ? "Submit a concise user-visible completion candidate now for independent semantic Assessment and Terminal Committer delivery. Physical acceptance alone does not establish completion."
+          : `Resolve the remaining canonical gap with a different necessary action, or submit an honest status candidate for Assessment. Remaining gap: ${JSON.stringify(view.currentGap)}.`,
+      ].join("\n"));
+      continue;
     }
     if (response.finishReason !== "length" && outcomes.some(outcome => !outcome.isError && outcome.operationStatus === "succeeded"
       && (grantedMaterialized.boundedContentTools.size === 0 || options.tools.effectOf(outcome.call.name) === "write"))

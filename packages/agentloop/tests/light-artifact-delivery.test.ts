@@ -16,6 +16,7 @@ import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
 import { RunService } from "../src/runtime/run-service.ts";
+import { deriveRuntimeStepEvidenceState, runtimeStepToolProgressPolicy } from "../src/runtime/tool-progress-policy.ts";
 import { AppDatabase } from "../src/storage/database.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import { createComputerTools } from "../src/tools/computer-tools.ts";
@@ -106,6 +107,83 @@ test("a valid subcheck does not approve a semantic property that the candidate h
   } }] }) }).assess(input);
   assert.equal(assessment.approved, false);
 });
+
+test("delivery selection preserves observed file provenance and cannot create or restore a physical version", () => {
+  const policy = runtimeStepToolProgressPolicy(["artifact_path", "artifact_non_empty"], {
+    expectedArtifactKind: "html", artifactDeliveryRequired: true, artifactTargets: [target("report")],
+  });
+  const file = { path: "report.html", bytes: html.length, sha256: "original" };
+  const observed = { toolCallId: "write", toolName: "computer_write_file", isError: false, result: JSON.stringify(file) };
+  const selection = { toolCallId: "bind", toolName: "bind_delivery_target", isError: false,
+    result: JSON.stringify({ schema: "agentloop.deliverySelection/v1", outputBindings: [{ targetId: "report", path: file.path }], outputArtifacts: [file] }) };
+  const derive = (evidence: typeof observed[]) => deriveRuntimeStepEvidenceState({ policy, evidence });
+  const before = derive([observed]);
+  const after = derive([observed, selection]);
+  assert.deepEqual(after.knownArtifacts, before.knownArtifacts);
+  assert.deepEqual(after.missingToolEvidenceKinds, []);
+  assert.deepEqual(derive([selection]).knownArtifacts, [], "A selection cannot fabricate a physical file");
+  const changed = { ...observed, toolCallId: "change", result: JSON.stringify({ ...file, sha256: "changed" }) };
+  assert.equal(derive([observed, changed, selection]).knownArtifacts[0]?.sha256, "changed");
+  const deleted = { ...observed, toolCallId: "delete", result: JSON.stringify({ path: file.path, presence: "deleted" }) };
+  assert.deepEqual(derive([observed, deleted, selection]).knownArtifacts, [], "A stale selection cannot resurrect a deleted file");
+});
+
+test("RunService commits delivery after acceptance, explicit binding and a reused check, with semantic assessment", () => workspace(async root => {
+  const database = new AppDatabase(join(root, "repeated-check.db"));
+  let executionTurns = 0;
+  let verificationCalls = 0;
+  const goal = "Create report.html and deliver it after checking its format.";
+  try {
+    const runs = new RunService({ database, enableGoalEvaluationContract: true, workspaceRoot: root,
+      skills: new SkillService(database), maxSteps: 8,
+      plannerFactory: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: "produce", objective: goal,
+        dependencies: [], role: "produce", skillIds: [], targetIds: ["report"], requiredCapabilities: ["workspace_artifact_write", "artifact_acceptance"],
+        successCriteria: [{ id: "content", targetId: "report", description: "Create report.html.", source: "task", verification: "model_judged" }] }] }) }),
+      assessorFactory: () => approvingTestAssessor(),
+      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+        if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
+          mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal, evidenceStrategy: "none",
+          sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [],
+          requiredCapabilityReferences: [], taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true,
+            deliverables: [{ targetId: "report", purpose: goal, expectedArtifactCount: 1, action: "create", kind: "html", format: "html", surface: "workspace_artifact" }] },
+        } }] };
+        executionTurns += 1;
+        if (executionTurns === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "write-report", name: "computer_write_file", arguments: {
+          path: "report.html", mode: "create", deliveryTargetId: "report", content: html,
+        } }] };
+        if (executionTurns === 3) {
+          const frame = request.runtimeContext?.content.match(/<loop_step_frame[^>]*>\s*([\s\S]*?)\s*<\/loop_step_frame>/)?.[1];
+          assert.ok(frame);
+          const object = JSON.parse(frame).currentDecisionView.workProducts.currentObjects.find((object: { path: string }) => object.path === "report.html");
+          assert.ok(object?.currentVersionId);
+          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "bind-report", name: "bind_delivery_target", arguments: {
+            targetId: "report", artifacts: [{ path: object.path, versionId: object.currentVersionId }],
+          } }] };
+        }
+        if (executionTurns === 2 || executionTurns === 4) {
+          verificationCalls += 1;
+          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `check-report-${executionTurns}`, name: "verify_artifact_acceptance", arguments: {
+            artifactPath: "report.html", profileId: "html",
+          } }] };
+        }
+        return { content: "report.html was created and its current format checks passed.", finishReason: "stop", toolCalls: [] };
+      } }),
+    });
+    const run = await runs.executeConversation("owner", goal, { allowDangerousTools: true });
+    const events = await runs.events("owner", run.id);
+    assert.equal(run.status, "completed", JSON.stringify(events.filter(event => /failed|rejected/.test(event.type))));
+    assert.equal(verificationCalls, 2, "The model requested the verifier twice, but only the first request executed");
+    assert.equal(events.filter(event => event.type === "tool.completed" && event.data.toolName === "bind_delivery_target").length, 1);
+    const acceptanceResults = events.filter(event => event.type === "tool.completed" && event.data.toolName === "verify_artifact_acceptance")
+      .map(event => JSON.parse(String(event.data.result)));
+    assert.equal(acceptanceResults.filter(result => result.schema === "agentloop.artifactAcceptance/v1").length, 1);
+    assert.equal(acceptanceResults.filter(result => result.schema === "agentloop.artifactAcceptanceReuse/v1").length, 1);
+    assert.equal(events.filter(event => event.type === "runtime.artifact_acceptance.reused").length, 1);
+    assert.equal(events.some(event => event.type === "loop.convergence_requested" && event.data.reason === "accepted_artifact_check_reused"), true);
+    assert.equal(events.filter(event => event.type === "candidate.approved").length, 1);
+    assert.equal(events.filter(event => event.type === "terminal.delivery_committed").length, 1);
+  } finally { database.close(); }
+}));
 
 test("explicit pre-delivery checks survive recovery and cannot be waived by model approval", () => workspace(async root => {
   await writeFile(join(root, "report.html"), html);

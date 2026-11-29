@@ -38,6 +38,7 @@ const ERROR_EVENTS = new Set([
   "assessment.failed_boundary",
   "action.failed",
   "loop.limit_exceeded",
+  "loop.artifact_acceptance_stopped",
 ]);
 
 const WARNING_EVENTS = new Set([
