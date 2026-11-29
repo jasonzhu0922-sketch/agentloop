@@ -57,7 +57,26 @@ if (providerEnvFileSetting !== undefined && !existsSync(providerEnvFile)) {
 const providerEnvFiles = existsSync(providerEnvFile) ? [providerEnvFile] : [];
 const localEnvFiles = existsSync(join(appRoot, ".env")) ? [join(appRoot, ".env")] : [];
 const providerEnvironment = existsSync(providerEnvFile) ? parseEnv(readFileSync(providerEnvFile, "utf8")) : {};
-assertRuntimeHistoryConfiguration({ ...providerEnvironment, ...process.env });
+const runtimeStateBackend = process.env.AGENTLOOP_RUNTIME_STATE_BACKEND
+  ?? providerEnvironment.AGENTLOOP_RUNTIME_STATE_BACKEND
+  ?? "redis";
+const runtimeHistoryUrl = process.env.RUNTIME_HISTORY_DATABASE_URL
+  ?? process.env.AGENTLOOP_ROUTER_STATE_DATABASE_URL
+  ?? process.env.AGENTLOOP_STATE_DATABASE_URL
+  ?? process.env.RUNTIME_HISTORY_TIDB_URL
+  ?? process.env.RUNTIME_SUMMARY_TIDB_URL
+  ?? providerEnvironment.RUNTIME_HISTORY_DATABASE_URL
+  ?? providerEnvironment.AGENTLOOP_ROUTER_STATE_DATABASE_URL
+  ?? providerEnvironment.AGENTLOOP_STATE_DATABASE_URL
+  ?? providerEnvironment.RUNTIME_HISTORY_TIDB_URL
+  ?? providerEnvironment.RUNTIME_SUMMARY_TIDB_URL
+  ?? "mysql://root@127.0.0.1:4000/agentloop_router";
+assertRuntimeHistoryConfiguration({
+  ...providerEnvironment,
+  ...process.env,
+  AGENTLOOP_RUNTIME_STATE_BACKEND: runtimeStateBackend,
+  RUNTIME_HISTORY_DATABASE_URL: runtimeHistoryUrl,
+});
 // Local development has no container image to own execution dependencies.
 // Provision them before launching Hosts, then make the venv the first PATH entry.
 const runtimeToolsBin = await ensureLocalRuntimeTools({ appRoot });
@@ -100,7 +119,8 @@ const children = [];
 let closing = false;
 const common = localRuntimeHostEnvironment({
   ...process.env,
-  AGENTLOOP_RUNTIME_STATE_BACKEND: process.env.AGENTLOOP_RUNTIME_STATE_BACKEND ?? providerEnvironment.AGENTLOOP_RUNTIME_STATE_BACKEND ?? "redis",
+  AGENTLOOP_RUNTIME_STATE_BACKEND: runtimeStateBackend,
+  RUNTIME_HISTORY_DATABASE_URL: runtimeHistoryUrl,
   AGENTLOOP_RUNTIME_REDIS_URL: process.env.AGENTLOOP_RUNTIME_REDIS_URL ?? providerEnvironment.AGENTLOOP_RUNTIME_REDIS_URL ?? "redis://127.0.0.1:6379",
   AGENTLOOP_RUNTIME_REDIS_NAMESPACE: process.env.AGENTLOOP_RUNTIME_REDIS_NAMESPACE ?? providerEnvironment.AGENTLOOP_RUNTIME_REDIS_NAMESPACE ?? "agentloop-runtime-state",
   RUNTIME_DISPATCH_TOKEN: dispatchToken,

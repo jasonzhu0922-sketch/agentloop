@@ -9,6 +9,10 @@
       AGENTLOOP_RUNTIME_STATE_BACKEND: redis
       AGENTLOOP_RUNTIME_REDIS_URL: ${AGENTLOOP_RUNTIME_REDIS_URL:?set shared Runtime Redis URL}
       AGENTLOOP_RUNTIME_REDIS_NAMESPACE: ${AGENTLOOP_RUNTIME_REDIS_NAMESPACE:-agentloop-runtime-state}
+      # The Router PostgreSQL database remains the Web conversation history
+      # authority. Runtime's optional complete-history projection writes its
+      # own neutral table in that same database.
+      RUNTIME_HISTORY_DATABASE_URL: ${RUNTIME_HISTORY_DATABASE_URL:-${AGENTLOOP_ROUTER_STATE_DATABASE_URL:-${AGENTLOOP_STATE_DATABASE_URL:?set the Router PostgreSQL URL}}}
       RUNTIME_ARCHIVE_ROOT: /app/apps/agentloop-multi-runtime/workspace/runtime-archives
       RUNTIME_ID: general-__SUFFIX__
       PORT: __PORT__

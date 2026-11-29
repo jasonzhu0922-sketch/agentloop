@@ -124,7 +124,7 @@ const runs = new RunService({
   runEventLogSink: (line) => process.stdout.write(`${runtimeLogLabel} ${colorizeTerminalLogLine(line, logColorOptions)}\n`),
 });
 const archiveStore = new FileRuntimeArchiveStore(resolve(appRoot, process.env.RUNTIME_ARCHIVE_ROOT ?? "./data/runtime-archives"));
-const historyUrl = process.env.RUNTIME_HISTORY_TIDB_URL ?? process.env.RUNTIME_SUMMARY_TIDB_URL;
+const historyUrl = process.env.RUNTIME_HISTORY_DATABASE_URL ?? process.env.RUNTIME_HISTORY_TIDB_URL ?? process.env.RUNTIME_SUMMARY_TIDB_URL;
 const history = createRuntimeHistory({ state: runtimeState, namespace: stateConfig.backend === "redis" ? stateConfig.namespace : stateConfig.filename,
   ...(stateConfig.backend === "redis" && historyUrl ? { config: { url: historyUrl,
     timeoutMs: positiveInteger(process.env.RUNTIME_HISTORY_TIMEOUT_MS, 3000), connectionLimit: positiveInteger(process.env.RUNTIME_HISTORY_CONNECTION_LIMIT, 2),

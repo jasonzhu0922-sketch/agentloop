@@ -5,11 +5,23 @@ import { join } from "node:path";
 import test from "node:test";
 import { SqliteConnection } from "../src/storage/sqlite-connection.ts";
 import { SqlRuntimeHistoryStore } from "../src/storage/runtime-history.ts";
+import { runtimeHistoryDialect } from "../src/storage/runtime-history-factory.ts";
 import type { SqlConnection } from "../src/storage/connection.ts";
 import type { RuntimeHistoryUpdate } from "../src/storage/runtime-history.ts";
 
 const namespace = "test:{history-reopen}";
 const owner = "owner";
+
+test("history storage selects the configured TiDB or PostgreSQL dialect and rejects non-SQL URLs", () => {
+  assert.equal(runtimeHistoryDialect("mysql://history@tidb:4000/runtime_history"), "tidb");
+  assert.equal(runtimeHistoryDialect("tidb://history@tidb/runtime_history"), "tidb");
+  assert.equal(runtimeHistoryDialect("postgresql://history@postgres:5432/runtime_history"), "postgres");
+  assert.equal(runtimeHistoryDialect("postgres://history@postgres/runtime_history"), "postgres");
+  for (const url of ["redis://redis/history", "postgresql://postgres", "not-a-url"]) {
+    assert.throws(() => runtimeHistoryDialect(url), /TiDB or PostgreSQL|Invalid URL/);
+  }
+});
+
 function conversation(id: string, time: number): RuntimeHistoryUpdate {
   return { kind: "conversations", objectId: id, version: 1, deleted: false, ownerId: owner,
     conversationId: id, runId: "", planId: "", updatedAt: time,

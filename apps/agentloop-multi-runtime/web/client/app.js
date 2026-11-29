@@ -18,6 +18,7 @@ import { persistJson, persistSessions } from "./state/session-persistence.js";
 import { createSessionState } from "./state/session-state.js";
 import { createRunState, releaseTerminalRun } from "./state/run-state.js";
 import { isNearBottom, nextScrollTop } from "./ui/scroll-follow.js";
+import { installAutoHideScrollbars } from "./ui/auto-hide-scrollbars.js";
 import { autoResizeComposerInput, resetComposerInput, shouldSubmitComposerOnKeydown } from "./ui/composer-input.js";
 import { hasSelectedTextWithin } from "./ui/message-selection.js";
 import { createClientId } from "./ui/client-id.js";
@@ -89,6 +90,7 @@ window.fetch = (input, init = {}) => {
   return routerClient.request(path, init);
 };
 
+installAutoHideScrollbars();
 void bootstrapAuthenticatedApp();
 document.querySelectorAll("[data-suggest]").forEach((button) => button.addEventListener("click", () => { $("input").value = button.dataset.suggest || ""; autoResizeComposerInput($("input")); $("input").focus(); }));
 const themeButton = $("theme-toggle");
@@ -148,7 +150,7 @@ function reconcileRunsAfterPageReturn() {
 }
 
 function newConversation() {
-  const conversation = { id: createClientId(), title: "新对话", createdAt: Date.now(), updatedAt: Date.now(), messages: [], pendingAttachments: [] };
+  const conversation = { id: createClientId(), title: "新对话", createdAt: Date.now(), updatedAt: Date.now(), messages: [], pendingAttachments: [], historySource: "draft" };
   conversationState.sessions.unshift(conversation);
   saveSessions();
   return conversation;
@@ -164,6 +166,10 @@ function loadSessions(key) {
       if (conversation === null || typeof conversation !== "object" || !Array.isArray(conversation.messages)) return conversation;
       return {
         ...conversation,
+        // Browser snapshots are not proof that this Router owns the
+        // conversation. A database migration may intentionally leave them
+        // behind until the user discards the local recovery record.
+        historySource: "browser_recovery",
         messages: conversation.messages.map((message) => message?.role === "assistant" && Array.isArray(message.events)
           ? { ...message, events: mergeRuntimeEvents([], message.events) }
           : message),
@@ -321,7 +327,7 @@ async function loadConversationPage(reset = false) {
   conversationState.loadingMore = true;
   render();
   try {
-    const response = await fetchWithRouterStartupRetry(`${api}/v1/conversations?limit=${CONVERSATION_PAGE_SIZE}&offset=${offset}`, {
+    const response = await fetchWithRouterStartupRetry(`/v1/conversations?limit=${CONVERSATION_PAGE_SIZE}&offset=${offset}`, {
       headers: { "x-tenant-id": tenantId, "x-user-id": userId },
     }, reset);
     const body = await response.json().catch(() => undefined);
@@ -332,6 +338,10 @@ async function loadConversationPage(reset = false) {
     conversationState.hasMore = body.hasMore === true;
     conversationState.nextOffset = Number.isSafeInteger(body.nextOffset) ? body.nextOffset : offset + body.conversations.length;
     conversationState.activeId = activeConversation()?.id ?? newConversation().id;
+    // A successful Router read makes its conversation index authoritative.
+    // Persist the reconciled cache now, so conversations from a previous Router
+    // database cannot return after the next browser refresh.
+    saveSessions();
     if (reset) {
       // Browser snapshots are only an offline recovery aid. Once the Router is
       // reachable, refresh the active conversation so every persisted reply
@@ -339,13 +349,15 @@ async function loadConversationPage(reset = false) {
       await selectConversation(conversationState.activeId);
     }
   } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
     if (reset && conversationState.sessions.length === 0) {
       conversationState.sessions = [...conversationState.recovered];
       conversationState.activeId = conversationState.sessions[0]?.id ?? newConversation().id;
-      setStatus("会话列表加载失败，已显示本地恢复缓存", "error");
-    } else if (!reset) {
-      setStatus(`加载更多对话失败：${error instanceof Error ? error.message : String(error)}`, "error");
     }
+    // A visible cached list must not hide that it was not refreshed from the
+    // authoritative Router. Without this signal, its delete affordances look
+    // like live data even though they cannot be reconciled with the current DB.
+    setStatus(reset ? `会话列表加载失败，正在显示本地恢复缓存：${detail}` : `加载更多对话失败：${detail}`, "error");
   } finally {
     conversationState.loadingMore = false;
     render();
@@ -357,7 +369,7 @@ async function fetchWithRouterStartupRetry(url, init = {}, retryStartupFailure =
   const delays = retryStartupFailure ? ROUTER_STARTUP_RETRY_DELAYS_MS : [];
   for (let attempt = 0; attempt <= delays.length; attempt += 1) {
     try {
-      const response = await fetch(url, init);
+      const response = await routerClient.request(url, init);
       if (!retryStartupFailure || !isRouterStartupFailure(response)) return response;
       lastError = new Error(`router_unavailable:${response.status}`);
     } catch (error) {
@@ -380,10 +392,15 @@ function isNetworkFailure(error) {
 function mergeConversationSummaries(summaries, reset = false, state = conversationStateForEvaluation()) {
   const coordination = runtimeCoordinationState();
   const byId = new Map([...state.recovered, ...state.sessions].map((conversation) => [conversation.id, conversation]));
-  const nextSessions = reset ? [...state.sessions] : state.sessions;
+  // A Router database can be deliberately replaced during migration.  Browser
+  // snapshots are recovery-only and must not resurrect a deleted or old-DB
+  // Router conversation after the current Router has answered successfully.
+  // Retain only unsent drafts and explicit Local Runtime conversations, whose
+  // owning data plane is not the Router.
+  const nextSessions = reset ? state.sessions.filter(isLocalOnlyOrDraftConversation) : state.sessions;
   if (reset) {
     for (const recovered of state.recovered) {
-      if ((recovered.messages || []).some((message) => message?.role === "assistant" && message.localRunId) && !nextSessions.some((conversation) => conversation.id === recovered.id)) {
+      if (isLocalOnlyOrDraftConversation(recovered) && !nextSessions.some((conversation) => conversation.id === recovered.id)) {
         nextSessions.push(recovered);
       }
     }
@@ -401,6 +418,7 @@ function mergeConversationSummaries(summaries, reset = false, state = conversati
         : finiteNumber(summary.updatedAt, existing.updatedAt);
       existing.runCount = finiteNumber(summary.runCount, existing.runCount);
       existing.lastStatus = typeof summary.lastStatus === "string" ? summary.lastStatus : existing.lastStatus;
+      existing.historySource = "router";
       if (typeof summary.executionLocation === "string") {
         existing.executionLocation = summary.executionLocation;
         if (typeof summary.boundRuntimeId === "string") existing.boundRuntimeId = summary.boundRuntimeId;
@@ -420,6 +438,7 @@ function mergeConversationSummaries(summaries, reset = false, state = conversati
       updatedAt: finiteNumber(summary.updatedAt, 0),
       runCount: finiteNumber(summary.runCount, 0),
       lastStatus: typeof summary.lastStatus === "string" ? summary.lastStatus : undefined,
+      historySource: "router",
       ...(typeof summary.boundRuntimeId === "string" ? { boundRuntimeId: summary.boundRuntimeId } : {}),
       ...(typeof summary.executionLocation === "string" ? { executionLocation: summary.executionLocation } : {}),
       messages: [],
@@ -430,6 +449,12 @@ function mergeConversationSummaries(summaries, reset = false, state = conversati
     byId.set(conversation.id, conversation);
   }
   state.sessions.splice(0, state.sessions.length, ...sortSessions(nextSessions));
+}
+
+function isLocalOnlyOrDraftConversation(conversation) {
+  const messages = Array.isArray(conversation?.messages) ? conversation.messages : [];
+  if (messages.length === 0) return true;
+  return messages.some((message) => message?.role === "assistant" && typeof message.localRunId === "string" && message.localRunId.length > 0);
 }
 
 // Keeping the projection function independently evaluable is useful for the
@@ -474,7 +499,7 @@ async function selectConversation(conversationId) {
   setStatus("正在加载会话内容", "running");
   render();
   try {
-    const response = await fetch(`${api}/v1/conversations/${encodeURIComponent(conversation.id)}`, {
+    const response = await routerClient.request(`/v1/conversations/${encodeURIComponent(conversation.id)}`, {
       headers: { "x-tenant-id": tenantId, "x-user-id": userId },
     });
     const body = await response.json().catch(() => undefined);
@@ -1326,24 +1351,27 @@ function bindArtifactActions(container) {
 async function deleteConversation(conversationId) {
   const conversation = conversationState.sessions.find((item) => item.id === conversationId);
   if (!conversation || runState.deletingConversationIds.has(conversationId)) return;
-  if (runState.activeByConversation.has(conversationId) || (conversation.messages || []).some((message) => message.role === "assistant" && message.status === "running")) {
+  const recoveryOnly = conversation.historySource === "browser_recovery";
+  if (runState.activeByConversation.has(conversationId) || (!recoveryOnly && (conversation.messages || []).some((message) => message.role === "assistant" && message.status === "running"))) {
     setStatus("会话仍有运行中的任务，请先停止后再删除", "error");
     return;
   }
-  const hasRouterConversation = Number(conversation.runCount || 0) > 0 || (conversation.messages || []).some((message) => typeof message.assignmentId === "string");
+  const hasRouterConversation = !recoveryOnly && (Number(conversation.runCount || 0) > 0 || (conversation.messages || []).some((message) => typeof message.assignmentId === "string"));
   runState.deletingConversationIds.add(conversationId);
   render();
   try {
     const deletions = [];
     if (hasRouterConversation) {
-      deletions.push(fetch(`${api}/v1/conversations/${encodeURIComponent(conversationId)}`, { method: "DELETE", headers: { "x-tenant-id": $("tenant-id").value.trim(), "x-user-id": $("user-id").value.trim() } })
+      // A Router/database switch must never leave the only delete affordance
+      // disabled indefinitely behind a stalled proxy or locked legacy store.
+      deletions.push(routerClient.request(`/v1/conversations/${encodeURIComponent(conversationId)}`, { method: "DELETE", signal: AbortSignal.timeout(10_000), headers: { "x-tenant-id": $("tenant-id").value.trim(), "x-user-id": $("user-id").value.trim() } })
         .then(async (response) => { if (!response.ok) { const body = await response.json().catch(() => ({})); throw new Error(body.error || `HTTP ${response.status}`); } }));
     }
     await Promise.all(deletions);
     conversationState.sessions = conversationState.sessions.filter((item) => item.id !== conversationId);
     if (conversationState.activeId === conversationId) conversationState.activeId = conversationState.sessions[0]?.id ?? newConversation().id;
     saveSessions();
-    setStatus("会话已删除", "ok");
+    setStatus(recoveryOnly ? "已从本机恢复缓存移除；原 Router 数据库中的历史未被删除" : "会话已删除", "ok");
   } catch (error) {
     setStatus(`删除会话失败：${error instanceof Error ? error.message : String(error)}`, "error");
   } finally {

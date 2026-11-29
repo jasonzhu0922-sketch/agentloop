@@ -359,3 +359,23 @@ test("server refresh invalidates cached history so Assignment artifacts are hydr
   assert.equal(vm.runInContext('sessions[0].historyLoaded', context), false);
   assert.equal(vm.runInContext('sessions[0].messages[0].assignmentId', context), "assignment-cached");
 });
+
+test("successful Router refresh evicts cached conversations absent from a replacement Router database", async () => {
+  const source = await readFile(new URL("../web/client/app.js", import.meta.url), "utf8");
+  const context = vm.createContext({ activeRunsByConversation: new Map() });
+  vm.runInContext(`
+    const recoveredSessions = [{
+      id: "old-router-conversation",
+      title: "old Router conversation",
+      createdAt: 1,
+      updatedAt: 2,
+      messages: [{ role: "assistant", assignmentId: "old-assignment" }],
+    }];
+    let sessions = [...recoveredSessions];
+  `, context);
+  vm.runInContext(source.slice(source.indexOf("function mergeConversationSummaries("), source.indexOf("async function selectConversation(")), context);
+
+  context.mergeConversationSummaries([], true);
+
+  assert.equal(vm.runInContext("sessions.length", context), 0);
+});

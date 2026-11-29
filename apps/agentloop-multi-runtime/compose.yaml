@@ -8,7 +8,7 @@ x-runtime-environment: &runtime_environment
   # This exact in-container location is mounted from one shared volume on every
   # Runtime Host. RunService isolates task files by conversations/<conversationId>.
   WORKSPACE_ROOT: /app/apps/agentloop-multi-runtime/workspace
-  RUNTIME_HISTORY_TIDB_URL: ${RUNTIME_HISTORY_TIDB_URL:-${RUNTIME_SUMMARY_TIDB_URL:-}}
+  RUNTIME_HISTORY_DATABASE_URL: ${RUNTIME_HISTORY_DATABASE_URL:-${AGENTLOOP_ROUTER_STATE_DATABASE_URL:-${AGENTLOOP_STATE_DATABASE_URL:-${RUNTIME_HISTORY_TIDB_URL:-${RUNTIME_SUMMARY_TIDB_URL:-}}}}}
   RUNTIME_HISTORY_TIMEOUT_MS: ${RUNTIME_HISTORY_TIMEOUT_MS:-3000}
   RUNTIME_HISTORY_CONNECTION_LIMIT: ${RUNTIME_HISTORY_CONNECTION_LIMIT:-2}
   RUNTIME_HISTORY_BATCH_SIZE: ${RUNTIME_HISTORY_BATCH_SIZE:-100}

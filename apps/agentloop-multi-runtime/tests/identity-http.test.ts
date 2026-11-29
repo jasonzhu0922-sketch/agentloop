@@ -33,7 +33,10 @@ test("Web removes a left-list conversation only after its owning persistent data
   const app = await readFile(new URL("../web/client/app.js", import.meta.url), "utf8");
   assert.match(app, /async function deleteConversation\(conversationId\)/);
   assert.match(app, /deletingConversationIds\.add\(conversationId\)/);
-  assert.match(app, /fetch\(`\$\{api\}\/v1\/conversations\/\$\{encodeURIComponent\(conversationId\)\}`, \{ method: "DELETE"/);
+  assert.match(app, /const recoveryOnly = conversation\.historySource === "browser_recovery"/);
+  assert.match(app, /已从本机恢复缓存移除；原 Router 数据库中的历史未被删除/);
+  assert.match(app, /routerClient\.request\(`\/v1\/conversations\/\$\{encodeURIComponent\(conversationId\)\}`, \{ method: "DELETE"/);
+  assert.match(app, /signal: AbortSignal\.timeout\(10_000\)/, "a stalled Router/proxy must release the delete button");
   assert.match(app, /await Promise\.all\(deletions\);\n    conversationState\.sessions = conversationState\.sessions\.filter\(\(item\) => item\.id !== conversationId\);/);
 });
 

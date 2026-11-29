@@ -22,6 +22,8 @@ test("CentOS deployment exposes an Agent-reachable Router URL and proves both ro
   assert.match(centosCompose, /ROUTER_PUBLIC_URL: \$\{PUBLIC_ROUTER_URL:\?set the externally routable Router URL\}/);
   assert.match(centosCompose, /host\.docker\.internal:host-gateway/);
   assert.match(runtimeHost, /host\.docker\.internal:host-gateway/);
+  assert.match(runtimeHost, /RUNTIME_HISTORY_DATABASE_URL: \$\{RUNTIME_HISTORY_DATABASE_URL:-\$\{AGENTLOOP_ROUTER_STATE_DATABASE_URL:-\$\{AGENTLOOP_STATE_DATABASE_URL:/,
+    "Runtime history must inherit the Router PostgreSQL URL in a standard deployment");
   assert.match(centosCompose, /"\$\{WEB_BIND_ADDRESS:-0\.0\.0\.0\}:\$\{WEB_PORT:-3001\}:5174"/);
   assert.match(launcher, /PUBLIC_WEB_ORIGIN=http:\/\/%s:3001/);
   assert.match(launcher, /PUBLIC_ROUTER_URL=http:\/\/%s:5001/);

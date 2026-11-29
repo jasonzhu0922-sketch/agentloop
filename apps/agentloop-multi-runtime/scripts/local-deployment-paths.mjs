@@ -18,9 +18,9 @@ export function assertRuntimeHistoryConfiguration(environment) {
   const backend = environment.AGENTLOOP_RUNTIME_STATE_BACKEND ?? 'redis';
   if (!['redis', 'sqlite'].includes(backend)) throw new TypeError('AGENTLOOP_RUNTIME_STATE_BACKEND must be sqlite or redis');
   if (backend === 'sqlite') return;
-  const value = environment.RUNTIME_HISTORY_TIDB_URL ?? environment.RUNTIME_SUMMARY_TIDB_URL;
-  if (!value?.trim()) throw new Error('Redis Runtime requires RUNTIME_HISTORY_TIDB_URL (dedicated TiDB history database); configure it before starting Multi Runtime');
+  const value = environment.RUNTIME_HISTORY_DATABASE_URL ?? environment.RUNTIME_HISTORY_TIDB_URL ?? environment.RUNTIME_SUMMARY_TIDB_URL;
+  if (!value?.trim()) throw new Error('Redis Runtime requires RUNTIME_HISTORY_DATABASE_URL (TiDB or PostgreSQL history database); configure it before starting Multi Runtime');
   let url;
-  try { url = new URL(value); } catch { throw new TypeError('RUNTIME_HISTORY_TIDB_URL must be a valid mysql:// or tidb:// database URL'); }
-  if (!['mysql:', 'tidb:'].includes(url.protocol) || !url.hostname || !url.pathname.slice(1)) throw new TypeError('RUNTIME_HISTORY_TIDB_URL must identify a dedicated TiDB history database');
+  try { url = new URL(value); } catch { throw new TypeError('RUNTIME_HISTORY_DATABASE_URL must be a valid mysql://, tidb://, postgres://, or postgresql:// database URL'); }
+  if (!['mysql:', 'tidb:', 'postgres:', 'postgresql:'].includes(url.protocol) || !url.hostname || !url.pathname.slice(1)) throw new TypeError('RUNTIME_HISTORY_DATABASE_URL must identify a TiDB or PostgreSQL history database');
 }

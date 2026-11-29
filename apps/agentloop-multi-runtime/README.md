@@ -66,7 +66,7 @@ Host 装配浏览器验证器时探测实际 Chromium 启动路径。
 
 ## 本地启动
 
-Redis 执行状态启动前必须设置 `RUNTIME_HISTORY_TIDB_URL`（独立 TiDB 历史库；旧 `RUNTIME_SUMMARY_TIDB_URL` 是历史别名）。启动器在创建状态和安装工具前检查该配置，缺失时明确退出，不切换后端。已有忽略的 `.env` 不会自动获得模板新增变量。
+Multi Runtime 的 Host 默认使用原生 Redis 执行状态。Router PostgreSQL 是 Web 会话历史权威，保存输入、最终回复和调度状态；Runtime 的完整历史投影写入同一个数据库中的独立 `runtime_history_objects` 表。`RUNTIME_HISTORY_DATABASE_URL` 支持 PostgreSQL（`postgresql://`）和 TiDB（`mysql://` 或 `tidb://`）；未单独设置时，启动器和 Compose 从 `AGENTLOOP_ROUTER_STATE_DATABASE_URL`（兼容 `AGENTLOOP_STATE_DATABASE_URL`）继承同一连接串。源码本地既未配置 Router SQL URL 时使用本机 TiDB 的既有 Multi Runtime Router 库 `mysql://root@127.0.0.1:4000/agentloop_router`，因此先运行 `npm run start:multi-runtime:tidb-local-db` 或设置 PostgreSQL 地址。旧 `RUNTIME_HISTORY_TIDB_URL` 与 `RUNTIME_SUMMARY_TIDB_URL` 仍可用作 TiDB 兼容别名。启动器在创建状态和安装工具前检查 URL 形状，缺失或无效时明确退出，不切换后端。已有忽略的 `.env` 不会自动获得模板新增变量。
 
 隔离联调时设置独立的 `PORT`、`WEB_PORT`、`RUNTIME_BASE_PORT`、`RUNTIME_DATA_ROOT`、`AGENTLOOP_STATE_SQLITE_PATH`、`ATTACHMENT_ROOT`、`RUNTIME_WORKSPACE_ROOT`、Redis namespace 和历史库。显式 `RUNTIME_DATA_ROOT` 覆盖各 Host 的 catalogue、Skill 包存储、可选 SQLite 状态和归档；未指定时保留既有 `data/<runtimeId>/` 数据位置。
 
@@ -79,7 +79,7 @@ npm run start:multi-runtime
 npm run start:multi-runtime -- --runtimes 4
 ```
 
-`--runtime-count 4`、`-n 4` 和 `RUNTIME_COUNT=4` 等价。Host 使用 `general-01` 起始的独立端口；Router 默认 SQL 文件为 `data/local/agentloop.db`，Host 执行状态默认使用原生 Redis，文件工作区为 `data/local/workspace`。`AGENTLOOP_STATE_*` 配置 Router 控制面，`AGENTLOOP_RUNTIME_STATE_*` 配置 Host 执行状态，`RUNTIME_WORKSPACE_ROOT` 配置各 Host 共用的物理工作区。启动器先等待 Router 健康后才启动 Host，避免本地共享 SQLite/WAL 的初始化竞争。可用 `RUNTIME_BASE_PORT`、`PORT`、`WEB_PORT`、`PUBLIC_HOST`、`ROUTER_URL`、`LLM_PROVIDER_CONFIG_PATH` 和 `STEP_EXECUTION_STRATEGY_CONFIG_PATH` 覆盖默认值。`PUBLIC_HOST`/`ROUTER_URL` 用于浏览器访问 Router；当 `HOST=0.0.0.0` 时启动器默认向浏览器公布 `127.0.0.1`。按 `Ctrl-C` 会同时停止所有子进程。
+`--runtime-count 4`、`-n 4` 和 `RUNTIME_COUNT=4` 等价。Host 使用 `general-01` 起始的独立端口；Router 默认 SQL 文件为 `data/local/agentloop.db`，Host 执行状态默认使用原生 Redis，文件工作区为 `data/local/workspace`。`AGENTLOOP_STATE_*` 配置 Router 控制面，`AGENTLOOP_RUNTIME_STATE_*` 配置 Host 执行状态，`RUNTIME_HISTORY_DATABASE_URL` 默认继承 Router SQL 连接串并在同库写入完整 Runtime 历史投影，`RUNTIME_WORKSPACE_ROOT` 配置各 Host 共用的物理工作区。启动器先等待 Router 健康后才启动 Host，避免本地共享 SQLite/WAL 的初始化竞争。可用 `RUNTIME_BASE_PORT`、`PORT`、`WEB_PORT`、`PUBLIC_HOST`、`ROUTER_URL`、`LLM_PROVIDER_CONFIG_PATH` 和 `STEP_EXECUTION_STRATEGY_CONFIG_PATH` 覆盖默认值。`PUBLIC_HOST`/`ROUTER_URL` 用于浏览器访问 Router；当 `HOST=0.0.0.0` 时启动器默认向浏览器公布 `127.0.0.1`。按 `Ctrl-C` 会同时停止所有子进程。
 
 开发态的 `/cloud-skills` 和 `/cloud-models` 会自动启用本地控制适配器，默认凭证为 `development-operator-token`（页面会自动填入）。Skill 发布会管理实际的 `custom-skills/` 目录；模型配置会将填写的 Provider 环境变量合并写入开发 Runtime Host 使用的 `.env`，并保留其他变量。操作状态写入 `data/local/cloud-skills`，不会调用 Docker、生产数据库或服务器 Unix socket；可用 `RUNTIME_CONTROL_DEV_SKILLS_ROOT`、`RUNTIME_CONTROL_DEV_ROOT`、`RUNTIME_CONTROL_DEV_ENVIRONMENT` 和 `RUNTIME_CONTROL_DEV_TOKEN` 覆盖目录、环境文件与凭证。生产 Web 不设置 `RUNTIME_CONTROL_DEV_MODE`，仍只通过服务器 Runtime Control 服务执行。
 

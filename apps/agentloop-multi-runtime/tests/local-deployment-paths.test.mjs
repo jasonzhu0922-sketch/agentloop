@@ -11,9 +11,10 @@ test('launcher preserves existing default Host data and isolates all files under
   assert.equal(runtimeHostPaths('/app','general-01',{RUNTIME_DATA_ROOT:'/tmp/isolated',RUNTIME_ARCHIVE_ROOT:'/archive'}).RUNTIME_ARCHIVE_ROOT,'/archive');
 });
 test('Redis startup requires explicit history configuration without silently switching backend', () => {
-  assert.throws(()=>assertRuntimeHistoryConfiguration({}),/RUNTIME_HISTORY_TIDB_URL/);
-  for(const url of ['broken','postgres://user@db/history','mysql://db'])assert.throws(()=>assertRuntimeHistoryConfiguration({RUNTIME_HISTORY_TIDB_URL:url}),/TiDB|mysql/);
-  assert.doesNotThrow(()=>assertRuntimeHistoryConfiguration({RUNTIME_HISTORY_TIDB_URL:'mysql://user@db:4000/history'}));
+  assert.throws(()=>assertRuntimeHistoryConfiguration({}),/RUNTIME_HISTORY_DATABASE_URL/);
+  for(const url of ['broken','redis://user@db/history','mysql://db'])assert.throws(()=>assertRuntimeHistoryConfiguration({RUNTIME_HISTORY_DATABASE_URL:url}),/TiDB|PostgreSQL|mysql/);
+  assert.doesNotThrow(()=>assertRuntimeHistoryConfiguration({RUNTIME_HISTORY_DATABASE_URL:'mysql://user@db:4000/history'}));
+  assert.doesNotThrow(()=>assertRuntimeHistoryConfiguration({RUNTIME_HISTORY_DATABASE_URL:'postgresql://user@db:5432/history'}));
   assert.doesNotThrow(()=>assertRuntimeHistoryConfiguration({RUNTIME_SUMMARY_TIDB_URL:'tidb://user@db/history'}));
   assert.doesNotThrow(()=>assertRuntimeHistoryConfiguration({AGENTLOOP_RUNTIME_STATE_BACKEND:'sqlite'}));
 });

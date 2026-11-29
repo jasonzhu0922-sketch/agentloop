@@ -199,7 +199,7 @@ test("cloud Runtime Host enables PlanTemplate only through its deployment switch
   }
 });
 
-test("Docker Compose separates Router SQL from native Redis Runtime state", async () => {
+test("Docker Compose shares Router SQL with native Redis Runtime history", async () => {
   const [compose, tidbExample, packageJson] = await Promise.all([
     readFile(new URL("../compose.yaml", import.meta.url), "utf8"),
     readFile(new URL("../.env.docker.tidb.example", import.meta.url), "utf8"),
@@ -209,12 +209,15 @@ test("Docker Compose separates Router SQL from native Redis Runtime state", asyn
   assert.match(compose, /AGENTLOOP_ROUTER_STATE_DATABASE_URL: \$\{AGENTLOOP_ROUTER_STATE_DATABASE_URL:-\$\{AGENTLOOP_STATE_DATABASE_URL:-\}\}/);
   assert.match(compose, /AGENTLOOP_RUNTIME_STATE_BACKEND:.*redis/);
   assert.doesNotMatch(compose, /AGENTLOOP_RUNTIME_STATE_DATABASE_URL:/);
+  assert.match(compose, /RUNTIME_HISTORY_DATABASE_URL: \$\{RUNTIME_HISTORY_DATABASE_URL:-\$\{AGENTLOOP_ROUTER_STATE_DATABASE_URL:-\$\{AGENTLOOP_STATE_DATABASE_URL:-/,
+    "Runtime history must share the Router SQL database unless a dedicated override is configured");
   assert.match(compose, /PLANNING_MAX_TURNS: \$\{PLANNING_MAX_TURNS:-4\}/);
   assert.match(compose, /STEP_MAX_TURNS: \$\{STEP_MAX_TURNS:-32\}/);
   assert.match(tidbExample, /AGENTLOOP_ROUTER_STATE_DRIVER=tidb/);
   assert.match(tidbExample, /\/agentloop_router/);
   assert.match(tidbExample, /AGENTLOOP_RUNTIME_STATE_BACKEND=redis/);
   assert.match(tidbExample, /AGENTLOOP_RUNTIME_REDIS_URL=redis:/);
+  assert.match(tidbExample, /RUNTIME_HISTORY_DATABASE_URL=.*agentloop_router/);
   assert.match(packageJson, /start:multi-runtime:docker:tidb[\s\S]*?\.env\.docker\.tidb/);
   assert.match(packageJson, /rebuild:multi-runtime:docker:tidb[\s\S]*?--build --force-recreate -d/);
 });
@@ -638,6 +641,46 @@ test("deleting a terminal Router conversation removes its durable task tree but 
   }
 });
 
+test("startup retires unsettled legacy device assignments so their conversations can be deleted", async () => {
+  const database = new AppDatabase(":memory:");
+  const store = new ControlPlaneStore(database);
+  try {
+    await store.ready();
+    await database.prepare(`
+      INSERT INTO mr_runtime_nodes(
+        id, display_name, endpoint, kind, profile, capabilities_json,
+        max_concurrent_runs, status, active_run_count, queued_run_count, updated_at
+      ) VALUES ('retired-device', 'old device', 'local-runtime://retired-device', 'local', 'general', '[]', 1, 'ready', 0, 0, 1)
+    `).run();
+    await database.prepare(`
+      INSERT INTO mr_tasks(
+        id, tenant_id, owner_user_id, conversation_id, client_message_id, input,
+        requested_runtime_id, requested_profile, required_capabilities_json,
+        requested_model_key, allow_dangerous_tools, resource_refs_json, status,
+        created_at, updated_at
+      ) VALUES ('retired-task', 'tenant-device', 'user-device', 'retired-conversation', 'message-device', 'legacy device work', NULL, NULL, '[]', NULL, 1, '[]', 'running', 1, 1)
+    `).run();
+    await database.prepare(`
+      INSERT INTO mr_assignments(
+        id, task_id, runtime_id, dispatch_key, remote_run_id, status,
+        reservation_expires_at, created_at, updated_at
+      ) VALUES ('retired-assignment', 'retired-task', 'retired-device', 'retired-dispatch', 'retired-run', 'accepted', NULL, 1, 1)
+    `).run();
+
+    await store.ready();
+
+    const assignment = await database.prepare("SELECT status, error_code FROM mr_assignments WHERE id = 'retired-assignment'").get() as { status: string; error_code: string };
+    const task = await database.prepare("SELECT status FROM mr_tasks WHERE id = 'retired-task'").get() as { status: string };
+    assert.equal(assignment.status, "failed");
+    assert.equal(assignment.error_code, "retired_device_runtime");
+    assert.equal(task.status, "failed");
+    await store.deleteConversation("tenant-device", "user-device", "retired-conversation");
+    assert.equal(await store.conversation("tenant-device", "user-device", "retired-conversation"), undefined);
+  } finally {
+    await database.close();
+  }
+});
+
 
 test("execution provenance labels all supported data planes without Runtime ID inference", () => {
   assert.equal(executionLocationLabel("cloud"), "云端");
@@ -896,6 +939,10 @@ test("local launcher gives Router and Runtime Hosts the same shared workspace mo
   assert.match(source, /WORKSPACE_ROOT:\s*sharedWorkspaceRoot/);
   assert.match(source, /RUNTIME_CONTROL_DEV_ENVIRONMENT:\s*providerEnvFile/,
     "the development cloud model control must write credentials to the same env file used by Runtime Hosts");
+  assert.match(source, /RUNTIME_HISTORY_DATABASE_URL:\s*runtimeHistoryUrl/,
+    "source-local startup must provide the Router-shared history database to every Runtime Host");
+  assert.match(source, /mysql:\/\/root@127\.0\.0\.1:4000\/agentloop_router/,
+    "source-local TiDB fallback must target the existing Multi Runtime Router database, not an unprovisioned history database");
   assert.doesNotMatch(source, /local-agent-runtime|LOCAL_AGENT_/);
   assert.match(source, /const hostPaths = runtimeHostPaths\(appRoot, runtimeId\)/);
   assert.match(source, /\.\.\.hostPaths/);

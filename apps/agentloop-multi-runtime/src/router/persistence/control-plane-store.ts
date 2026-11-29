@@ -76,8 +76,45 @@ export class ControlPlaneStore implements ControlPlaneRepository {
 
   async ready(): Promise<void> {
     await migrateRouterState(this.database);
+    // Local Runtime registration/control was retired in favor of Desktop. A
+    // legacy accepted assignment has no Router-reachable endpoint and the
+    // reconciler deliberately skips it, so it can never become terminal on
+    // its own. Close only those orphaned local assignments; completed local
+    // history remains readable and cloud work is never touched.
+    await this.retireUnsettledDeviceAssignments();
     const runtimes = await this.database.prepare("SELECT id FROM mr_runtime_nodes").all() as Array<{ id: string }>;
     for (const runtime of runtimes) this.registeredRuntimeIds.add(runtime.id);
+  }
+
+  private async retireUnsettledDeviceAssignments(now = Date.now()): Promise<void> {
+    await this.database.transaction(async () => {
+      await this.database.prepare(`
+        UPDATE mr_assignments
+        SET status = 'failed', reservation_expires_at = NULL,
+            error_code = 'retired_device_runtime',
+            error_message = 'Device Runtime registration has retired; use Desktop for device execution',
+            updated_at = ?
+        WHERE status IN ('reserved', 'accepted', 'unknown')
+          AND runtime_id IN (SELECT id FROM mr_runtime_nodes WHERE kind = 'local')
+      `).run(now);
+      await this.database.prepare(`
+        UPDATE mr_tasks SET status = 'failed', updated_at = ?
+        WHERE status = 'running'
+          AND NOT EXISTS (
+            SELECT 1 FROM mr_assignments active
+            WHERE active.task_id = mr_tasks.id
+              AND active.status IN ('reserved', 'accepted', 'unknown')
+          )
+          AND EXISTS (
+            SELECT 1 FROM mr_assignments retired
+            JOIN mr_runtime_nodes runtime ON runtime.id = retired.runtime_id
+            WHERE retired.task_id = mr_tasks.id
+              AND retired.status = 'failed'
+              AND retired.error_code = 'retired_device_runtime'
+              AND runtime.kind = 'local'
+          )
+      `).run(now);
+    });
   }
 
   /** Invoked only by the versioned schema migration registry. */
