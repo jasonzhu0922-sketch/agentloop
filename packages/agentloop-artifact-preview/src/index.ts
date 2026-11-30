@@ -61,7 +61,18 @@ export interface DocxPreviewRun {
 
 export interface DocxPreviewTable {
   readonly type: "table";
-  readonly rows: readonly { readonly cells: readonly { readonly blocks: readonly DocxPreviewBlock[] }[] }[];
+  readonly columnWidthsTwips?: readonly number[];
+  readonly widthTwips?: number;
+  readonly rows: readonly { readonly minHeightTwips?: number; readonly cells: readonly DocxPreviewTableCell[] }[];
+}
+export interface DocxPreviewTableCell {
+  readonly blocks: readonly DocxPreviewBlock[];
+  readonly colSpan?: number;
+  readonly rowSpan?: number;
+  readonly mergeContinuation?: boolean;
+  readonly widthTwips?: number;
+  readonly verticalAlign?: "top" | "center" | "bottom";
+  readonly background?: string;
 }
 
 export interface DocxPreviewImage {
@@ -500,7 +511,17 @@ function normalizeDocxPage(page: DocxPreviewPage | undefined): DocxPreviewPage {
 
 function renderDocxBlock(block: DocxPreviewBlock): string {
   if (block.type === "table") {
-    return `<table class="preview-docx-table"><tbody>${block.rows.map((row) => `<tr>${row.cells.map((cell) => `<td>${cell.blocks.map(renderDocxBlock).join("")}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+    const span = (n: number | undefined) => Number.isSafeInteger(n) && n! > 1 && n! <= 512 ? n : undefined;
+    const positive = (n: number | undefined) => typeof n === "number" && Number.isFinite(n) && n > 0 && n <= 100_000 ? n : undefined;
+    const widths = block.columnWidthsTwips?.length && block.columnWidthsTwips.every(n => positive(n)) ? block.columnWidthsTwips : undefined;
+    const total = widths?.reduce((a, b) => a + b, 0) ?? 0;
+    const columns = widths ? `<colgroup>${widths.map(n => `<col style="width:${n / total * 100}%" />`).join("")}</colgroup>` : "";
+    return `<table class="preview-docx-table">${columns}<tbody>${block.rows.map(row => `<tr${positive(row.minHeightTwips) ? ` style="height:${twipsToCss(row.minHeightTwips!)}"` : ""}>${row.cells.filter(cell => !cell.mergeContinuation).map(cell => {
+      const styles = [cell.verticalAlign && ["top", "center", "bottom"].includes(cell.verticalAlign) ? `vertical-align:${cell.verticalAlign === "center" ? "middle" : cell.verticalAlign}` : "",
+        cell.background && /^[a-fA-F0-9]{6}$/.test(cell.background) ? `background:#${cell.background}` : "",
+        !widths && positive(cell.widthTwips) ? `width:${twipsToCss(cell.widthTwips!)}` : ""].filter(Boolean).join(";");
+      return `<td${span(cell.colSpan) ? ` colspan="${cell.colSpan}"` : ""}${span(cell.rowSpan) ? ` rowspan="${cell.rowSpan}"` : ""}${styles ? ` style="${styles}"` : ""}>${cell.blocks.map(renderDocxBlock).join("")}</td>`;
+    }).join("")}</tr>`).join("")}</tbody></table>`;
   }
   if (block.type === "image") {
     const dimensions = `${block.widthEmu ? ` width="${Math.max(1, Math.round(block.widthEmu / 9525))}"` : ""}${block.heightEmu ? ` height="${Math.max(1, Math.round(block.heightEmu / 9525))}"` : ""}`;
