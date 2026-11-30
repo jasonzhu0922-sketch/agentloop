@@ -140,6 +140,7 @@ export interface CurrentDecisionViewProjection {
     /** Receipt readiness is not a judgment that the requested facts are established. */
     readonly receiptNextAction: RuntimeStepEvidenceState["nextAction"];
     readonly instruction: string;
+    readonly evidenceDecision?: RuntimeStepEvidenceState["evidenceDecision"];
     readonly pendingComputation?: RuntimeStepEvidenceState["pendingComputation"];
     readonly evidenceProducingToolNames: readonly string[];
     readonly exploratoryToolNames: readonly string[];
@@ -257,10 +258,13 @@ export function deriveCurrentDecisionView(input: {
     : unboundDeliveryTargetIds.length > 0 && objects.some((object) => object.presence === "present") ? "bind_delivery_target"
     : evidence?.nextAction ?? input.stepSemanticFrame?.phaseRole ?? "inspect_current_state";
   const blockedBy: CandidateReadiness["blockedBy"][number][] = [];
+  const receiptBlockers = evidence?.evidenceDecision?.assessmentBlockers;
   if (unreadResultRefs.length > 0) blockedBy.push("unread_results");
-  if ((evidence?.missingToolEvidenceKinds.length ?? 0) > 0) blockedBy.push("missing_tool_evidence");
+  if (receiptBlockers === undefined ? (evidence?.missingToolEvidenceKinds.length ?? 0) > 0
+    : receiptBlockers.some(blocker => blocker.kind !== "pending_computation")) blockedBy.push("missing_tool_evidence");
   if (unboundDeliveryTargetIds.length > 0) blockedBy.push("unbound_delivery_target");
-  if (evidence?.pendingComputation !== undefined) blockedBy.push("pending_computation");
+  if (receiptBlockers === undefined ? evidence?.pendingComputation !== undefined
+    : receiptBlockers.some(blocker => blocker.kind === "pending_computation")) blockedBy.push("pending_computation");
   if (awaitingDecision.some(gap => gap.suggestedAction !== "repair_leaf" || gap.missingEvidenceKinds.length > 0
     || gap.repairPrerequisite === "new_observation" || gap.repairPrerequisite === "external_change")) blockedBy.push("recovery_decision");
   return {
@@ -322,6 +326,7 @@ export function projectCurrentDecisionView(view: CurrentDecisionView): CurrentDe
       workProduct: view.evidence.workProduct,
       receiptNextAction: view.evidence.nextAction,
       instruction: view.evidence.instruction,
+      ...(view.evidence.evidenceDecision === undefined ? {} : { evidenceDecision: view.evidence.evidenceDecision }),
       ...(view.evidence.pendingComputation === undefined ? {} : { pendingComputation: view.evidence.pendingComputation }),
       evidenceProducingToolNames: view.evidence.evidenceProducingToolNames,
       exploratoryToolNames: view.evidence.exploratoryToolNames,

@@ -351,6 +351,7 @@ export function deriveDecisionWorkingSet(input: {
   }
   for (const issue of input.currentView?.workProducts.issues ?? []) if (issue.applicability === "current") issue.evidenceToolCallIds.forEach(id => required.add(id));
   for (const diagnostic of input.currentView?.workProducts.diagnostics ?? []) if (diagnostic.applicability !== "historical") required.add(diagnostic.toolCallId);
+  for (const diagnostic of input.currentView?.evidence?.evidenceDecision?.diagnostics ?? []) required.add(diagnostic.toolCallId);
   for (const binding of input.currentView?.contract.resultBindings ?? []) for (const [id, entry] of byId) {
     if (entry.result.resultRef?.resultId === binding.result.resultId) required.add(id);
   }

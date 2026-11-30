@@ -114,6 +114,7 @@ export function projectLoopStepFrameForPrompt(decision: StepExecutionDecision) {
 }
 
 export interface CompactLoopEvidenceState {
+  readonly evidenceDecision?: RuntimeStepEvidenceState["evidenceDecision"];
   readonly nextAction: RuntimeStepEvidenceState["nextAction"];
   readonly pendingComputation?: RuntimeStepEvidenceState["pendingComputation"];
   readonly requiredWorkflowAction?: RuntimeStepEvidenceState["requiredWorkflowAction"];
@@ -627,6 +628,7 @@ const EVIDENCE_PRODUCING_TOOL_NAMES = new Set([
 
 function compactLoopEvidenceState(state: RuntimeStepEvidenceState): CompactLoopEvidenceState {
   return {
+    ...(state.evidenceDecision === undefined ? {} : { evidenceDecision: state.evidenceDecision }),
     nextAction: state.nextAction,
     ...(state.pendingComputation === undefined ? {} : { pendingComputation: state.pendingComputation }),
     ...(state.requiredWorkflowAction === undefined ? {} : { requiredWorkflowAction: state.requiredWorkflowAction }),

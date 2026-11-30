@@ -251,8 +251,8 @@ test("generation and in-place transformation retain operation results without cr
   const state = (result: unknown) => deriveRuntimeStepEvidenceState({ policy,
     evidence: [{ toolCallId: "operation", toolName: "computer_run_command", isError: false, result: JSON.stringify(result) }] })!;
   assert.equal(state(generation).pendingComputation, undefined);
-  assert.equal(state(generation).nextAction, "repair_command_contract");
-  assert.match(state(generation).instruction, /do not blindly repeat/i);
+  assert.equal(state(generation).nextAction, "acquire_source_evidence");
+  assert.match(state(generation).instruction, /Do not repeat a successful mutation solely/i);
   assert.ok(state(generation).missingToolEvidenceKinds.includes("source_summary"), "Rejected computation cannot satisfy the evidence requirement");
   await assert.rejects(() => executor.runCommand({ command: "trusted-node", args: ["generate.cjs"], cwd: ".", timeoutMs: 2000,
     computationInputs: [{ path: "generate.cjs" }] }), /executable entrypoint is not a computation data input/);

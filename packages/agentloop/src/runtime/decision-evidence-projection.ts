@@ -23,6 +23,14 @@ export function projectDecisionEvidence(input: {
   // items. A provenance reference alone is not a request to duplicate its
   // whole source. An assessor can inspect the exact source through history.
   const required = new Set(input.requiredToolCallIds);
+  // Acknowledging or compressing an operation cannot authenticate its rejected
+  // computation claim. Preserve the original diagnostic for independent review.
+  for (const item of input.evidence) {
+    try {
+      const record = JSON.parse(item.result);
+      if (record?.computationEvidenceFailure || record?.computationEvidenceError) required.add(item.toolCallId);
+    } catch { /* Legacy unstructured evidence keeps its existing projection. */ }
+  }
   for (const frame of currentActionDecisions(input.workingSet)) {
     for (const ref of frame.evidence) required.add(ref.toolCallId);
     required.add(frame.source.toolCallId);
