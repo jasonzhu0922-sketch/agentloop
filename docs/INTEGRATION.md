@@ -265,3 +265,27 @@ SQLite 注意：单写者；每应用实例独立库文件，勿多进程共享�
 - [ ] Skill 目录就绪且每个 SKILL.md 带 `agentloop:` metadata
 - [ ] （可选）`tools:` 注入专业工具、`selectVisibleSkills` 接权限系统
 - [ ] 用真实业务 userId 发起首个 Run 并检查事件流
+
+## 11. 待实施需求：接入 XAgent Hub 时适配 XAgent 的 Skill 和 MCP
+
+Skill 选择、包授权、脚本执行、MCP、交付和恢复的共同契约见 [AgentLoop 执行 XAgent Skill 的机制](./XAGENT_SKILL_RUNTIME.md)。
+
+2026-11-30 确认。**本项目只交付供 XAgent Web 使用的 AgentLoop Runtime。** 用户在同一个 XAgent Web 新建会话时选择引擎。`web` 对应 XAgent，`loop` 对应 AgentLoop，两个引擎共用 XAgent Hub。Skill 和 MCP 均以 XAgent 已发布的契约为准。
+
+| 项目 | 本次接入的职责 |
+| --- | --- |
+| XAgent | 在现有 Web 增加新会话的 Agent 选择，沿用 Hub 多 Agent 接口。 |
+| XG Ops | 通过现有配置将 `loop` 加入本机 Web 入口，把本机已发布 Skill 和 MCP 同时绑定到 `web` 和 `loop`。 |
+| AgentLoop（本项目） | 承担其余全部接入工作，包括对接 Hub 的会话、Run 和事件协议，适配 Skill 和 MCP，以及按现有 Web 协议回传结果和文件。 |
+
+本项目删除自有 Web、Desktop、独立本地 Runtime 产品、旧 Router、账号服务和其他与 Web Runtime 无关的交付物。先提取执行所需的代码，再清理旧入口、依赖、部署和发布链路。删除源码与清理线上历史数据是两项独立操作。
+
+业务方沿用 XG Ops 现有的发布流程。AgentLoop 应能使用同一份已发布的 Skill 包和 MCP 定义，所需的格式和行为转换均在本项目内完成。
+
+- **Skill**：AgentLoop 按 Hub 为本次 Run 冻结的版本、包摘要和授权范围加载手册与资源，并适配子 Skill、脚本执行环境、受保护包及产物回传。引擎专用的名称、路径和动作映射由 AgentLoop 管理。
+- **MCP**：AgentLoop 按 XAgent 发布的服务、工具及输入输出协议调用 MCP，遵守当前用户、所选 Agent 和本次 Run 的有效授权，保留权限拒绝和工具错误的业务含义。
+- **验收场景**：在共享 Web 中，用同一用户分别选择两个引擎，运行同一版本的已发布 Skill。核对授权 MCP 调用的结果、无权限时的拒绝，以及生成文件能否从原会话下载。复合 Skill 单独验证成员权限。
+
+[Web Runtime 实施和删减方案](superpowers/plans/2026-11-30-xagent-web-runtime.md)
+
+本机 Docker 的总编排和共用 Web 入口由「SUPERAGENT-1846 移动端 Hub 接口对接清单」会话协作实施。[本机 Docker 联调](../apps/xagent-web-runtime/README.md)

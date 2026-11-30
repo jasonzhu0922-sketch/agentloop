@@ -1,0 +1,10 @@
+services:
+  loop:
+    environment:
+      XAGENT_RUNTIME_SHARED_MODEL_KEY_FILE: /run/secrets/shared_model_key
+    secrets:
+      - shared_model_key
+
+secrets:
+  shared_model_key:
+    file: ${AGENTLOOP_LOCAL_SHARED_MODEL_KEY_FILE:?set the local platform model key file}

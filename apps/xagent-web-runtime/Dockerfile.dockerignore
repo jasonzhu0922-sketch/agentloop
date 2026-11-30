@@ -1,0 +1,17 @@
+**
+!package.json
+!package-lock.json
+!packages/
+!packages/agentloop/
+!packages/agentloop/package.json
+!packages/agentloop/tsconfig.json
+!packages/agentloop/src/
+!packages/agentloop/src/**
+!packages/agentloop/scripts/
+!packages/agentloop/scripts/transfer-runtime-state.mjs
+!apps/
+!apps/xagent-web-runtime/
+!apps/xagent-web-runtime/package.json
+!apps/xagent-web-runtime/tsconfig.json
+!apps/xagent-web-runtime/src/
+!apps/xagent-web-runtime/src/**

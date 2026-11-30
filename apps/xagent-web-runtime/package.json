@@ -1,0 +1,19 @@
+{
+  "name": "xagent-web-runtime",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": { "node": ">=26" },
+  "dependencies": { "@zhujun/agentloop": "*" },
+  "devDependencies": {
+    "@types/node": "^26.3.0",
+    "mysql2": "^3.24.4"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "start": "node src/main.ts",
+    "test": "node --test tests/*.test.ts",
+    "test:hub-contract": "node src/probe.ts"
+  }
+}

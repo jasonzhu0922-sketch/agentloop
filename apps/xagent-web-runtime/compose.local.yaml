@@ -1,0 +1,66 @@
+services:
+  loop:
+    build:
+      context: ../..
+      dockerfile: apps/xagent-web-runtime/Dockerfile
+      args:
+        NODE_IMAGE: ${AGENTLOOP_LOCAL_NODE_IMAGE:-node:26.10.0-bookworm-slim}
+    image: agentloop-xagent-web-runtime:local
+    environment:
+      XAGENT_HUB_URL: ${XAGENT_LOCAL_HUB_URL:?set the local Hub service URL}
+      XAGENT_RUNTIME_LOCAL_DOCKER: "1"
+      XAGENT_RUNTIME_NAME: ${AGENTLOOP_LOCAL_RUNTIME_NAME:?set the dedicated Runtime name}
+      XAGENT_RUNTIME_ASSIGNMENT_ID: ${AGENTLOOP_LOCAL_ASSIGNMENT_ID:-}
+      XAGENT_RUNTIME_GENERATION: ${AGENTLOOP_LOCAL_RUNTIME_GENERATION:-}
+      XAGENT_RUNTIME_MODEL_CONFIG: /etc/agentloop/models.json
+      XAGENT_RUNTIME_CREDENTIAL_FILE: /run/secrets/runtime_credential
+      XAGENT_RUNTIME_GATEWAY_SERVICE_TOKEN_FILE: /run/secrets/gateway_service_token
+      AGENTLOOP_SKILL_SANDBOX_SOCKET: /skill-ipc/presentation.sock
+    volumes:
+      - ${AGENTLOOP_LOCAL_MODEL_CONFIG:?set the model config path}:/etc/agentloop/models.json:ro
+      - loop-skill-ipc:/skill-ipc:ro
+    secrets:
+      - runtime_credential
+      - gateway_service_token
+    networks:
+      - xagent
+    depends_on:
+      loop-skill-sandbox:
+        condition: service_healthy
+    stop_grace_period: 60s
+
+  loop-skill-sandbox:
+    build:
+      context: ../../apps/xagent-web-runtime/skill-sandbox
+    image: agentloop-xagent-skill-sandbox:local
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID, KILL, DAC_OVERRIDE]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=512m
+    volumes:
+      - loop-skill-ipc:/skill-ipc
+    mem_limit: 768m
+    pids_limit: 64
+    init: true
+    healthcheck:
+      test: [CMD, test, -S, /skill-ipc/presentation.sock]
+      interval: 2s
+      timeout: 1s
+      retries: 10
+
+volumes:
+  loop-skill-ipc:
+
+secrets:
+  runtime_credential:
+    file: ${AGENTLOOP_LOCAL_RUNTIME_CREDENTIAL_FILE:?set the Runtime credential path}
+  gateway_service_token:
+    file: ${AGENTLOOP_LOCAL_GATEWAY_TOKEN_FILE:?set the gateway service token path}
+
+networks:
+  xagent:
+    external: true
+    name: ${XAGENT_LOCAL_NETWORK:?set the existing XAgent Docker network}
