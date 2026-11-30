@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 
 const suites = Object.freeze({
   unit: [
+    "tests/candidate-preparation.test.ts",
     "tests/runtime-evidence-repair.test.ts",
     "tests/bound-result-preparation.test.ts",
     "tests/runtime-history-index.test.ts",

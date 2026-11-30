@@ -80,6 +80,8 @@ export interface LoopStepFrame {
   readonly workProductContext?: Readonly<Record<string, unknown>>;
   readonly currentDecisionView?: CurrentDecisionViewProjection;
   readonly currentStage: {
+    /** Advisory workflow phase; independent of budget convergence and authorization. */
+    readonly phase?: "execution" | "candidate_preparation";
     readonly objective: string;
     readonly toolUsePolicy: string;
     readonly availableToolCount: number;
@@ -248,6 +250,8 @@ export class DefaultLoopStepPolicy implements LoopStepPolicy {
     const mode = input.convergenceOnly || input.toolCatalog.mode === "none"
       ? "terminal_candidate"
       : "current_to_next";
+    const candidatePreparation = input.currentDecisionView?.candidateReadiness.readyForAssessment === true
+      && ["submit_completion_candidate", "revise_completion_candidate"].includes(input.currentDecisionView.nextAction);
     return {
       schema: "agentloop.loopStepFrame/v2",
       mode,
@@ -282,8 +286,13 @@ export class DefaultLoopStepPolicy implements LoopStepPolicy {
         }
         : { currentDecisionView: input.currentDecisionView }),
       currentStage: {
-        objective: loopCurrentStageObjective(mode, input.priorToolEvidence.length),
-        toolUsePolicy: input.convergenceOnly
+        phase: candidatePreparation ? "candidate_preparation" : "execution",
+        objective: candidatePreparation
+          ? "Prepare the current Step's user-facing completion candidate from authorized sources and current results for independent semantic Assessment."
+          : loopCurrentStageObjective(mode, input.priorToolEvidence.length),
+        toolUsePolicy: candidatePreparation
+          ? "Current assessment prerequisites are satisfied. Compare the requested scope, authorized source content and current work product, then submit a truthful completion candidate. An unverified declaration stays unverified. If this comparison reveals a concrete missing fact or defect, use the Run-authorized tools to address that gap and consume the result before submitting. Execution success and physical acceptance do not approve the candidate or commit delivery."
+          : input.convergenceOnly
           ? "Prefer a completion candidate from existing evidence. The Run-authorized catalog remains available for a bounded read or required missing evidence; consume its results before completing."
           : input.currentDecisionView !== undefined
             ? input.currentDecisionView.instruction

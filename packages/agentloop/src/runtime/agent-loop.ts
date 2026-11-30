@@ -1602,6 +1602,20 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     const requestEvidenceToolCallIds = new Set(toolEvidence.map(item => item.toolCallId));
     const requestEvidenceBindings = decisionContextReferenceBindings((contextAssembler.decisionWorkingSet?.evidenceReferences ?? [])
       .filter(ref => requestEvidenceToolCallIds.has(ref.toolCallId)));
+    // Host-prepared inputs are request-scoped provenance, never synthetic Tool
+    // observations. Freeze them before streaming can commit current-turn effects.
+    const preparedInputs = options.runtimeContext?.boundResults;
+    const requestInputResults = preparedInputs?.origin === "runtime_input"
+      && preparedInputs.scope.runId === currentDecisionView.identity.runId
+      && preparedInputs.scope.planId === currentDecisionView.identity.planId
+      && preparedInputs.scope.planVersion === currentDecisionView.identity.planVersion
+      && preparedInputs.scope.stepId === currentDecisionView.identity.stepId
+      && preparedInputs.scope.actorUserId === options.grant.actorUserId
+      && preparedInputs.scope.conversationId === options.grant.conversationId
+      && preparedInputs.bindingDigest === createHash("sha256").update(JSON.stringify(currentDecisionView.contract.resultBindings)).digest("hex")
+      ? preparedInputs.entries.filter(entry => entry.integrity === "verified" && entry.version
+        && (entry.characters === 0 || entry.windows.some(window => window.content.length > 0)))
+        .map(entry => ({ result: { ...entry.result }, version: entry.version!, scope: { ...preparedInputs.scope } })) : [];
     let earlyOutcomes = new Map<string, ToolOutcome>();
     let response: ModelResponse | undefined;
     for (let candidateAttempt = 1; candidateAttempt <= EMPTY_CANDIDATE_REPAIR_ATTEMPTS; candidateAttempt += 1) {
@@ -1772,6 +1786,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       contextEvidenceToolCallIds: decisionContextEvidenceReferences(response.toolCalls, [...contextTransport.names], requestEvidenceBindings)
         .filter(id => requestEvidenceToolCallIds.has(id)),
       contextEvidenceBindings: Object.fromEntries(Object.entries(requestEvidenceBindings).filter(([ref]) => citedContextReferences.has(ref))),
+      ...(requestInputResults.length === 0 ? {} : {
+        contextInputResults: requestInputResults.filter(entry => citedContextReferences.has(entry.result.resultId)),
+      }),
       contextItemRevisions: Object.fromEntries((contextAssembler.decisionWorkingSet?.items ?? []).map(item => [item.id, item.revision])),
       identity: { ...currentDecisionView.identity,
         ...(decisionContext === undefined && options.grant.stepId !== undefined ? { stepId: options.grant.stepId } : {}),

@@ -16,6 +16,12 @@ export interface ExecutionHistoryBasis {
   readonly contextEvidenceToolCallIds?: readonly string[];
   /** Only cited short references from the frozen request, never a global alias registry. */
   readonly contextEvidenceBindings?: Readonly<Record<string, string>>;
+  /** Cited Runtime-prepared inputs, separate from local Tool observations. */
+  readonly contextInputResults?: readonly {
+    readonly result: import("./runtime-result.ts").RuntimeResultRef;
+    readonly version: string;
+    readonly scope: import("./bound-result-preparation.ts").BoundResultPreparation["scope"];
+  }[];
   readonly contextItemRevisions?: Readonly<Record<string, string>>;
   readonly workProductVersions?: readonly { readonly path: string; readonly versionId: string; readonly evidenceToolCallIds: readonly string[] }[];
   readonly toolEffects: Readonly<Record<string, "read" | "write" | "unknown">>;

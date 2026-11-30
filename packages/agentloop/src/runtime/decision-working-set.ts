@@ -46,6 +46,7 @@ export interface DecisionWorkingSet {
     readonly purpose: string;
     readonly disposition: "carry" | "retain";
     readonly evidence: readonly { readonly toolCallId: string; readonly result?: RuntimeResultRef }[];
+    readonly inputResults?: NonNullable<import("./execution-history-projection.ts").ExecutionHistoryBasis["contextInputResults"]>;
     readonly source: { readonly toolCallId: string; readonly toolName: string; readonly identity: CurrentDecisionView["identity"]; readonly result?: RuntimeResultRef };
     readonly outcome: { readonly invocationStatus: string; readonly operationStatus: string; readonly receipt: "committed" | "missing" };
     /** Matching arguments are a navigation hint, never permission to skip/retry effects. */
@@ -77,13 +78,13 @@ interface Exchange {
   readonly start: number;
   readonly end: number;
 }
-export const ACTION_DECISION_INSTRUCTION = "With each ordinary action emit _agentloopContext.decision: target=stable work subject; progress=supported work with limits; remaining=open needs/unknowns; purpose=how this action advances them; evidence=visible refs ([] if none); disposition=retain or carry. These are model interpretations, not facts, authority or completion. carry declares ALL still-needed content of cited observations is preserved in progress/remaining and current items; otherwise retain. Current sources stay exact; only inactive carried detail can retire. Preserve durable conflicts, unknowns and promises with updates. currentDecision.outcome is the committed operation outcome, not proof its purpose succeeded. Reconcile it in the next normal decision, without a maintenance call. priorMatchingSuccess locates same-input/same-version success; inspect it and explain any repeat. It grants no reuse/retry permission.";
+export const ACTION_DECISION_INSTRUCTION = "With each ordinary action emit _agentloopContext.decision: target=stable work subject; progress=supported work with limits; remaining=open needs/unknowns; purpose=how this action advances them; evidence=visible refs ([] if none); disposition=retain or carry. These are model interpretations, not facts, authority or completion. carry declares ALL still-needed content of cited observations is preserved in progress/remaining and current items; otherwise retain. Current sources stay exact; only inactive carried detail can retire. Preserve durable conflicts, unknowns and promises with updates. actionHistory separates beforeExecution interpretation from afterExecution outcome; the outcome is not proof its purpose succeeded. Reconcile it in the next normal decision, without a maintenance call. priorMatchingSuccess locates same-input/same-version success; inspect it and explain any repeat. It grants no reuse/retry permission.";
 
 export const DECISION_WORKING_SET_INSTRUCTION = [
   "Decide from the exact user goal/authority, current state/products and exact currentEvidence; consult history for missing details. Runtime materializes committed Results without a model summary or maintenance turn. arguments identify source selection; result is the observed receipt, never proof of domain truth, completeness, authorization or completion. Different scopes/versions remain distinct. A replacement file does not repair a conclusion from another scope. Check conflicts before combining values.",
-  "Use currentEvidence directly. latestCommittedAction is the Runtime receipt frontier, not a model claim. Model items and assistant statements are authored BEFORE their source action executes: pending/next language there does not undo later committed outcomes. Check the frontier before repeating actions. Repeated identical reads share one copy; obsolete consumed file reads move to history. Historical does not mean resolved. Missing necessary content remains a gap; read it before relying on it.",
+  "Current needs come from currentDecisionView.currentGap and the current stage. actionHistory.beforeExecution is historical interpretation, never the current backlog; its remaining text does not undo afterExecution receipts. Do not infer that a semantic issue is resolved from operation success. Use currentEvidence directly. latestCommittedAction is the Runtime receipt frontier, not a model claim. Model items and assistant statements are authored BEFORE their source action executes: pending/next language there does not undo later committed outcomes. Check the frontier before repeating actions. Repeated identical reads share one copy; obsolete consumed file reads move to history. Historical does not mean resolved. Missing necessary content remains a gap; read it before relying on it.",
   "Optional _agentloopContext.updates records CHANGED semantic findings, conflicts, unknowns, decisions or promises alongside a normal action. Runtime strips it before execution. Do not duplicate exact receipts, journal steps, emit updates as prose, or call tools solely to maintain state. Final answers use pending receipts directly.",
-  "Reuse stable item ids for the same subject/scope; preserve necessary exact values, conflicts and uncertainty. Distinct sources stay distinct. evidence accepts visible @e aliases, exact Result IDs or call IDs bound to this request. Never invent references, cite another Run or an unexecuted call. Runtime checks provenance and presented revisions; all item content remains model interpretation.",
+  "Reuse stable item ids for the same subject/scope; preserve necessary exact values, conflicts and uncertainty. Distinct sources stay distinct. evidence accepts visible @e aliases, exact Result IDs or call IDs bound to this request. Use Runtime-prepared bound input Result IDs only when currently authorized; they are inputResults, not local Tool observations. Never invent references or cite an unexecuted call. Runtime checks provenance and presented revisions; all item content remains model interpretation.",
   "disposition=carry declares text contains ALL still-needed content of its cited observations; completed exchanges may then leave input if effect/protocol safety permits. retain keeps the original content. Do not claim carry merely to shorten input. version binds only an observed current file version. Superseded/deleted version-bound items leave the current view without resolving unrelated issues.",
   "To resolve an existing issue/unknown/promise, name its current id in resolves, explain the resolution and cite NEW successful evidence. A same-id finding may resolve its prior unknown incarnation. Tool success alone closes neither unrelated issues nor canonical gaps. Rejected updates preserve prior state/evidence and need no repair-only turn.",
   'History remains durable. read_result(resultId=history.anchor.resultId,view="step_history",pointer="/entries",offset/limit) locates exchanges; view="producer_exchange",toolCallId retrieves exact arguments/text/receipts. Default view reads the authorized Result. Reuse acquired same-version windows. Never repeat effects to recover output; unknown effects do not authorize retries.',
@@ -174,10 +175,19 @@ export function deriveDecisionWorkingSet(input: {
       // prose or receipts; require it only when the persisted request offered it.
       if (proposal === undefined && !basis.contextDecisionRequired) continue;
       const refs = proposal?.evidence;
+      const inputResults = (basis.contextInputResults ?? []).filter(entry =>
+        typeof entry?.version === "string" && entry.version.length > 0 && parseRuntimeResultRef(entry.result) !== undefined
+        && entry.scope !== undefined
+        && entry.scope.runId === basis.identity.runId && entry.scope.planId === basis.identity.planId
+        && entry.scope.stepId === basis.identity.stepId && entry.scope.planVersion === basis.identity.planVersion
+        && (input.currentView?.identity.planVersion === undefined || input.currentView.identity.planVersion === entry.scope.planVersion)
+        && input.currentView?.contract.resultBindings.some(binding => binding.result.resultId === entry.result.resultId));
+      const isInput = (id: string) => inputResults.some(entry => entry.result.resultId === id);
       const valid = proposal && text(proposal.target, 240) && text(proposal.progress, 1600)
         && text(proposal.remaining, 1600) && text(proposal.purpose, 1000) && strings(refs, 32)
         && ["carry", "retain"].includes(String(proposal.disposition))
         && refs.every(id => {
+          if (isInput(id)) return true;
           const source = byId.get(id);
           const identity = source?.checkpoint.basis?.identity;
           return source && source.result.position < checkpoint.position && source.checkpoint !== checkpoint
@@ -204,8 +214,11 @@ export function deriveDecisionWorkingSet(input: {
         authority: "model", target: proposal.target as string, progress: proposal.progress as string,
         remaining: proposal.remaining as string, purpose: proposal.purpose as string,
         disposition: proposal.disposition as "carry" | "retain",
-        evidence: [...new Set(refs as string[])].map(id => ({ toolCallId: id,
+        evidence: [...new Set(refs as string[])].filter(id => !isInput(id)).map(id => ({ toolCallId: id,
           ...(observationRef(byId.get(id)!.result) ? { result: observationRef(byId.get(id)!.result) } : {}) })),
+        ...(inputResults.some(entry => refs.includes(entry.result.resultId)) ? {
+          inputResults: inputResults.filter(entry => refs.includes(entry.result.resultId)),
+        } : {}),
         source: { toolCallId: call.id, toolName: call.name, identity: basis.identity,
           ...(sourceResult && observationRef(sourceResult) ? { result: observationRef(sourceResult) } : {}) },
         outcome: { invocationStatus: sourceResult?.executionOutcome?.invocationStatus ?? "unknown",
@@ -453,6 +466,7 @@ export function deriveDecisionWorkingSet(input: {
     remaining: decision.remaining,
     purpose: decision.purpose,
     outcome: decision.outcome,
+    ...(decision.inputResults === undefined ? {} : { inputResults: semanticSet(decision.inputResults) }),
     evidence: semanticSet(decision.evidence.flatMap(ref => {
       const fact = observationFacts.get(ref.toolCallId);
       return fact === undefined ? [] : [fact];
@@ -510,6 +524,21 @@ export function deriveDecisionWorkingSet(input: {
 }
 export function currentActionDecisions(view?: Pick<DecisionWorkingSet, "currentDecision" | "parallelDecisions">): readonly NonNullable<DecisionWorkingSet["currentDecision"]>[] {
   return [...(view?.parallelDecisions ?? []), ...(view?.currentDecision ? [view.currentDecision] : [])];
+}
+
+/** Model projection only. Preserve the public/audit view and exact pre-action
+ * wording while preventing it from masquerading as the current task backlog. */
+export function projectDecisionWorkingSetForPrompt(view: DecisionWorkingSet) {
+  const { currentDecision: _current, parallelDecisions: _parallel, ...state } = view;
+  return { ...state, actionHistory: currentActionDecisions(view).map(decision => ({
+    beforeExecution: { authority: decision.authority, target: decision.target, progress: decision.progress,
+      remaining: decision.remaining, purpose: decision.purpose, disposition: decision.disposition,
+      evidence: decision.evidence, ...(decision.inputResults === undefined ? {} : { inputResults: decision.inputResults }),
+      basedOn: decision.source.identity },
+    afterExecution: { toolCallId: decision.source.toolCallId, toolName: decision.source.toolName,
+      ...(decision.source.result === undefined ? {} : { result: decision.source.result }), outcome: decision.outcome,
+      ...(decision.priorMatchingSuccess === undefined ? {} : { priorMatchingSuccess: decision.priorMatchingSuccess }) },
+  })) };
 }
 function hash(value: string): string { return createHash("sha256").update(value).digest("hex").slice(0, 24); }
 function semanticHash(value: unknown): string {

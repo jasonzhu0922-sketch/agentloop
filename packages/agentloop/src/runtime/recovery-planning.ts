@@ -1,8 +1,9 @@
 import { committedDecisionRecords } from "./committed-decision-records.ts";
 import { projectCanonicalDecisionBasis } from "./canonical-decision-basis.ts";
-import { deriveDecisionWorkingSet } from "./decision-working-set.ts";
+import { deriveDecisionWorkingSet, projectDecisionWorkingSetForPrompt } from "./decision-working-set.ts";
 import { reconstructRecoveryTranscript } from "./recovery-transcript.ts";
 import { deriveCurrentDecisionView, projectCurrentDecisionView } from "./current-decision-view.ts";
+import { runtimeResultBindingsForStep } from "./runtime-result.ts";
 import { WorkProductContext } from "./work-product-context.ts";
 import { AppError, badRequest } from "../shared/errors.ts";
 import { nullableJsonSchema } from "../shared/json-schema.ts";
@@ -156,7 +157,7 @@ export class ModelRecoveryPlanner implements RecoveryPlanner {
     const baseSystemPrompt = [
       "You are the recovery planner in a plan-first runtime.",
       "You cannot execute tools, declare completion, or alter recovery facts.",
-      "decisionWorkingSet.currentDecision and parallelDecisions join pre-action model interpretations to committed outcomes. Use progress/remaining/purpose to locate the attempted task transition, then inspect its actual evidence and effects. A successful operation does not prove the purpose, and an absent receipt or unknown effect never permits replay.",
+      "decisionWorkingSet.actionHistory separates beforeExecution interpretations from afterExecution outcomes. Its remaining text is historical, not the current backlog. Use the canonical gap and currentDecisionView for current needs, then inspect actual evidence and effects. A successful operation does not prove the purpose, and an absent receipt or unknown effect never permits replay.",
       USER_AUTHORITY_INSTRUCTION,
       "For assessment_failed_boundary, choose revise_plan, ask_user or fail. resume_step is reserved for interrupted execution and cannot restart an exhausted candidate loop.",
       "Choose exactly one structured recovery decision. replayPolicy=unsafe never permits resume_step.",
@@ -292,6 +293,7 @@ function recoveryRuntimeContext(input: RecoveryPlannerInput): RuntimeContextSnap
   const stepId = input.failedBoundary?.stepId ?? input.action.stepId;
   const transcript = stepId === undefined ? undefined : reconstructRecoveryTranscript({ userInput: input.userInput, stepId, events: input.events });
   const step = input.plan?.steps.find(candidate => candidate.id === stepId);
+  const resultBindings = input.plan && step ? runtimeResultBindingsForStep(input.plan, step) : [];
   const products = input.workspaceId === undefined || step === undefined ? undefined : new WorkProductContext(input.runId, {
     workspaceId: input.workspaceId, goalId: `${input.plan!.id}:v${input.plan!.version}:${step.id}`, goal: step.objective,
     deliveryTargets: (step.executionBinding.artifactTargets ?? []).map(target => ({
@@ -306,8 +308,8 @@ function recoveryRuntimeContext(input: RecoveryPlannerInput): RuntimeContextSnap
     // Same exact evidence reducer as execution. This recovery view does not
     // alter the persisted transcript or authorize retrying any action.
     materializeObservations: true, evidenceBudgetCharacters: 32_000, evidenceEntryCharacters: 16_000,
-    ...(products === undefined ? {} : { currentView: deriveCurrentDecisionView({ runId: input.runId,
-      context: { canonicalState: input.canonicalState, stepId: stepId! }, workProducts: products.derive() }) }) });
+    ...(input.plan === undefined || step === undefined ? {} : { currentView: deriveCurrentDecisionView({ runId: input.runId, resultBindings,
+      context: { canonicalState: input.canonicalState, stepId: step.id }, ...(products === undefined ? {} : { workProducts: products.derive() }) }) }) });
   const refs = new Set([
     ...(input.failedBoundary?.reusableEvidenceRefs ?? []),
     ...(input.failedBoundary?.unmetCriteria ?? []).flatMap((criterion) => criterion.evidenceRefs),
@@ -347,8 +349,8 @@ function recoveryRuntimeContext(input: RecoveryPlannerInput): RuntimeContextSnap
       failedBoundary: input.failedBoundary,
       canonicalGap: input.canonicalGap,
       canonicalState: input.canonicalState === undefined ? undefined : projectCanonicalDecisionBasis(input.canonicalState),
-      decisionWorkingSet: workingSet === undefined ? undefined : { ...workingSet.view, history: workingSet.history },
-      currentDecisionView: products === undefined ? undefined : projectCurrentDecisionView(deriveCurrentDecisionView({ runId: input.runId,
+      decisionWorkingSet: workingSet === undefined ? undefined : { ...projectDecisionWorkingSetForPrompt(workingSet.view), history: workingSet.history },
+      currentDecisionView: products === undefined ? undefined : projectCurrentDecisionView(deriveCurrentDecisionView({ runId: input.runId, resultBindings,
         context: { canonicalState: input.canonicalState, stepId: stepId! }, workProducts: products.derive() })),
       productApplicabilityGap: products === undefined && workingSet?.items.some(item => item.version !== undefined)
         ? "Current product versions were not supplied by this host; versioned context is historical until revalidated at the resumed leaf." : undefined,

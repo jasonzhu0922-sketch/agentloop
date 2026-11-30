@@ -2,7 +2,7 @@ import { projectDecisionEvidence } from "./decision-evidence-projection.ts";
 import type { ActiveSkillInstructions, SkillReloadRequirement } from "./skill-activation.ts";
 import { projectEvidenceContext, EVIDENCE_CONTEXT_ENCODING_INSTRUCTION } from "./evidence-context-projection.ts";
 import { committedDecisionRecords } from "./committed-decision-records.ts";
-import { deriveDecisionWorkingSet, DECISION_WORKING_SET_INSTRUCTION, ACTION_DECISION_INSTRUCTION, type DecisionWorkingSet } from "./decision-working-set.ts";
+import { deriveDecisionWorkingSet, projectDecisionWorkingSetForPrompt, DECISION_WORKING_SET_INSTRUCTION, ACTION_DECISION_INSTRUCTION, type DecisionWorkingSet } from "./decision-working-set.ts";
 import type { CurrentDecisionView } from "./current-decision-view.ts";
 import { createHash } from "node:crypto";
 import { EXECUTION_HISTORY_POLICY, executionHistoryContext, projectExecutionHistory } from "./execution-history-projection.ts";
@@ -1432,7 +1432,7 @@ export class ContextAssembler {
   }
 
   private workingSetWithExactEvidence(): Record<string, unknown> {
-    const { currentEvidence, ...state } = this.workingSet ?? {};
+    const { currentEvidence, ...state } = this.workingSet === undefined ? {} : projectDecisionWorkingSetForPrompt(this.workingSet);
     const instruction = [DECISION_WORKING_SET_INSTRUCTION,
       ...(this.actionDecisionOffered || this.workingSet?.currentDecision ? [ACTION_DECISION_INSTRUCTION] : [])].join("\n");
     if (!currentEvidence?.length) return { instruction, ...state };
