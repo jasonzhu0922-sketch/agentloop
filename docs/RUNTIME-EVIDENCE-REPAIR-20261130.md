@@ -52,3 +52,11 @@
 本次增量只涉及 tool-progress-policy、current-decision-view、step-execution-strategy、decision-working-set、decision-evidence-projection、回归与测试注册。工作区开始时已有绑定 Result、评估投影、产物交接等未提交修改，已快照到 `preexisting.patch`，本次提交不吞入这些内容；打包来源需如实列出其基线差异，不能宣称工作区为 clean HEAD。
 
 生产发布与清理结果另记 data-agent `docs/production-demo-3002.md`，报告应用不部署生产。
+
+## 发布后补充（2026-11-30）
+
+首次打包时未及时核对最后一次构建退出结果：instruction 已在前置分支 return，switch 中残留 repair_computation_binding/repair_artifact_source 导致两个 TS2678；tsc 输出了部分 dist，但没有执行后续 assets 复制。首次包 426 文件仍通过已有消费者和生产镜像回归，但不满足完整可复现构建。已删除两个不可达重复 case、重新完整构建，再打包替换；不改变执行逻辑或认证门槛。此前“最终构建通过”的记录仅适用于早期检查，不覆盖该中间打包，纠正于此。
+
+生产中间版本 Run `00349d3e-282a-46e6-896f-e48440beb48b` 已交付、实时预览/下载及刷新通过，但仍出现 5 次生成/5 次物理检查。只读内部事件确认 seq 158 首次 accepted 后 seq 163 起每轮 `step_execution.policy_applied.currentDecision.nextAction=submit_completion_candidate`，不再出现原 repair_command_contract 矛盾，missing_inputs/unverified 保留。普通任务下模型仍重复操作，不能把三次固定脚本隔离成功外推成所有自然任务无重复；本期完成状态/建议收敛，不通过禁用工具或次数上限掩盖此边界。生产重复的后续语义上下文/模型行为需独立追踪。
+
+验证期间仓库有外部并行提交 `0f0b570` 收录原有基线修改；本任务未操作该提交，不改写其历史。后续完整构建包来源可固定为当前已提交源码，单独登记摘要。

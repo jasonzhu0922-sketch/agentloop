@@ -1363,9 +1363,6 @@ function instructionForStepState(input: {
       lines.push("A deliverable artifact exists, but required artifact acceptance is still missing.");
       lines.push("Prefer verifying the artifact next; avoid rereading it solely to decide whether verification is needed.");
       break;
-    case "repair_computation_binding":
-      lines.push("Repair the necessary computation against authorized immutable inputs; stdout references do not authorize a source.");
-      break;
     case "produce_artifact":
       if (input.workProduct.status === "process_artifact_available") {
         lines.push("Process artifacts already exist, but they are not the final deliverable.");
@@ -1383,9 +1380,6 @@ function instructionForStepState(input: {
     case "submit_completion_candidate":
       lines.push("Required tool receipts are present. This permits candidate assessment, not semantic completion or coverage of the requested facts.");
       lines.push("If the current Step's requested facts and delivery are covered, submit a truthful completion candidate with required receipts and honest caveats for Assessment. Otherwise use the available tools to address missing facts within this Step's scope.");
-      break;
-    case "repair_artifact_source":
-      lines.push("Repair the artifact source or rerun the named command based on the failed evidence.");
       break;
     case "produce_required_evidence":
       lines.push("Produce the missing required evidence with one of the listed evidence-producing tools.");
