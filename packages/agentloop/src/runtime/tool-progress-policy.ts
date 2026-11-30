@@ -1609,10 +1609,9 @@ function artifactKindMatchesExpected(actual: string, expected: string): boolean 
   const normalizedExpected = normalizeArtifactKind(expected);
   if (normalizedActual === normalizedExpected) return true;
   if (normalizedExpected === "document") {
-    return normalizedActual === "word"
-      || normalizedActual === "pdf"
-      || normalizedActual === "markdown"
-      || normalizedActual === "html"
+    return normalizedActual === "spreadsheet"
+      || normalizedActual === "presentation"
+      || isDocumentFormat(normalizedActual)
       || normalizedActual === "generic_file";
   }
   if (normalizedExpected === "code") {
@@ -1633,11 +1632,7 @@ function artifactPathMatchesExpectedKind(path: string, expected: string): boolea
     case "html":
       return extension === ".html" || extension === ".htm";
     case "document":
-      return extension === ".pdf"
-        || canonicalArtifactFormatFamily(extension) === "word"
-        || extension === ".md"
-        || extension === ".markdown"
-        || extension === ".txt";
+      return isDocumentFormat(extension);
     case "word":
       return canonicalArtifactFormatFamily(extension) === "word";
     case "presentation":
@@ -1653,6 +1648,12 @@ function artifactPathMatchesExpectedKind(path: string, expected: string): boolea
     default:
       return false;
   }
+}
+
+/** Broad document membership is independent of concrete format equivalence. */
+function isDocumentFormat(format: string): boolean {
+  return ["word", "pdf", "ppt", "pptx", "txt", "markdown", "xls", "xlsx", "csv", "html"]
+    .includes(canonicalArtifactFormatFamily(format));
 }
 
 function normalizeArtifactKind(kind: string): string {

@@ -19,6 +19,19 @@ function declaration(step: number, updates: unknown[]): WorkProductDeclarationEv
 }
 const derive = (declarations: WorkProductDeclarationEvent[]) => deriveWorkProductSemantics({ facts, goalId, declarations });
 
+test("broad document format admission preserves concrete aliases and specific families", () => {
+  for (const format of ["doc", "docx", "pdf", "ppt", "pptx", "txt", "md", "markdown", "xls", "xlsx", "csv", "html", "htm", "excel"]) {
+    assert.equal(artifactFormatMatchesKind(format, "document"), true, format);
+  }
+  for (const format of ["bin", "document", "presentation", "spreadsheet"]) {
+    assert.equal(artifactFormatMatchesKind(format, "document"), false, format);
+  }
+  assert.equal(artifactFormatMatchesKind("xls", "spreadsheet"), false);
+  assert.equal(artifactFormatMatchesKind("ppt", "presentation"), false);
+  assert.equal(artifactMatchesExpectedTarget({ path: "report.doc", artifactKind: "doc" }, "document", "docx"), true);
+  assert.equal(artifactMatchesExpectedTarget({ path: "report.xlsx", artifactKind: "spreadsheet" }, "document", "excel"), true);
+});
+
 test("concrete source formats retain their encoding inside the code family", () => {
   assert.equal(artifactFormatMatchesKind("py", "code"), true);
   assert.equal(artifactFormatMatchesKind("ts", "code"), true);
