@@ -1,0 +1,41 @@
+{
+  "schema": "agentloop.incidentReplay/v1",
+  "runId": "9f15bb4f-f7fe-4f67-b4ce-c237a2296658",
+  "mode": "controlled persisted-event replay; no model or installed service",
+  "physical": {
+    "sha256": "27782ce04b119e6b967b140ee4f65f4b43cf6c5050232c7c8df8868e192ce58b",
+    "bytes": 91587
+  },
+  "commandThenLegacyRead": {
+    "prior": {
+      "presence": "present",
+      "sha256": "27782ce04b119e6b967b140ee4f65f4b43cf6c5050232c7c8df8868e192ce58b",
+      "bytes": 91587
+    },
+    "broken": {
+      "presence": "present",
+      "sha256": "ee272872dcff21cfc66088d338042c527186d5bff210ffe88fdda068c6010735",
+      "bytes": null
+    },
+    "repaired": {
+      "presence": "present",
+      "sha256": "27782ce04b119e6b967b140ee4f65f4b43cf6c5050232c7c8df8868e192ce58b",
+      "bytes": 91587
+    }
+  },
+  "legacyReadOnly": {
+    "presence": null,
+    "sha256": null,
+    "bytes": null
+  },
+  "newCharacterRead": {
+    "sha256": "27782ce04b119e6b967b140ee4f65f4b43cf6c5050232c7c8df8868e192ce58b",
+    "bytes": 91587,
+    "encoding": "binary",
+    "diagnostic": "File is not UTF-8 text; no character or line window was decoded. This response observes its physical bytes/sha256. Use select.kind=metadata for file observation and verify_artifact_acceptance for supported binary inspection."
+  },
+  "sourceDigests": {
+    "file:///Users/zhujun/coding/agentloop/packages/agentloop/verification/run-9f15bb4f-fix/reference-reducers/prior.mjs": "a4f58310166dcd6920df7a9ceaf9d5fd0060e483fec4ccde720a520aa7842d3c",
+    "file:///Users/zhujun/coding/agentloop/packages/agentloop/verification/run-9f15bb4f-fix/reference-reducers/broken.mjs": "19f3b8e4e2be2a6d715a08edfbf545b2a69f8859d206e1928837fa7205412795"
+  }
+}

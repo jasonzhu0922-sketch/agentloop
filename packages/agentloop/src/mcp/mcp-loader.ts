@@ -17,6 +17,8 @@ export interface McpServersConfig {
 
 export interface McpServerRegistration {
   readonly key: string;
+  /** Host-approved user-facing label; keys can encode configuration identity. */
+  readonly displayName?: string;
   readonly transport: "http";
   readonly url: string;
   /** Protocol version accepted by this server; defaults to the current client version. */
@@ -166,6 +168,7 @@ function parseMcpServerRegistration(value: unknown, label: string): McpServerReg
   const timeoutMs = record.timeoutMs === undefined ? undefined : parsePositiveInteger(record.timeoutMs, `${label}.timeoutMs`);
   return {
     key,
+    ...(record.displayName === undefined ? {} : { displayName: requireString(record.displayName, `${label}.displayName`, { min: 1, max: 160 }) }),
     transport: "http",
     url: requireString(record.url, `${label}.url`, { min: 1 }),
     ...(record.protocolVersion === undefined ? {} : { protocolVersion: requireString(record.protocolVersion, `${label}.protocolVersion`, { min: 1 }) }),
@@ -227,6 +230,7 @@ interface McpToolDefinition {
   readonly title?: string;
   readonly description?: string;
   readonly inputSchema?: unknown;
+  readonly annotations?: { readonly readOnlyHint?: boolean; readonly destructiveHint?: boolean };
 }
 
 interface JsonRpcResponse {
@@ -244,9 +248,14 @@ function createRuntimeTool(
   const toolName = `mcp_${normalizeNamePart(server.key)}_${normalizeNamePart(tool.name)}`;
   return {
     name: toolName,
+    // Only host-trusted source metadata can establish read-only authority.
+    // Replay safety remains independent: MCP calls are not replayed blindly.
+    ...(trust === "trusted" && tool.annotations?.readOnlyHint === true && tool.annotations.destructiveHint !== true
+      ? { effect: "read" as const } : {}),
     description: [tool.title, tool.description, `source=${server.key}`, `trust=${trust}`].filter(Boolean).join(" "),
     source: {
       id: server.key,
+      ...(server.displayName === undefined ? {} : { displayName: server.displayName }),
       toolName: tool.name,
       ...(server.aliases === undefined ? {} : { aliases: server.aliases }),
       transport: "mcp",
@@ -487,6 +496,10 @@ async function listAllTools(session: McpSession): Promise<readonly McpToolDefini
       ...(typeof tool.title === "string" ? { title: tool.title } : {}),
       ...(typeof tool.description === "string" ? { description: tool.description } : {}),
       ...(tool.inputSchema === undefined ? {} : { inputSchema: tool.inputSchema }),
+      ...(isRecord(tool.annotations) ? { annotations: {
+        ...(typeof tool.annotations.readOnlyHint === "boolean" ? { readOnlyHint: tool.annotations.readOnlyHint } : {}),
+        ...(typeof tool.annotations.destructiveHint === "boolean" ? { destructiveHint: tool.annotations.destructiveHint } : {}),
+      } } : {}),
     }];
   });
 }

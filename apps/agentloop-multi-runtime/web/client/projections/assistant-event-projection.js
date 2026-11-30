@@ -15,6 +15,10 @@ const MAX_PERSISTED_EVENT_TEXT = 8_000;
 export function projectAssistantEvent(assistant, event) {
   if (!assistant || !event || typeof event.type !== "string") return false;
   const data = event.data && typeof event.data === "object" ? event.data : {};
+  if (data.responseVisibility === "internal") return false;
+  if (["run.input.accepted", "run.input.decided"].includes(event.type) && data.message) {
+    assistant.inputMessages = [...(assistant.inputMessages || []).filter(item => item.id !== data.message.id), data.message].sort((a, b) => a.seq - b.seq);
+  }
   const progress = liveProgressForEvent(event);
   if (progress !== undefined) assistant.progress = progress;
   if (event.type === "assistant.streaming" || event.type === "assistant.committed") {
@@ -46,6 +50,7 @@ export function projectAssistantEvent(assistant, event) {
       ...(typeof data.actionId === "string" ? { actionId: data.actionId } : {}),
       ...(data.failedBoundary && typeof data.failedBoundary === "object" ? { failedBoundary: data.failedBoundary } : {}),
     };
+    assistant.progress = "模型流中断，当前步骤已保留，等待恢复决策";
   }
   if (event.type === "run.checkpoint_created" && typeof data.checkpointId === "string") {
     assistant.checkpoint = {
@@ -115,15 +120,21 @@ export function liveProgressForEvent(event) {
   if (event.type === "candidate.rejected") return "当前结果尚未通过核验，正在修正";
   if (event.type === "candidate.approved") return "当前结果已通过核验，正在提交";
   if (event.type === "run.waiting_user") return "等待你的确认或补充信息";
+  if (event.type === "run.recovery_required") return "模型流中断，当前步骤已保留，等待恢复决策";
   return undefined;
 }
 
 function failureMessage(data) {
   switch (data.code) {
+    case "CAPABILITY_UNAVAILABLE":
+    case "SKILL_PACKAGE_INVALID":
+    case "SKILL_PACKAGE_MUTATED":
+      // Configuration/admission errors explain what the user must repair.
+      // Keep the producer's reason; do not replace it with a generic failure.
+      return typeof data.message === "string" && data.message.trim()
+        ? data.message : "本轮所需能力不可用，请在设置中检查 Runtime 配置。";
     case "RUN_LIMIT_EXCEEDED":
-      return terminalFailureReport(data)
-        ? "本轮达到可用轮次上限；以下为已持久化的执行总结，尚非成功交付。"
-        : "本轮达到可用轮次上限，尚未形成最终结果。";
+      return "本轮处理次数已达上限，任务尚未完成。";
     case "STEP_NOT_COMPLETED":
       return "本次结果未通过最终验收。";
     case "ASSESSMENT_ERROR":
@@ -138,7 +149,7 @@ function failureMessage(data) {
     case "CANCELLED":
       return "这次处理已停止，系统没有提交最终结果。";
     default:
-      return "本次未能形成可提交的最终结果。";
+      return "本次处理未完成。";
   }
 }
 

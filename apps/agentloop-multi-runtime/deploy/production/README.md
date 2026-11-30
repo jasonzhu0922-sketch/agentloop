@@ -16,35 +16,17 @@ bash apps/agentloop-multi-runtime/deploy/production/release-cloud.sh --ref HEAD 
 
 脚本使用 `git archive` 导出完整源码，在服务器复用上一版 manifest 的固定 Node 镜像摘要、依赖源、BuildKit builder 和缓存；增量指 Docker 层缓存，并非二进制差分。首次安装不适用此脚本，必须先有有效部署和固定基础镜像的发布记录。
 
+Router 的账号权威是独立的 `agentloop-account-service`。`/opt/agentloop/.env` 必须设置 `IDENTITY_SERVICE_URL` 和 `ACCOUNT_SERVICE_DATABASE_URL`；生产账号使用独立 PostgreSQL 数据库 `agentloop_accounts`，专用角色不拥有 Router/Runtime 数据库。账号服务可通过 `ACCOUNT_SERVICE_IMAGE` 独立发布，其他服务继续使用 `MULTI_RUNTIME_IMAGE`。常规云端发布只校验已有 PG 账号库，不再从旧 SQLite/Router 重新导入账号；首次切换须先按账号服务 README 完成停止写入、快照、事务迁移和登录验收。旧 SQLite 仅作归档，不是自动回退源。
+
 镜像构建完成后检查非终态 Run 数量；有任务时停止，待任务结束后重新执行。没有活动任务时备份部署配置、LLM 配置及两个 PostgreSQL 库，切换镜像，并等待 Router、Web、所有已部署 Runtime **各自**就绪。失败恢复旧镜像选择。该单机流程会重建服务，操作期间应暂停新任务提交；活动任务检查本身不提供流量排空或跨库原子快照。
 
 配置和自定义 Skills 不随代码发布替换。已提交的 schema 迁移随新版本启动运行；自动回滚仅恢复代码/配置，不自动还原数据库。含破坏性迁移的发布需单独评审恢复方案。
 
 发布目录：`/opt/agentloop/releases/<完整 SHA>/`。备份目录和 `rollback.sh` 在输出中给出。服务就绪不等同于真实模型任务通过，仍需发起新 Run 检查 Outcome。
 
-## 2. 单独打包 macOS Local Agent
+## 设备端发布
 
-```bash
-bash apps/agentloop-multi-runtime/deploy/production/package-local-agent.sh \
-  --ref HEAD \
-  --version 0.1.4
-```
-
-要求 Apple Silicon Mac、Node 26、Xcode 命令行工具、Python 3，以及 npm 依赖源访问。脚本在独立临时目录导出指定提交、安装锁定依赖并打包；`--version` 只修改构建副本，不修改仓库。已发布版本不能替换，重新构建请使用新版本号。
-
-默认固定地址：
-
-```text
-Router https://47.101.178.145:5001
-Web    https://47.101.178.145:3001
-Agent  http://127.0.0.1:18790（用户设备；开发源码使用 8790）
-```
-
-生产 Web 的 `LOCAL_AGENT_URL` 必须指向安装版端口 `18790`；新版部署模板已设置此默认值。已运行的 Web 需重新应用新版模板并重建 / 重启，客户端需安装新版包，才能完成端口切换。
-
-可通过 `--router-url`、`--web-origin` 修改。产物和 `build-manifest.json` 放在 `apps/agentloop-multi-runtime/release/local-agent/<版本>-<SHA前12位>/`，可用 `--output` 指定父目录。脚本验证最终 PKG 可展开及 App 代码签名；原生覆盖安装、设备配对和真实 Run 需要另行验收。未设置签名身份时仍是 ad-hoc App 签名、未签名/未公证 PKG。
-
-此脚本只打包，不上传、不修改生产下载清单。发布下载页沿用 `scripts/publish-local-agent.mjs` 的不可变版本流程。Windows MSI 仍须在 Windows x64 构建机上运行 `npm run package:local-agent:win`。
+旧 Local Agent 打包和发布入口已退役。设备端使用 [Desktop](../../../agentloop-desktop/README.md) 的构建与发布链；云端不再提供 Agent 配对或本机执行。现有 Desktop 下载文件与更新 feed 仍由 Web 独立托管，不代表已支持远程控制 Desktop。
 
 ## 3. 单独提交云端 LLM 配置
 

@@ -1,4 +1,4 @@
-import type { PortableResourceRef, RuntimeArtifact, RuntimeArtifactPreview, RuntimeCommandOutput, RuntimeControlPort, RuntimeDispatchEnvelope, RuntimeDispatchResult, RuntimeHumanLoopRequest, RuntimeHumanLoopResponse, RuntimeRecoveryDetail, RuntimeRunEvent, RuntimeRunStatus, RuntimeToolArguments } from "../../shared/contracts.ts";
+import type { PortableResourceRef, RuntimeArtifact, RuntimeArtifactPreview, RuntimeCommandOutput, RuntimeControlPort, RuntimeDispatchEnvelope, RuntimeDispatchResult, RuntimeHumanLoopRequest, RuntimeHumanLoopResponse, RuntimeRecoveryDetail, RuntimeRoundHistoryEntry, RuntimeRunEvent, RuntimeRunStatus, RuntimeToolArguments } from "../../shared/contracts.ts";
 import { HostDispatchStore, RuntimeDispatchInFlightError } from "../persistence/host-dispatch-store.ts";
 import type { RuntimeHostRunPort } from "../ports/runtime-run-port.ts";
 
@@ -65,6 +65,24 @@ export class RuntimeHostService implements RuntimeControlPort {
     if (ownerUserId === undefined) throw new TypeError("runtime run not found");
     if (this.runs.processArtifacts === undefined) throw new TypeError("runtime artifact query is not configured");
     return await this.runs.processArtifacts(ownerUserId, remoteRunId);
+  }
+
+  async submitInput(remoteRunId: string, input: { requestId: string; text: string }) {
+    const owner = this.ownersByRunId.get(remoteRunId) ?? await this.dispatchStore?.ownerForRun(remoteRunId);
+    if (owner === undefined || this.runs.submitInput === undefined) throw new TypeError("runtime input is not available");
+    return await this.runs.submitInput(owner, remoteRunId, input);
+  }
+  async inputMessages(remoteRunId: string) {
+    const owner = this.ownersByRunId.get(remoteRunId) ?? await this.dispatchStore?.ownerForRun(remoteRunId);
+    if (owner === undefined || this.runs.inputMessages === undefined) throw new TypeError("runtime input is not available");
+    return await this.runs.inputMessages(owner, remoteRunId);
+  }
+
+  async rounds(remoteRunId: string): Promise<readonly RuntimeRoundHistoryEntry[]> {
+    const ownerUserId = this.ownersByRunId.get(remoteRunId) ?? await this.dispatchStore?.ownerForRun(remoteRunId);
+    if (ownerUserId === undefined) throw new TypeError("runtime run not found");
+    if (this.runs.roundHistory === undefined) throw new TypeError("runtime round history is not configured");
+    return await this.runs.roundHistory(ownerUserId, remoteRunId);
   }
 
   async readArtifact(remoteRunId: string, artifactId: string): Promise<{ readonly artifact: RuntimeArtifact; readonly content: Uint8Array }> {
@@ -222,7 +240,7 @@ export class RuntimeHostService implements RuntimeControlPort {
           sourceIds,
           allowDangerousTools: envelope.allowDangerousTools,
           ...(envelope.requestedModelKey === undefined ? {} : { modelKey: envelope.requestedModelKey }),
-        });
+        }, { persist: async record => { await this.dispatchStore?.accept(envelope.dispatchKey, record.id); } });
     });
     await this.dispatchStore?.accept(envelope.dispatchKey, run.id);
     this.ownersByRunId.set(run.id, envelope.subject.userId);
@@ -271,9 +289,17 @@ export function assertRuntimeDispatchEnvelope(input: unknown): asserts input is 
     throw new TypeError("visibleDirectories are disabled for cloud Runtime Hosts");
   }
   if (Object.hasOwn(input, "localUploadedSourceIds")) {
-    throw new TypeError("localUploadedSourceIds are Local Agent-owned and cannot be dispatched to cloud Runtime Hosts");
+    throw new TypeError("localUploadedSourceIds belong to Desktop and cannot be dispatched to cloud Runtime Hosts");
+  }
+  if (Object.hasOwn(input, "connectorConnectionIds")) {
+    throw new TypeError("personal Connector connections belong to Desktop and cannot be dispatched to cloud Runtime Hosts");
   }
   const value = input as Record<string, unknown>;
+  if (Object.hasOwn(value, "messageAttachments")) throw new TypeError("messageAttachments belong to Desktop");
+  if (Object.hasOwn(value, "localDirectoryScopeIds")) throw new TypeError("localDirectoryScopeIds belong to Desktop");
+  if (value.executionTarget !== undefined && (!isRecord(value.executionTarget) || value.executionTarget.kind !== "cloud_pool")) throw new TypeError("cloud_pool execution is required");
+  if (value.dataPolicy !== undefined && (!isRecord(value.dataPolicy) || value.dataPolicy.mode !== "cloud")) throw new TypeError("cloud data policy is required");
+  if (typeof value.requestedModelKey === "string" && value.requestedModelKey.startsWith("local:")) throw new TypeError("Desktop is required for local models");
   if (value.schema !== "agentloop.runtimeDispatch/v1") throw new TypeError("unsupported runtime dispatch schema");
   for (const field of ["assignmentId", "dispatchKey", "conversationId", "input"]) {
     if (typeof value[field] !== "string" || value[field].length === 0) throw new TypeError(`${field} must be a non-empty string`);
@@ -287,6 +313,7 @@ export function assertRuntimeDispatchEnvelope(input: unknown): asserts input is 
   if (!isRecord(value.subject) || nonEmptyString(value.subject.tenantId) === undefined || nonEmptyString(value.subject.userId) === undefined) {
     throw new TypeError("subject must contain tenantId and userId");
   }
+
   if (!Array.isArray(value.resourceRefs)) throw new TypeError("resourceRefs must be an array");
   for (const [index, resource] of value.resourceRefs.entries()) {
     if (!isRecord(resource)) throw new TypeError(`resourceRefs[${index}] must be an object`);

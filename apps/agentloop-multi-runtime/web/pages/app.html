@@ -1,33 +1,28 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="purple">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/png" href="/assets/xuanwu-mascot-icon.png" />
     <title>AgentLoop Multi Runtime</title>
-    <link rel="stylesheet" href="./styles/styles.css" />
-    <link rel="stylesheet" href="./artifact-markdown.css" />
-    <link rel="stylesheet" href="./styles/runtime-overrides.css" />
-    <script type="importmap">{"imports":{"marked":"./marked.js"}}</script>
+    <link rel="stylesheet" href="/styles/styles.css" />
+    <link rel="stylesheet" href="/styles/xuanwu.css" />
+    <link rel="stylesheet" href="/artifact-markdown.css" />
+    <link rel="stylesheet" href="/styles/runtime-overrides.css" />
+    <script type="importmap">{"imports":{"marked":"/marked.js"}}</script>
+    <link rel="stylesheet" href="/packages/agentloop-conversation-ui/conversation.css" />
   </head>
   <body>
     <div class="app-shell">
       <aside class="sidebar">
-        <div class="brand"><div class="logo">A</div><div class="brand-text"><strong>AgentLoop</strong><small>智能助手</small></div></div>
+        <div class="brand"><img class="logo logo-image" src="/assets/xuanwu-mascot-icon.png" alt="玄武" /><div class="brand-text"><strong>AgentLoop</strong><small>智能助手</small></div></div>
         <button id="new-chat" class="new-chat" type="button">＋ 新对话</button>
         <div class="sidebar-label">会话</div>
         <div id="sessions" class="sessions"></div>
         <div class="sidebar-foot">
           <input id="user-id" type="hidden" /><input id="tenant-id" type="hidden" />
-          <section class="local-capability" aria-label="本机能力">
-            <div class="local-capability-head"><div class="local-capability-title"><strong>本机能力</strong><small id="local-agent-version"></small><button id="enable-local-runtime" class="local-agent-state" type="button"><i id="local-agent-state-dot" class="offline"></i><span id="local-agent-state-label">正在检查</span></button></div><button id="local-agent-settings" type="button" title="Local Runtime Agent 设置" disabled>设置</button></div>
-            <div id="local-runtime-picker" class="local-runtime-picker" hidden>
-              <label class="local-execution-toggle" title="启用后，下一次任务由所选本机 Runtime 执行"><input id="use-local-runtime" type="checkbox" disabled /><span>本机运行</span></label>
-              <label class="local-runtime-select"><span class="sr-only">选择本机 Runtime</span><select id="runtime" disabled></select></label>
-            </div>
-            <a id="local-agent-downloads" class="local-agent-downloads" href="./downloads" target="_blank" rel="noopener noreferrer" aria-label="下载或更新 Local Runtime Agent（新标签页打开）">下载 / 更新 ↗</a>
-          </section>
           <div id="identity-label" class="identity"></div>
-          <div class="foot-actions"><button id="theme-toggle" class="icon-btn" type="button" title="切换主题">◐</button><button id="auth-logout" class="icon-btn" type="button" title="退出登录">⇥</button></div>
+          <div class="foot-actions"><button id="theme-toggle" class="icon-btn theme-toggle" type="button" title="当前主题：智慧紫；点击切换到明亮" aria-label="当前主题：智慧紫；点击切换到明亮">◐</button><button id="auth-logout" class="icon-btn" type="button" title="退出登录">⇥</button></div>
         </div>
       </aside>
       <main class="main">
@@ -37,14 +32,12 @@
         </header>
         <div id="workspace" class="workspace">
           <section class="conversation">
-            <div id="conversation-scroll" class="conversation-scroll"><div id="empty-state" class="empty-state"><div class="empty-logo">A</div><h2>我能帮你做什么？</h2><p class="empty-sub">我可以在不同 Runtime Host 上执行任务，并通过 Planner、Step Agent Loop 和工具链给出可核验的结果。</p><p class="empty-hint">在下方输入任务，我会先制定计划、执行，并在完成后给出结果。你可以在同一个对话里继续提出后续要求。</p><div class="suggestions"><button type="button" class="suggestion" data-suggest="帮我写一份清晰的项目周报">帮我写一份清晰的项目周报</button><button type="button" class="suggestion" data-suggest="把这段内容整理成要点">把这段内容整理成要点</button><button type="button" class="suggestion" data-suggest="检查并修复这段代码的问题">检查并修复这段代码的问题</button></div></div><div id="messages" class="messages"></div></div>
-            <section id="human-loop-panel" class="human-loop-panel" role="dialog" aria-modal="true" aria-label="需要你的决策" hidden></section>
+            <div id="conversation-scroll" class="conversation-scroll"><div id="empty-state" class="empty-state"><img class="empty-logo empty-logo-image" src="/assets/xuanwu-mascot-icon.png" alt="玄武" /><h2>我能帮你做什么？</h2><p class="empty-sub">我可以在不同 Runtime Host 上执行任务，并通过 Planner、Step Agent Loop 和工具链给出可核验的结果。</p><p class="empty-hint">在下方输入任务，我会先制定计划、执行，并在完成后给出结果。你可以在同一个对话里继续提出后续要求。</p><div class="suggestions"><button type="button" class="suggestion" data-suggest="帮我写一份清晰的项目周报">帮我写一份清晰的项目周报</button><button type="button" class="suggestion" data-suggest="把这段内容整理成要点">把这段内容整理成要点</button><button type="button" class="suggestion" data-suggest="检查并修复这段代码的问题">检查并修复这段代码的问题</button></div></div><div id="messages" class="messages"></div></div>
             <form id="composer" class="composer">
-              <div id="local-directory-scopes" class="runtime-directory-scopes" aria-label="当前 Runtime 已授权目录" hidden></div>
               <div class="composer-box">
                 <div id="pending-attachments" class="source-row" aria-label="本次上传文件" hidden></div>
                 <textarea id="input" class="composer-input" rows="1" placeholder="给 AgentLoop 一个任务……（⌘/Ctrl + Enter 发送，Enter 换行）"></textarea>
-                <div class="composer-tools"><div class="composer-bar"><button id="directory-scope" type="button" class="dir-picker-btn" disabled title="用系统选择器授权本机目录">▣ 添加目录</button><input id="attachment" class="hidden" type="file" accept=".txt,.md,.csv,.json,.html,.htm,.pdf,.doc,.docx,.xlsx,.pptx" multiple /><button id="upload-file" type="button" class="dir-picker-btn" title="上传文件" aria-label="上传文件">▤ 上传文件</button><label class="chip">模型<select id="model-select" required><option value="">请选择模型</option></select></label><span class="composer-hint">⌘/Ctrl + Enter 发送 · Enter 换行</span><span id="conversation-id" class="conversation-id"></span><span class="composer-spacer"></span><button id="submit" class="composer-action" type="button" aria-label="发送任务" title="发送任务">↑</button></div></div>
+                <div class="composer-tools"><div class="composer-bar"><input id="attachment" class="hidden" type="file" accept=".txt,.md,.csv,.json,.html,.htm,.pdf,.doc,.docx,.xlsx,.pptx" multiple /><button id="upload-file" type="button" class="dir-picker-btn" title="上传文件" aria-label="上传文件">▤ 上传文件</button><label class="chip">模型<select id="model-select" required><option value="">请选择模型</option></select></label><span class="composer-hint">⌘/Ctrl + Enter 发送 · Enter 换行</span><span id="conversation-id" class="conversation-id"></span><span class="composer-spacer"></span><button id="submit" class="composer-action" type="button" aria-label="发送任务" title="发送任务">↑</button></div></div>
               </div>
             </form>
           </section>
@@ -59,116 +52,9 @@
         </div>
       </main>
     </div>
-    <div id="runtime-create-modal" class="runtime-modal runtime-modal-child" hidden>
-      <form id="runtime-create-form" class="runtime-modal-card runtime-capability-card">
-        <div><strong>新建本机 Runtime</strong></div>
-        <label>名称<input id="runtime-create-name" type="text" maxlength="100" autocomplete="off" placeholder="例如：研究助理" required /></label>
-        <div class="runtime-capability-tabs" role="tablist" aria-label="Runtime 扩展配置"><button id="runtime-create-skills-tab" type="button" role="tab" aria-selected="true" aria-controls="runtime-create-skills-panel" data-runtime-capability-tab="skills">Skills</button><button id="runtime-create-mcp-tab" type="button" role="tab" aria-selected="false" aria-controls="runtime-create-mcp-panel" data-runtime-capability-tab="mcp" tabindex="-1">MCP Servers</button></div>
-        <section id="runtime-create-skills-panel" class="runtime-capability-section" role="tabpanel" aria-labelledby="runtime-create-skills-tab" data-runtime-capability-panel="skills"><div class="runtime-capability-head"><div><strong>扩展 Skills</strong><small>从本机 Skill 库选择；上传和维护请前往本机能力设置中的 Skill 管理</small></div></div><div id="runtime-create-skills" class="runtime-skill-options"></div></section>
-        <section id="runtime-create-mcp-panel" class="runtime-capability-section" role="tabpanel" aria-labelledby="runtime-create-mcp-tab" data-runtime-capability-panel="mcp" hidden><div class="runtime-capability-head"><div><strong>MCP Servers</strong><small>使用 JSON 数组配置服务、认证、别名和能力声明。</small></div><div class="runtime-capability-head-actions"><button id="runtime-create-mcp-test" type="button">测试连接</button><button id="runtime-create-mcp-format" type="button">格式化</button></div></div><textarea id="runtime-create-mcp-json" class="local-model-json runtime-mcp-json" spellcheck="false" autocomplete="off" autocapitalize="off" rows="14" aria-label="MCP Server JSON"></textarea><p class="runtime-mcp-json-help">新 Server 的认证值填写在 <code>auth</code> 中。已存在 Server 会导出 <code>id</code> 和 <code>credentialConfigured</code> 标记，不会导出密钥；保持原有 <code>id</code> 与认证类型可保留已存凭据。</p><small id="runtime-create-mcp-error" class="runtime-json-error" role="alert"></small><small id="runtime-create-mcp-test-result" class="runtime-mcp-test-result" role="status"></small></section>
-        <div class="runtime-modal-actions"><button id="runtime-create-cancel" type="button">取消</button><button type="submit" class="primary">创建</button></div>
-      </form>
-    </div>
-    <div id="agent-install-modal" class="runtime-modal" hidden>
-      <div class="runtime-modal-card">
-        <div><strong>安装 Local Runtime Agent</strong><p id="agent-install-description">选择适合你的系统与芯片的安装包。</p></div>
-        <dl id="agent-install-detail" class="settings-detail"></dl>
-        <p class="install-security-note">下载安装包后需要你明确运行安装器。完成安装后，页面会自动发现 Agent 并继续配对。</p>
-        <div class="runtime-modal-actions"><button id="agent-install-cancel" type="button">稍后</button><a id="agent-install-download" class="button primary" href="./downloads" target="_blank" rel="noopener noreferrer">前往下载页</a></div>
-      </div>
-    </div>
-    <div id="agent-settings-modal" class="runtime-modal" role="dialog" aria-modal="true" aria-labelledby="agent-settings-title" hidden>
-      <div id="app-notifications" class="app-notifications" aria-label="操作提示"></div>
-      <div class="runtime-modal-card agent-settings-card">
-        <div class="agent-settings-header"><div><strong id="agent-settings-title">本机能力设置</strong><p>模型配置保存在这台设备上。API Key 仅在本机加密存储。</p></div><button id="agent-settings-close-icon" class="runtime-modal-close" type="button" title="关闭" aria-label="关闭 Local Runtime Agent 设置"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></button></div>
-        <div class="agent-settings-layout">
-          <nav class="agent-settings-nav" aria-label="本机能力设置"><button type="button" data-agent-settings-view="general">常规</button><button type="button" class="active" data-agent-settings-view="models">模型配置</button><button type="button" data-agent-settings-view="skills">Skill 管理</button><button type="button" data-agent-settings-view="runtimes">Runtime 管理</button></nav>
-          <div class="agent-settings-content">
-            <section id="agent-model-settings" class="agent-settings-view">
-              <div class="settings-page-heading"><div><h2>模型配置</h2><p>使用 JSON 管理本机 Provider、模型和调用参数。保存后用于后续新任务。</p></div><span class="settings-local-badge">仅本机保存</span></div>
-              <label class="cloud-model-option"><input id="reuse-cloud-models" type="checkbox" /><span><strong>复用云端模型配置</strong><small>本机 Run 可选择云端模型；请求内容将经 Router 发送到云端，API Key 保留在云端。</small></span></label>
-              <div id="local-model-editable" class="local-model-json-layout">
-                <section class="local-model-section">
-                  <div class="settings-section-title"><strong>本机 Providers</strong><button id="local-provider-add" type="button">＋ 添加 Provider</button></div>
-                  <div id="local-model-provider-list" class="local-model-provider-list"></div>
-                </section>
-                <div id="local-model-json-empty" class="local-model-empty">添加 Provider 后，使用 JSON 配置服务连接和模型列表。</div>
-                <div id="local-model-json-editors" class="local-model-section" hidden>
-                  <section class="local-model-section">
-                    <div class="settings-section-title"><label for="local-provider-json"><strong>Provider 配置</strong></label><div class="local-model-actions"><button id="local-provider-format" type="button">格式化</button><button id="local-provider-delete" type="button" class="danger">删除 Provider</button></div></div>
-                    <p id="local-provider-key-hint" class="local-model-field-note"></p>
-                    <textarea id="local-provider-json" class="local-model-json" aria-describedby="local-provider-key-hint" spellcheck="false" autocomplete="off" autocapitalize="off" rows="8"></textarea>
-                  </section>
-                  <section class="local-model-section">
-                    <div class="settings-section-title"><label for="local-models-json"><strong>模型列表与参数</strong></label><div class="local-model-actions"><button id="local-model-example" type="button">填入模型示例</button><button id="local-model-format" type="button">格式化</button></div></div>
-                    <p id="local-model-json-hint" class="local-model-field-note">填写 JSON 数组；每个对象表示一个模型。可添加多个模型，也可先保留空数组 []。</p>
-                    <textarea id="local-models-json" class="local-model-json" aria-describedby="local-model-json-hint" spellcheck="false" autocomplete="off" autocapitalize="off" rows="14"></textarea>
-                    <details class="local-model-json-help"><summary>配置字段说明</summary><div>
-                      <p>Provider 必填：<code>key</code>（唯一 ID）、<code>displayName</code>、<code>baseUrl</code>；新增时填写 <code>apiKey</code>。基础地址例如 <code>https://api.example.com/v1</code>。</p>
-                      <p>模型必填：<code>key</code>（本机唯一 ID）、<code>displayName</code>、<code>providerModel</code>（上游模型名称）。<code>protocol</code> 可选 <code>responses</code>（默认）或 <code>chat-completions</code>。</p>
-                      <p>容量：<code>contextWindowTokens</code> 默认 128000；<code>maxOutputTokens</code> 默认最多 8192，必须小于上下文窗口。</p>
-                      <p>采样：<code>temperature</code> 为 0–2，<code>topP</code> 为 0–1；仅配置上游支持的参数，省略时不发送。</p>
-                      <p>Responses：<code>reasoningEffort</code> 为 <code>none / low / medium / high</code>；<code>reasoningSummary</code> 为 <code>auto / detailed</code>；<code>reasoningEncryptedContent</code> 为布尔值。</p>
-                      <p>Chat Completions：支持扩展的服务商可配置 <code>thinkingMode</code>（<code>enabled / disabled</code>）、<code>thinkingEffort</code>（<code>low / medium / high</code>）、<code>planningThinkingMode</code> 和 <code>chatTemplateKwargs</code>（对象）。</p>
-                      <p>请求：<code>timeoutMs</code> 默认 120000；<code>maxAttempts</code> 默认 3（含首次，范围 1–5）；<code>retryDelayMs</code> 默认 250。时间单位为毫秒。</p>
-                      <p>高级选项：<code>toolChoiceMode</code>（<code>native / constrained-as-auto / named-as-required</code>）、<code>runtimeContextPlacement</code>（<code>system / user-envelope</code>）、<code>reasoningVisibility</code>（<code>visible / hidden</code>）。</p>
-                    </div></details>
-                  </section>
-                </div>
-              </div>
-              <section id="local-cloud-model-section" class="local-model-section" hidden><div class="settings-section-title"><strong>复用的云端模型</strong><small id="local-model-count"></small></div><p class="local-model-field-note">在云端管理 Provider 和模型参数，此处只读。</p><div id="local-cloud-model-table"></div></section>
-              <div class="local-model-save-bar"><p id="local-model-save-status" class="settings-save-status" role="status" aria-live="polite"></p><div class="local-model-actions"><button id="local-model-discard" type="button" disabled>放弃更改</button><button id="local-model-save" type="button" class="primary" disabled>保存配置</button></div></div>
-            </section>
-            <section id="agent-skill-settings" class="agent-settings-view" hidden>
-              <div class="settings-page-heading"><div><h2>Skill 管理</h2><p>上传和维护本机 Skill 包；安装后可在各个 Runtime 配置中分别选择。</p></div><span class="settings-local-badge">跨 Runtime 共用</span></div>
-              <section class="local-skill-manager-section">
-                <div class="runtime-capability-head"><div><strong>本机 Skill 包</strong><small>内核 Skills 默认加载；此处管理 Custom / 上传 Skill。</small></div><div class="runtime-capability-head-actions"><button id="local-skill-upload" type="button">上传 ZIP</button><button id="local-skill-directory-upload" type="button">上传目录</button></div><input id="local-skill-file" type="file" accept=".zip,application/zip" hidden /><input id="local-skill-directory" type="file" webkitdirectory directory multiple hidden /></div>
-                <small id="local-skill-upload-status" class="runtime-skill-upload-status" role="status" aria-live="polite"></small>
-                <div id="local-skill-package-list" class="local-skill-package-list" aria-live="polite"></div>
-              </section>
-            </section>
-            <section id="agent-general-settings" class="agent-settings-view" hidden>
-              <dl class="settings-detail"><dt>Agent</dt><dd id="agent-settings-version">-</dd><dt>服务端</dt><dd id="agent-router-url">-</dd><dt>共享工作目录</dt><dd class="settings-detail-value"><span id="agent-settings-storage">-</span><button id="agent-storage-pick" class="icon-button" type="button" title="编辑共享工作目录" aria-label="编辑共享工作目录"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4l11-11a2.8 2.8 0 0 0-4-4L4 16v4Z"></path><path d="m13.5 6.5 4 4"></path></svg></button></dd><dt>上传源文件目录</dt><dd class="settings-detail-value"><span id="agent-settings-upload-storage">-</span><button id="agent-upload-storage-pick" class="icon-button" type="button" title="编辑上传源文件目录" aria-label="编辑上传源文件目录"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4l11-11a2.8 2.8 0 0 0-4-4L4 16v4Z"></path><path d="m13.5 6.5 4 4"></path></svg></button></dd><dt>Skill 模式</dt><dd>Runtime 启动时统一加载</dd></dl><p class="install-security-note">切换任一目录前必须没有活动任务；原位置数据不会被自动删除。上传源文件在公共根目录内按 Runtime 分区。</p></section>
-            <section id="local-runtime-manager" class="agent-settings-view local-runtime-manager agent-runtime-manager" aria-labelledby="local-runtime-manager-title" hidden>
-          <div class="local-runtime-manager-head"><div><strong id="local-runtime-manager-title">子 Runtime 管理</strong><small>在此新增、停止、重启、删除和进入细节配置。</small></div><button id="local-runtime-create" type="button">＋ 新增</button></div>
-          <div id="local-runtime-list" class="local-runtime-list" role="list" aria-label="子 Runtime 列表"></div>
-            </section>
-          </div>
-        </div>
-        <div class="runtime-modal-actions"><button id="agent-settings-close" type="button">完成</button></div>
-      </div>
-    </div>
-    <div id="runtime-detail-modal" class="runtime-modal runtime-modal-child" hidden>
-      <section id="runtime-detail-card" class="runtime-modal-card runtime-capability-card runtime-detail-card" aria-labelledby="runtime-detail-name">
-        <div class="runtime-detail-header"><div><strong id="runtime-detail-name">Runtime 详情</strong><small>只读配置</small></div><dl class="settings-detail"><dt>Runtime ID</dt><dd id="runtime-detail-id">-</dd><dt>状态</dt><dd id="runtime-detail-status">-</dd></dl></div>
-        <div class="runtime-capability-tabs" role="tablist" aria-label="Runtime 扩展详情"><button id="runtime-detail-skills-tab" type="button" role="tab" aria-selected="true" aria-controls="runtime-detail-skills-panel" data-runtime-capability-tab="skills">Skills</button><button id="runtime-detail-mcp-tab" type="button" role="tab" aria-selected="false" aria-controls="runtime-detail-mcp-panel" data-runtime-capability-tab="mcp" tabindex="-1">MCP Servers</button></div>
-        <section id="runtime-detail-skills-panel" class="runtime-capability-section" role="tabpanel" aria-labelledby="runtime-detail-skills-tab" data-runtime-capability-panel="skills"><div class="runtime-capability-head"><div><strong>扩展 Skills</strong><small>内核 Skills 已默认加载</small></div></div><div id="runtime-detail-skills" class="runtime-detail-list"></div></section>
-        <section id="runtime-detail-mcp-panel" class="runtime-capability-section" role="tabpanel" aria-labelledby="runtime-detail-mcp-tab" data-runtime-capability-panel="mcp" hidden><div class="runtime-capability-head"><strong>MCP Servers</strong></div><div id="runtime-detail-mcp" class="runtime-detail-list"></div></section>
-        <div class="runtime-modal-actions"><button id="runtime-detail-close" type="button">关闭</button></div>
-      </section>
-    </div>
-    <div id="runtime-config-modal" class="runtime-modal runtime-modal-child" hidden>
-      <form id="runtime-config-form" class="runtime-modal-card runtime-capability-card">
-        <div><strong>配置子 Runtime</strong></div>
-        <label>名称<input id="runtime-config-name" type="text" maxlength="100" autocomplete="off" required /></label>
-        <dl class="settings-detail"><dt>Runtime ID</dt><dd id="runtime-config-id">-</dd><dt>状态</dt><dd id="runtime-config-status">-</dd></dl>
-        <div class="runtime-capability-tabs" role="tablist" aria-label="Runtime 扩展配置"><button id="runtime-config-skills-tab" type="button" role="tab" aria-selected="true" aria-controls="runtime-config-skills-panel" data-runtime-capability-tab="skills">Skills</button><button id="runtime-config-mcp-tab" type="button" role="tab" aria-selected="false" aria-controls="runtime-config-mcp-panel" data-runtime-capability-tab="mcp" tabindex="-1">MCP Servers</button></div>
-        <section id="runtime-config-skills-panel" class="runtime-capability-section" role="tabpanel" aria-labelledby="runtime-config-skills-tab" data-runtime-capability-panel="skills"><div class="runtime-capability-head"><div><strong>扩展 Skills</strong><small>从本机 Skill 库选择；上传和维护请前往本机能力设置中的 Skill 管理</small></div></div><div id="runtime-config-skills" class="runtime-skill-options"></div></section>
-        <section id="runtime-config-mcp-panel" class="runtime-capability-section" role="tabpanel" aria-labelledby="runtime-config-mcp-tab" data-runtime-capability-panel="mcp" hidden><div class="runtime-capability-head"><div><strong>MCP Servers</strong><small>使用 JSON 数组配置服务、认证、别名和能力声明。</small></div><div class="runtime-capability-head-actions"><button id="runtime-config-mcp-test" type="button">测试连接</button><button id="runtime-config-mcp-format" type="button">格式化</button></div></div><textarea id="runtime-config-mcp-json" class="local-model-json runtime-mcp-json" spellcheck="false" autocomplete="off" autocapitalize="off" rows="14" aria-label="MCP Server JSON"></textarea><p class="runtime-mcp-json-help">新 Server 的认证值填写在 <code>auth</code> 中。已存在 Server 会导出 <code>id</code> 和 <code>credentialConfigured</code> 标记，不会导出密钥；保持原有 <code>id</code> 与认证类型可保留已存凭据。</p><small id="runtime-config-mcp-error" class="runtime-json-error" role="alert"></small><small id="runtime-config-mcp-test-result" class="runtime-mcp-test-result" role="status"></small></section>
-        <div class="runtime-modal-actions"><button id="runtime-config-cancel" type="button">取消</button><button type="submit" class="primary">保存</button></div>
-      </form>
-    </div>
-    <div id="skill-metadata-modal" class="runtime-modal runtime-modal-child runtime-json-modal" hidden>
-      <form id="skill-metadata-form" class="runtime-modal-card runtime-json-card">
-        <div><strong>维护 Skill 元数据</strong><p id="skill-metadata-identity">上传包的身份字段只读；修改会生成新的不可变包版本。</p></div>
-        <textarea id="skill-metadata-json" spellcheck="false" autocomplete="off" autocapitalize="off" rows="18" aria-label="Skill 元数据 JSON"></textarea>
-        <small id="skill-metadata-error" class="runtime-json-error" role="alert"></small>
-        <div class="runtime-modal-actions"><button id="skill-metadata-cancel" type="button">取消</button><button type="submit" class="primary">保存元数据</button></div>
-      </form>
-    </div>
-    <div id="command-detail-modal"></div>
-    <script src="./runtime-config.js"></script>
-    <script type="module" src="./artifact-preview.js"></script>
-    <script type="module" src="./client/app.js"></script>
+    <div id="app-notifications" class="app-notifications" aria-label="操作提示"></div>
+    <script src="/runtime-config.js"></script>
+    <script type="module" src="/artifact-preview.js"></script>
+    <script type="module" src="/client/app.js"></script>
   </body>
 </html>

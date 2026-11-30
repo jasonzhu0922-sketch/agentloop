@@ -1,6 +1,9 @@
-import type { AgentLoopToolEvidence, ModelMessage, ModelToolCall } from "./contracts.ts";
+import type { AgentLoopToolEvidence, ModelMessage, ModelToolCall, RuntimeEvent } from "./contracts.ts";
+import { isSkillLifecycleEvent } from "./skill-activation.ts";
+import type { ExecutionHistoryBasis } from "./execution-history-projection.ts";
 import { parseRuntimeResultRef, type RuntimeResultRef } from "./runtime-result.ts";
 import { decisionCommitsFromEvents, type RuntimeDecisionCommit } from "./decision-ledger.ts";
+import { parseOutputBudgetState, type OutputBudgetState } from "./tool-content-budget.ts";
 import {
   classifyToolOperationOutcome,
   type ToolInvocationStatus,
@@ -14,6 +17,8 @@ export interface RecoveryEvent {
 }
 
 export interface RecoveryTranscript {
+  /** Same-leaf committed observations/declarations; selectively inherited through an admitted recovery carry record. */
+  readonly workProductEvents?: readonly RuntimeEvent[];
   readonly messages: readonly ModelMessage[];
   readonly toolEvidence: readonly AgentLoopToolEvidence[];
   readonly facts: Readonly<{
@@ -21,12 +26,44 @@ export interface RecoveryTranscript {
     checkpointEventSeq?: number;
     unfinishedToolCalls: readonly Readonly<{ toolCallId: string; toolName: string }>[];
     candidateOutputs: readonly string[];
-    candidateRejections: readonly { readonly output: string; readonly feedback: string }[];
+    candidateRejections: readonly { readonly output: string; readonly feedback: string; readonly decisionBasisDigest?: string }[];
     decisionLedger: readonly RuntimeDecisionCommit[];
+    outputBudgetState?: OutputBudgetState;
   }>;
 }
 
+/** Project whole native exchanges into a new leaf's admitted input scope. */
+export function selectRecoveryExchanges(input: {
+  readonly transcripts: readonly RecoveryTranscript[];
+  readonly toolCallIds: ReadonlySet<string>;
+  readonly userInput: string;
+}): Pick<RecoveryTranscript, "messages" | "toolEvidence"> {
+  const messages: ModelMessage[] = [{ role: "user", content: input.userInput }];
+  const selected = new Set<string>();
+  const observed = new Set<string>();
+  const evidence = new Map<string, AgentLoopToolEvidence>();
+  for (const transcript of input.transcripts) {
+    for (const message of transcript.messages) {
+      if (message.role === "assistant") {
+        const calls = (message.toolCalls ?? []).filter(call => input.toolCallIds.has(call.id) && !selected.has(call.id));
+        if (calls.length === 0) continue;
+        calls.forEach(call => selected.add(call.id));
+        // Reasoning and narration for a mixed batch may depend on excluded
+        // inputs. Keep only the selected native calls in that case.
+        messages.push(calls.length === message.toolCalls?.length ? { ...message, toolCalls: calls }
+          : { role: "assistant", content: "", toolCalls: calls });
+      } else if (message.role === "tool" && selected.has(message.toolCallId) && !observed.has(message.toolCallId)) {
+        observed.add(message.toolCallId);
+        messages.push(message);
+      }
+    }
+    for (const item of transcript.toolEvidence) if (input.toolCallIds.has(item.toolCallId)) evidence.set(item.toolCallId, item);
+  }
+  return { messages, toolEvidence: [...evidence.values()] };
+}
+
 interface AssistantCheckpoint {
+  readonly executionHistoryBasis?: ExecutionHistoryBasis;
   readonly event: RecoveryEvent;
   readonly content: string;
   readonly toolCalls: readonly ModelToolCall[];
@@ -37,6 +74,7 @@ interface AssistantCheckpoint {
 
 interface ToolOutcome {
   readonly content: string;
+  readonly operationToolName?: string;
   readonly resultRef?: RuntimeResultRef;
   readonly invocationStatus?: ToolInvocationStatus;
   readonly operationStatus?: ToolOperationStatus;
@@ -74,15 +112,24 @@ export function reconstructRecoveryTranscript(input: {
     return activeStepId === input.stepId;
   });
   const outcomes = new Map<string, ToolOutcome>();
+  let outputBudgetState: OutputBudgetState | undefined;
   const assistants: AssistantCheckpoint[] = [];
   const candidateOutputs: string[] = [];
-  const candidateRejections: Array<{ output: string; feedback: string }> = [];
+  const candidateRejections: Array<{ output: string; feedback: string; decisionBasisDigest?: string }> = [];
   const humanResponses: HumanLoopResponseEvent[] = [];
   const humanLoopRequests = new Map<string, HumanLoopRequestSnapshot>();
   const toolCallCommitted = new Map<string, { name: string; arguments: unknown; seq: number }>();
   const coveredToolCallIds = new Set<string>();
   const committedResultRefs = new Map<string, RuntimeResultRef>();
+  const admittedFacts = new Map<string, readonly string[]>();
   for (const event of scope) {
+    if (event.type === "runtime.evidence_facts_committed" && event.data.schema === "agentloop.runtimeEvidenceFacts/v1"
+      && typeof event.data.toolCallId === "string" && Array.isArray(event.data.evidenceKinds)) {
+      admittedFacts.set(event.data.toolCallId, event.data.evidenceKinds.filter((kind): kind is string => typeof kind === "string"));
+    }
+    if (event.type === "loop.output_budget.updated" && event.data.schema === "agentloop.outputBudgetState/v1") {
+      outputBudgetState = parseOutputBudgetState(event.data) ?? outputBudgetState;
+    }
     if (event.type !== "tool.result_committed" || typeof event.data.toolCallId !== "string") continue;
     const ref = parseRuntimeResultRef(event.data.resultRef);
     if (ref !== undefined) committedResultRefs.set(event.data.toolCallId, ref);
@@ -92,6 +139,7 @@ export function reconstructRecoveryTranscript(input: {
       candidateRejections.push({
         output: event.data.output,
         feedback: typeof event.data.feedback === "string" ? event.data.feedback : "Completion was rejected.",
+        ...(typeof event.data.decisionBasisDigest === "string" ? { decisionBasisDigest: event.data.decisionBasisDigest } : {}),
       });
       continue;
     }
@@ -127,6 +175,9 @@ export function reconstructRecoveryTranscript(input: {
         ? event.data.providerReplayableToolCallIds.filter((value): value is string => typeof value === "string")
         : undefined;
       assistants.push({
+        ...(isRecord(event.data.executionHistoryBasis) && isRecord(event.data.executionHistoryBasis.identity)
+          && isRecord(event.data.executionHistoryBasis.toolEffects)
+          ? { executionHistoryBasis: event.data.executionHistoryBasis as unknown as ExecutionHistoryBasis } : {}),
         event,
         content,
         toolCalls,
@@ -161,6 +212,7 @@ export function reconstructRecoveryTranscript(input: {
       const operationFailed = operationStatus === "failed" || event.data.isError === true;
       outcomes.set(toolCallId, {
         content,
+        ...(typeof event.data.invokedToolName === "string" && typeof event.data.toolName === "string" ? { operationToolName: event.data.toolName } : {}),
         ...(resultRef === undefined ? {} : { resultRef }),
         invocationStatus: event.data.invocationStatus === "completed" ? "completed" : undefined,
         operationStatus,
@@ -173,6 +225,7 @@ export function reconstructRecoveryTranscript(input: {
     } else if (event.type === "tool.failed" && typeof event.data.error === "string") {
       outcomes.set(toolCallId, {
         content: event.data.error,
+        ...(typeof event.data.invokedToolName === "string" && typeof event.data.toolName === "string" ? { operationToolName: event.data.toolName } : {}),
         invocationStatus: "failed",
         operationStatus: "unknown",
         isError: true,
@@ -181,6 +234,7 @@ export function reconstructRecoveryTranscript(input: {
     } else if (event.type === "tool.rejected" && typeof event.data.reason === "string") {
       outcomes.set(toolCallId, {
         content: event.data.reason,
+        ...(typeof event.data.invokedToolName === "string" && typeof event.data.toolName === "string" ? { operationToolName: event.data.toolName } : {}),
         invocationStatus: "rejected",
         operationStatus: "unknown",
         isError: true,
@@ -202,10 +256,10 @@ export function reconstructRecoveryTranscript(input: {
         ? new Set<string>()
         : new Set(assistant.toolCalls.filter((call) => isToolArgumentsObject(call.arguments)).map((call) => call.id))
       : new Set(assistant.providerReplayableToolCallIds);
-    const replayableCalls = assistant.toolCalls.filter((call) =>
-      replayableToolCallIds.has(call.id) && isToolArgumentsObject(call.arguments),
+    let replayableCalls = assistant.toolCalls.filter((call) =>
+      replayableToolCallIds.has(call.id) && isToolArgumentsObject(call.arguments) && outcomes.get(call.id)?.failurePhase !== "prepare",
     );
-    const suppressedCalls = assistant.toolCalls.filter((call) => !replayableToolCallIds.has(call.id) || !isToolArgumentsObject(call.arguments));
+    const suppressedCalls = assistant.toolCalls.filter(call => !replayableCalls.some(replayable => replayable.id === call.id));
     for (const call of suppressedCalls) {
       const outcome = outcomes.get(call.id);
       if (outcome === undefined) {
@@ -220,11 +274,15 @@ export function reconstructRecoveryTranscript(input: {
       for (const call of replayableCalls) {
         if (!outcomes.has(call.id)) unfinishedToolCalls.push({ toolCallId: call.id, toolName: call.name });
       }
-      continue;
+      // Preserve completed siblings (especially writes) while outstanding
+      // calls remain explicit recovery blockers, never invented ToolResults.
+      replayableCalls = replayableCalls.filter(call => outcomes.has(call.id));
+      if (replayableCalls.length === 0) continue;
     }
     messages.push({
       role: "assistant",
       content: assistant.content,
+      ...(assistant.executionHistoryBasis === undefined ? {} : { executionHistoryBasis: assistant.executionHistoryBasis }),
       toolCalls: replayableCalls,
       ...(assistant.reasoningContent === undefined ? {} : { reasoningContent: assistant.reasoningContent }),
     });
@@ -236,6 +294,10 @@ export function reconstructRecoveryTranscript(input: {
         name: call.name,
         content: outcome.content,
         isError: outcome.isError,
+        ...(assistant.executionHistoryBasis === undefined ? {} : {
+          executionOutcome: { invocationStatus: outcome.invocationStatus, operationStatus: outcome.operationStatus,
+            failurePhase: outcome.failurePhase, exitCode: outcome.exitCode },
+        }),
       });
       toolEvidence.push(toolEvidenceFromOutcome(call, outcome));
       }
@@ -251,14 +313,19 @@ export function reconstructRecoveryTranscript(input: {
     orphanCalls.push({ id, name: committed.name, arguments: committed.arguments, seq: committed.seq });
   }
   if (orphanCalls.length > 0) {
-    const complete = orphanCalls.every((call) => outcomes.has(call.id));
-    if (complete) {
+    const completedCalls = orphanCalls.filter(call => outcomes.has(call.id)
+      && outcomes.get(call.id)?.failurePhase !== "prepare" && isToolArgumentsObject(call.arguments));
+    for (const call of orphanCalls) {
+      const outcome = outcomes.get(call.id);
+      if (outcome && !completedCalls.some(completed => completed.id === call.id)) toolEvidence.push(toolEvidenceFromOutcome(call, outcome));
+    }
+    if (completedCalls.length > 0) {
       messages.push({
         role: "assistant",
         content: "",
-        toolCalls: orphanCalls.map((call) => ({ id: call.id, name: call.name, arguments: call.arguments })),
+        toolCalls: completedCalls.map((call) => ({ id: call.id, name: call.name, arguments: call.arguments })),
       });
-      for (const call of orphanCalls) {
+      for (const call of completedCalls) {
         const outcome = outcomes.get(call.id)!;
         messages.push({
           role: "tool",
@@ -276,11 +343,10 @@ export function reconstructRecoveryTranscript(input: {
           ...(outcome.failurePhase === undefined ? {} : { failurePhase: outcome.failurePhase }),
         });
       }
-      checkpointEventSeq = Math.max(checkpointEventSeq ?? 0, ...orphanCalls.map((call) => call.seq));
-    } else {
-      for (const call of orphanCalls) {
-        if (!outcomes.has(call.id)) unfinishedToolCalls.push({ toolCallId: call.id, toolName: call.name });
-      }
+      checkpointEventSeq = Math.max(checkpointEventSeq ?? 0, ...completedCalls.map((call) => call.seq));
+    }
+    for (const call of orphanCalls) {
+      if (!outcomes.has(call.id)) unfinishedToolCalls.push({ toolCallId: call.id, toolName: call.name });
     }
   }
   for (const response of humanResponses) {
@@ -293,9 +359,15 @@ export function reconstructRecoveryTranscript(input: {
     });
   }
 
+  const carry = scope.find(event => event.type === "recovery.work_products_carried");
+  const carriedMessages = Array.isArray(carry?.data.messages) ? carry.data.messages as ModelMessage[] : [];
+  const carriedEvidence = Array.isArray(carry?.data.toolEvidence) ? carry.data.toolEvidence as AgentLoopToolEvidence[] : [];
   return {
-    messages,
-    toolEvidence,
+    messages: carriedMessages.length ? [...carriedMessages, ...messages.slice(1)] : messages,
+    toolEvidence: [...new Map([...carriedEvidence, ...toolEvidence].map(item => [item.toolCallId, item])).values()]
+      .map(item => ({ ...item, ...(admittedFacts.has(item.toolCallId) ? { admittedEvidenceKinds: admittedFacts.get(item.toolCallId)! } : {}) })),
+    workProductEvents: scope.flatMap(event => event.type === "recovery.work_products_carried" && Array.isArray(event.data.events)
+      ? event.data.events as RuntimeEvent[] : [event]).filter(event => ["assistant.committed", "tool.result_committed", "tool.completed", "tool.failed", "tool.rejected", "recovery.work_product_observed"].includes(event.type) || isSkillLifecycleEvent(event)),
     facts: {
       stepId: input.stepId,
       ...(checkpointEventSeq === undefined ? {} : { checkpointEventSeq }),
@@ -303,6 +375,7 @@ export function reconstructRecoveryTranscript(input: {
       candidateOutputs,
       candidateRejections,
       decisionLedger: decisionCommitsFromEvents(scope),
+      ...(outputBudgetState === undefined ? {} : { outputBudgetState }),
     },
   };
 }
@@ -395,7 +468,8 @@ function isToolArgumentsObject(value: unknown): value is Record<string, unknown>
 function toolEvidenceFromOutcome(call: ModelToolCall, outcome: ToolOutcome): AgentLoopToolEvidence {
   return {
     toolCallId: call.id,
-    toolName: call.name,
+    toolName: outcome.operationToolName ?? call.name,
+    ...(outcome.operationToolName === undefined ? {} : { invokedToolName: call.name }),
     result: outcome.content,
     ...(outcome.resultRef === undefined ? {} : { resultRef: outcome.resultRef }),
     ...(outcome.invocationStatus === undefined ? {} : { invocationStatus: outcome.invocationStatus }),

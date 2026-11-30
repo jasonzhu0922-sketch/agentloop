@@ -7,6 +7,7 @@ import type {
   RuntimeHumanLoopResponse,
   RuntimeRecoveryDetail,
   RuntimeRunEvent,
+  RuntimeRoundHistoryEntry,
   RuntimeToolArguments,
 } from "../../shared/contracts.ts";
 import type { RuntimeHostRun, RuntimeHostRunPort, RuntimeRunCheckpoint } from "../ports/runtime-run-port.ts";
@@ -26,14 +27,35 @@ export class AgentLoopRuntimeRunPort implements RuntimeHostRunPort {
   async startConversation(actorUserId: string, input: unknown, options?: {
     readonly conversationId?: string;
     readonly sourceIds?: readonly string[];
+    readonly connectorConnectionIds?: readonly string[];
     readonly allowDangerousTools?: boolean;
     readonly modelKey?: string;
-  }): Promise<RuntimeHostRun> {
-    return await this.runs.startConversation(actorUserId, input, options);
+  }, persistence?: { persist(run: { id: string; ownerUserId: string; conversationId?: string }): Promise<void> }): Promise<RuntimeHostRun> {
+    return await this.runs.startConversation(actorUserId, input, options, persistence);
   }
 
   async get(actorUserId: string, runId: string): Promise<RuntimeHostRun> {
     return await this.runs.get(actorUserId, runId);
+  }
+
+  submitInput(actorUserId: string, runId: string, input: { requestId: string; text: string }) { return this.runs.submitInput(actorUserId, runId, input); }
+  inputMessages(actorUserId: string, runId: string) { return this.runs.inputMessages(actorUserId, runId); }
+
+  async roundHistory(actorUserId: string, runId: string): Promise<readonly RuntimeRoundHistoryEntry[]> {
+    const history = await this.runs.roundHistory(actorUserId, runId);
+    return history.map((round) => ({
+      ...(round.roundScope === undefined ? {} : { roundScope: round.roundScope }),
+      roundNumber: round.roundNumber,
+      status: round.status,
+      ...(round.planId === undefined ? {} : { planId: round.planId }),
+      revision: round.revision,
+      ...(round.result === undefined ? {} : {
+        result: {
+          ...round.result,
+          output: round.result.output.length <= 8_000 ? round.result.output : `${round.result.output.slice(0, 7_999)}...`,
+        },
+      }),
+    }));
   }
 
   async cancel(actorUserId: string, runId: string): Promise<RuntimeHostRun> {

@@ -1,7 +1,11 @@
 import type { AgentLoopToolEvidence, RuntimeDeliveryCandidate, RuntimeDeliveryCandidateEvidenceKinds, RuntimeDeliveryClaim, RuntimeDeliveryReceipt } from "./contracts.ts";
+import { runtimeEvidenceRecordsFromToolResult } from "./tool-result-evidence.ts";
+import type { CanonicalDeliveryTarget } from "./canonical-run-state.ts";
+import type { WorkProductDeliveryBinding, WorkProductDeliveryTarget } from "./work-product-semantics.ts";
 import { canonicalArtifactAcceptanceVerdict } from "./tool-result-evidence.ts";
 import type { StepSemanticFrame } from "./step-semantic-frame.ts";
 import { artifactMatchesExpectedTarget } from "./tool-progress-policy.ts";
+import type { WorkProductObservationState } from "./work-product-observations.ts";
 
 export function normalizeDeliveryCandidate(input: {
   readonly output: string;
@@ -68,13 +72,14 @@ export function buildRuntimeDeliveryCandidate(input: {
   readonly expectedArtifactFormat?: string;
   readonly caveats?: readonly string[];
   readonly sourceToolCallIds?: readonly string[];
-  readonly targetIds?: readonly string[];
-  /** Runtime-validated target/version bindings, never prose-derived target guesses. */
-  readonly deliveryClaims?: readonly RuntimeDeliveryClaim[];
+  /** Every owned canonical target, including conversation delivery. */
+  readonly deliveryTargets?: readonly Pick<CanonicalDeliveryTarget, "targetId" | "surface">[];
+  readonly artifactBindings?: readonly WorkProductDeliveryBinding[];
+  readonly artifactTargets?: readonly WorkProductDeliveryTarget[];
+  readonly artifactObservations?: WorkProductObservationState;
 }): RuntimeDeliveryCandidate {
   const evidenceKinds = collectEvidenceKinds(
     input.toolEvidence,
-    input.stepSemanticFrame,
     input.expectedArtifactKind,
     input.expectedArtifactFormat,
   );
@@ -83,19 +88,24 @@ export function buildRuntimeDeliveryCandidate(input: {
     input.expectedArtifactKind,
     input.expectedArtifactFormat,
   );
-  const caveats = uniqueStrings([
-    ...(input.caveats ?? []),
-    ...semanticCaveats(input.stepSemanticFrame, input.caveats),
-  ]);
   return appendDeliveryCandidateCaveats(normalizeDeliveryCandidate({
     output: input.output,
     evidenceKinds,
-    caveats,
+    // A completion requirement names evidence to assess, not a limitation
+    // observed in this result. Only actual caveat content belongs in output.
+    caveats: input.caveats ?? [],
     sourceToolCallIds: input.sourceToolCallIds ?? input.toolEvidence.map((item) => item.toolCallId),
-    deliveryClaims: input.deliveryClaims ?? (input.targetIds ?? []).map((targetId) => ({
-      targetId,
-      evidenceRefs: uniqueStrings(input.sourceToolCallIds ?? input.toolEvidence.map((item) => item.resultRef?.resultId ?? item.toolCallId)),
-    })),
+    // A claim names the presented result; it does not approve its meaning.
+    // Both surfaces enumerate the same canonical inventory. Only a file claim
+    // requires a current, accepted physical binding.
+    deliveryClaims: (input.deliveryTargets ?? []).flatMap((target) => {
+      if (target.surface === "conversation") return input.output.trim().length === 0 ? [] : [{
+        targetId: target.targetId,
+        evidenceRefs: uniqueStrings(input.sourceToolCallIds ?? input.toolEvidence.map((item) => item.resultRef?.resultId ?? item.toolCallId)),
+      }];
+      return deliveryClaimsForCurrentTargetBindings(input.artifactBindings ?? [], input.toolEvidence, input.artifactTargets ?? [], input.artifactObservations)
+        .filter((claim) => claim.targetId === target.targetId);
+    }),
     ...(deliveryReceipt === undefined ? {} : { deliveryReceipt }),
   }));
 }
@@ -133,7 +143,6 @@ function escapeRegExp(value: string): string {
 
 function collectEvidenceKinds(
   evidence: readonly AgentLoopToolEvidence[],
-  stepSemanticFrame?: Pick<StepSemanticFrame, "completionBoundary" | "evidenceMode" | "phaseRole">,
   expectedArtifactKind?: string,
   expectedArtifactFormat?: string,
 ): RuntimeDeliveryCandidateEvidenceKinds {
@@ -167,9 +176,6 @@ function collectEvidenceKinds(
     }
   }
   if (hasDeliveryReceipt) satisfied.add("delivery_receipt");
-  if (stepSemanticFrame !== undefined && shouldMarkSemanticCaveats(stepSemanticFrame)) {
-    caveated.add("explicit_caveats");
-  }
   return {
     satisfied: [...satisfied].sort(),
     caveated: [...caveated].sort(),
@@ -226,21 +232,6 @@ function deliveryReceiptFromRecord(record: Record<string, unknown>, toolCallId: 
   };
 }
 
-function shouldMarkSemanticCaveats(
-  frame: Pick<StepSemanticFrame, "completionBoundary" | "evidenceMode" | "phaseRole">,
-): boolean {
-  return frame.completionBoundary.includes("explicit_caveats");
-}
-
-function semanticCaveats(
-  frame: Pick<StepSemanticFrame, "completionBoundary" | "evidenceMode" | "phaseRole"> | undefined,
-  existing: readonly string[] | undefined,
-): string[] {
-  if (frame === undefined || !shouldMarkSemanticCaveats(frame)) return [];
-  if ((existing?.length ?? 0) > 0) return [];
-  return ["explicit_caveats"];
-}
-
 function collectStrings(value: unknown, output: Set<string>): void {
   if (!Array.isArray(value)) return;
   for (const item of value) {
@@ -262,4 +253,92 @@ function parseJsonRecord(value: unknown): Record<string, unknown> | undefined {
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * A target claim is only created when the exact model-selected current version
+ * has a successful acceptance receipt for that same path and SHA-256. This is
+ * deliberately narrower than the older kind/format matching: two Markdown
+ * files are not interchangeable user deliveries.
+ */
+export function deliveryClaimsForCurrentTargetBindings(
+  bindings: readonly {
+    readonly targetId: string;
+    readonly deliveryTargetId: string;
+    readonly path: string;
+    readonly versionId: string;
+    readonly bytes: number;
+    readonly sha256: string;
+    readonly observedByToolCallId: string;
+  }[],
+  evidence: readonly AgentLoopToolEvidence[],
+  targets: readonly { readonly targetId: string; readonly deliveryTargetId?: string }[],
+  observations?: WorkProductObservationState,
+): NonNullable<RuntimeDeliveryCandidate["deliveryClaims"]> {
+  const acceptances = acceptedArtifactVersions(evidence, bindings, observations);
+  const accepted = bindings.flatMap((binding) => {
+    const acceptanceToolCallId = acceptances.get(`${binding.path}\u0000${binding.sha256.toLowerCase()}`);
+    if (acceptanceToolCallId === undefined) return [];
+    return [{
+      targetId: binding.deliveryTargetId,
+      instanceId: binding.targetId,
+      evidenceRefs: [binding.observedByToolCallId, acceptanceToolCallId],
+      artifact: {
+        path: binding.path,
+        versionId: binding.versionId,
+        sha256: binding.sha256,
+        bytes: binding.bytes,
+        observedByToolCallId: binding.observedByToolCallId,
+        acceptanceToolCallId,
+      },
+    }];
+  });
+  const byTarget = new Map<string, typeof accepted>();
+  for (const claim of accepted) byTarget.set(claim.targetId, [...(byTarget.get(claim.targetId) ?? []), claim]);
+  return [...byTarget.entries()].filter(([targetId, claims]) => {
+    const expected = targets.filter((target) => (target.deliveryTargetId ?? target.targetId) === targetId);
+    const selected = bindings.filter((binding) => binding.deliveryTargetId === targetId);
+    return selected.length === claims.length && expected.length > 0
+      && expected.every((target) => claims.some((claim) => claim.instanceId === target.targetId));
+  }).map(([targetId, claims]) => ({
+    targetId,
+    evidenceRefs: claims.flatMap((claim) => claim.evidenceRefs),
+    ...(claims.length === 1 ? { artifact: claims[0]!.artifact } : { artifacts: claims.map((claim) => claim.artifact!) }),
+  }));
+}
+/** Exact committed verifier identities shared by execution and delivery claims. */
+export function acceptedArtifactVersions(
+  evidence: readonly AgentLoopToolEvidence[],
+  bindings?: readonly { readonly path: string; readonly versionId: string; readonly sha256: string; readonly observedByToolCallId?: string }[],
+  observations?: WorkProductObservationState,
+): ReadonlyMap<string, string> {
+  const acceptances = new Map<string, string>();
+  for (const [index, item] of evidence.entries()) {
+    if (item.isError || item.toolName !== "verify_artifact_acceptance") continue;
+    for (const result of runtimeEvidenceRecordsFromToolResult(item.result)) {
+      if (result.schema !== "agentloop.artifactAcceptance/v1") continue;
+      const artifact = isPlainRecord(result.artifact) ? result.artifact : undefined;
+      const path = typeof artifact?.path === "string" ? artifact.path : undefined;
+      const sha256 = typeof artifact?.sha256 === "string" ? artifact.sha256.toLowerCase() : undefined;
+      if (path === undefined || sha256 === undefined || !["accepted", "caveated"].includes(canonicalArtifactAcceptanceVerdict(result) ?? "")) continue;
+      if (bindings !== undefined && !bindings.some((binding) => {
+        if (binding.path !== path || binding.sha256.toLowerCase() !== sha256) return false;
+        if (observations !== undefined) {
+          const object = observations.objects.find(object => object.path === binding.path);
+          const version = object?.versions.find(version => version.id === binding.versionId);
+          return observations.observations.some(observation => observation.source.toolCallId === item.toolCallId
+            && observation.source.toolName === "verify_artifact_acceptance"
+            && observation.kind === "observed" && observation.sha256 === binding.sha256
+            && version?.observationIds.includes(observation.id));
+        }
+        if (artifact?.versionId !== undefined) return artifact.versionId === binding.versionId;
+        // Legacy receipts carry path/hash. Bind them only after the committed
+        // producer of this incarnation, never to an identical-byte later write.
+        const producerIndex = evidence.findIndex((entry) => entry.toolCallId === binding.observedByToolCallId);
+        return producerIndex >= 0 && producerIndex < index;
+      })) continue;
+      acceptances.set(`${path}\u0000${sha256}`, item.toolCallId);
+    }
+  }
+  return acceptances;
 }

@@ -1,0 +1,1194 @@
+--- baseline/src/computer/computer-executor.ts
++++ repaired/src/computer/computer-executor.ts
+@@ -414,6 +414,8 @@
+     options: { offset?: number; limit?: number; ranges?: readonly ReadLineRange[] } = {},
+   ): Promise<{
+     content: string;
++    contentEncoding?: "utf8" | "binary";
++    diagnostic?: string;
+     bytes: number;
+     truncated: boolean;
+     resolvedPath?: string;
+@@ -431,10 +433,16 @@
+     const bindWorkspaceRevision = this.fileRevisionScope !== undefined && isInsideRoot(target, this.workspaceRoot);
+     const readStable = async <T>(read: () => Promise<T>): Promise<{ value: T; sha256: string; revisionId?: string }> => {
+       for (let attempt = 0; attempt < 2; attempt += 1) {
+-        const beforeSha256 = await sha256File(target);
+-        const value = await read();
++        const identity = await physicalFileIdentity(target);
++        const beforeSha256 = identity.sha256;
++        const value = identity.textReadable ? await read() : {
++          content: "", contentEncoding: "binary", bytes: identity.bytes, truncated: false,
++          diagnostic: "File is not UTF-8 text; no character or line window was decoded. This response observes its physical bytes/sha256. Use select.kind=metadata for file observation and verify_artifact_acceptance for supported binary inspection.",
++        } as T;
+         const afterSha256 = await sha256File(target);
+-        if (beforeSha256 === afterSha256) {
++        const readDigest = (value as { readSha256?: string }).readSha256;
++        if (beforeSha256 === afterSha256 && (readDigest === undefined || readDigest === afterSha256)) {
++          delete (value as { readSha256?: string }).readSha256;
+           const revision = bindWorkspaceRevision ? await this.issueFileRevision(resolvedFile, afterSha256) : {};
+           return { value, sha256: afterSha256, ...revision };
+         }
+@@ -448,13 +456,13 @@
+       const { value, revisionId, sha256 } = await readStable(async () => {
+         const stat = await fs.stat(target);
+         if (!stat.isFile()) throw badRequest("path must identify a regular file");
+-        const { ranges, totalLines } = await readLineRanges(target, requestedRanges);
++        const { ranges, totalLines, readSha256, bytes } = await readLineRanges(target, requestedRanges);
+         const nextOffset = ranges.length === 1 ? ranges[0].nextOffset : undefined;
+         return {
+           content: formatReadRangeContent(resolvedFile.workspacePath, ranges),
+-          bytes: stat.size,
+-          truncated: stat.size > maximumBytes || ranges.some((range) => range.truncated),
+-          totalLines,
++          bytes,
++          truncated: bytes > maximumBytes || ranges.some((range) => range.truncated),
++          totalLines, readSha256,
+           nextOffset,
+           ranges,
+         };
+@@ -469,15 +477,18 @@
+     const { value, revisionId, sha256 } = await readStable(async () => {
+       const stat = await fs.stat(target);
+       if (!stat.isFile()) throw badRequest("path must identify a regular file");
+-      const handle = await fs.open(target, "r");
+-      try {
+-        const length = Math.min(stat.size, maximumBytes);
+-        const buffer = Buffer.alloc(length);
+-        await handle.read(buffer, 0, length, 0);
+-        return { content: buffer.toString("utf8"), bytes: stat.size, truncated: stat.size > maximumBytes };
+-      } finally {
+-        await handle.close();
+-      }
++      const hash = createHash("sha256");
++      const chunks: Buffer[] = [];
++      let totalBytes = 0, collected = 0;
++      for await (const chunk of createReadStream(target)) {
++        hash.update(chunk); totalBytes += chunk.length;
++        if (collected < maximumBytes) {
++          const part = chunk.subarray(0, maximumBytes - collected);
++          chunks.push(part); collected += part.length;
++        }
++      }
++      return { content: Buffer.concat(chunks).toString("utf8"), bytes: totalBytes,
++        truncated: totalBytes > maximumBytes, readSha256: hash.digest("hex") };
+     });
+     return {
+       ...value, sha256,
+@@ -506,12 +517,18 @@
+     }
+     const file = await this.readFile(path, 8_000_000);
+     if (file.truncated) throw badRequest("Content reference exceeds the 8000000 byte read limit");
+-    const sha256 = createHash("sha256").update(file.content).digest("hex");
++    const sha256 = file.sha256;
++    if (file.contentEncoding === "binary") return { ...file, path: file.resolvedPath ?? path,
++      schema: "agentloop.fileObservation/v1" as const, nextCharacterOffset: null };
+     if (characterOffset > file.content.length) throw badRequest("characterOffset exceeds content length");
+     const content = file.content.slice(characterOffset, characterOffset + characterLimit);
+     const end = characterOffset + content.length;
+     return {
+       schema: "agentloop.contentReferenceRead/v1" as const,
++      path: file.resolvedPath ?? path, bytes: file.bytes, sha256,
++      ...(file.revisionId === undefined ? {} : { revisionId: file.revisionId }),
++      ...(file.requestedPath === undefined ? {} : { requestedPath: file.requestedPath }),
++      windowSha256: createHash("sha256").update(content).digest("hex"),
+       contentLocation: { kind: "content_addressed", path: file.resolvedPath ?? path, sha256, bytes: file.bytes, characters: file.content.length },
+       characterOffset,
+       returnedCharacters: content.length,
+@@ -529,14 +546,13 @@
+     requestedPath?: string;
+   }> {
+     const resolvedFile = await this.resolveReadableFile(path);
+-    const stat = await fs.stat(resolvedFile.absolutePath);
+-    if (!stat.isFile()) throw badRequest("path must identify a regular file");
+-    return {
+-      path: resolvedFile.workspacePath,
+-      bytes: stat.size,
+-      sha256: await sha256File(resolvedFile.absolutePath),
+-      ...readFileResolutionMetadata(resolvedFile),
+-    };
++    for (let attempt = 0; attempt < 2; attempt += 1) {
++      const identity = await physicalFileIdentity(resolvedFile.absolutePath);
++      if (identity.sha256 !== await sha256File(resolvedFile.absolutePath)) continue;
++      return { path: resolvedFile.workspacePath, bytes: identity.bytes, sha256: identity.sha256,
++        ...readFileResolutionMetadata(resolvedFile) };
++    }
++    throw conflict("File changed while it was being observed; reread the file");
+   }
+ 
+   /**
+@@ -983,7 +999,9 @@
+       return {
+         path: result.resolvedPath ?? entry.path,
+         content: result.content,
+-        sha256: createHash("sha256").update(result.content).digest("hex"),
++        sha256: result.sha256,
++        contentSha256: createHash("sha256").update(result.content).digest("hex"),
++        ...(result.contentEncoding === undefined ? {} : { contentEncoding: result.contentEncoding, diagnostic: result.diagnostic }),
+         bytes: result.bytes,
+         characters: result.content.length,
+         truncated: result.truncated,
+@@ -1017,7 +1035,7 @@
+       results.push({
+         ...result,
+         content,
+-        sha256: createHash("sha256").update(content).digest("hex"),
++        contentSha256: createHash("sha256").update(content).digest("hex"),
+         characters: content.length,
+         truncated: entryTruncated,
+       });
+@@ -2634,13 +2652,16 @@
+ async function readLineRanges(
+   path: string,
+   ranges: readonly NormalizedReadLineRange[],
+-): Promise<{ ranges: ReadFileRangeResult[]; totalLines: number }> {
++): Promise<{ ranges: ReadFileRangeResult[]; totalLines: number; readSha256: string; bytes: number }> {
+   const collected = ranges.map((range) => ({
+     range,
+     lines: [] as string[],
+   }));
+   let lineNumber = 0;
+-  const stream = createReadStream(path, { encoding: "utf8" });
++  const hash = createHash("sha256");
++  const stream = createReadStream(path);
++  let bytes = 0;
++  stream.on("data", chunk => { hash.update(chunk); bytes += chunk.length; });
+   const reader = createInterface({ input: stream, crlfDelay: Infinity });
+   try {
+     for await (const line of reader) {
+@@ -2672,7 +2693,7 @@
+       ...(nextOffset === undefined ? {} : { nextOffset }),
+     };
+   });
+-  return { ranges: result, totalLines: lineNumber };
++  return { ranges: result, totalLines: lineNumber, readSha256: hash.digest("hex"), bytes };
+ }
+ 
+ function formatReadRangeContent(path: string, ranges: readonly ReadFileRangeResult[]): string {
+@@ -3093,3 +3114,21 @@
+     executionReceipt: { schema: "agentloop.commandExecutionReceipt/v1", startState: "not_started", completionState: "not_started", effectScope: "none" },
+   });
+ }
++
++/** Hash raw bytes; decoding is only a separate text-readability diagnostic. */
++async function physicalFileIdentity(path: string): Promise<{ sha256: string; bytes: number; textReadable: boolean }> {
++  const stat = await fs.stat(path);
++  if (!stat.isFile()) throw badRequest("path must identify a regular file");
++  const hash = createHash("sha256");
++  const decoder = new TextDecoder("utf-8", { fatal: true });
++  let bytes = 0, textReadable = true;
++  for await (const chunk of createReadStream(path)) {
++    hash.update(chunk); bytes += chunk.length;
++    if (textReadable) {
++      try { decoder.decode(chunk, { stream: true }); }
++      catch { textReadable = false; }
++    }
++  }
++  if (textReadable) { try { decoder.decode(); } catch { textReadable = false; } }
++  return { sha256: hash.digest("hex"), bytes, textReadable };
++}
+--- baseline/src/index.ts
++++ repaired/src/index.ts
+@@ -445,5 +445,5 @@
+ 
+ export type { TableSourceRef, TableSelection, TableDataDocument } from "./tools/table-tools.ts";
+ 
+-export { toolPermissionDescriptor } from "./tools/tool-compatibility.ts";
+-export type { ToolCompatibility } from "./tools/tool-compatibility.ts";
++export { DELIVERY_BINDING_CAPABILITY } from "./tools/delivery-binding-tool.ts";
++export type { RuntimeToolCapability } from "./runtime/run-service.ts";
+--- baseline/src/runtime/agent-loop.ts
++++ repaired/src/runtime/agent-loop.ts
+@@ -1,3 +1,4 @@
++import type { CurrentDecisionView } from "./current-decision-view.ts";
+ import { isDecisionRecordEvent } from "./committed-decision-records.ts";
+ import { decisionContextEvidenceReferences, decisionContextReferenceBindings } from "./decision-context-transport.ts";
+ import { createHash } from "node:crypto";
+@@ -83,7 +84,7 @@
+   readonly conversationHistory?: readonly ModelMessage[];
+   /** Complete, persisted exchanges from a prior interrupted execution. */
+   readonly initialMessages?: readonly ModelMessage[];
+-  /** Committed events from this same admitted leaf, restored without replaying effects. */
++  /** Committed same-leaf events or explicitly selected recovery observations, restored without replaying effects. */
+   readonly initialWorkProductEvents?: readonly RuntimeEvent[];
+   readonly initialToolEvidence?: readonly AgentLoopToolEvidence[];
+   /** Prior attempts retain their quotas even when their content is outside this leaf's input scope. */
+@@ -583,6 +584,15 @@
+     eventCommitTail = committed.catch(() => {});
+     return committed;
+   };
++  // Reconcile refreshed recovery facts before the first model decision, not
++  // only after the next Tool result. A disappeared file immediately revokes
++  // its old canonical binding without accepting the replacement leaf.
++  if (workProducts !== undefined && options.initialWorkProductEvents !== undefined && options.onWorkProductDeliveryTargets !== undefined) {
++    const facts = workProducts.derive();
++    const selectedTargetIds = facts.semantics.deliverySelections?.map(selection =>
++      options.workProductContext?.deliveryTargets?.find(target => target.targetId === selection.targetId)?.deliveryTargetId ?? selection.targetId);
++    await options.onWorkProductDeliveryTargets(facts.semantics.deliveryTargets ?? [], facts.observations, selectedTargetIds);
++  }
+   const maxToolResultCharacters = options.maxToolResultCharacters ?? 50_000;
+   const maxParallelToolCalls = options.maxParallelToolCalls ?? 5;
+   const graceSteps = Math.max(0, options.convergenceGraceSteps ?? DEFAULT_CONVERGENCE_GRACE_STEPS);
+@@ -718,6 +728,7 @@
+ 
+   let convergenceRequested = false;
+   let previousPrepareRejectionSignature: string | undefined;
++  const automaticPrepareRejections = new Map<string, number>();
+   let consecutivePrepareRejectionSteps = 0;
+   let consecutivePrepareRejectedToolCallIds: string[] = [];
+   let outputBudgetState = parseOutputBudgetState(options.initialOutputBudgetState)
+@@ -1141,7 +1152,7 @@
+           reason: "artifact_repair_no_progress", repairExhausted: true, repairCheckpoint,
+         });
+         const completion = await evaluateToolBackedCandidate({
+-          step: Math.max(1, step - 1), output: "The requested artifact is not yet complete. Local repair attempts have not established a repaired deliverable; the committed intermediate files and diagnostic Results remain available for recovery.",
++          step: Math.max(1, step - 1), output: artifactRepairStatusCandidate(currentDecisionView),
+           projectedToolEvidence: contextAssembler.projectToolEvidence(messages, toolEvidence),
+           stepSemanticFrame: options.stepSemanticFrame, rejectionDirective: feedback, repairCheckpoint,
+         });
+@@ -1451,6 +1462,15 @@
+           maxToolResultCharacters,
+           options.actionTracker,
+         );
++        if (outcome.failurePhase === "prepare") {
++          const signature = allPrepareRejectionSignature([outcome])!;
++          const attempts = (automaticPrepareRejections.get(signature) ?? 0) + 1;
++          automaticPrepareRejections.set(signature, attempts);
++          if (attempts >= 3) {
++            throw new AppError("STEP_NOT_COMPLETED", `Automatic verification is blocked by unchanged prerequisites: ${outcome.content}`, 422,
++              { reason: "repeated_prepare_rejection", repairExhausted: true, attempts, prerequisite: outcome.content });
++          }
++        }
+         const evidence = toolEvidenceFromOutcome(outcome, options.progressPolicy, options.tools.operationNameOf(outcome.call.name));
+         toolEvidence.push(evidence);
+         await emitCommittedEvidenceFacts(emit, step, evidence);
+@@ -2259,7 +2279,9 @@
+       );
+     }
+ 
+-    const prepareRejectionSignature = allPrepareRejectionSignature(outcomes);
++    const prepareRejectionSignature = allPrepareRejectionSignature(outcomes.map(outcome => ({ ...outcome,
++      call: toolCallWithoutDecisionContext(outcome.call, contextTransport.names),
++    })));
+     if (prepareRejectionSignature !== undefined) {
+       if (prepareRejectionSignature === previousPrepareRejectionSignature) {
+         consecutivePrepareRejectionSteps += 1;
+@@ -2278,7 +2300,7 @@
+             step,
+             phase: "execution",
+             toolSignature: prepareRejectionSignature,
+-            reason: "Tool calls repeatedly failed argument validation before execution",
++            reason: "Tool calls repeatedly failed preparation with unchanged prerequisites before execution",
+             stalled,
+           },
+         });
+@@ -2289,7 +2311,7 @@
+             .filter((item) => !item.isError && item.operationStatus === "succeeded")
+             .map((item) => item.resultRef?.resultId ?? item.toolCallId))];
+           const feedback = [
+-            "The same Tool arguments were rejected before execution three times.",
++            "The same Tool operation and prerequisites were rejected before execution three times.",
+             "The rejected operation had no external effect. Preserve committed Results and let Runtime recovery replace the exhausted local execution strategy.",
+             ...outcomes.map((outcome) => `${outcome.call.name}: ${outcome.content}`),
+           ].join(" ");
+@@ -3661,7 +3683,7 @@
+     .map((outcome) => {
+       const serialized = typeof outcome.call.arguments === "string"
+         ? outcome.call.arguments
+-        : JSON.stringify(outcome.call.arguments) ?? "";
++        : stableOperationArguments(outcome.call.arguments);
+       return [
+         outcome.call.name,
+         createHash("sha256").update(serialized).digest("hex"),
+@@ -4176,3 +4198,25 @@
+     throw new AppError("CANCELLED", "Run was cancelled", 409);
+   }
+ }
++
++function stableOperationArguments(value: unknown): string {
++  if (Array.isArray(value)) return `[${value.map(stableOperationArguments).join(",")}]`;
++  if (value !== null && typeof value === "object") return `{${Object.keys(value).sort().map(key =>
++    `${JSON.stringify(key)}:${stableOperationArguments((value as Record<string, unknown>)[key])}`).join(",")}}`;
++  return JSON.stringify(value) ?? "null";
++}
++
++function artifactRepairStatusCandidate(view: CurrentDecisionView): string {
++  const state = view.evidence;
++  return [
++    state?.workProduct.status === "accepted"
++      ? "The artifact has been generated and its recorded physical checks passed."
++      : state?.workProduct.status === "deliverable_available"
++        ? "The artifact has been generated; its required checks are not yet established."
++        : "The requested artifact is not yet complete according to the current committed observations.",
++    state?.pendingComputation === undefined ? "No pending computation repair is recorded." : "A computation repair remains pending.",
++    `Missing tool evidence: ${state?.missingToolEvidenceKinds.join(", ") || "none"}.`,
++    `Unbound targets: ${view.currentGap.unboundDeliveryTargetIds.join(", ") || "none"}.`,
++    "Semantic completion and formal delivery remain subject to Assessment. Historical failed operations are retained as audit evidence, not proof that current files are missing.",
++  ].join(" ");
++}
+--- baseline/src/runtime/artifact-repair-progress.ts
++++ repaired/src/runtime/artifact-repair-progress.ts
+@@ -7,6 +7,7 @@
+   readonly turnsWithoutDeliveryProgress: number;
+   readonly failedToolCallIds: readonly string[];
+   readonly observedToolCallIds: readonly string[];
++  readonly missingEvidenceKinds?: readonly string[];
+   readonly warning: boolean;
+   readonly assessmentRequired: boolean;
+ }
+@@ -23,6 +24,8 @@
+   private readonly observed = new Set<string>();
+   private readonly failedExecutions = new Set<string>();
+   private turns = 0;
++  private evidenceGapTurns = 0;
++  private evidenceGapKey?: string;
+ 
+   observe(input: {
+     readonly policy?: RuntimeToolProgressPolicy;
+@@ -34,10 +37,19 @@
+     const { policy, view, latestEvidence } = input;
+     const ownsDelivery = policy?.artifactDeliveryRequired === true || (policy?.artifactTargets?.length ?? 0) > 0;
+     if (!ownsDelivery || view.evidence === undefined || latestEvidence.length === 0) return undefined;
+-    if (view.evidence.workProduct.status === "accepted" && view.candidateReadiness.readyForAssessment
+-      && view.currentGap.assessmentGaps.length === 0) {
++    if (view.evidence.workProduct.status === "accepted" && view.evidence.pendingComputation === undefined) {
+       this.turns = 0; this.failed.clear(); this.observed.clear();
+-      return undefined;
++      const missing = view.evidence.missingToolEvidenceKinds;
++      const key = JSON.stringify({ missing: [...missing].sort(), satisfied: view.evidence.satisfiedEvidenceKinds,
++        objects: view.workProducts.objects.map(object => [object.path, object.presence, object.sha256,
++          object.checks.map(check => [check.id, check.status, check.binding])]),
++        pendingComputation: view.evidence.pendingComputation });
++      if (missing.length === 0) { this.evidenceGapTurns = 0; this.evidenceGapKey = undefined; return undefined; }
++      if (key !== this.evidenceGapKey) { this.evidenceGapKey = key; this.evidenceGapTurns = 0; }
++      this.evidenceGapTurns += 1;
++      return { turnsWithoutDeliveryProgress: this.evidenceGapTurns, failedToolCallIds: [],
++        observedToolCallIds: latestEvidence.map(item => item.toolCallId), missingEvidenceKinds: missing,
++        warning: this.evidenceGapTurns >= 3, assessmentRequired: this.evidenceGapTurns >= 5 };
+     }
+     const required = new Set(view.evidence.requiredEvidenceKinds);
+     const current = view.evidence.satisfiedEvidenceKinds.filter(kind => required.has(kind)).map(kind => `receipt:${kind}`);
+@@ -87,6 +99,11 @@
+ }
+ 
+ export function artifactRepairCheckpointAdvice(checkpoint: ArtifactRepairCheckpoint): string {
++  if (checkpoint.missingEvidenceKinds?.length) return [
++    `The artifact is generated and physical checks passed; missing evidence remains: ${checkpoint.missingEvidenceKinds.join(", ")}.`,
++    "Do not repeat image/artifact checks to fill a different evidence obligation. Consume an authorized bound Result or acquire the specifically missing evidence. Report a contract conflict to Assessment if no authorized action can provide it.",
++    "Historical failures remain audit facts. Physical checks do not establish semantic completion or formal delivery.",
++  ].join(" ");
+   return [
+     `A failed artifact operation has been followed by ${checkpoint.turnsWithoutDeliveryProgress} local repair turns without new delivery evidence, a current-version passing check, or recovery of a failed executable invocation.`,
+     `Reuse committed Results, including failed calls ${checkpoint.failedToolCallIds.join(", ")}.`,
+--- baseline/src/runtime/recovery-transcript.ts
++++ repaired/src/runtime/recovery-transcript.ts
+@@ -17,7 +17,7 @@
+ }
+ 
+ export interface RecoveryTranscript {
+-  /** Same-leaf committed observations/declarations; never inherited by a replacement leaf. */
++  /** Same-leaf committed observations/declarations; selectively inherited through an admitted recovery carry record. */
+   readonly workProductEvents?: readonly RuntimeEvent[];
+   readonly messages: readonly ModelMessage[];
+   readonly toolEvidence: readonly AgentLoopToolEvidence[];
+@@ -121,7 +121,12 @@
+   const toolCallCommitted = new Map<string, { name: string; arguments: unknown; seq: number }>();
+   const coveredToolCallIds = new Set<string>();
+   const committedResultRefs = new Map<string, RuntimeResultRef>();
++  const admittedFacts = new Map<string, readonly string[]>();
+   for (const event of scope) {
++    if (event.type === "runtime.evidence_facts_committed" && event.data.schema === "agentloop.runtimeEvidenceFacts/v1"
++      && typeof event.data.toolCallId === "string" && Array.isArray(event.data.evidenceKinds)) {
++      admittedFacts.set(event.data.toolCallId, event.data.evidenceKinds.filter((kind): kind is string => typeof kind === "string"));
++    }
+     if (event.type === "loop.output_budget.updated" && event.data.schema === "agentloop.outputBudgetState/v1") {
+       outputBudgetState = parseOutputBudgetState(event.data) ?? outputBudgetState;
+     }
+@@ -354,10 +359,15 @@
+     });
+   }
+ 
++  const carry = scope.find(event => event.type === "recovery.work_products_carried");
++  const carriedMessages = Array.isArray(carry?.data.messages) ? carry.data.messages as ModelMessage[] : [];
++  const carriedEvidence = Array.isArray(carry?.data.toolEvidence) ? carry.data.toolEvidence as AgentLoopToolEvidence[] : [];
+   return {
+-    messages,
+-    toolEvidence,
+-    workProductEvents: scope.filter(event => ["assistant.committed", "tool.result_committed", "tool.completed", "tool.failed", "tool.rejected"].includes(event.type) || isSkillLifecycleEvent(event)),
++    messages: carriedMessages.length ? [...carriedMessages, ...messages.slice(1)] : messages,
++    toolEvidence: [...new Map([...carriedEvidence, ...toolEvidence].map(item => [item.toolCallId, item])).values()]
++      .map(item => ({ ...item, ...(admittedFacts.has(item.toolCallId) ? { admittedEvidenceKinds: admittedFacts.get(item.toolCallId)! } : {}) })),
++    workProductEvents: scope.flatMap(event => event.type === "recovery.work_products_carried" && Array.isArray(event.data.events)
++      ? event.data.events as RuntimeEvent[] : [event]).filter(event => ["assistant.committed", "tool.result_committed", "tool.completed", "tool.failed", "tool.rejected", "recovery.work_product_observed"].includes(event.type) || isSkillLifecycleEvent(event)),
+     facts: {
+       stepId: input.stepId,
+       ...(checkpointEventSeq === undefined ? {} : { checkpointEventSeq }),
+--- baseline/src/runtime/recovery-work-products.ts
++++ repaired/src/runtime/recovery-work-products.ts
+@@ -0,0 +1,93 @@
++import { randomUUID } from "node:crypto";
++import { WorkProductContext } from "./work-product-context.ts";
++import { ComputerExecutor } from "../computer/computer-executor.ts";
++import type { RuntimeEvent } from "./contracts.ts";
++import type { RecoveryEvent } from "./recovery-transcript.ts";
++import { normalizeWorkProductObservations } from "./work-product-observations.ts";
++import { parseJsonRecord } from "./tool-result-evidence.ts";
++
++/** Select committed observations by admitted target or explicitly bound Result.
++ * No prose declarations, candidate conclusions, or sibling-step state is inherited.
++ */
++export function selectRecoveryWorkProducts(input: {
++  runId: string; workspaceId: string; events: readonly RecoveryEvent[];
++  sourceStepIds: readonly string[]; targetIds: readonly string[]; selectedCallIds: ReadonlySet<string>;
++}): { events: RuntimeEvent[]; paths: string[]; toolCallIds: string[] } {
++  let stepId: string | undefined;
++  const sourceSteps = new Set(input.sourceStepIds), targets = new Set(input.targetIds);
++  const candidates: Array<{ event: RecoveryEvent; stepId: string; paths: string[] }> = [];
++  const relevantPaths = new Set<string>();
++  const selected = new Set(input.selectedCallIds);
++  for (const event of input.events) {
++    if (event.type === "plan.step.started") stepId = String(event.data.stepId);
++    if (!stepId || !sourceSteps.has(stepId)) continue;
++    if (event.type === "recovery.work_product_observed") {
++      candidates.push({ event, stepId, paths: [] }); continue;
++    }
++    if (event.type === "recovery.work_products_carried" && Array.isArray(event.data.events)) {
++      if (event.data.workspaceId !== input.workspaceId) continue;
++      // Already admitted carry records have the original producing scope attached.
++      for (const carried of event.data.events as RuntimeEvent[]) {
++        const origin = carried.data.workProductOrigin as { stepId: string; eventSeq: number } | undefined;
++        if (origin) candidates.push({ event: { ...carried, seq: origin.eventSeq }, stepId: origin.stepId, paths: [] });
++      }
++      continue;
++    }
++    if (!["tool.completed", "tool.failed", "tool.rejected"].includes(event.type)) continue;
++    candidates.push({ event, stepId, paths: [] });
++  }
++  for (const candidate of candidates) {
++    const d = candidate.event.type === "recovery.work_product_observed"
++      ? { ...candidate.event.data, toolName: "kernel_recovery_observe_file", result: JSON.stringify(candidate.event.data.observation) }
++      : candidate.event.data;
++    if (typeof d.toolCallId !== "string" || typeof d.toolName !== "string") continue;
++    const root = parseJsonRecord(typeof d.result === "string" ? d.result : "");
++    const normalized = normalizeWorkProductObservations({ runId: input.runId, workspaceId: input.workspaceId,
++      seq: candidate.event.seq, evidence: { toolCallId: d.toolCallId, toolName: d.toolName,
++        result: typeof d.result === "string" ? d.result : "", isError: !["tool.completed", "recovery.work_product_observed"].includes(candidate.event.type) } });
++    candidate.paths = normalized.observations.map(item => item.path);
++    if (selected.has(d.toolCallId) || normalized.observations.some(item => item.deliveryTargetId && targets.has(item.deliveryTargetId))) {
++      selected.add(d.toolCallId);
++      candidate.paths.forEach(path => relevantPaths.add(path));
++      const receipt = root?.computationReceipt as { sourceRefs?: Array<{ path?: string }> } | undefined;
++      for (const ref of receipt?.sourceRefs ?? []) if (ref.path) relevantPaths.add(ref.path);
++    }
++  }
++  // Keep original durable order across repeated replacement chains. An older
++  // carried receipt must not overwrite a later modification/deletion.
++  const ordered = [...new Map(candidates.sort((a, b) => a.event.seq - b.event.seq)
++    .map(candidate => [candidate.event.data.toolCallId, candidate])).values()];
++  const events = ordered.filter(candidate => typeof candidate.event.data.toolCallId === "string"
++    && (selected.has(candidate.event.data.toolCallId) || candidate.paths.some(path => relevantPaths.has(path))))
++    .map(({ event, stepId }): RuntimeEvent => ({ type: event.type, data: { ...event.data,
++      workProductOrigin: event.data.workProductOrigin ?? { stepId, eventSeq: event.seq, sequence: event.data.workProductSequence },
++    } }));
++  return { events, paths: [...relevantPaths], toolCallIds: events.map(event => String(event.data.toolCallId)) };
++}
++
++/** Re-observation never re-generates or accepts a file. Missing bytes invalidate old checks. */
++export async function refreshRecoveryWorkProducts(input: {
++  workspaceRoot: string; paths: readonly string[]; stepId: string;
++}): Promise<RuntimeEvent[]> {
++  const executor = new ComputerExecutor(input.workspaceRoot);
++  const events: RuntimeEvent[] = [];
++  for (const path of input.paths) {
++    let observation: Record<string, unknown>;
++    try { observation = { ...await executor.inspectFile(path), presence: "present" }; }
++    catch (error) {
++      if (!["ENOENT", "NOT_FOUND"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
++      observation = { path, presence: "deleted" };
++    }
++    events.push({ type: "recovery.work_product_observed", data: {
++      stepId: input.stepId, toolCallId: `recovery-observe:${randomUUID()}`, observation,
++    } });
++  }
++  return events;
++}
++
++export function recoveryWorkProductPaths(events: readonly RuntimeEvent[], runId: string, workspaceId: string): string[] {
++  const context = new WorkProductContext(runId, { goalId: "recovery-path-projection", goal: "", workspaceId,
++    storeSnapshot: async () => { throw new Error("Pure projection does not store snapshots"); } });
++  for (const event of events) context.capture(event);
++  return context.derive().observations.objects.map(object => object.path);
++}
+--- baseline/src/runtime/run-service.ts
++++ repaired/src/runtime/run-service.ts
+@@ -1,4 +1,5 @@
+-import { toolPermissionDescriptor } from "../tools/tool-compatibility.ts";
++import { selectRecoveryWorkProducts, refreshRecoveryWorkProducts, recoveryWorkProductPaths } from "./recovery-work-products.ts";
++import { DELIVERY_BINDING_CAPABILITY } from "../tools/delivery-binding-tool.ts";
+ import { DurableRunEventSubscriptions } from "./durable-run-event-subscription.ts";
+ import { RedisRunEventJournal } from "./redis-run-event-journal.ts";
+ import { readRunEvents } from "../storage/run-event-store.ts";
+@@ -445,6 +446,15 @@
+   persist(run: { readonly id: string; readonly ownerUserId: string; readonly conversationId?: string }): Promise<void>;
+ }
+ 
++export interface RuntimeToolCapability {
++  readonly name: string;
++  readonly dangerous: boolean;
++  readonly description: string;
++  readonly scope: "run" | "step";
++  /** Discovery only; current grants and host execution plugins remain authoritative. */
++  readonly availability: "registered" | "admitted_artifact_targets";
++}
++
+ export class RunService {
+   private readonly continuations = new Map<string, Set<Promise<unknown>>>();
+   private readonly executionIdle = new Map<string, Promise<void>>();
+@@ -1888,13 +1898,12 @@
+     });
+   }
+ 
+-  toolCatalog() {
+-    return this.coreTools.map((tool) => ({
+-      ...toolPermissionDescriptor(tool),
++  toolCatalog(): RuntimeToolCapability[] {
++    return [...this.coreTools.map((tool) => ({
+       name: tool.name,
+       dangerous: DANGEROUS_COMPUTER_TOOL_NAMES.has(tool.name),
+-      description: tool.description,
+-    }));
++      description: tool.description, scope: "run" as const, availability: "registered" as const,
++    })), DELIVERY_BINDING_CAPABILITY];
+   }
+ 
+   /**
+@@ -3764,7 +3773,14 @@
+       const stepSkillIds = stepSkills.map((skill) => skill.id);
+       await this.skills.assertIntegrity(stepSkills);
+       const skillExecutionRoots = skillExecutionRootsForSkills(stepSkills);
+-      const recovery = input.initialRecovery?.steps.get(activeStep.id);
++      let recovery = input.initialRecovery?.steps.get(activeStep.id);
++      // Rebuild carries from the journal after a process restart as well as an in-process revision.
++      if (recovery === undefined) {
++        const events = await this.runtimeEvents(input.runId);
++        if (events.some(event => event.type === "recovery.work_products_carried" && event.data.stepId === activeStep.id)) {
++          recovery = reconstructRecoveryTranscript({ userInput: canonicalState.intent.userInput, stepId: activeStep.id, events });
++        }
++      }
+       const userAuthority = await this.userAuthority(input.runId, canonicalState);
+       const decisionLedger = userAuthority.decisionLedger;
+       const skillManifests = new Map<string, Awaited<ReturnType<typeof readSkillExecutionManifest>>>();
+@@ -3848,6 +3864,21 @@
+           ...(recovery === undefined ? {} : { recovered: true }),
+         },
+       });
++      if (recovery?.workProductEvents !== undefined) {
++        const journal = await this.runtimeEvents(input.runId);
++        if (!journal.some(event => event.type === "recovery.work_products_carried" && event.data.stepId === activeStep.id)) {
++          await input.emit({ type: "recovery.work_products_carried", data: { stepId: activeStep.id,
++            planId: plan.id, workspaceId: input.rootGrant.workspaceRoot ?? this.workspaceRoot,
++            events: recovery.workProductEvents, messages: recovery.messages, toolEvidence: recovery.toolEvidence } });
++        }
++      }
++      if (recovery?.workProductEvents !== undefined) {
++        const refreshed = await refreshRecoveryWorkProducts({ workspaceRoot: input.rootGrant.workspaceRoot ?? this.workspaceRoot,
++          paths: recoveryWorkProductPaths(recovery.workProductEvents, input.runId, input.rootGrant.workspaceRoot ?? this.workspaceRoot),
++          stepId: activeStep.id });
++        for (const event of refreshed) await input.emit(event);
++        recovery = { ...recovery, workProductEvents: [...recovery.workProductEvents, ...refreshed] };
++      }
+       let assessmentAttempt = (await this.plans.assessments(plan.id))
+         .filter((assessment) => assessment.stepId === activeStep.id).length;
+       const assessedCandidates = new Map<string, SkillComplianceAssessment>();
+@@ -3903,9 +3934,12 @@
+           },
+         });
+       }
++      const refreshEvidence: AgentLoopToolEvidence[] = (recovery?.workProductEvents ?? []).flatMap(event =>
++        event.type !== "recovery.work_product_observed" ? [] : [{ toolCallId: String(event.data.toolCallId),
++          toolName: "kernel_recovery_observe_file", result: JSON.stringify(event.data.observation), isError: false,
++          invocationStatus: "completed" as const, operationStatus: "succeeded" as const }]);
+       const initialToolEvidence = mergeAssessmentToolEvidence(
+-        recovery?.toolEvidence ?? [],
+-        conversationToolEvidence,
++        mergeAssessmentToolEvidence(recovery?.toolEvidence ?? [], conversationToolEvidence), refreshEvidence,
+       );
+       // A visible directory is intentionally not preclassified from its path.
+       // Only a committed structured source summary/extraction can refine the
+@@ -4767,18 +4801,33 @@
+     }
+     const { privateSkills, visibleDirectories, sources, canonicalState, availableToolNames, availableToolSummaries } = input.catalog;
+     const normalizedRevision = buildRecoveryRevision(input.decision.planRevision, input.currentPlan);
+-    const planRevision = { ...normalizedRevision, ...(normalizedRevision.roundScope !== undefined ? {} : input.currentPlan.roundScope === undefined ? {} : { roundScope: input.currentPlan.roundScope }) };
++    let planRevision = { ...normalizedRevision, ...(normalizedRevision.roundScope !== undefined ? {} : input.currentPlan.roundScope === undefined ? {} : { roundScope: input.currentPlan.roundScope }) };
+     const gapId = stringField(input.action.metadata, "canonicalGapId");
+     const repairGap = canonicalState.gaps.find((gap) => gap.id === gapId && gap.status === "open");
+     if (gapId !== undefined && repairGap === undefined) throw new AppError("CONFLICT", "Recovery revision has no open canonical Gap", 409);
+     if (repairGap !== undefined && canonicalGapRepairAttempts(repairGap) >= MAX_AUTOMATIC_REPAIRS_PER_GAP) {
+       throw new AppError("STEP_NOT_COMPLETED", "The canonical GoalGap exhausted its automatic revision budget", 422);
+     }
++    const availableResults = await this.results.listPlanResults({ runId: input.run.id, planId: input.currentPlan.id, actorUserId: input.actorUserId });
++    if (repairGap !== undefined) {
++      const sourceStepIds = new Set([repairGap.stepId, ...(repairGap.repairStepIds ?? [])]);
++      planRevision = { ...planRevision, steps: planRevision.steps.map(step => {
++        const targetIds = new Set(step.targetIds ?? []);
++        const refs = availableResults.filter(result => sourceStepIds.has(result.producer.stepId)
++          && Array.isArray(parseJsonRecord(result.payload.content)?.outputBindings)
++          && (parseJsonRecord(result.payload.content)!.outputBindings as Array<{ targetId?: string }>).some(binding => binding.targetId !== undefined
++            && (targetIds.has(binding.targetId) || input.currentPlan!.steps.some(source => sourceStepIds.has(source.id)
++              && source.executionBinding.artifactTargets?.some(target => target.id === binding.targetId && targetIds.has(target.deliveryTargetId ?? target.id))))))
++          .map(result => result.ref);
++        return refs.length === 0 ? step : { ...step, inputResultRefs: [...new Map([...(step.inputResultRefs ?? []), ...refs]
++          .map(ref => [ref.resultId, ref])).values()] };
++      }) };
++    }
+     const admitted = admitPlan({
+       runId: input.run.id,
+       proposal: planRevision,
+       currentPlan: input.currentPlan,
+-      availableResultRefs: (await this.results.listPlanResults({ runId: input.run.id, planId: input.currentPlan.id, actorUserId: input.actorUserId })).map(result => result.ref),
++      availableResultRefs: availableResults.map(result => result.ref),
+       availableSkills: privateSkills,
+       availableToolNames,
+       availableTools: availableToolSummaries,
+@@ -4963,7 +5012,7 @@
+     // Continue from committed exchanges, not rejected prose. Keep the source
+     // Results, Skill activation, and retrieval counts across the repair chain.
+     const recoveryEvents = repairGap === undefined ? [] : await this.runtimeEvents(input.run.id);
+-    const transcripts = repairGap === undefined ? [] : (repairGap!.repairStepIds ?? [repairGap!.stepId!]).map((stepId) =>
++    const transcripts = repairGap === undefined ? [] : [...new Set([repairGap!.stepId!, ...(repairGap!.repairStepIds ?? [])])].map((stepId) =>
+       reconstructRecoveryTranscript({ userInput: input.run.input, stepId, events: recoveryEvents }));
+     const toolCallUsage = [...new Map(transcripts.flatMap(transcript => transcript.toolEvidence)
+       .map(({ toolCallId, toolName }) => [toolCallId, { toolCallId, toolName }])).values()];
+@@ -4978,8 +5027,12 @@
+           if (call.name === "load_skill" && args?.skillId !== undefined && step.skillIds.includes(args.skillId)) selectedCalls.add(call.id);
+         }
+       }
++      const carried = selectRecoveryWorkProducts({ runId: input.run.id, workspaceId: runWorkspaceRoot,
++        events: recoveryEvents, sourceStepIds: [...new Set([repairGap!.stepId!, ...(repairGap!.repairStepIds ?? [])])],
++        targetIds: (step.executionBinding.artifactTargets ?? []).map(target => target.id), selectedCallIds: selectedCalls });
++      for (const id of carried.toolCallIds) selectedCalls.add(id);
+       const exchanges = selectRecoveryExchanges({ transcripts, toolCallIds: selectedCalls, userInput: input.run.input });
+-      return [step.id, { ...exchanges,
++      return [step.id, { ...exchanges, workProductEvents: carried.events,
+         toolCallUsage,
+         facts: { canonicalGapId: repairGap!.id,
+           // Historical rejection belongs to the shared Gap, not the prerequisite's
+@@ -6494,6 +6547,15 @@
+     ...(failedBoundary.unmetCriteria ?? []).flatMap(criterion => criterion.evidenceRefs),
+     ...(failedBoundary.evidenceConcerns ?? []).flatMap(concern => [...concern.evidenceRefs, ...concern.affectedEvidenceRefs]),
+   ]);
++  // Target-associated observations and computation provenance are reusable
++  // inputs even when the assessor named only the remaining source gap.
++  for (const result of availableResults) {
++    if (result.producer.stepId !== target.id && !canonicalState?.gaps.some(gap => gap.stepId === target.id
++      && gap.repairStepIds?.includes(result.producer.stepId ?? ""))) continue;
++    const value = parseJsonRecord(result.payload.content);
++    const bindings = Array.isArray(value?.outputBindings) ? value.outputBindings as Array<{ targetId?: string }> : [];
++    if (bindings.some(binding => target.executionBinding.artifactTargets?.some(item => item.id === binding.targetId))) selected.add(result.ref.resultId);
++  }
+   const inputResultRefs = [...new Map([
+     ...(target.executionBinding.inputResultRefs ?? []),
+     ...availableResults.filter(result => selected.has(result.ref.resultId)
+--- baseline/src/runtime/tool-progress-policy.ts
++++ repaired/src/runtime/tool-progress-policy.ts
+@@ -798,16 +798,21 @@
+   for (const item of evidence) {
+     if (item.isError) continue;
+     for (const parsed of runtimeEvidenceRecordsFromToolResult(item.result)) {
++      if (parsed.presence === "deleted" && typeof parsed.path === "string") { byPath.delete(parsed.path); continue; }
++      // Broken historical character reads do not attest physical identity.
++      if (parsed.schema === "agentloop.contentReferenceRead/v1" && parsed.bytes === undefined) continue;
+       for (const artifact of artifactRecordsFromResult(parsed)) {
+-        const path = stringField(parsed, "path")
+-          ?? stringField(artifact, "path")
++        const path = stringField(artifact, "path")
++          ?? stringField(parsed, "path")
+           ?? stringField(asRecord(parsed.output), "path");
+         if (path === undefined) continue;
+         const previous = byPath.get(path);
+         const observedSha256 = stringField(parsed, "sha256") ?? stringField(artifact, "sha256");
++        if (["computer_read_file", "kernel_recovery_observe_file"].includes(item.toolName) && observedSha256 === undefined) continue;
+         byPath.set(path, {
+           path,
+-          sourceTool: item.toolName,
++          sourceTool: ["computer_read_file", "kernel_recovery_observe_file"].includes(item.toolName)
++            && previous !== undefined && previous.sha256 === observedSha256 ? previous.sourceTool : item.toolName,
+           toolCallId: item.toolCallId,
+           bytes: numberField(parsed, "bytes") ?? numberField(artifact, "bytes") ?? previous?.bytes,
+           // A new materializing action without a digest starts a revision with
+@@ -1070,6 +1075,12 @@
+       if (artifact !== undefined) records.push(artifact);
+     }
+   }
++  if (Array.isArray(record.outputArtifacts)) {
++    for (const value of record.outputArtifacts) {
++      const artifact = asRecord(value);
++      if (artifact && typeof artifact.path === "string") records.push(artifact);
++    }
++  }
+   if (Array.isArray(record.fileChanges)) {
+     for (const item of record.fileChanges) {
+       const fileChange = asRecord(item);
+--- baseline/src/runtime/work-product-context.ts
++++ repaired/src/runtime/work-product-context.ts
+@@ -82,6 +82,10 @@
+   capture(event: RuntimeEvent): RuntimeEvent { return this.observe(event, true); }
+ 
+   private observe(event: RuntimeEvent, committed: boolean): RuntimeEvent {
++    if (event.type === "recovery.work_product_observed") {
++      event = { ...event, type: "tool.completed", data: { ...event.data, toolName: "kernel_recovery_observe_file",
++        invocationStatus: "completed", operationStatus: "succeeded", result: JSON.stringify(event.data.observation) } };
++    }
+     const data = event.data;
+     if (["tool.completed", "tool.failed", "tool.rejected"].includes(event.type)
+       && typeof data.toolCallId === "string" && typeof data.toolName === "string") {
+@@ -97,7 +101,9 @@
+       };
+       const sequence = { seq: this.events.length + 1, sequenceKind: "loop_observation" as const, sequenceScope: this.options.goalId };
+       if (committed) {
+-        this.events.push({ runId: this.runId, workspaceId: this.options.workspaceId, ...sequence, evidence });
++        const origin = data.workProductOrigin as WorkProductToolEvent["origin"];
++        this.events.push({ runId: this.runId, workspaceId: this.options.workspaceId, ...sequence,
++          ...(origin === undefined ? {} : { origin }), evidence });
+         this.cached = undefined;
+       }
+       return { ...event, data: { ...data, workProductSequence: sequence } };
+--- baseline/src/runtime/work-product-observations.ts
++++ repaired/src/runtime/work-product-observations.ts
+@@ -11,6 +11,7 @@
+   readonly seq: number;
+   readonly sequenceKind?: "persisted_event" | "loop_observation";
+   readonly sequenceScope?: string;
++  readonly origin?: { readonly stepId: string; readonly eventSeq: number; readonly sequence?: unknown };
+   readonly evidence: AgentLoopToolEvidence;
+ }
+ 
+@@ -25,6 +26,7 @@
+   /** Digest of the supplied raw result, never a digest of the artifact. */
+   readonly resultSha256: string;
+   readonly pointer: string;
++  readonly origin?: WorkProductToolEvent["origin"];
+ }
+ 
+ export interface WorkProductObservation {
+@@ -108,6 +110,7 @@
+   const source: WorkProductSource = {
+     runId: event.runId, workspaceId: event.workspaceId, seq: event.seq, toolCallId: evidence.toolCallId,
+     toolName: evidence.toolName, resultSha256: digest(evidence.result), pointer: "",
++    ...(event.origin === undefined ? {} : { origin: event.origin }),
+     ...(event.sequenceKind === undefined ? {} : { sequenceKind: event.sequenceKind }),
+     ...(event.sequenceScope === undefined ? {} : { sequenceScope: event.sequenceScope }),
+   };
+@@ -186,12 +189,25 @@
+       if (artifact !== undefined && binding !== undefined) add({ ...artifact, deliveryTargetId: binding.targetId }, `/outputArtifacts/${index}`, "observed", "receipt");
+     });
+   }
++  // Computation inputs were physically captured by the command executor.
++  const computation = record(root.computationReceipt);
++  if (status === "succeeded" && evidence.toolName === "computer_run_command"
++    && computation?.schema === "agentloop.commandComputationReceipt/v1" && Array.isArray(computation.sourceRefs)) {
++    computation.sourceRefs.forEach((value, index) => {
++      const ref = record(value);
++      if (ref !== undefined) add(ref, `/computationReceipt/sourceRefs/${index}`, "observed", "receipt");
++    });
++  }
+   if (status === "succeeded" && evidence.toolName === "computer_write_file") {
+     add(root, "", root.mode === "create" ? "created" : "modified", "file_metadata");
+   } else if (status === "succeeded" && evidence.toolName === "computer_patch_file") {
+     add({ ...record(root.after), path: root.path }, "/after", "modified", "file_metadata");
+   } else if (status === "succeeded" && FILE_METADATA_TOOLS.has(evidence.toolName) && root.path !== undefined) {
+-    add(root, "", "observed", "file_metadata");
++    // Legacy character adapters hashed decoded text, not physical bytes.
++    // Keep their transport contentRef for audit but never replace a known file incarnation.
++    if (!(root.schema === "agentloop.contentReferenceRead/v1" && root.bytes === undefined)) {
++      add(root, "", root.presence === "deleted" ? "deleted" : "observed", "file_metadata");
++    }
+   }
+ 
+   if (status === "succeeded" && ["computer_inspect_table", "computer_compute_table"].includes(evidence.toolName)) {
+@@ -332,7 +348,7 @@
+   };
+ }
+ 
+-const FILE_METADATA_TOOLS = new Set(["computer_read_file", "computer_read_json", "materialize_source_file"]);
++const FILE_METADATA_TOOLS = new Set(["computer_read_file", "computer_read_json", "materialize_source_file", "kernel_recovery_observe_file"]);
+ const RECEIPT_TOOLS = new Set(["computer_write_file", "computer_patch_file", "convert_artifact"]);
+ 
+ function deliveryTargetId(value: Record<string, unknown> | undefined): string | undefined {
+--- baseline/src/tools/artifact-converter.ts
++++ repaired/src/tools/artifact-converter.ts
+@@ -280,7 +280,6 @@
+ export function createArtifactConverterTools(executor: ComputerExecutor): RuntimeTool<unknown>[] {
+   return [{
+     name: "convert_artifact",
+-      compatibility: { capabilityId: "agentloop.artifact.convert", permissionVersion: "1" },
+     effect: "write",
+     description: [
+       "Convert an existing artifact under the workspace root to another document format; requires dangerous-tool consent.",
+--- baseline/src/tools/computer-tools.ts
++++ repaired/src/tools/computer-tools.ts
+@@ -56,7 +56,7 @@
+ 
+ interface FileReadInput {
+   path: string;
+-  kind: "text" | "lines" | "characters" | "json";
++  kind: "text" | "lines" | "characters" | "json" | "metadata";
+   expectedSha256?: string;
+   offset?: number;
+   limit?: number;
+@@ -84,6 +84,7 @@
+           itemOffset: { type: "integer", minimum: 0 }, itemCount: { type: "integer", minimum: 1, maximum: JSON_READ_MAX_ARRAY_LIMIT },
+         }) },
+     }),
++    objectSchema(["kind"], { kind: { const: "metadata" } }),
+   ] },
+ });
+ 
+@@ -103,6 +104,10 @@
+   if (record.select !== undefined) {
+     if (legacy) throw badRequest("select cannot be combined with legacy line or character windows");
+     const select = requireRecord(record.select, "select");
++    if (select.kind === "metadata") {
++      assertReadKeys(select, ["kind"], "select");
++      return { ...base, kind: "metadata" };
++    }
+     if (select.kind === "lines") {
+       assertReadKeys(select, ["kind", "startLine", "lineCount"], "select");
+       return { ...base, kind: "lines", offset: requireBoundedInteger(select.startLine, "select.startLine", 1, Number.MAX_SAFE_INTEGER),
+@@ -124,7 +129,7 @@
+       });
+       return { ...base, kind: "json", queries: parseJsonReadQueries(queries) };
+     }
+-    throw badRequest("select.kind must be lines, characters, or json");
++    throw badRequest("select.kind must be metadata, lines, characters, or json");
+   }
+   // Historical calls remain executable; only the canonical select schema is advertised.
+   if (record.characterOffset !== undefined || record.characterLimit !== undefined) {
+@@ -143,6 +148,8 @@
+ 
+ async function readJsonFile(executor: ComputerExecutor, input: FileReadInput) {
+   const file = await executor.readFile(input.path, JSON_READ_MAX_BYTES);
++  if (input.expectedSha256 !== undefined && input.expectedSha256 !== file.sha256) throw badRequest("File version changed; read the file again before continuing");
++  if (file.contentEncoding === "binary") return { ...file, path: file.resolvedPath ?? input.path, schema: "agentloop.fileObservation/v1", nextRead: null };
+   if (file.truncated) throw badRequest(`JSON file exceeds the ${JSON_READ_MAX_BYTES} byte structured read limit`);
+   const sha256 = file.sha256;
+   if (input.expectedSha256 !== undefined && input.expectedSha256 !== sha256) throw badRequest("File version changed; read the file again before continuing");
+@@ -179,7 +186,6 @@
+   const tools: RuntimeTool<unknown>[] = [
+     {
+       name: "computer_list_directory",
+-      compatibility: { capabilityId: "agentloop.workspace.list-directory", permissionVersion: "1" },
+       effect: "read",
+       description: "List entries under the configured workspace root or an authorized read-only @skills/<skill-name> root. path must be relative to an authorized root; absolute paths are rejected.",
+       inputSchema: objectSchema(["path"], { path: { type: "string" } }),
+@@ -190,12 +196,11 @@
+     },
+     {
+       name: "computer_read_file",
+-      compatibility: { capabilityId: "agentloop.workspace.read-file", permissionVersion: "1" },
+       effect: "read",
+       // A verified 12000-character window can expand sixfold in JSON escaping.
+       // Keep serialization from corrupting a window already bounded by the reader.
+       maxResultCharacters: CONTENT_REFERENCE_WINDOW_CHARACTERS * 6 + 32_000,
+-      description: "Read UTF-8 workspace or @skills/<name>/ files using a relative path. Omit select for text; select.kind chooses lines (1-based), characters (0-based, max 12000), or json (profile without queries; JSON Pointer queries with 0-based itemOffset/itemCount). Empty pointer selects the JSON root. Copy nextRead for continuation; expectedSha256 pins that file version. Keep revisionId as baseRevisionId for later patches. Use read_result for committed Runtime evidence.",
++      description: "Read UTF-8 workspace or @skills/<name>/ files using a relative path. Omit select for text; select.kind=metadata observes physical bytes/sha256 without decoding binary files; other selectors choose lines (1-based), characters (0-based, max 12000), or json (profile without queries; JSON Pointer queries with 0-based itemOffset/itemCount). Empty pointer selects the JSON root. Copy nextRead for continuation; expectedSha256 pins that file version. Keep revisionId as baseRevisionId for later patches. Use read_result for committed Runtime evidence.",
+       inputSchema: FILE_READ_SCHEMA,
+       executionMode: "parallel",
+       replaySafe: true,
+@@ -204,12 +209,17 @@
+         const input = value as FileReadInput;
+         const scoped = executorForContext(executor, context);
+         if (input.kind === "json") return readJsonFile(scoped, input);
++        if (input.kind === "metadata") {
++          const result = await scoped.inspectFile(input.path);
++          if (input.expectedSha256 !== undefined && result.sha256 !== input.expectedSha256) throw badRequest("File version changed; read the file again before continuing");
++          return { schema: "agentloop.fileObservation/v1", ...result, nextRead: null };
++        }
+         const result = input.kind === "characters"
+           ? await scoped.readContentReference(input.path, input.characterOffset!, input.characterLimit!)
+           : await scoped.readFile(input.path, undefined, { offset: input.offset, limit: input.limit, ranges: input.ranges });
+-        const sha256 = "contentLocation" in result ? result.contentLocation.sha256 : result.sha256;
++        const sha256 = result.sha256;
+         if (input.expectedSha256 !== undefined && input.expectedSha256 !== sha256) throw badRequest("File version changed; read the file again before continuing");
+-        const path = "contentLocation" in result ? result.contentLocation.path : result.resolvedPath ?? input.path;
++        const path = "path" in result ? result.path : result.resolvedPath ?? input.path;
+         const nextOffset = "nextCharacterOffset" in result ? result.nextCharacterOffset : result.nextOffset;
+         return { ...result, path, sha256, nextRead: typeof nextOffset === "number" ? fileReadCall(path, sha256,
+           input.kind === "characters"
+@@ -219,7 +229,6 @@
+     },
+     {
+       name: "computer_find_files",
+-      compatibility: { capabilityId: "agentloop.workspace.find-files", permissionVersion: "1" },
+       effect: "read",
+       description: [
+         "Find files under the configured workspace root or an authorized read-only @skills/<skill-name> root using a glob pattern; respects root containment and skips .git and node_modules.",
+@@ -248,7 +257,6 @@
+     },
+     {
+       name: "verify_artifact_acceptance",
+-      compatibility: { capabilityId: "agentloop.artifact.verify-acceptance", permissionVersion: "1" },
+       artifactVerification: acceptanceService.capabilities(),
+       effect: "read",
+       description: [
+@@ -309,7 +317,6 @@
+     },
+     {
+       name: "computer_search_text",
+-      compatibility: { capabilityId: "agentloop.workspace.search-text", permissionVersion: "1" },
+       effect: "read",
+       description: [
+         "Search literal text recursively under the configured workspace root or an authorized read-only @skills/<skill-name> root. This is a pure-text search tool.",
+@@ -350,7 +357,6 @@
+     ...createTableTools(executor, executorForContext),
+     {
+       name: "computer_write_file",
+-      compatibility: { capabilityId: "agentloop.workspace.write-file", permissionVersion: "1" },
+       effect: "write",
+       boundedContent: {
+         field: "content", targetField: "path",
+@@ -421,7 +427,6 @@
+     },
+     {
+       name: "computer_patch_file",
+-      compatibility: { capabilityId: "agentloop.workspace.patch-file", permissionVersion: "1" },
+       effect: "write",
+       description: [
+         "Patch an existing UTF-8 text file under the workspace root as one validated transaction of exact, revision-bound line hunks; requires dangerous-tool consent.",
+@@ -503,7 +508,6 @@
+     },
+     {
+       name: "computer_run_command",
+-      compatibility: { capabilityId: "agentloop.workspace.run-command", permissionVersion: "1" },
+       effect: "write",
+       description: [
+         "Spawn an executable with an argument array and no shell; requires dangerous-tool consent.",
+@@ -988,7 +992,6 @@
+   return [
+     {
+       name: "computer_snapshot",
+-      compatibility: { capabilityId: "agentloop.computer.snapshot", permissionVersion: "1" },
+       effect: "read",
+       description: "Capture the current computer screen", inputSchema: objectSchema([], {}),
+       executionMode: "exclusive", replaySafe: true, parse: (value) => requireRecord(value),
+@@ -996,7 +999,6 @@
+     },
+     {
+       name: "computer_click",
+-      compatibility: { capabilityId: "agentloop.computer.click", permissionVersion: "1" },
+       effect: "write",
+       description: "Click screen coordinates", inputSchema: objectSchema(["x", "y"], { x: { type: "number" }, y: { type: "number" } }),
+       executionMode: "exclusive", replaySafe: false,
+--- baseline/src/tools/delivery-binding-tool.ts
++++ repaired/src/tools/delivery-binding-tool.ts
+@@ -1,9 +1,16 @@
++import { ComputerExecutor } from "../computer/computer-executor.ts";
+ import type { CapabilityGrant } from "../runtime/contracts.ts";
+ import type { WorkProductContext } from "../runtime/work-product-context.ts";
+ import { artifactMatchesExpectedTarget } from "../runtime/tool-progress-policy.ts";
+ import { validateSkillInput } from "../skills/skill-input-schema.ts";
+ import { badRequest, forbidden } from "../shared/errors.ts";
+ import type { RuntimeTool } from "./tool-registry.ts";
++
++export const DELIVERY_BINDING_CAPABILITY = Object.freeze({
++  name: "bind_delivery_target", dangerous: false, effect: "read" as const,
++  scope: "step" as const, availability: "admitted_artifact_targets" as const,
++  description: "Select the complete file set for an admitted delivery target from current observed path/versionId values. Replaces that target's whole prior set atomically. Does not regenerate files, approve acceptance, or finish the task.",
++});
+ 
+ /** Selection of committed identities only: no file creation, new targets, or acceptance. */
+ export function createDeliveryBindingTool(products: WorkProductContext, scope: CapabilityGrant): RuntimeTool<unknown> {
+@@ -18,8 +25,8 @@
+   const bound = (grant: CapabilityGrant) => grant.actorUserId === scope.actorUserId && grant.runId === scope.runId
+     && grant.planId === scope.planId && grant.stepId === scope.stepId;
+   return {
+-    name: "bind_delivery_target", effect: "read", executionMode: "exclusive", replaySafe: true,
+-    description: "Select the complete file set for an admitted delivery target from current observed path/versionId values. Replaces that target's whole prior set atomically. Does not regenerate files, approve acceptance, or finish the task.",
++    name: DELIVERY_BINDING_CAPABILITY.name, effect: DELIVERY_BINDING_CAPABILITY.effect, executionMode: "exclusive", replaySafe: true,
++    description: DELIVERY_BINDING_CAPABILITY.description,
+     inputSchema, isAvailableInGrant: bound,
+     parse: value => { validateSkillInput(value, inputSchema); return value; },
+     execute: async ({ grant }, value) => {
+@@ -52,6 +59,14 @@
+         }
+         return { targetId: selection.targetId, path: member.path, bytes: version.bytes, sha256: version.sha256 };
+       });
++      // Observation handles are scoped evidence, not a lease on live bytes.
++      if (scope.workspaceRoot !== undefined) {
++        const executor = new ComputerExecutor(scope.workspaceRoot);
++        for (const artifact of artifacts) {
++          const live = await executor.inspectFile(artifact.path);
++          if (live.sha256 !== artifact.sha256 || live.bytes !== artifact.bytes) throw badRequest("Delivery file changed since observation; observe its current identity before binding", { path: artifact.path });
++        }
++      }
+       return { schema: "agentloop.deliverySelection/v1", outputBindings: artifacts.map(({ targetId, path }) => ({ targetId, path })), outputArtifacts: artifacts };
+     },
+   };
+--- baseline/src/tools/execution-insight-tool.ts
++++ repaired/src/tools/execution-insight-tool.ts
+@@ -17,8 +17,7 @@
+ export function createExecutionInsightTool(results: RuntimeResultRepository): RuntimeTool<ExecutionInsight> {
+   const boundedText = { type: "string", minLength: 1, maxLength: 600 };
+   return {
+-    name: "record_execution_insight",
+-      compatibility: { capabilityId: "agentloop.runtime.record-insight", permissionVersion: "1" }, effect: "read", executionMode: "exclusive", replaySafe: true,
++    name: "record_execution_insight", effect: "read", executionMode: "exclusive", replaySafe: true,
+     description: [
+       "Record a concise public finding from this step's already committed Tool Results when it changes the execution path or establishes a reusable method or boundary.",
+       "Use after meaningful discoveries, empty results, changed approaches or verification; do not call for every operation.",
+--- baseline/src/tools/human-loop-tool.ts
++++ repaired/src/tools/human-loop-tool.ts
+@@ -7,7 +7,6 @@
+ export function createHumanLoopTool(): RuntimeTool<HumanLoopRequirement> {
+   return {
+     name: HUMAN_LOOP_TOOL_NAME,
+-    compatibility: { capabilityId: "agentloop.runtime.request-human-loop", permissionVersion: "1" },
+     effect: "write",
+     description: "Request structured user input, selection, confirmation, or approval when the current step cannot safely continue. This pauses the Run; do not use prose instead. responseSchema is the Human-in-the-Loop response schema below, not a JSON Schema: choose exactly one of select, form, or confirm. resume must contain mode (normally continue_step); never substitute nextAction or an instruction string.",
+     executionMode: "exclusive",
+--- baseline/src/tools/index.ts
++++ repaired/src/tools/index.ts
+@@ -25,6 +25,3 @@
+ export type { ComposeRunToolsOptions, CoreToolsOptions } from "./compose.ts";
+ 
+ export type { TableSourceRef, TableSelection, TableDataDocument } from "./table-tools.ts";
+-
+-export { toolPermissionDescriptor } from "./tool-compatibility.ts";
+-export type { ToolCompatibility } from "./tool-compatibility.ts";
+--- baseline/src/tools/memory-recall-tool.ts
++++ repaired/src/tools/memory-recall-tool.ts
+@@ -12,8 +12,7 @@
+  * are bounded advice, never a capability grant or proof of current facts. */
+ export function createMemoryRecallTool(memory: AgentLoopMemoryPlugin, authorizeRun: (actorUserId: string, runId: string) => Promise<void>): RuntimeTool<RecallInput> {
+   return {
+-    name: "recall_task_knowledge",
+-      compatibility: { capabilityId: "agentloop.memory.recall-task-knowledge", permissionVersion: "1" }, effect: "read", executionMode: "exclusive", replaySafe: true,
++    name: "recall_task_knowledge", effect: "read", executionMode: "exclusive", replaySafe: true,
+     description: [
+       "Look up reusable subtask strategies or resource/environment knowledge when this step has a concrete information gap: where to look, how to operate, or what to verify.",
+       "Query using the CURRENT information need, not the entire task. Supply resourceContext only from resources/versions already identified in the current task; missing exact selectors deliberately exclude scoped knowledge.",
+--- baseline/src/tools/result-materializer.ts
++++ repaired/src/tools/result-materializer.ts
+@@ -25,7 +25,6 @@
+ ): RuntimeTool<MaterializeResultJsonInput> {
+   return {
+     name: RESULT_JSON_MATERIALIZER_NAME,
+-    compatibility: { capabilityId: "agentloop.runtime.materialize-result-json", permissionVersion: "1" },
+     effect: "write",
+     description: [
+       "Materialize authorized JSON Runtime Results as one valid, Runtime-written workspace JSON evidence bundle.",
+--- baseline/src/tools/result-tool.ts
++++ repaired/src/tools/result-tool.ts
+@@ -23,7 +23,6 @@
+ export function createResultTool(repository: RuntimeResultRepository, options?: { readonly resolveEventData: (data: Readonly<Record<string, unknown>>, context: import("./tool-registry.ts").ToolExecutionContext) => Promise<Readonly<Record<string, unknown>>> }): RuntimeTool<ReadResultInput> {
+   const tool: RuntimeTool<ReadResultInput> = {
+     name: RESULT_READER_NAME,
+-    compatibility: { capabilityId: "agentloop.runtime.read-result", permissionVersion: "1" },
+     effect: "read",
+     description: "Read authorized committed Runtime evidence by opaque resultId, never a path. Omit selectors for a bounded text window; pointer selects JSON values (/stdout or /stderr for commands), offset/limit page arrays in the persisted Result window, characterOffset/characterLimit page strings (max 12000). Copy nextRead to continue. JSON file-read receipts expose resultPointer for this stored envelope; sourcePointer addresses the original file. view=step_history with pointer=/entries locates current-Step calls; view=producer_exchange plus toolCallId reads their exact exchange. History views do not consume dependency results.",
+     inputSchema: {
+--- baseline/src/tools/table-tools.ts
++++ repaired/src/tools/table-tools.ts
+@@ -207,7 +207,7 @@
+ 
+ export function createTableTools(executor: ComputerExecutor, scoped: (executor: ComputerExecutor, context: ToolExecutionContext) => ComputerExecutor): RuntimeTool<unknown>[] {
+   return [{
+-    name: "computer_inspect_table", compatibility: { capabilityId: "agentloop.table.inspect", permissionVersion: "1" }, effect: "read", executionMode: "parallel", replaySafe: true, maxResultCharacters: 120_000,
++    name: "computer_inspect_table", effect: "read", executionMode: "parallel", replaySafe: true, maxResultCharacters: 120_000,
+     description: "Inspect table structure and samples, without statistics. Copy source and selections for computation; nextRead pages tables. Nested arrays need pointers; valuePointer unwraps each row.",
+     inputSchema: obj(["source"], { source: sourceSchema(false), tables: tablesSchema, tableOffset: int(0), tableCount: int(1, MAX_TABLES), sampleRecords: int(0, 5) }),
+     parse: value => parse(value, false),
+@@ -242,8 +242,7 @@
+         caveats, evidenceReceipt: receipt(data.source, cov, caveats, "table_inspection") };
+     },
+   }, {
+-    name: "computer_compute_table",
+-      compatibility: { capabilityId: "agentloop.table.compute", permissionVersion: "1" }, effect: "write", executionMode: "parallel", replaySafe: true, maxResultCharacters: 120_000,
++    name: "computer_compute_table", effect: "write", executionMode: "parallel", replaySafe: true, maxResultCharacters: 120_000,
+     description: "Compute over explicit version-pinned arrays. count(field) counts non-null values. Numeric operations report exclusions. resultArtifact stores full output; nextRead reads omitted values. Coverage separates stored input, processing and returned data.",
+     inputSchema: obj(["source", "tables", "queries"], { source: sourceSchema(true), tables: tablesSchema,
+       queries: { type: "array", minItems: 1, maxItems: 20, items: obj(["operation"], {
+--- baseline/src/tools/tool-registry.ts
++++ repaired/src/tools/tool-registry.ts
+@@ -60,7 +60,6 @@
+ }
+ 
+ export interface RuntimeTool<TInput = unknown> {
+-  readonly compatibility?: import("./tool-compatibility.ts").ToolCompatibility;
+   readonly artifactVerification?: readonly import("../acceptance/verification-capabilities.ts").ArtifactVerificationCapability[];
+   readonly name: string;
+   /** Registration and Grant do not imply successful Skill loading. */
+@@ -143,14 +142,13 @@
+ export class ToolRegistry {
+   private readonly tools = new Map<string, RuntimeTool<unknown>>();
+   private readonly plugins: readonly ToolExecutionPlugin[];
+-  private readonly compatibleNames = new Map<string, string>();
+ 
+   /** Host-owned effect metadata; consulting it does not grant tool access. */
+-  effectOf(name: string): RuntimeTool["effect"] { return this.getTool(name)?.effect; }
+-
+-  getTool(name: string): RuntimeTool<unknown> | undefined { return this.tools.get(this.compatibleNames.get(name) ?? name); }
+-
+-  operationNameOf(name: string): string { const tool=this.getTool(name); return tool?.executionDelegate?.name ?? tool?.name ?? name; }
++  effectOf(name: string): RuntimeTool["effect"] { return this.tools.get(name)?.effect; }
++
++  getTool(name: string): RuntimeTool<unknown> | undefined { return this.tools.get(name); }
++
++  operationNameOf(name: string): string { return this.tools.get(name)?.executionDelegate?.name ?? name; }
+ 
+   withTools(tools: readonly RuntimeTool<unknown>[]): ToolRegistry {
+     return new ToolRegistry([...this.tools.values(), ...tools], { plugins: this.plugins });
+@@ -177,19 +175,6 @@
+         );
+       }
+       this.tools.set(tool.name, tool);
+-    }
+-    const ids=new Set<string>();
+-    for(const tool of tools) {
+-      const compatibility=tool.compatibility;
+-      if(!compatibility)continue;
+-      if(!/^[A-Za-z0-9_.:-]{1,191}$/.test(compatibility.capabilityId) || !compatibility.permissionVersion?.trim() || ids.has(compatibility.capabilityId))throw new TypeError("Invalid or duplicate tool capability identity: "+tool.name);
+-      ids.add(compatibility.capabilityId);
+-      const names=compatibility.previousNames??[];
+-      if(new Set(names).size!==names.length)throw new TypeError("Duplicate compatible tool name: "+tool.name);
+-      for(const name of names) {
+-        if(!/^[A-Za-z0-9_]{1,191}$/.test(name) || this.tools.has(name) || this.compatibleNames.has(name))throw new TypeError("Ambiguous compatible tool name: "+name);
+-        this.compatibleNames.set(name,tool.name);
+-      }
+     }
+   }
+ 
+@@ -219,11 +204,8 @@
+         .filter((tool) => tool.availableDuringCompletionPreparation === true)
+         .map(definitionFor),
+       prepare: (call) => {
+-        // Resolve only explicitly declared SAME-contract names, and only
+-        // through the current Run-visible canonical Tool. This cannot grant access.
+-        const tool = byName.get(this.compatibleNames.get(call.name) ?? call.name);
++        const tool = byName.get(call.name);
+         if (tool === undefined) throw forbidden(`Tool "${call.name}" is not available in this run`);
+-        const renamed=tool.name!==call.name;
+         let input: unknown;
+         try {
+           input = tool.parse(call.arguments);
+@@ -239,10 +221,6 @@
+               reason: "Use computer_read_file with select.kind=json for structured JSON artifacts",
+             });
+           }
+-          if(renamed)throw badRequest("Arguments do not match the renamed Tool contract", {
+-            code:"tool_contract_incompatible",requestedToolName:call.name,canonicalToolName:tool.name,
+-            executionReceipt:{startState:"not_started"},
+-          });
+           if (error instanceof Error) throw badRequest(`Invalid arguments for ${call.name}: ${error.message}`, details);
+           throw badRequest(`Invalid arguments for ${call.name}`, details);
+         }
+@@ -303,7 +281,7 @@
+                 let decision;
+                 try {
+                   decision = await plugin.evaluate({
+-                    call: policyTool === tool ? { ...call, name: tool.name } : { ...call, name: operation.name, arguments: input },
++                    call: policyTool === tool ? call : { ...call, name: operation.name, arguments: input },
+                     tool: policyTool, input, context,
+                   });
+                 } catch {

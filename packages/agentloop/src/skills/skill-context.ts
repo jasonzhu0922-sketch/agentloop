@@ -1,4 +1,5 @@
 import type { PrivateSkill } from "./skill-service.ts";
+import { skillActionToolName } from "../tools/skill-action-tools.ts";
 import type { SkillExecutionEntrypoint } from "./skill-execution-manifest.ts";
 
 export interface SkillContextOptions {
@@ -54,12 +55,16 @@ export function formatLoadedSkill(
     : options.packageRoot?.(skill) ?? skill.package.root;
   const executionCwd = skill.package === undefined ? undefined : options.executionCwd?.(skill);
   const executionRootEnvName = skill.package === undefined ? undefined : options.executionRootEnvName?.(skill);
+  const entrypoints = options.executionEntrypoints ?? [];
+  const hasNativeActions = entrypoints.some(entrypoint => entrypoint.actions.length > 0);
   const metadata = skill.package === undefined
     ? []
     : [
         "",
         `<skill_package${formatSourceAttributes(skill.package.url, skill.package.revision)} package_sha256="${escapeXml(skill.package.packageHash)}" read_only="true" />`,
-        ...(executionCwd === undefined ? [] : [
+        ...(executionCwd === undefined ? [] : hasNativeActions ? [
+          `Read-only Skill reference root: ${executionCwd}/. Use this alias with the file-reading tools for package-relative references.`,
+        ] : [
           `Runtime execution cwd for this Skill: ${executionCwd}`,
           `The ${executionCwd} token is a Runtime command-root alias, not an operating-system path.`,
           `For read-only Skill reference files, use ${executionCwd}/... paths with computer_read_file, computer_list_directory, computer_find_files, or computer_search_text.`,
@@ -75,11 +80,15 @@ export function formatLoadedSkill(
           `Script-readable Skill root environment variable: ${executionRootEnvName}`,
           `Generated scripts that need read-only Skill assets should read process.env.${executionRootEnvName} / os.environ["${executionRootEnvName}"] and join package-relative asset paths from there.`,
         ]),
-        ...formatExecutionEntrypoints(options.executionEntrypoints ?? []),
+        ...formatExecutionEntrypoints(skill, entrypoints),
         `Base directory for this Skill: ${packageRoot}`,
         `Read-only package directory for this Skill: ${packageRoot}`,
         "Relative paths in this Skill are relative to the Skill root.",
         "Do not edit the installed Skill package; write task sources, work, QA evidence, and artifacts to the task workspace.",
+        ...(hasNativeActions ? [
+          "For action inputs referring to task files, use @workspace/<relative-path>. Runtime resolves this reference to the Run workspace. Generated scripts can read AGENTLOOP_WORKSPACE_ROOT for task paths.",
+          "The complete execution binding is available in the package's agentloop.executors.json for diagnostics; normal action calls need no interface-discovery or confirmation call.",
+        ] : []),
       ];
   return [
     `<skill_content id="${escapeXml(skill.id)}" name="${escapeXml(skill.name)}" version="${skill.version}" sha256="${escapeXml(skill.contentHash)}">`,
@@ -94,21 +103,16 @@ export function formatLoadedSkill(
   ].join("\n");
 }
 
-function formatExecutionEntrypoints(entrypoints: readonly SkillExecutionEntrypoint[]): string[] {
+function formatExecutionEntrypoints(skill: PrivateSkill, entrypoints: readonly SkillExecutionEntrypoint[]): string[] {
   if (entrypoints.length === 0) return [];
   return [
     "",
     "<skill_execution_entrypoints>",
-    "The following executor actions are the complete supported package interface. When an action applies, invoke it directly with computer_run_command using this Skill's Runtime execution cwd; do not list package directories, inspect script source, or run a help command merely to discover how to use it.",
+    "Invoke a declared action using its named Skill tool below. The next request includes its native parameter schema, field guidance and result description. Runtime binds execution and evidence inputs; do not reconstruct a command. Formal delivery slots bind complete observed file sets after successful execution. Only tools authorized for the current step are callable. Do not list package directories, inspect script source, or run a help command merely to discover how to use it.",
     ...entrypoints.flatMap((entrypoint) => [
-      `  <executor id="${escapeXml(entrypoint.id)}" command="${escapeXml(entrypoint.command)}" script="${escapeXml(entrypoint.script)}">`,
-      `    <description>${escapeXml(entrypoint.description)}</description>`,
+      `  <executor id="${escapeXml(entrypoint.id)}">`,
       ...entrypoint.actions.flatMap((action) => [
-        `    <action id="${escapeXml(action.id)}">`,
-        `      <description>${escapeXml(action.description)}</description>`,
-        ...action.inputs.map((input) => `      <input name="${escapeXml(input.name)}" required="${input.required}"${input.evidenceInput === undefined ? "" : ` evidence_input="${input.evidenceInput}"`}>${escapeXml(input.description)}</input>`),
-        `      <args>${escapeXml(action.args.join(" "))}</args>`,
-        `      <result>${escapeXml(action.result)}</result>`,
+        `    <action id="${escapeXml(action.id)}" tool="${skillActionToolName(skill, entrypoint.id, action.id)}">`,
         ...(action.producesEvidenceKinds.length === 0
           ? []
           : [`      <produces_evidence_kinds>${escapeXml(action.producesEvidenceKinds.join(","))}</produces_evidence_kinds>`]),

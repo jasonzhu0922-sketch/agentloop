@@ -13,6 +13,40 @@ import { SourceRepository } from "../src/storage/repositories/source-repository.
 import type { RuntimeTool } from "../src/tools/tool-registry.ts";
 import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS, testOwner } from "./runtime-test-helpers.ts";
 
+test("stable general knowledge can be answered without invoking available readers", async () => {
+  const database = new AppDatabase(":memory:");
+  const question = "浙江省会是哪里？";
+  const planner = new RecordingVisibleDirectoryPlanner();
+  try {
+    const runs = new RunService({ database, skills: new SkillService(database),
+      plannerFactory: () => planner, assessorFactory: () => approvingTestAssessor(),
+      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, async complete(request) {
+        if (request.runId.startsWith("conversation-turn:")) {
+          assert.match(request.systemPrompt, /stable general knowledge/i);
+          assert.match(request.systemPrompt, /explicit requests for sources, verification, or current information/i);
+          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
+            mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: question,
+            taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: false,
+              deliverables: [{ targetId: "answer", purpose: question, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
+            evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
+            memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+          } }] };
+        }
+        assert.ok(request.tools.some(tool => tool.name === "read_result"));
+        assert.equal(request.tools.some(tool => tool.name === "computer_write_file"), true);
+        return { content: "浙江省的省会是杭州。", finishReason: "stop", toolCalls: [] };
+      } }),
+    });
+    const run = await runs.executeConversation("owner", question);
+    assert.equal(run.status, "completed");
+    assert.match(run.output ?? "", /杭州/);
+    assert.deepEqual(planner.responseOnlyFlags, [true]);
+    const events = await runs.events("owner", run.id);
+    assert.equal(events.find((event) => event.type === "conversation.turn.resolved")?.data.mode, "reply");
+    assert.equal(events.some((event) => event.type === "tool.completed"), false);
+  } finally { await database.close(); }
+});
+
 test("Computer Tool writes are isolated by conversation and reused by follow-up runs", async () => {
   const workspace = await fs.mkdtemp(join(tmpdir(), "agentloop-conversation-workspace-"));
   const database = new AppDatabase(":memory:");
@@ -238,11 +272,12 @@ test("Conversation entry classifies with Runtime-owned external context handles"
     assert.equal(model.intentCalls, 2);
     assert.match(model.intentContexts[0] ?? "", /agentloop\.conversationTurnContext\/v1/);
     assert.match(model.intentContexts[0] ?? "", /"visibleDirectories":\[/);
-    assert.deepEqual(planner.visibleDirectoryCounts, [1, 0]);
+    assert.deepEqual(planner.visibleDirectoryCounts, [1, 1]);
     assert.deepEqual(planner.responseOnlyFlags, [false, true]);
     assert.equal(planner.availableToolNameSnapshots[0]?.includes("visible_find_files"), true);
     assert.equal(planner.availableToolNameSnapshots[0]?.includes("visible_read_files"), true);
-    assert.deepEqual(planner.availableToolNameSnapshots[1], []);
+    assert.ok(planner.availableToolNameSnapshots[1]?.includes("visible_read_files"));
+    assert.equal(planner.availableToolNameSnapshots[1]?.includes("computer_write_file"), true);
     assert.deepEqual((await runs.events(owner.user.id, executionRun.id)).find((event) => event.type === "conversation.intent.classified")?.data, { kind: "execute" });
     assert.deepEqual((await runs.events(owner.user.id, replyRun.id)).find((event) => event.type === "conversation.intent.classified")?.data, { kind: "reply" });
   } finally {
@@ -468,7 +503,7 @@ test("an artifact edit can continue a failed goal while retaining the earlier ar
               requiresExecution: true, deliverables: [{ targetId: "updated-workbook", purpose: objective,
                 expectedArtifactCount: 1, action: "modify", kind: "spreadsheet", format: "xlsx", surface: "workspace_artifact" }] },
             evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-            userConstraints: [], requiredCapabilityReferences: [],
+            userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           },
         }] };
       },
@@ -509,8 +544,13 @@ test("an artifact edit can continue a failed goal while retaining the earlier ar
     selectedArtifactPath = "unissued-workbook.xlsx";
     await assert.rejects(() => runs.executeConversation(owner.user.id, objective, {
       allowDangerousTools: true, conversationId: producer.conversationId,
-    }), /canonical contract after 3 attempts/);
-    assert.equal(capturedTasks.length, 3, "an unissued artifact must never reach Planner");
+    }), /stop after captured artifact binding/);
+    assert.equal(capturedTasks.length, 4, "an unresolved artifact becomes a tool-free clarification");
+    const clarification = capturedTasks[3]!;
+    assert.equal(clarification.canonicalState.intent.turnResolution?.mode, "clarify");
+    assert.equal(clarification.canonicalState.intent.turnResolution?.targetArtifact, undefined);
+    assert.equal(clarification.canonicalState.intent.turnResolution?.targetRunId, undefined);
+    assert.deepEqual(clarification.availableToolNames, []);
     assert.equal(resolverCalls, 6, "invalid bindings retain the bounded three-attempt limit");
   } finally {
     await database.close();
@@ -541,22 +581,15 @@ test("a malformed canonical turn resolution exhausts bounded repair and never fa
 
     const prior = await runs.execute(owner.user.id, "write merged_output.pdf as initial", { allowDangerousTools: true });
     const plannerCallsBeforeFollowUp = plannerCalls;
-    let failedRunId: string | undefined;
-    await assert.rejects(
-      () => runs.executeConversation(owner.user.id, "现在把合并文件拆分为平均的 4 份", {
+    const paused = await runs.executeConversation(owner.user.id, "现在把合并文件拆分为平均的 4 份", {
         allowDangerousTools: true,
         conversationId: prior.conversationId,
-      }),
-      (error: unknown) => {
-        failedRunId = error instanceof AppError && typeof error.details?.runId === "string" ? error.details.runId : undefined;
-        return error instanceof AppError && error.code === "PLANNING_ERROR" && /canonical contract after 3 attempts/.test(error.message);
-      },
-    );
-
-    assert.ok(failedRunId);
+      });
+    assert.equal(paused.status, "running");
+    assert.equal((await runs.currentHumanLoop(owner.user.id, paused.id))?.origin, "planner");
     assert.equal(model.resolverAttempts, 3);
     assert.equal(plannerCalls, plannerCallsBeforeFollowUp);
-    const events = await runs.events(owner.user.id, failedRunId);
+    const events = await runs.events(owner.user.id, paused.id);
     assert.equal(events.filter((event) => event.type === "conversation.turn.resolution_rejected").length, 3);
     assert.equal(events.some((event) => event.type === "conversation.turn.resolved"), false);
   } finally {
@@ -596,6 +629,39 @@ test("conversation resolver gives field-specific repair feedback for a missing a
     const events = await runs.events(owner.user.id, runId);
     const rejected = events.find((event) => event.type === "conversation.turn.resolution_rejected");
     assert.deepEqual(rejected?.data.deliverableExpectedArtifactCounts, [null]);
+  } finally {
+    await database.close();
+  }
+});
+
+test("conversation resolver reports independent malformed fields in the same repair turn", async () => {
+  const database = new AppDatabase(":memory:");
+  try {
+    const owner = testOwner();
+    const model = new MissingExpectedArtifactCountResolverModel();
+    const runs = new RunService({
+      database, skills: new SkillService(database),
+      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
+        const properties = request.tools[0]!.inputSchema.properties as Record<string, any>;
+        assert.deepEqual(properties.sourceBinding.properties.mode.enum, ["none"]);
+        assert.match(properties.sourceBinding.description, /never an MCP provider/);
+        const response = await model.complete(request);
+        const args = response.toolCalls[0]!.arguments as Record<string, unknown>;
+        if (model.resolverAttempts === 1) {
+          args.sourceBinding = { mode: "tool_source", visibleDirectoryIds: [] };
+          args.requiredCapabilityReferences = [{ kind: "tool_source", reference: "invented-provider" }];
+        } else {
+          assert.match(request.systemPrompt, /sourceBinding must contain mode/);
+          assert.match(request.systemPrompt, /taskIntent\.deliverables\[0\]\.expectedArtifactCount/);
+          assert.match(request.systemPrompt, /requiredCapabilityReferences must be/);
+          args.requiredCapabilityReferences = [];
+        }
+        return response;
+      } }),
+      plannerFactory: () => ({ plan: async () => { throw new AppError("PLANNING_ERROR", "resolver repaired", 422); } }),
+    });
+    await assert.rejects(() => runs.executeConversation(owner.user.id, "生成一个 PDF 文件"), /resolver repaired/);
+    assert.equal(model.resolverAttempts, 2);
   } finally {
     await database.close();
   }
@@ -648,7 +714,7 @@ for (const fixture of [
   { name: "uploaded source used as a directory", root: { sourceBinding: { mode: "primary_data", visibleDirectoryIds: ["src_uploaded"] } }, feedback: /sourceBinding must contain mode/ },
   { name: "missing prior Result selector", root: { inputMode: "prior_result" }, feedback: /inputMode=prior_result requires resultCandidateId/ },
   { name: "missing prior artifact selector", root: { inputMode: "prior_artifact" }, feedback: /inputMode=prior_artifact requires targetArtifact.path/ },
-  { name: "reply that requests new evidence", root: { mode: "reply", evidenceStrategy: "lookup_lite" }, noExecution: true, feedback: /mode=reply or clarify requires evidenceStrategy=none/ },
+  { name: "clarification that requests new evidence", root: { mode: "clarify", evidenceStrategy: "lookup_lite" }, noExecution: true, feedback: /mode=clarify requires evidenceStrategy=none/ },
 ]) {
   test(`conversation resolver repairs ${fixture.name} using its parser rejection`, async () => {
     const workspace = await fs.mkdtemp(join(tmpdir(), "agentloop-resolver-repair-"));
@@ -675,7 +741,7 @@ for (const fixture of [
               mode: "execute", relation: "new_goal", inputMode: "none",
               effectiveGoal: "基于上传的游戏设计稿，生成游戏众筹推荐 PPTX。",
               evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-              userConstraints: [], requiredCapabilityReferences: [],
+              userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
               taskIntent: {
                 schema: "agentloop.conversationTaskIntent/v1", operation: "create_artifact",
                 requiresExecution: repaired || !fixture.noExecution,
@@ -740,12 +806,11 @@ test("conversation resolver preserves a concrete contract error after three unre
       } }),
       plannerFactory: () => ({ plan: async () => { plannerCalls += 1; throw new Error("invalid resolution reached Planner"); } }),
     });
-    await assert.rejects(() => runs.executeConversation(owner.user.id, "生成一个 PDF 文件"), (error: unknown) => {
-      assert.ok(error instanceof AppError);
-      assert.match(error.message, /canonical contract after 3 attempts/);
-      assert.match(String(error.details?.repairFeedback), /requiredCapabilityReferences must be/);
-      return true;
-    });
+    const paused = await runs.executeConversation(owner.user.id, "生成一个 PDF 文件");
+    assert.equal(paused.status, "running");
+    assert.equal((await runs.currentHumanLoop(owner.user.id, paused.id))?.origin, "planner");
+    const events = await runs.events(owner.user.id, paused.id);
+    assert.match(String(events.filter((event) => event.type === "conversation.turn.resolution_rejected").at(-1)?.data.feedback), /requiredCapabilityReferences must be/);
     assert.equal(attempts, 3);
     assert.equal(plannerCalls, 0);
   } finally {
@@ -983,7 +1048,7 @@ test("Conversation resolver atomically binds only the visible directory selected
                   },
                   evidenceStrategy: "bound_visible_sources",
                   sourceBinding: { mode: "primary_data", visibleDirectoryIds: ["visible_dir_2"] },
-                  userConstraints: [],
+                  userConstraints: [], memoryAction: "none", memoryIntents: [],
                 },
               }],
             };
@@ -1056,7 +1121,7 @@ test("clarification turns do not misrepresent their intentionally tool-free step
                   mode: "clarify",
                   relation: "new_goal",
                   inputMode: "none",
-                  effectiveGoal: "A database analysis was requested, but the target table name is still missing.",
+                  effectiveGoal: "Analysis was requested, but the user has not identified which dataset to analyze.",
                   taskIntent: {
                     schema: "agentloop.conversationTaskIntent/v1",
                     operation: "analysis",
@@ -1065,15 +1130,17 @@ test("clarification turns do not misrepresent their intentionally tool-free step
                   },
                   evidenceStrategy: "none",
                   sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-                  userConstraints: ["Ask for the concrete database schema and table name before analysis."],
+                  userConstraints: ["Ask which dataset the user wants to analyze using its user-facing name."], memoryAction: "none", memoryIntents: [],
                 },
               }],
             };
           }
           assert.match(request.systemPrompt, /intentionally tool-free clarification step/);
           assert.match(request.systemPrompt, /Do not claim that MCP servers, Skills, or Tools are unavailable/);
+          assert.match(request.systemPrompt, /Do not ask the user for internal identifiers or implementation parameters/);
+          assert.match(request.systemPrompt, /Internal name-to-identifier resolution belongs to the authorized execution workflow/);
           return {
-            content: "请提供实际的数据域和表名（schema.table_name），收到后才能开始查询和建模。",
+            content: "你希望分析哪一组数据？请提供它的名称或说明。",
             finishReason: "stop",
             toolCalls: [],
           };
@@ -1081,16 +1148,139 @@ test("clarification turns do not misrepresent their intentionally tool-free step
       }),
     });
 
-    const run = await runs.executeConversation(owner.user.id, "请分析数据库中的目标表");
+    const run = await runs.executeConversation(owner.user.id, "请分析数据");
 
     assert.equal(run.status, "completed");
-    assert.match(run.output ?? "", /请提供实际的数据域和表名/);
+    assert.match(run.output ?? "", /分析哪一组数据/);
     assert.doesNotMatch(run.output ?? "", /MCP.*不可用|工具.*不可用/);
     const events = await runs.events(owner.user.id, run.id);
     assert.equal(events.find((event) => event.type === "conversation.intent.classified")?.data.resolutionMode, "clarify");
     const assessment = events.find((event) => event.type === "skill.compliance.assessed");
     assert.equal(assessment?.data.assessmentProfile, "deterministic");
     assert.equal(assessment?.data.assessmentMethod, "rule");
+  } finally {
+    await database.close();
+  }
+});
+
+test("non-executable artifact deliverables are repaired before Planner admission", async () => {
+  const database = new AppDatabase(":memory:");
+  try {
+    const owner = testOwner();
+    let resolverAttempts = 0;
+    const repairPrompts: string[] = [];
+    const model: ModelAdapter = {
+      limits: TEST_MODEL_LIMITS,
+      complete: async (request: ModelInvocation): Promise<ModelResponse> => {
+        if (request.runId.startsWith("conversation-turn:")) {
+          resolverAttempts += 1;
+          if (resolverAttempts > 1) repairPrompts.push(request.systemPrompt);
+          const repaired = resolverAttempts > 1;
+          return {
+            content: "",
+            finishReason: "tool_calls",
+            toolCalls: [{
+              id: `resolution-${resolverAttempts}`,
+              name: "resolve_conversation_turn",
+              arguments: {
+                mode: "clarify",
+                relation: "new_goal",
+                inputMode: "none",
+                effectiveGoal: "在制作 PPT 前澄清主题、页数和风格要求。",
+                evidenceStrategy: "none",
+                sourceBinding: { mode: "none", visibleDirectoryIds: [] },
+                userConstraints: ["用户希望制作一份 PPT，但具体要求尚未明确。"], memoryAction: "none", memoryIntents: [],
+                requiredCapabilityReferences: [],
+                taskIntent: {
+                  schema: "agentloop.conversationTaskIntent/v1",
+                  operation: "answer",
+                  requiresExecution: false,
+                  deliverables: repaired
+                    ? [{ targetId: "clarification", purpose: "澄清 PPT 制作要求", expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }]
+                    : [{ targetId: "deck", purpose: "制作 PPT 文件", expectedArtifactCount: 1, action: "create", kind: "presentation", format: "pptx", surface: "workspace_artifact" }],
+                },
+              },
+            }],
+          };
+        }
+        return { content: "请补充 PPT 的主题、页数和风格。", finishReason: "stop", toolCalls: [] };
+      },
+    };
+    const runs = new RunService({ database, skills: new SkillService(database), modelFactory: () => model, assessorFactory: () => approvingTestAssessor() });
+
+    const run = await runs.executeConversation(owner.user.id, "能做PPT吗");
+
+    assert.equal(run.status, "completed");
+    assert.equal(resolverAttempts, 2);
+    assert.match(repairPrompts[0] ?? "", /mode=clarify cannot declare workspace or artifact deliverables/);
+    const events = await runs.events(owner.user.id, run.id);
+    assert.equal(events.filter((event) => event.type === "conversation.turn.resolution_rejected").length, 1);
+    const resolved = events.find((event) => event.type === "conversation.turn.resolved");
+    assert.equal(resolved?.data.mode, "clarify");
+    assert.deepEqual(resolved?.data.taskIntent, {
+      schema: "agentloop.conversationTaskIntent/v1",
+      operation: "answer",
+      requiresExecution: false,
+      deliverables: [{ targetId: "clarification", purpose: "澄清 PPT 制作要求", expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }],
+    });
+  } finally {
+    await database.close();
+  }
+});
+
+test("persistent non-executable artifact deliverables fall back to a safe clarification", async () => {
+  const database = new AppDatabase(":memory:");
+  try {
+    const owner = testOwner();
+    let resolverAttempts = 0;
+    const model: ModelAdapter = {
+      limits: TEST_MODEL_LIMITS,
+      complete: async (request: ModelInvocation): Promise<ModelResponse> => {
+        if (request.runId.startsWith("conversation-turn:")) {
+          resolverAttempts += 1;
+          return {
+            content: "",
+            finishReason: "tool_calls",
+            toolCalls: [{
+              id: `resolution-${resolverAttempts}`,
+              name: "resolve_conversation_turn",
+              arguments: {
+                mode: "clarify",
+                relation: "new_goal",
+                inputMode: "none",
+                effectiveGoal: "制作一份 PPT 文件。",
+                evidenceStrategy: "none",
+                sourceBinding: { mode: "none", visibleDirectoryIds: [] },
+                userConstraints: [], memoryAction: "none", memoryIntents: [],
+                requiredCapabilityReferences: [],
+                taskIntent: {
+                  schema: "agentloop.conversationTaskIntent/v1",
+                  operation: "create_artifact",
+                  requiresExecution: false,
+                  deliverables: [{ targetId: "deck", purpose: "制作 PPT 文件", expectedArtifactCount: 1, action: "create", kind: "presentation", format: "pptx", surface: "workspace_artifact" }],
+                },
+              },
+            }],
+          };
+        }
+        return { content: "请补充 PPT 的主题、页数和风格。", finishReason: "stop", toolCalls: [] };
+      },
+    };
+    const runs = new RunService({ database, skills: new SkillService(database), modelFactory: () => model, assessorFactory: () => approvingTestAssessor() });
+
+    const run = await runs.executeConversation(owner.user.id, "帮我做一份 PPT");
+
+    assert.equal(run.status, "completed");
+    assert.equal(resolverAttempts, 3);
+    assert.match(run.output ?? "", /请补充 PPT/);
+    const events = await runs.events(owner.user.id, run.id);
+    assert.equal(events.filter((event) => event.type === "conversation.turn.resolution_rejected").length, 3);
+    const resolved = events.find((event) => event.type === "conversation.turn.resolved");
+    assert.equal(resolved?.data.mode, "clarify");
+    assert.equal(resolved?.data.taskIntent?.operation, "answer");
+    assert.equal(resolved?.data.taskIntent?.deliverables[0]?.surface, "conversation");
+    assert.match(String(resolved?.data.userConstraints), /Pending artifact request/);
+    assert.equal(events.some((event) => event.type === "run.failed"), false);
   } finally {
     await database.close();
   }
@@ -1422,7 +1612,7 @@ function priorResultContinuationResolver(inputMode: "prior_result" | "refresh_so
             },
             evidenceStrategy: refreshSources ? "source_grounded" : "none",
             sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-            userConstraints: refreshSources ? ["Refresh the source data before delivery."] : ["Do not refresh source data."],
+            userConstraints: refreshSources ? ["Refresh the source data before delivery."] : ["Do not refresh source data."], memoryAction: "none", memoryIntents: [],
           },
         }],
       };
@@ -1694,7 +1884,7 @@ class ContextAwareConversationIntentModel implements ModelAdapter {
             sourceBinding: usesVisibleData
               ? { mode: "primary_data", visibleDirectoryIds: ["visible_dir_1"] }
               : { mode: "none", visibleDirectoryIds: [] },
-            userConstraints: [],
+            userConstraints: [], memoryAction: "none", memoryIntents: [],
           },
         }],
       };
@@ -1734,7 +1924,7 @@ class GreetingTargetConversationModel implements ModelAdapter {
             },
             evidenceStrategy: "none",
             sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-            userConstraints: [],
+            userConstraints: [], memoryAction: "none", memoryIntents: [],
           },
         }],
       };
@@ -1796,7 +1986,7 @@ class OverEagerPriorArtifactResolverModel implements ModelAdapter {
             },
             evidenceStrategy: "none",
             sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-            userConstraints: ["基于上一轮产物解释"],
+            userConstraints: ["基于上一轮产物解释"], memoryAction: "none", memoryIntents: [],
           },
         }],
       };
@@ -1843,7 +2033,7 @@ class ErroneousSourceStrategyArtifactTransformModel extends ConversationWriteMod
           },
           evidenceStrategy: "source_grounded",
           sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-          userConstraints: ["不引用外部资源"],
+          userConstraints: ["不引用外部资源"], memoryAction: "none", memoryIntents: [],
         },
       }],
     };
@@ -1911,7 +2101,7 @@ class ProcessArtifactPollutingResolverModel extends ConversationWriteModel {
             },
           evidenceStrategy: "none",
           sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-          userConstraints: ["现在把合并文件拆分为平均的 4 份"],
+          userConstraints: ["现在把合并文件拆分为平均的 4 份"], memoryAction: "none", memoryIntents: [],
         },
       }],
     };
@@ -1956,7 +2146,7 @@ class MissingExpectedArtifactCountResolverModel implements ModelAdapter {
           },
           evidenceStrategy: "none",
           sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-          userConstraints: [],
+          userConstraints: [], memoryAction: "none", memoryIntents: [],
         },
       }],
     };
@@ -2001,7 +2191,7 @@ class InvalidEvidenceStrategyResolverModel implements ModelAdapter {
           },
           evidenceStrategy: this.resolverAttempts === 1 ? "unsupported" : "none",
           sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-          userConstraints: [],
+          userConstraints: [], memoryAction: "none", memoryIntents: [],
         },
       }],
     };
@@ -2069,7 +2259,7 @@ class InventedNewGoalCandidateResolverModel implements ModelAdapter {
           },
           evidenceStrategy: "none",
           sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-          userConstraints: ["用于游戏众筹介绍"],
+          userConstraints: ["用于游戏众筹介绍"], memoryAction: "none", memoryIntents: [],
         },
       }],
     };
@@ -2118,7 +2308,7 @@ class PriorArtifactLineageDriftModel extends ConversationWriteModel {
           },
           evidenceStrategy: "none",
           sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-          userConstraints: [],
+          userConstraints: [], memoryAction: "none", memoryIntents: [],
         },
       }],
     };
@@ -2159,7 +2349,7 @@ class AlwaysMalformedPriorArtifactResolverModel extends ConversationWriteModel {
           },
           evidenceStrategy: "none",
           sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-          userConstraints: [],
+          userConstraints: [], memoryAction: "none", memoryIntents: [],
         },
       }],
     };

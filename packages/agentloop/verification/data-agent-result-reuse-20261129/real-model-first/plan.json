@@ -1,0 +1,502 @@
+{
+  "id": "56e8c9ce-355e-4446-bd6a-d95652bdeba7",
+  "runId": "831eedf8-253a-4750-9b8c-2fb2b436ecff",
+  "version": 1,
+  "goal": "复用上轮已核实的库存分布结果（快照日期 2026-11-07，单位 CNY，完整数据 North=30、South=20、East=50），不刷新数据，绘制分布饼图并交付 PNG 图片；标签可使用英文。\n复用上轮已核实库存分布，不刷新数据\n保留 2026-11-07 快照日期\n保留完整 North、South、East 数据\n标签可以使用英文\n交付 PNG 格式饼图\n复用上轮已核实库存分布，绘制一个分布饼图并交付 PNG。不要刷新数据。保留 2026-11-07 快照日期和完整 North、South、East 数据，标签可以使用英文。这是隔离合成数据验收。",
+  "selectedSkillIds": [
+    "discovered:data-analysis"
+  ],
+  "canonicalStateRef": {
+    "stateId": "70d10538-b782-495c-a35e-3bfae8a3c66a",
+    "runId": "831eedf8-253a-4750-9b8c-2fb2b436ecff",
+    "intentId": "0a20c225-b24a-4794-8f8c-e220e16973b5",
+    "revision": 1
+  },
+  "resultBindings": [
+    {
+      "schema": "agentloop.resultBinding/v1",
+      "result": {
+        "schema": "agentloop.resultRef/v1",
+        "resultId": "rr_42ae7816-7bde-46bc-8c27-f31661260488"
+      },
+      "relation": "refine_prior"
+    }
+  ],
+  "status": "completed",
+  "steps": [
+    {
+      "id": "data-analysis",
+      "kind": "leaf",
+      "position": 0,
+      "objective": "复用上轮已核实的库存分布结果（快照日期 2026-11-07，单位 CNY，完整数据 North=30、South=20、East=50），不刷新数据，绘制分布饼图并交付 PNG 图片；标签可使用英文。\n复用上轮已核实库存分布，不刷新数据\n保留 2026-11-07 快照日期\n保留完整 North、South、East 数据\n标签可以使用英文\n交付 PNG 格式饼图\n复用上轮已核实库存分布，绘制一个分布饼图并交付 PNG。不要刷新数据。保留 2026-11-07 快照日期和完整 North、South、East 数据，标签可以使用英文。这是隔离合成数据验收。\n当前有工作区产物交付目标：按对应目标生成文件或报告，保留来源与计算证据，并完成对应产物验收。可选 Skill 按实际需要使用，不能用内部查询 JSON 代替用户产物。\n使用 data-analysis Skill 完成当前任务所需的业务口径判断与结果处理；需要新数据库事实时再进行知识检索、实时上下文核对和受控 SQL；优先复用本 Run 已成功的上下文。只有会改变答案的歧义才请求用户确认；执行 SQL 时使用当前上下文生成的 query_plan 和参数化、有限结果查询，读取完整结果后回答。计划结构错误按执行器诊断做一次确定性修复，重复失败就报告技术阻塞；不要通过删减语义证据、改换粒度或绕过 Skill 来追求查询成功。\n表达方式：执行中优先直接调用工具，不附带分析正文。仅在需要说明进度、用户决策或阻塞时，用一句简短中文说明，目标不超过 50 字；不逐步讲解推演、候选排除、工具参数或下一步计划。这只约束自然语言说明，所有 SQL、工具参数、语义绑定与证据仍须完整。证据充分后直接给业务答案：单值问题用一两句话，复杂分析按用户要求展开；不把排障过程、工具回执或英文自述混入最终答案。\n服务器绑定场景（trusted_scenario）：{\"scenario_id\":\"group\",\"name\":\"集团经营分析\"}。所有 data-analysis 动作的 scenario-id 必须使用此值，不从示例或用户文字推断。",
+      "dependencies": [],
+      "role": "deliver",
+      "refinementState": "not_refinable",
+      "requiredFacts": [],
+      "skillIds": [
+        "discovered:data-analysis"
+      ],
+      "requiredCapabilities": [
+        "skill_instruction_load",
+        "skill_local_script_execution",
+        "skill_source_provider.database.discovered:data-analysis",
+        "conversation_delivery",
+        "artifact_acceptance"
+      ],
+      "executionBinding": {
+        "schema": "agentloop.stepExecutionBinding/v1",
+        "requiredCapabilities": [
+          "skill_instruction_load",
+          "skill_local_script_execution",
+          "skill_source_provider.database.discovered:data-analysis",
+          "conversation_delivery",
+          "artifact_acceptance"
+        ],
+        "resolvedToolNames": [
+          "load_skill",
+          "computer_run_command",
+          "verify_artifact_acceptance"
+        ],
+        "evidenceProducers": [
+          {
+            "evidenceKind": "source_summary",
+            "capabilityId": "skill_source_provider.database.discovered:data-analysis",
+            "skillId": "discovered:data-analysis",
+            "resolvedToolNames": [
+              "computer_run_command"
+            ]
+          },
+          {
+            "evidenceKind": "artifact_path",
+            "capabilityId": "artifact_acceptance",
+            "resolvedToolNames": [
+              "verify_artifact_acceptance"
+            ]
+          },
+          {
+            "evidenceKind": "artifact_non_empty",
+            "capabilityId": "artifact_acceptance",
+            "resolvedToolNames": [
+              "verify_artifact_acceptance"
+            ]
+          }
+        ],
+        "sourceKinds": [
+          "database",
+          "generated_artifact"
+        ],
+        "sideEffect": "workspace_write",
+        "evidenceKinds": [
+          "source_summary",
+          "artifact_path",
+          "artifact_non_empty"
+        ],
+        "targetIds": [
+          "inventory_pie_chart"
+        ],
+        "artifactTargets": [
+          {
+            "id": "inventory_pie_chart",
+            "deliveryTargetId": "inventory_pie_chart",
+            "purpose": "基于上轮已核实库存分布（2026-11-07 快照，North/South/East 完整数据）绘制的分布饼图",
+            "kind": "image",
+            "format": "png",
+            "terminalRequired": true
+          }
+        ]
+      },
+      "evidenceContract": {
+        "requiredKinds": [
+          "source_summary",
+          "artifact_path",
+          "artifact_non_empty"
+        ],
+        "caveatPolicy": "strict_fail_on_missing_source"
+      },
+      "successCriteria": [
+        {
+          "id": "delivery-evidence",
+          "description": "当前有工作区产物交付目标：按对应目标生成文件或报告，保留来源与计算证据，并完成对应产物验收。可选 Skill 按实际需要使用，不能用内部查询 JSON 代替用户产物。",
+          "source": "planner",
+          "blocking": true,
+          "basis": {
+            "kind": "necessary_condition",
+            "intentId": "0a20c225-b24a-4794-8f8c-e220e16973b5",
+            "targetIds": [
+              "inventory_pie_chart"
+            ],
+            "requirement": "复用上轮已核实库存分布，绘制一个分布饼图并交付 PNG。不要刷新数据。保留 2026-11-07 快照日期和完整 North、South、East 数据，标签可以使用英文。这是隔离合成数据验收。",
+            "rationale": "当前有工作区产物交付目标：按对应目标生成文件或报告，保留来源与计算证据，并完成对应产物验收。可选 Skill 按实际需要使用，不能用内部查询 JSON 代替用户产物。"
+          }
+        },
+        {
+          "id": "answer-scope",
+          "description": "依据用户当前目标、明确约束与 HIL 核对最终答案的范围和表达。默认用中文直接交付业务结论（用户明确指定其他语言时从其要求）；不得混入英文过程自述、工具参数、内部 context_id 或排障叙述。辅助核对统计保留在证据中，不自动增加用户未要求的列、趋势或分析；仅补充影响解读的口径与限制。用户要求 SQL、过程解释、文件或详细分析时完整满足该要求。查询执行成功本身不能证明此项合格。",
+          "source": "task",
+          "verification": "model_judged",
+          "blocking": true,
+          "basis": {
+            "kind": "user_requirement",
+            "intentId": "0a20c225-b24a-4794-8f8c-e220e16973b5",
+            "targetIds": [
+              "inventory_pie_chart"
+            ],
+            "requirement": "复用上轮已核实库存分布，绘制一个分布饼图并交付 PNG。不要刷新数据。保留 2026-11-07 快照日期和完整 North、South、East 数据，标签可以使用英文。这是隔离合成数据验收。",
+            "rationale": "依据用户当前目标、明确约束与 HIL 核对最终答案的范围和表达。默认用中文直接交付业务结论（用户明确指定其他语言时从其要求）；不得混入英文过程自述、工具参数、内部 context_id 或排障叙述。辅助核对统计保留在证据中，不自动增加用户未要求的列、趋势或分析；仅补充影响解读的口径与限制。用户要求 SQL、过程解释、文件或详细分析时完整满足该要求。查询执行成功本身不能证明此项合格。"
+          }
+        },
+        {
+          "id": "business-answer",
+          "description": "按用户要求直接回答；每个事实均有真实目录、查询结果或已绑定 Result 依据。没有数据、NULL、策略拒绝和故障如实区分。",
+          "source": "task",
+          "blocking": true,
+          "basis": {
+            "kind": "user_requirement",
+            "intentId": "0a20c225-b24a-4794-8f8c-e220e16973b5",
+            "targetIds": [
+              "inventory_pie_chart"
+            ],
+            "requirement": "复用上轮已核实库存分布，绘制一个分布饼图并交付 PNG。不要刷新数据。保留 2026-11-07 快照日期和完整 North、South、East 数据，标签可以使用英文。这是隔离合成数据验收。",
+            "rationale": "按用户要求直接回答；每个事实均有真实目录、查询结果或已绑定 Result 依据。没有数据、NULL、策略拒绝和故障如实区分。"
+          }
+        },
+        {
+          "id": "skill-contract",
+          "description": "遵循固定 Skill 的实体、指标、时间与 SQL 校验流程；只对会改变答案的歧义请求用户确认，保留模型假设和有限探查证据。",
+          "source": "planner",
+          "blocking": true,
+          "basis": {
+            "kind": "necessary_condition",
+            "intentId": "0a20c225-b24a-4794-8f8c-e220e16973b5",
+            "targetIds": [
+              "inventory_pie_chart"
+            ],
+            "requirement": "复用上轮已核实库存分布，绘制一个分布饼图并交付 PNG。不要刷新数据。保留 2026-11-07 快照日期和完整 North、South、East 数据，标签可以使用英文。这是隔离合成数据验收。",
+            "rationale": "遵循固定 Skill 的实体、指标、时间与 SQL 校验流程；只对会改变答案的歧义请求用户确认，保留模型假设和有限探查证据。"
+          }
+        },
+        {
+          "id": "semantic-plan-contract",
+          "description": "SQL 执行必须消费同一 get-query-context.plan_seed 的语义版本、来源签名、semantic_bindings 和 semantic_gap_refs；缺少 query_plan 或存在适用于当前 SQL 的 blocking gap 时不得执行。字段缺口不阻断无关探查；先自主查证事实，仍需用户决定的业务歧义才进入 HIL。",
+          "source": "planner",
+          "blocking": true,
+          "basis": {
+            "kind": "necessary_condition",
+            "intentId": "0a20c225-b24a-4794-8f8c-e220e16973b5",
+            "targetIds": [
+              "inventory_pie_chart"
+            ],
+            "requirement": "复用上轮已核实库存分布，绘制一个分布饼图并交付 PNG。不要刷新数据。保留 2026-11-07 快照日期和完整 North、South、East 数据，标签可以使用英文。这是隔离合成数据验收。",
+            "rationale": "SQL 执行必须消费同一 get-query-context.plan_seed 的语义版本、来源签名、semantic_bindings 和 semantic_gap_refs；缺少 query_plan 或存在适用于当前 SQL 的 blocking gap 时不得执行。字段缺口不阻断无关探查；先自主查证事实，仍需用户决定的业务歧义才进入 HIL。"
+          }
+        },
+        {
+          "id": "artifact_path",
+          "description": "The requested file has an observed workspace path bound to the delivery target.",
+          "source": "planner",
+          "basis": {
+            "kind": "necessary_condition",
+            "intentId": "0a20c225-b24a-4794-8f8c-e220e16973b5",
+            "targetIds": [
+              "inventory_pie_chart"
+            ],
+            "requirement": "复用上轮已核实库存分布，绘制一个分布饼图并交付 PNG。不要刷新数据。保留 2026-11-07 快照日期和完整 North、South、East 数据，标签可以使用英文。这是隔离合成数据验收。",
+            "rationale": "The requested result must exist in the declared delivery surface and be accessible in its requested format."
+          },
+          "blocking": true
+        },
+        {
+          "id": "artifact_non_empty",
+          "description": "The current file bound to the delivery target is non-empty.",
+          "source": "planner",
+          "basis": {
+            "kind": "necessary_condition",
+            "intentId": "0a20c225-b24a-4794-8f8c-e220e16973b5",
+            "targetIds": [
+              "inventory_pie_chart"
+            ],
+            "requirement": "复用上轮已核实库存分布，绘制一个分布饼图并交付 PNG。不要刷新数据。保留 2026-11-07 快照日期和完整 North、South、East 数据，标签可以使用英文。这是隔离合成数据验收。",
+            "rationale": "The requested result must exist in the declared delivery surface and be accessible in its requested format."
+          },
+          "blocking": true
+        },
+        {
+          "id": "delivery_target:inventory_pie_chart",
+          "targetId": "inventory_pie_chart",
+          "description": "Directly fulfill canonical target inventory_pie_chart: 基于上轮已核实库存分布（2026-11-07 快照，North/South/East 完整数据）绘制的分布饼图. Synthesize supporting evidence into the requested user-facing result; a source extract, field table, or raw evidence dump alone does not fulfill this target.",
+          "source": "task",
+          "verification": "model_judged",
+          "blocking": true,
+          "basis": {
+            "kind": "user_requirement",
+            "intentId": "0a20c225-b24a-4794-8f8c-e220e16973b5",
+            "targetIds": [
+              "inventory_pie_chart"
+            ],
+            "requirement": "复用上轮已核实库存分布，绘制一个分布饼图并交付 PNG。不要刷新数据。保留 2026-11-07 快照日期和完整 North、South、East 数据，标签可以使用英文。这是隔离合成数据验收。",
+            "rationale": "The requested result must exist in the declared delivery surface and be accessible in its requested format."
+          }
+        }
+      ],
+      "status": "completed",
+      "output": "饼图已交付：`inventory_distribution_pie.png`（PNG，52,449 字节，已通过产物验收）。\n\n- 数据来源：复用上轮已核实的库存分布，未刷新数据；快照日期 2026-11-07，单位 CNY，North、South、East 三条记录完整。\n- 分布：North 30（30%）、South 20（20%）、East 50（50%），合计 100。\n- 图表标题保留快照日期与单位，扇区标签使用英文仓库名。",
+      "evidence": {
+        "candidateOutput": "饼图已交付：`inventory_distribution_pie.png`（PNG，52,449 字节，已通过产物验收）。\n\n- 数据来源：复用上轮已核实的库存分布，未刷新数据；快照日期 2026-11-07，单位 CNY，North、South、East 三条记录完整。\n- 分布：North 30（30%）、South 20（20%）、East 50（50%），合计 100。\n- 图表标题保留快照日期与单位，扇区标签使用英文仓库名。",
+        "deliveryCandidate": {
+          "schema": "agentloop.runtimeDeliveryCandidate/v1",
+          "output": "饼图已交付：`inventory_distribution_pie.png`（PNG，52,449 字节，已通过产物验收）。\n\n- 数据来源：复用上轮已核实的库存分布，未刷新数据；快照日期 2026-11-07，单位 CNY，North、South、East 三条记录完整。\n- 分布：North 30（30%）、South 20（20%）、East 50（50%），合计 100。\n- 图表标题保留快照日期与单位，扇区标签使用英文仓库名。",
+          "caveats": [],
+          "evidenceKinds": {
+            "satisfied": [
+              "artifact_acceptance",
+              "artifact_non_empty",
+              "artifact_path",
+              "delivery_receipt"
+            ],
+            "caveated": [],
+            "failed": []
+          },
+          "sourceToolCallIds": [
+            "call_3f0d249c5f3b4c1394c4bab2",
+            "call_956c67d12be24fc7b539db1e",
+            "call_ac24c252f09f43848aa2221e",
+            "call_eb97814f3f964eacb43be51a",
+            "call_2779e870791f419cabcd7ea5",
+            "call_66ac21f2fe3e43f398bf9cc4",
+            "call_73d7edcb68344f41af238528",
+            "call_445b7aac2bcd45b0b66d0e05",
+            "call_af7dd6dfb3d54830939a3d51"
+          ],
+          "deliveryClaims": [
+            {
+              "targetId": "inventory_pie_chart",
+              "evidenceRefs": [
+                "call_73d7edcb68344f41af238528",
+                "call_445b7aac2bcd45b0b66d0e05"
+              ],
+              "artifact": {
+                "path": "inventory_distribution_pie.png",
+                "versionId": "ca3ebd7083b1ab41580c0da3a7421bffa43664fb2c1e6851558310702bf2dd75",
+                "sha256": "2ab76369adf33b6f86a4c27d6f7516a3adfeaa826a5e731c56666c4ba3d54ee9",
+                "bytes": 52449,
+                "observedByToolCallId": "call_73d7edcb68344f41af238528",
+                "acceptanceToolCallId": "call_445b7aac2bcd45b0b66d0e05"
+              }
+            }
+          ],
+          "deliveryReceipt": {
+            "schema": "agentloop.runtimeDeliveryReceipt/v1",
+            "artifact": {
+              "path": "inventory_distribution_pie.png",
+              "bytes": 52449,
+              "sha256": "2ab76369adf33b6f86a4c27d6f7516a3adfeaa826a5e731c56666c4ba3d54ee9",
+              "kind": "image"
+            },
+            "verdict": "accepted",
+            "caveats": [],
+            "sourceToolCallId": "call_445b7aac2bcd45b0b66d0e05"
+          }
+        },
+        "toolCalls": [
+          {
+            "toolCallId": "call_3f0d249c5f3b4c1394c4bab2",
+            "toolName": "read_result",
+            "result": "{\"schema\":\"agentloop.resultRead/v1\",\"sourceResultRef\":{\"schema\":\"agentloop.resultRef/v1\",\"resultId\":\"rr_42ae7816-7bde-46bc-8c27-f31661260488\"},\"source\":{\"view\":\"result\",\"kind\":\"run\",\"contentFormat\":\"text\",\"characters\":235,\"bytes\":235},\"characterOffset\":0,\"returnedCharacters\":235,\"nextCharacterOffset\":null,\"content\":\"{\\\"schema\\\":\\\"fixture.verifiedDistribution/v1\\\",\\\"snapshot_date\\\":\\\"2026-11-07\\\",\\\"unit\\\":\\\"CNY\\\",\\\"dataset\\\":{\\\"rows\\\":[{\\\"warehouse\\\":\\\"North\\\",\\\"value\\\":30},{\\\"warehouse\\\":\\\"South\\\",\\\"value\\\":20},{\\\"warehouse\\\":\\\"East\\\",\\\"value\\\":50}],\\\"complete\\\":true,\\\"row_count\\\":3}}\",\"nextRead\":null}",
+            "invocationStatus": "completed",
+            "operationStatus": "succeeded",
+            "isError": false
+          },
+          {
+            "toolCallId": "call_956c67d12be24fc7b539db1e",
+            "toolName": "load_skill",
+            "result": "<skill_content id=\"discovered:data-analysis\" name=\"data-analysis\" version=\"1\" sha256=\"b697f8ae3f4af46a811439fabeccd29696ca094c50007fa5ec6693590708e32d\">\n# Skill: data-analysis\n\n\n<skill_package package_sha256=\"b697f8ae3f4af46a811439fabeccd29696ca094c50007fa5ec6693590708e32d\" read_only=\"true\" />\nRead-only Skill reference root: @skills/data-analysis/. Use this alias with the file-reading tools for package-relative references.\nScript-readable Skill root environment variable: AGENTLOOP_SKILL_ROOT_DATA_ANALYSIS\nGenerated scripts that need read-only Skill assets should read process.env.AGENTLOOP_SKILL_ROOT_DATA_ANALYSIS / os.environ[\"AGENTLOOP_SKILL_ROOT_DATA_ANALYSIS\"] and join package-relative asset paths from there.\n\n<skill_execution_entrypoints>\nInvoke a declared action using its named Skill tool below. The next request includes its native parameter schema, field guidance and result description. Runtime binds execution and evidence inputs; do not reconstruct a command. Formal delivery slots bind complete observed file sets after successful execution. Only tools authorized for the current step are callable. Do not list package directories, inspect script source, or run a help command merely to discover how to use it.\n  <executor id=\"probe\">\n    <action id=\"query\" tool=\"skill_3cc875fa4d2c290b24df05cac84d556361adaec9\">\n      <produces_evidence_kinds>source_summary</produces_evidence_kinds>\n    </action>\n  </executor>\n</skill_execution_entrypoints>\nBase directory for this Skill: /private/tmp/data-agent-pie-real-model-20261129/files/skill-packages/discovered/b697f8ae3f4af46a811439fabeccd29696ca094c50007fa5ec6693590708e32d\nRead-only package directory for this Skill: /private/tmp/data-agent-pie-real-model-20261129/files/skill-packages/discovered/b697f8ae3f4af46a811439fabeccd29696ca094c50007fa5ec6693590708e32d\nRelative paths in this Skill are relative to the Skill root.\nDo not edit the installed Skill package; write task sources, work, QA evidence, and artifacts to the task workspace.\nFor action inputs referring to task files, use @workspace/<relative-path>. Runtime resolves this reference to the Run workspace. Generated scripts can read AGENTLOOP_WORKSPACE_ROOT for task paths.\nThe complete execution binding is available in the package's agentloop.executors.json for diagnostics; normal action calls need no interface-discovery or confirmation call.\n\nRuntime-authoritative Human-in-the-Loop decisions in the execution context are final user choices for their declared scope. Follow their selected option IDs and identity references exactly; do not reinterpret or replace them. If this Skill needs a different choice, request a new structured Human-in-the-Loop decision.\n\n---\nname: data-analysis\ndescription: Fixture verified database distribution\n---\n\n# 数据查询与分析\n\n## 意图路由契约\n\n- 用户要求查询、统计、核实或分析当前数据库事实时，必须执行本 Skill 的目录读取或受控只读查询，并由当前 Run 交付有来源证据的答案。问题只要求一句话回答、使用“查询”而不是“执行”，或包含“昨天”等相对期间，都不改变这一要求。\n- 这类请求在会话解析中应保持为 `mode=execute`、`taskIntent.requiresExecution=true`、`evidenceStrategy=source_grounded`。相对时间保留用户原话，计算日期放在 `temporalScope`，不要把运行时 ISO 日期改写进用户目标或交付物目的。\n- 只有一般概念解释、能力介绍，或基于当前 Run 已经完整提供的结果做解释时，才可走 `mode=reply`；不能因为工作区为空或尚未加载本 Skill 就把事实查询降级为回复。\n\n## 复用已核实结果\n\n当前任务若只对 Runtime 已绑定的上轮正式 Result 做解释、计算或可视化，且用户未要求刷新来源，使用 `inputMode=prior_result`、`evidenceStrategy=none`；生成文件仍是 `mode=execute`。先 `read_result({resultId})` 读取绑定结果，不能用历史摘要、旧回答或路径存在代替输入；结果过大按返回的读取导航补齐相关内容。无需为新 `source_summary` 重跑已核实查询。\n\n脚本计算或绘图前，使用 `materialize_result_json` 原样保存授权 Result，再把实际输入文件列入 `computer_run_command.computationInputs`，保留来源 Result、原始字节摘要和计算回执，不手抄事实。若需要新的字段、范围、期间或实时值，恢复正常目录/受控查询流程；来源缺口仍阻塞相应结论。已生成的正确文件不重生成：`computer_read_file` 的 `select:{kind:\"metadata\"}` 观察物理身份，`bind_delivery_target` 绑定完整文件集；文件观察、检查通过、语义完成与正式交付分别判断。\n\n## 业务范围\n\n- **集团经营分析（`group`）**：财务报表项目查询与组织、期间对比；经营指标实际值、计划值、完成情况与差异分析；人力月报项目及员工人数查询、趋势与组织对比；钢联行情指标和历史走势；采购合同数量、金额与分布分析。\n\n宿主通过 trusted_scenario 绑定当前场景；业务查询与语义库跟随同一 scenario_id。不得把其他场景的表、术语、指标或期间定义用于本次分析。实际可用表、指标、组织层级、时间粒度和关联关系以当前场景目录为准，不承诺目录未提供的指标。\n\n当前 Agent 使用当前会话模型完成规划、SQL、修正与结论，证据留在同一 Run；不调用自然语言整链路 `/api/runs`、`/api/runs/stream` 或 MCP `query`。业务访问只用本 Skill 的声明动作，不自建连接或启动替代服务。连接与依赖由宿主配置，脚本读取凭据，不回显或要求用户粘贴密码。仅在独立运行或排查部署时读取 [运行环境与独立 CLI](references/retrieval-contract.md#运行环境与独立-cli)。\n\n## 主路径\n\n加载 Skill → 调用具名检索动作选源 → 一次取得上下文 → 生成并执行 SQL → 核对回答。使用当前 Run 的模型完成业务选择，不增加独立模型流程。执行时直接调用工具，只有阻塞、重要进展或需要用户决定时用一句中文说明；证据充分后直接回答。\n\nRuntime 调用 `load_skill` 返回的具名动作，参数名称、类型与必填项以该工具 schema 为准；不重建 command、script 或 cwd。短 SQL 直接内联，完整请求超出字段限制或确需复用、审阅时才保存请求文件，不截断 SQL 或参数。`query-plan` 消费已保存的完整上下文，优先沿用回执 `execute_input` 的现成引用；它和结果 `output` 都不是请求草稿。输出使用 `@workspace/…`。需要核对 JSON 文本封装或文件用途时，再读 [具名动作调用示例](references/retrieval-contract.md#具名动作调用示例)。\n\n已成功创建且内容正确的请求文件直接消费，不重复 create、overwrite 或改名。确需修改长请求时，在当前尚无草稿版本权限的 Runtime 中创建新版本并保留原文件。技术路径错误只修对应字段，保留语义、实体与时间绑定；目录变化、范围变化或依据缺口才需要新的领域读取。\n\n来源已确定但仍缺字段或关系时，只围绕尚未解决的属性检索：保留必要的对象限定和缺失属性，不把已解决的指标、金额、日期等一起带入新搜索。先批量 `search-columns` 检查已选来源，比较 `/decision` 的字段身份、命中依据和 `search_scope`；仅有样本值或词法相似不确认业务含义。需要扩展时，依据已读定义、对象映射、关系端点或明确字段命中选择相关来源；`joinable=false` 不授权 JOIN。没有关系线索仍可用缺失属性及目录正式词 `search-tables`，低分或无摘要来源继续保持可发现，不按固定 Top-K 或轮数封死探索。\n\n`search-tables/search-columns` 沿用 `decision_ref/next_read/read_batches` 契约。先读紧凑候选页，只有会解决当前缺口的候选才读 `full_ref`；多个必要定义按生成窗口批量读取。候选页不是必读清单，不逐张翻完所有表、不为“确认看完”重读末项。每次继续探索前，明确缺失属性、已查来源与版本、下一步的新依据及预期解决的缺口；无新依据时不重复同一搜索或详情，不用宽泛问题遍历无关表。分页未完成、低分或未命中都不证明字段不存在；无法获得进一步依据时，保留缺失属性和已检查范围，回答“当前已核实范围内无法确认”，而非断言全库没有。确有新线索则继续查证；自由 SQL 和必要探索不受额外固定轮数限制。用户要求全面目录审计时按完整覆盖目标核对。\n\n搜索先按 `next_read` 读取 `/decision/discovery_batches/<批次号>`，每批同时包含候选 `items`、本文件 `saved_window` 和搜索 `search_coverage`。`saved_window.item_count/local_start/local_end_exclusive` 只描述本文件的局部范围；`search_coverage.total_candidates/search_offset/next_search` 描述服务器搜索，不能用作文件数组索引。后续本文件批次按 `read_batches` 读，确需下一页搜索时调用该批的 `next_search.action`，携带其 `scenario-id/request-json` 并指定新 output。新文件仍从局部索引 0 开始。不要只读原始 items 后推算分页；原始 `/sources` 或 `/columns` 仅为兼容响应。单候选过大时按 `details_ref/detail_reads` 查结构子指针，导航过大时按 `next_search_ref` 读完整请求，均不剪裁定义。`next_search=null` 不证明业务属性不存在。\n\n候选的 `match_evidence` 区分 identity（正式名称/别名与问题文字片段相同）、phrase（完整问题片段出现于字段）、fragment_overlap（局部词重合）及 sample_only（仅样本命中），列出 matched_phrases、matched_fragments、matched_in 和 unmatched_query_phrases。query_phrases 是按标点/空白分开的原文片段，不是自动理解出的业务概念；词法身份命中也不确认业务口径。仅命中“销售/业务”等片段不能解释为命中“销售员”，已解决指标的命中不能替代未解决属性。弱候选保持可发现；无新定义、映射、关系或相关命中依据时停止无关扩展，保留未确认属性及检查范围。 `search_match_summary` 统计本次已查来源全部搜索候选的词法证据分层（非业务存在性判断），每个 discovery 批次也带同一摘要。不必翻完弱命中页才能知道强词组命中数；只有局部片段或样本、又没有相关新线索时保留缺口即可，不把“还可翻页”当作继续翻页的理由。`read_batches` 只导航候选批次，关系与检查范围在 `optional_read_batches`，按缺口取用，不全部顺序读完。\n\n来源 ID 只使用当前场景已读候选、目录、映射或关系端点，未知来源先搜索，禁止猜表名。`source_not_authorized` 说明来源引用无效，修复该引用，不作为业务不存在的证据，也不自动改为翻完全部来源。\n\n上下文成功后的 `context_usage` 给出每个 context_id 的来源、版本、字段覆盖和已选定义。先据此复用保存文件；业务字段缺失不等于上下文获取失败，不能重做相同成功请求或仅删除 catalog_revision 后重试。只有来源、字段、定义选择或版本确需变化时才获取新上下文，保留已有选择并保存新文件。生成 SQL 前一次核对 FROM/JOIN/CTE 中全部物理来源均在该 context 的 source_ids 和 execute.relations 中，包括仅用于实体筛选的来源；关系已知也不等于来源已绑定。\n\n不要为了把搜索未命中升级成“没有此属性”而改调 `catalog`。`catalog_usage.projection=source_index` 只是表身份索引，不包含完整字段、角色或映射证据；即使读完全部表名也不能证明没有某类业务人员或属性。只有目录审计、明确的目录内容诊断或用户要求全量目录时才用广范围 catalog；一般缺口按已查范围陈述，或根据新关系/定义证据继续定向查证。\n\n1. `retrieve-knowledge`：用原始问题检索，阅读 `decision` 中的来源身份、适用范围、命中依据、指标公式、维度、时间与歧义。小投影可直接在回执内读；`decision_complete=false` 时，直接用 `computer_read_file` 的 `select:{kind:\"json\"}` 读取 `decision_ref.path`，直接复制回执 `next_read` 的 `name/arguments`（含 `expectedSha256`），先读四类候选身份与定义选择视图；后续原样执行回执 `read_batches[]` 的完整 `{name,arguments}` 调用分批读取，每次只读一批，不能把多批合在一次调用。不补读整个 stdout。先检查 `ambiguities`：多个精确命中的正式定义若来自不同来源、取值字段或范围，必须按问题排除；仍有多个会改变答案的选择时先澄清，不能默认选一个来源或取值角色。候选页的 `complete/total/next_offset` 只表示该页覆盖；检索分数不确认业务口径。\n2. `get-query-context`：传已选 `source_ids`、上一步的 `catalog_revision` 和采用的 `metric_refs/term_refs`。比率等派生问题若已确认多个基础指标，一次传齐分子、分母等依赖，不能只绑定其中一个后试执行。首次不要猜物理字段填写 `columns`；脚本按真实字段语义、目录维度、指标依赖、对象映射和时间定义补齐。`columns` 用于已知字段的精确补读，未知名称严格拒绝。成功回执 `status=completed` 表示上下文已保存，直接按 `next_read` 与 `read_batches` 阅读，不重复执行同一个 get-query-context。采用直接取值术语时使用返回的 `binding_choices[].term_ref`；无需另造通用 metric_id。优先按 `next_read` 读取 `/decision/planning_brief`：完整已选定义、源内组织绑定候选、时间变体、执行契约和字段索引集中于此；过大时按生成的结构批次读取，不截断公式。候选未选定、角色未确认及各自的过滤范围均保留；需要其他字段或候选再按 `full_ref` 精确读取。从返回的真实字段生成 SQL；检查 `columns_complete`、完整业务定义及适用缺口。`decision.observed_probes` 提供历史观测的形状计数、时间与原始证据窗口；它不证明当前期间编码或最新覆盖，不能整块读取原始 `observed_probes` 来推断本题编码。确需原值时使用对应 `raw_read_windows`，编码缺口仍通过限定本题范围的 `probe-values` 查证。\n3. `execute`：提交 `sql/params/query_plan`，同时以 `query-plan` 字段传上一步保存的上下文文件作为声明要求的证据；内联 `context_id` 必须与证据文件完全一致，复用 `context_id`，只添加本题需要的时间、实体或决策绑定。执行器恢复原版本、签名和已有绑定，再读取当前目录并校验；不手抄 `plan_seed`，不另开一轮读取内部绑定。回执 `planning_brief.basis.execute`（兼容 `decision.execute`）给出请求结构和时间结构。组织已有适用的源内映射时，显式将返回的 `term_ref` 加入 `query_plan.term_bindings`，执行器校验源内条件；否则使用 `resolve-entity`。解析回执的 `binding_ref.id` 可通过 `query_plan.binding_refs:[{kind:\"entity_resolution\",ref:\"<返回id>\",selected_codes:[\"<明确选中编码>\"]}]` 组合到根 context_id，无需抄写 lookup 或 semantic_binding。多个候选必须保留明确选择依据 `selection_evidence`；引用仅限当前 Run、owner 工作区及相同版本来源。SQL 的 FROM/JOIN 使用 `decision.execute.relations` 返回的完整 `schema.table`，不能只写来源 ID。SQL 使用 MySQL 方言、`%s`、独立参数数组；WHERE 中指标项目的 `=/IN` 值也必须参数化。日期条件用物理字段的参数化半开区间；SQL 参数按字段真实编码，时间绑定用 ISO 日历边界。有多个时间变体时显式选 `variant_id`。变体的 selector 只表示适用条件，不是默认筛选；查询记录日期和时间类型时先返回实际存储的类型，不因日期含某日就推断为日度。`probe_refs` 仅用于当前明确返回的时间格式缺口，不把一般取值探查当作必须绑定的执行证据。占比、差值等派生值在本次 SQL 一并计算，分母为零用 `NULLIF` 等显式表达；不先只取分子分母后自写计算脚本。\n4. `plan_verification.metric_checks` 校验定义身份和筛选；`calculation_checks` 单独说明所选表达式是否到达返回投影，只有查询成功后的 `executed_in_sql` 才是执行证据，仍需核对粒度和单位。`review_required` 不禁止自由 SQL、CTE、窗口、条件聚合或明细分析，按实际 SQL 和必要的 compute-result 核对。累计等聚合答案必须由 SQL 或 compute-result 计算，不能返回明细后心算。`coverage_observations` 区分记录数与不同期间数：COUNT(*) 不能证明月份无重复，需用 COUNT(DISTINCT 期间字段) 等实际证据核对。适用时在本题查询中一并返回起止期间、记录数、不同期间数和非空数，据此识别缺月、重复月和 NULL；不机械先探查全历史。实际/计划与当期/累计独立，不按字段名推断或把原有累计值再次相加。\n\n   核对成功状态、`plan_verification`、实际 SQL、完整 `dataset.columns/rows/row_count` 和 `result_facts`，再回答。必须区分查询失败、0 行、一行 NULL 和数值 0；0 行只说明结果集为空，不能自动解释为业务上不存在数据。`dataset_complete=true` 且完整回执已读到时直接使用内联数据。Runtime 的 stdout 预览可能仅有数百字符；`stdoutTruncated/valueOmitted/resultPreviewTruncated` 时必须读取同一 Result 的 `/stdout` 或保存文件 `/dataset`，不能把脚本 complete 标志当成 Runtime 预览已完整。否则按回执文件指针读取完整结果或使用声明的 `compute-result`。不固定追加核对查询，不因预览省略重复取数。不需要筛选的分组字段可直接 GROUP BY，不能仅为再次确认已知字段的样本值而追加探查。每个结论必须能定位到已实际读到的结果行或确定性计算。未要求的合计不扩展；需要展示的主体合计只能引用数据库返回的主体总数列，不得在回答中把各维度的去重数相加。\n\n## 分析方法与确定性计算\n\n- `retrieve-knowledge` 的 `analysis_methods` 只返回候选方法的 ID、名称、说明、标签、分数和命中依据，不包含规则正文。简单单值问数通常不选择分析方法。\n- 趋势、组织比较或采购合同问题可在该查询的 `get-query-context` 传 `analysis_method_refs:[{\"id\":\"<候选ID>\"}]`。每条查询独立选择，最多 4 个且不能重复；完整规则合计超过 6000 字会明确拒绝。所选规则、内容哈希和目录版本进入 `decision.analysis_methods`。未选择时使用本文件的通用分析方法。\n- `compute-result` 只允许四类声明式操作：`group_summary` 分组汇总；`descriptive_summary` 计算计数、空值、零值、合计、极值、均值和中位数；`ordered_change` 对已排序且期间唯一的数据计算行间差额和变化率；`share_rank` 必须传结果中的 `unit_field`，仅对完整、单一非空单位、非负且不超过 2000 行的结果计算份额和排名。自然年同比等日历语义优先由 SQL 完成。禁止任意表达式、代码、数据库连接、预测、回归或显著性检验。\n\n排名加维度展开的一般 SQL 结构如下（表达式、字段和条件必须来自本题，不是新增业务默认值）：\n\n```sql\nWITH base AS (SELECT <必要字段> FROM <已选来源> WHERE <本题与已选定义要求的条件>),\nleaders AS (\n  SELECT <主体键>, <目录指标表达式> AS total FROM base\n  GROUP BY <主体键> ORDER BY total DESC, <主体键> LIMIT <N>\n)\nSELECT <主体键>, <展开维度>, <目录指标表达式> AS value, leaders.total\nFROM base JOIN leaders USING (<主体键>)\nGROUP BY <主体键>, <展开维度>, leaders.total\nORDER BY leaders.total DESC, <主体键>, value DESC\n```\n\n## 查询意图与多查询规划\n\n当前模型负责理解原指令；可以在规划中维护分析目标、查询列表及依赖、对象/度量/时间、分组比较与结果合成方式。一次指令可以包含多条查询，探查与正式查询也可按证据迭代；无需单独的改写模型、固定查询数量或额外“提交计划”工具。简单题直接规划即可。\n\n需要跨查询保留结构时，可维护 `query_intent`（模型自己的 JSON 计划）和 `query_key`（本次查询标识）。任意 `query_intent` 通过 `get-query-context-file` 的完整请求文件传入，不直接加入未声明该字段的具名 `get-query-context` 输入；大批次也可使用该入口。计划可包含目标、查询依赖和结果合成方式，不限制其他分析结构。各查询按自身需要选择来源及定义，不把其他查询的条件自动继承到本次 SQL。已确定的多条独立查询可在一次 `get-query-context` 传 `queries:[{query_key,question,source_ids,metric_refs?,term_refs?,columns?}]`，共同 `query_intent` 则使用上述文件入口；返回 `query_contexts` 中每条都有自己的 `context_id`、事实和执行种子。各 SQL 仍分别执行，`query-plan` 字段指向同一批次文件，内联 `context_id` 选择其中对应上下文。不要把多条独立查询的全部指标绑在一个单查询 context_id 上，再用该 ID 执行只引用部分来源的 SQL；批次或分别取上下文均可。模型可合并、拆分、重排或追加查询；相互独立的查询可并行，有数据依赖时先消费前置结果，再生成后续参数。合成时保留结果引用、单位、粒度和可比性，不机械相加不相容数据。\n\n上下文 `/decision/query_facts` 汇总显式所选术语/指标的原始条件、值字段/表达式、单位与粒度、期间选项、定义状态和依据引用；`dimensions/entity_definitions` 同时保留目录声明的实体编码、名称字段及其配对，`sources[].semantics` 保留来源粒度、组织口径与限制。优先复用它，避免再次从长文拼绑定；`conditions` 按所选定义归属保存，多个项目应按指标表达式决定 IN、条件聚合或分查询，不能机械 AND。`time_options` 是适用选项，selector 不等于默认条件；`review_items` 表示待理解事项，不要求固定探查。未出现的用户条件、分组、比较或输出由模型按问题补全，不把空项当作禁止分析。\n\n`query_facts` 是派生事实视图，`query_intent` 是可修订的模型解释；两者都不是执行授权或完备性结论。SQL 仍使用现有 `query_plan/context_id` 校验，不向执行计划混入 query_facts。没有正式指标、需要复杂 JOIN、探索异常或跨来源分析时，继续使用现有搜索、探查、自由 SQL 与分析能力。只有已知事实冲突、发生变化或本题存在新缺口时，才有理由重新获取相应证据；不为满足模板机械加工具轮次。\n\n## 组织范围与逐行列示\n\n- 查询某主体的“各组织”时，先区分主体身份、名称匹配的组织集合和已证实的上下级成员集合。目录有名称字段时，在本题期间、指标内返回编码、名称和数值，按名称或正式映射核对范围；编码前缀没有成员关系证据时不能代替组织范围，更不能把全表的组织行数说成该主体的下属组织数。\n- `dimension_values` 只是来源内候选。需要枚举组织而候选页 `complete=false` 时，可用同一问题、`catalog_revision`、`next_offset` 续检索并保存到新文件，或以限定本题期间、项目和名称的受控查询确认集合。原文件只含返回的候选页，读取其余指针不会找回未返回的候选。名称匹配集合可以如实列示，但不能升级成已证实的完整法人组织树。\n- “分别列出、不做跨组织合计”允许并列列出原始记录中的公司、总部和分支机构；保留编码、名称和各自数值，提示重叠口径不可相加即可。不因可能重复求和就删除总部或父级行，也不因名称、编码后缀或数值相等就自行合并、剔除组织或认定层级。只在用户或正式定义明确指定层级时筛选该层级。\n- 对完整性和层级的结论必须依据本题的筛选条件及实际读取的组织行。已有查询未解决成员范围时，补充范围观测不属于重复取数；不能把缺少范围证据误判为只需改写答案。不同期间或不同层级的数值不得拼成同一期清单。\n- 用户未要求合计时不新增合计或对账。确需核对父子数值时，先确认同期间、同指标及互斥成员范围，再使用 SQL 或 `compute-result` 计算；不得心算或从“母公司数减总部数”倒推分公司合计。差异照实保留，不能把输入中的“已核对”或“相等”当作计算证据。\n\n## 口径与异常路径\n\n- 用户要求决定过滤、分组、排名对象和时间含义。目录建议、观测样本、常见用法不能自动变成本题条件。未要求的状态条件不能添加；去重计数不证明已取最新版本，版本选择必须有正式规则。无法确认且会改变答案的口径需要澄清。\n- “前 N 个主体，按另一维度展开”先在主体粒度从原始行重新计算目录指标并排名，选取 N 个主体，再展开这些主体的维度；不能直接 `LIMIT N` 个主体维度组合。DISTINCT 计数不能将维度子组合的小计相加作为主体总数；平均值也不能直接相加或无权重平均。并列排名与截取规则按用户和目录决定，不擅自合并跨来源身份。即使实际主体不足 N 个，也保持主体排名，不能给维度组合重新编号。\n- 正式指标保留公式、固定筛选、单位、时间与粒度，不能从名称推算。对象映射不是跨来源编码等价或 JOIN 授权；只按已确认的关系和粒度 JOIN，独立来源分别查询。更多口径见 [规划与口径](references/planning.md)。\n- 补充搜索、精确读取、探查和修复只针对明确缺口。已有同版本上下文直接复用；缺失字段按诊断提供的字段位置、真实候选与修正依据处理。不能通过删除绑定、条件、签名或更换来源绕过校验。不得重复提交同一失败组合，也不设固定模型轮数代替必要核验。\n- 用户问“最新”而本 Run 尚无范围内的期间证据时，先有界探查或查询该范围的实际最大期间，再取指标；不能拿系统当前月试查来代替。复用探查时保留其精确筛选；不相关的 `probe_ref` 不加入计划。\n- 投影预览不完整或需要补读时，查看 `/decision/read_windows`，按其中的 `query` 使用 `computer_read_file` 的 `select:{kind:\"json\"}` 读取需要的部分；脚本按实际序列化大小生成结构窗口，不猜分页数量。`read_result` 选择 JSON 对象或数组时，`characterLimit` 不生效；`limit` 只限制数组元素数，一个对象仍可能超过 12000 字符。遇到该错误，改读子字段指针或采用生成的窗口，不能反复缩小 `characterLimit`。例如对象 `/queries/0/value/0` 超限时，可读取 `/queries/0/value/0/decision_context/source`；字符串 `/stdout` 才使用 `characterOffset/characterLimit` 并沿 `nextCharacterOffset` 续读。\n- `decision` 是有范围声明的模型投影；`full_ref` 指向同一保存文件的原定义。精确或单个指标候选展开完整定义，其余保留身份索引和 `metric_coverage`。`candidate_metrics` 使用 `columns + rows` 表格，按列名解释每行；`definition_summary` 只用于发现，采用前须按 `full_ref` 读取完整定义或通过 `get-query-context` 选入 `metrics`。`selected_definition_ref` 指向已完整提供的所选指标，避免重复读取。未展开不代表排除候选或覆盖全部口径。\n- 只为缺失事实或审计读取对应指针，不机械读取全图、所有列、`plan_seed` 或重复的 scope/evidence。`query_templates` 仅提供数量和原文件引用；需要某类规划辅助时再读取相应模板，不默认加载所有模板。`decision_complete` 仅说明 stdout 是否内联整个投影；Runtime 是否完整呈现还须检查其预览标志，不能据此推断目录或数据完整。\n- 不要用 `computer_search_text` 读取 JSON 目录或查询回执；优先使用 `computer_read_file` 的 `select:{kind:\"json\"}` 的精确 JSON Pointer 和数组窗口。确实需要搜索 Skill 文本时，`contextBefore`、`contextAfter` 必须是 0–20 的整数（通常用 0–6），`maxMatches` 必须是 1–200；不要把字符数或模型预算填入这些参数。该工具参数被 Runtime 在执行前拒绝，Skill 脚本无法替它修正。\n- 业务 SQL 必须通过声明的 `execute`；禁止自建连接或临时脚本重建、修改工具结果。结果后处理仅使用 `compute-result`，保留输入哈希、`result_facts` 与有界输出。动作与诊断见 [访问契约](references/retrieval-contract.md)。\n\n## 自主探索与 HIL 边界\n\n- 检索分数、多个候选、`semantic_gap`、样本编码混合或一次 SQL 失败均不是 HIL 的充分理由。目录只能给候选；先查证候选是否适用于本题。\n- 用 `probe-values` 查当前来源的字段值、频率和相关维度，按本题对象与指标限定 `filters`，必要时用 `group_by` 联查时间类型、单位等相关维度；完整调用见上述具名动作示例。格式、类型、真实存储值由系统探索，不问用户选择 `YYYYMM`、物理字段或内部 JSON。回执保留 `observed_only`、截断状态和 `probe_ref`。针对缺失期间编码，取得非空、无 NULL、无混合编码且 `truncated=false` 的探查后，在 `query_plan` 添加 `probe_refs:[\"<返回的probe_ref>\"]`；执行器会核对版本与所有精确筛选、重新探查并派生本次查询的编码，无需 HIL，不填 `resolved_gap_refs/decision_refs`。截断时可缩小范围或按工具 schema 调整 `limit`。SQL 必须保留探查的全部 `eq/in` 筛选；LIKE 仅用于发现。不能将样本升级为全局定义。\n- 用户已说明对象、指标或期间时复用其约束；能用现有知识和数据排除的候选自行排除。仍有多个合理的业务范围、指标口径或聚合规则会给出不同答案时，才问用户，并说明已经查到的区别。\n- 技术错误按诊断修复，修复后仍受阻则明确报告技术原因，不伪装成业务选择；同一失败组合不重复提交。成功查询后的 HTML、Markdown 等报告正常生成，数据与结论保留查询证据。\n\n## 交付与计算\n\n- 按当前 canonical targets 区分对话答案和工作区文件。仅对话数值直接消费查询或计算证据，内部 JSON 不需要产物验收；用户请求文件、报告时，正常生成并完成对应验收。\n- `compute-result` 的 `group_by:[]` 表示全局汇总。`count` 不带 field 计记录，带 field 计非空，`distinct_count` 计非空不同值，`sum` 全 NULL 返回 NULL；字符串期间可用 min/max。保留输入哈希和输入范围，不能把有限输入计算说成全库覆盖。缺失、重复、冲突单位均按原事实说明，未经规则不补零、去重或混加。\n\n## 回复规则\n\n- 对话内图表必须使用语言标记为 `chart` 的围栏代码块，块内为 Runtime 支持的 JSON（`type`、`labels`、`series`，可带 `title`、`xLabel`、`yLabel`）。不要将图表标成 `json`、普通代码块或行内代码；提交前核对围栏标记、标签与数值一一对应，具体格式见 [分析方法](references/analysis-methodology.md)。\n- 默认先给业务结论，详略随问题复杂度决定。单值问数用一两句话，包含数值、单位、日期和必要的主体限定；未指定期间时，查明可比期间后取最新可得一期并写清日期。来源用简短业务名称即可。用户要求明细、趋势或对比时再展开表格或图表；不自行增加近一年趋势、极值、均值或完成率。派生计算必须按用户要求的同一范围通过 SQL 或 `compute-result` 完成。\n- 只解释会改变答案或影响解读的口径、歧义和限制，例如价格类型不同、多个主体数值不同、缺失目标日期或采用替代日期。多项指标数值相同不能据此认定口径相同或互相验证；保留有业务意义的区别即可。\n- 语义定义的状态与限制也是依据：候选粒度、未验证唯一键、provisional 指标不能在答案中写成已证实的业务规则。可报告按当前表达式得到的观测结果，同时说明影响本题的未确认口径；目录说明与验证状态冲突时保留不确定性，不把说明正文当作验证结论。\n- 查询过程与核对留在内部，不默认附加“口径说明”“数据可得性”“证据链”“局限”等固定章节，也不罗列排除的候选、无关覆盖期或通用免责声明。确有影响结论的问题时，在答案旁简短说明。\n- `query_id`、`catalog_revision`、SQL、物理表名、结果文件路径及工具回执属于内部追溯信息；用户要求 SQL、来源明细、审计或排障时再按所需范围提供。用户要求的数据文件或报告仍正常交付。\n\n## 证据与执行边界\n\n- 用户问题决定目标，元数据和查询结果约束事实。目录中的方法建议不能自行增加用户未要求的业务条件。\n- 字段值域与本次 DISTINCT 观测范围不同；组织别名、层级与合并口径需要证据，不猜等价、不混加报表项目或层级。\n- 工具结果通过 Runtime 正式 Result 保留；跨步骤消费继承的 ResultRef 时使用 `read_result`，不要靠步骤摘要重建证据。完整响应或完整小数据集已内联时直接使用；其他情况按回执指针读取完整文件或确定性计算，不因读取预览省略而重复查询。只看部分排序记录不能证明对象不存在。\n- `dataset.row_count` 必须与完整 `rows` 一致；`result_facts` 只陈述行数、完整性以及各列非空、空值和数值零计数，不把空结果推断成业务结论。超过结果上限时明确失败，不交付未声明的部分成功。查询回执只证明执行事实，不能证明业务回答正确。\n- `connections.json` 只作为脚本配置输入，不加入报告、工具参数或日志。连接或依赖不可用时指出具体阻塞，不询问无关项目路径、不改宿主授权、不启动替代服务、不降级直连。\n- 本包按场景隔离，不提供用户级认证。连接账号及权限由宿主决定，允许使用 root 等高权限账号，不检查 `SHOW GRANTS`、不要求独立只读账号。业务查询仍只允许访问当前场景授权表的单条 SELECT，拒绝写入、越界读取和危险函数；真实连接或权限不足错误正常报告。SQL 方言以目录返回的 `sql_dialect` 为准，不跨库套用引号、日期函数或类型。PostgreSQL 使用原生只读事务；TiDB 不支持 `START TRANSACTION READ ONLY`，不启用伪实现的 no-op 开关，使用 SQL 策略、查询超时和结果限制约束执行。HTTP 接口仅监听本机；只有用户明确要求 HTTP 形式时才启动包内服务。数据源业务数据只读，唯一数据库写入是配置目录数据库的查询审计表，不写业务表、不修改配置、不初始化数据库。\n\n\n声明动作的 `query-plan` 输入为必填证据文件：使用上次 `get-query-context` 保存的完整原文件。SQL 请求仍统一 `{sql,params,query_plan:{context_id,...本题新增绑定}}`；脚本核对文件与内联 context_id 完全一致后恢复原种子，不接受另一来源或版本的上下文冒充证据。单独 CLI 可以仅内联 context_id，但 Runtime 声明动作必须提供证据参数。\n\nJSON 文件读取统一使用 `computer_read_file({path,select:{kind:\"json\",queries:[{pointer,itemOffset,itemCount}]}})`；结构概览省略 queries，空 pointer 选择根值。`next_read/read_batches[]` 及内核 `nextRead` 的 `{name,arguments}` 直接复制，保留 `expectedSha256`，一次一批。`read_result` 保持按 resultId 消费已提交结果；它的 resultPointer 与局部 offset/limit 不等于原文件 sourcePointer 与 itemOffset/itemCount。详见 references/retrieval-contract.md 的边界说明。\n\n</skill_content>\n\n[Runtime ResultRef {\"schema\":\"agentloop.resultRef/v1\",\"resultId\":\"rr_3a245afd-bfdc-43d2-895c-6be975f651a6\"}]",
+            "invocationStatus": "completed",
+            "operationStatus": "succeeded",
+            "isError": false,
+            "resultRef": {
+              "schema": "agentloop.resultRef/v1",
+              "resultId": "rr_3a245afd-bfdc-43d2-895c-6be975f651a6"
+            }
+          },
+          {
+            "toolCallId": "call_ac24c252f09f43848aa2221e",
+            "toolName": "materialize_result_json",
+            "result": "{\"schema\":\"agentloop.runtimeResultMaterialization/v2\",\"evidenceBundleSchema\":\"agentloop.runtimeResultEvidenceBundle/v1\",\"sourceResultRefs\":[{\"schema\":\"agentloop.resultRef/v1\",\"resultId\":\"rr_42ae7816-7bde-46bc-8c27-f31661260488\"}],\"artifact\":{\"path\":\"query/verified_distribution.json\",\"bytes\":692,\"sha256\":\"80b10ec473ddf0e98f345f1d81937314dfd96f2395c2d159994a99c9a2daeace\"},\"artifactReceipt\":{\"schema\":\"agentloop.artifactReceipt/v1\",\"receiptId\":\"artifact:6c5ac18b4c792baa4e86e64e9d1397471e84d0087b665d032e6ed59879b2fcd4\",\"sourceTool\":\"materialize_result_json\",\"artifact\":{\"path\":\"query/verified_distribution.json\",\"artifactKind\":\"json\",\"bytes\":692,\"characters\":692,\"totalLines\":17,\"sha256\":\"80b10ec473ddf0e98f345f1d81937314dfd96f2395c2d159994a99c9a2daeace\"},\"inspection\":{\"sha256\":\"80b10ec473ddf0e98f345f1d81937314dfd96f2395c2d159994a99c9a2daeace\",\"characters\":692,\"totalLines\":17,\"outline\":[],\"outlineTruncated\":false,\"sampleRangeCount\":1},\"evidenceKinds\":{\"satisfied\":[\"artifact_path\",\"artifact_non_empty\",\"artifact_integrity\",\"artifact_inspection\"],\"caveated\":[],\"failed\":[]},\"canonicalEvidence\":{\"fullInspectionInToolResult\":true},\"operation\":{\"mode\":\"create\",\"writtenBytes\":692}},\"evidenceReceipt\":{\"schema\":\"agentloop.toolEvidenceReceipt/v1\",\"sourceType\":\"runtime_result_materialization\",\"receiptId\":\"80b10ec473ddf0e98f345f1d81937314dfd96f2395c2d159994a99c9a2daeace\",\"sourceRefs\":[{\"result\":{\"schema\":\"agentloop.resultRef/v1\",\"resultId\":\"rr_42ae7816-7bde-46bc-8c27-f31661260488\"},\"kind\":\"run\",\"sha256\":\"3c32e859dcc4dde13fa4e29be976ea827a0a9fad1c9328adeec6be0617d562be\"}],\"facts\":[{\"kind\":\"structured_extraction_artifact\",\"path\":\"query/verified_distribution.json\",\"bytes\":692,\"sha256\":\"80b10ec473ddf0e98f345f1d81937314dfd96f2395c2d159994a99c9a2daeace\",\"sourceResultRefs\":[{\"schema\":\"agentloop.resultRef/v1\",\"resultId\":\"rr_42ae7816-7bde-46bc-8c27-f31661260488\"}],\"sourcePayloadSha256es\":[\"3c32e859dcc4dde13fa4e29be976ea827a0a9fad1c9328adeec6be0617d562be\"]}],\"caveats\":[],\"evidenceKinds\":{\"satisfied\":[\"structured_extraction_artifact\",\"artifact_path\",\"artifact_non_empty\"],\"caveated\":[],\"failed\":[]}},\"resultRef\":{\"schema\":\"agentloop.resultRef/v1\",\"resultId\":\"rr_775a1a72-320f-4ab2-a84d-e18ba70a68ed\"}}",
+            "invocationStatus": "completed",
+            "operationStatus": "succeeded",
+            "isError": false,
+            "resultRef": {
+              "schema": "agentloop.resultRef/v1",
+              "resultId": "rr_775a1a72-320f-4ab2-a84d-e18ba70a68ed"
+            },
+            "admittedEvidenceKinds": [
+              "artifact_inspection",
+              "artifact_integrity",
+              "structured_extraction_artifact"
+            ]
+          },
+          {
+            "toolCallId": "call_eb97814f3f964eacb43be51a",
+            "toolName": "computer_read_file",
+            "result": "{\"schema\":\"agentloop.jsonRead/v1\",\"path\":\"query/verified_distribution.json\",\"revisionId\":\"rev_73659b7fd7174ba38242c674d6fc4459\",\"bytes\":692,\"sha256\":\"80b10ec473ddf0e98f345f1d81937314dfd96f2395c2d159994a99c9a2daeace\",\"root\":{\"type\":\"object\",\"keys\":[\"schema\",\"sources\"],\"properties\":{\"schema\":{\"type\":\"string\"},\"sources\":{\"type\":\"array\",\"length\":1,\"itemSummary\":{\"type\":\"object\",\"keys\":[\"sourceResultRef\",\"source\",\"value\"]}}}},\"queries\":[],\"caveats\":[],\"resultRef\":{\"schema\":\"agentloop.resultRef/v1\",\"resultId\":\"rr_141d67f7-3484-4112-93e3-6396570cbce6\"}}",
+            "invocationStatus": "completed",
+            "operationStatus": "succeeded",
+            "isError": false,
+            "resultRef": {
+              "schema": "agentloop.resultRef/v1",
+              "resultId": "rr_141d67f7-3484-4112-93e3-6396570cbce6"
+            }
+          },
+          {
+            "toolCallId": "call_2779e870791f419cabcd7ea5",
+            "toolName": "computer_read_file",
+            "result": "{\"schema\":\"agentloop.jsonRead/v1\",\"path\":\"query/verified_distribution.json\",\"revisionId\":\"rev_de3499e4433749d8a5d3e1f15a57a8e8\",\"bytes\":692,\"sha256\":\"80b10ec473ddf0e98f345f1d81937314dfd96f2395c2d159994a99c9a2daeace\",\"root\":{\"type\":\"object\",\"keys\":[\"schema\",\"sources\"],\"properties\":{\"schema\":{\"type\":\"string\"},\"sources\":{\"type\":\"array\",\"length\":1,\"itemSummary\":{\"type\":\"object\",\"keys\":[\"sourceResultRef\",\"source\",\"value\"]}}}},\"queries\":[{\"pointer\":\"/sources/0/value\",\"sourcePointer\":\"/sources/0/value\",\"resultPointer\":\"/queries/0/value\",\"found\":true,\"summary\":{\"type\":\"string\"},\"value\":\"{\\\"schema\\\":\\\"fixture.verifiedDistribution/v1\\\",\\\"snapshot_date\\\":\\\"2026-11-07\\\",\\\"unit\\\":\\\"CNY\\\",\\\"dataset\\\":{\\\"rows\\\":[{\\\"warehouse\\\":\\\"North\\\",\\\"value\\\":30},{\\\"warehouse\\\":\\\"South\\\",\\\"value\\\":20},{\\\"warehouse\\\":\\\"East\\\",\\\"value\\\":50}],\\\"complete\\\":true,\\\"row_count\\\":3}}\",\"complete\":true,\"sourceRange\":\"/sources/0/value\"}],\"caveats\":[],\"resultRef\":{\"schema\":\"agentloop.resultRef/v1\",\"resultId\":\"rr_cfc10f7a-813e-48da-ad7e-23f810487c3f\"}}",
+            "invocationStatus": "completed",
+            "operationStatus": "succeeded",
+            "isError": false,
+            "resultRef": {
+              "schema": "agentloop.resultRef/v1",
+              "resultId": "rr_cfc10f7a-813e-48da-ad7e-23f810487c3f"
+            }
+          },
+          {
+            "toolCallId": "call_66ac21f2fe3e43f398bf9cc4",
+            "toolName": "computer_write_file",
+            "result": "{\"path\":\"scripts/render_pie.py\",\"mode\":\"create\",\"writtenBytes\":1850,\"bytes\":1850,\"sha256\":\"0e8a8e57d8f8b366e7e19845071443bb57f441c4ff29d5648135d84233aa37b2\",\"characters\":1850,\"totalLines\":68,\"inspection\":{\"sha256\":\"0e8a8e57d8f8b366e7e19845071443bb57f441c4ff29d5648135d84233aa37b2\",\"characters\":1850,\"totalLines\":68,\"outline\":[],\"outlineTruncated\":false,\"sampleRanges\":[{\"startLine\":1,\"endLine\":68,\"content\":\"import json\\nimport os\\n\\nimport matplotlib\\n\\nmatplotlib.use(\\\"Agg\\\")\\nimport matplotlib.pyplot as plt\\n\\nworkspace = os.environ[\\\"AGENTLOOP_WORKSPACE_ROOT\\\"]\\nsrc = os.path.join(workspace, \\\"query\\\", \\\"verified_distribution.json\\\")\\nout = os.path.join(workspace, \\\"inventory_distribution_pie.png\\\")\\n\\nwith open(src, \\\"r\\\", encoding=\\\"utf-8\\\") as f:\\n    bundle = json.load(f)\\n\\npayload = json.loads(bundle[\\\"sources\\\"][0][\\\"value\\\"])\\nsnapshot = payload[\\\"snapshot_date\\\"]\\nunit = payload[\\\"unit\\\"]\\nrows = payload[\\\"dataset\\\"][\\\"rows\\\"]\\n\\nlabels = [r[\\\"warehouse\\\"] for r in rows]\\nvalues = [r[\\\"value\\\"] for r in rows]\\ntotal = sum(values)\\n\\nfig, ax = plt.subplots(figsize=(7.2, 5.4), dpi=160)\\ncolors = [\\\"#4E79A7\\\", \\\"#F28E2B\\\", \\\"#59A14F\\\"]\\nwedges, _texts, autotexts = ax.pie(\\n    values,\\n    labels=labels,\\n    colors=colors[: len(values)],\\n    autopct=lambda p: f\\\"{p:.1f}%\\\",\\n    startangle=90,\\n    counterclock=False,\\n    wedgeprops={\\\"edgecolor\\\": \\\"white\\\", \\\"linewidth\\\": 1.5},\\n    textprops={\\\"fontsize\\\": 12},\\n)\\nfor t in autotexts:\\n    t.set_color(\\\"white\\\")\\n    t.set_fontsize(11)\\n    t.set_fontweight(\\\"bold\\\")\\n\\nax.set_title(\\n    f\\\"Inventory Distribution by Warehouse\\\\nSnapshot {snapshot} (unit: {unit}, total {total})\\\",\\n    fontsize=12,\\n)\\nax.axis(\\\"equal\\\")\\nfig.tight_layout()\\nfig.savefig(out, format=\\\"png\\\", bbox_inches=\\\"tight\\\")\\nplt.close(fig)\\n\\nprint(\\n    json.dumps(\\n        {\\n            \\\"schema\\\": \\\"agentloop.commandComputation/v1\\\",\\n            \\\"inputRefs\\\": [{\\\"path\\\": \\\"query/verified_distribution.json\\\"}],\\n            \\\"facts\\\": {\\n                \\\"snapshot_date\\\": snapshot,\\n                \\\"unit\\\": unit,\\n                \\\"labels\\\": labels,\\n                \\\"values\\\": values,\\n                \\\"total\\\": total,\\n                \\\"shares_percent\\\": [round(v / total * 100, 2) for v in values],\\n                \\\"output\\\": \\\"inventory_distribution_pie.png\\\",\\n            },\\n        },\\n        ensure_ascii=False,\\n    )\\n)\",\"truncated\":false}],\"tail\":{\"characterOffset\":1050,\"content\":\"\\\"bold\\\")\\n\\nax.set_title(\\n    f\\\"Inventory Distribution by Warehouse\\\\nSnapshot {snapshot} (unit: {unit}, total {total})\\\",\\n    fontsize=12,\\n)\\nax.axis(\\\"equal\\\")\\nfig.tight_layout()\\nfig.savefig(out, format=\\\"png\\\", bbox_inches=\\\"tight\\\")\\nplt.close(fig)\\n\\nprint(\\n    json.dumps(\\n        {\\n            \\\"schema\\\": \\\"agentloop.commandComputation/v1\\\",\\n            \\\"inputRefs\\\": [{\\\"path\\\": \\\"query/verified_distribution.json\\\"}],\\n            \\\"facts\\\": {\\n                \\\"snapshot_date\\\": snapshot,\\n                \\\"unit\\\": unit,\\n                \\\"labels\\\": labels,\\n                \\\"values\\\": values,\\n                \\\"total\\\": total,\\n                \\\"shares_percent\\\": [round(v / total * 100, 2) for v in values],\\n                \\\"output\\\": \\\"inventory_distribution_pie.png\\\",\\n            },\\n        },\\n        ensure_ascii=False,\\n    )\\n)\"}},\"revisionId\":\"rev_010152c1a9ed42228df3e955c5ef8ca2\",\"artifactReceipt\":{\"schema\":\"agentloop.artifactReceipt/v1\",\"receiptId\":\"artifact:dc574cdba1cbdfe3eb3108776b950a65e1b964ffb73a1eca93717337f2769845\",\"sourceTool\":\"computer_write_file\",\"artifact\":{\"path\":\"scripts/render_pie.py\",\"bytes\":1850,\"characters\":1850,\"totalLines\":68,\"sha256\":\"0e8a8e57d8f8b366e7e19845071443bb57f441c4ff29d5648135d84233aa37b2\"},\"inspection\":{\"sha256\":\"0e8a8e57d8f8b366e7e19845071443bb57f441c4ff29d5648135d84233aa37b2\",\"characters\":1850,\"totalLines\":68,\"outline\":[],\"outlineTruncated\":false,\"sampleRangeCount\":1},\"evidenceKinds\":{\"satisfied\":[\"artifact_path\",\"artifact_non_empty\",\"artifact_integrity\",\"artifact_inspection\"],\"caveated\":[],\"failed\":[]},\"canonicalEvidence\":{\"fullInspectionInToolResult\":true},\"operation\":{\"mode\":\"create\",\"writtenBytes\":1850}},\"resultRef\":{\"schema\":\"agentloop.resultRef/v1\",\"resultId\":\"rr_f77fe382-382b-46d1-8a71-b78b3fc7475f\"}}",
+            "invocationStatus": "completed",
+            "operationStatus": "succeeded",
+            "isError": false,
+            "resultRef": {
+              "schema": "agentloop.resultRef/v1",
+              "resultId": "rr_f77fe382-382b-46d1-8a71-b78b3fc7475f"
+            },
+            "admittedEvidenceKinds": [
+              "artifact_inspection",
+              "artifact_integrity"
+            ]
+          },
+          {
+            "toolCallId": "call_73d7edcb68344f41af238528",
+            "toolName": "computer_run_command",
+            "result": "{\"exitCode\":0,\"signal\":null,\"stdout\":\"{\\\"schema\\\": \\\"agentloop.commandComputation/v1\\\", \\\"inputRefs\\\": [{\\\"path\\\": \\\"query/verified_distribution.json\\\"}], \\\"facts\\\": {\\\"snapshot_date\\\": \\\"2026-11-07\\\", \\\"unit\\\": \\\"CNY\\\", \\\"labels\\\": [\\\"North\\\", \\\"South\\\", \\\"East\\\"], \\\"values\\\": [30, 20, 50], \\\"total\\\": 100, \\\"shares_percent\\\": [30.0, 20.0, 50.0], \\\"output\\\": \\\"inventory_distribution_pie.png\\\"}}\\n\",\"stderr\":\"\",\"stdoutRef\":{\"path\":\".agentloop/tool-results/22/22e9b05f7fa33e2e96a83d7c6c5b65a34e111a8b82a66e27e25e29bfee626e36.stdout.txt\",\"sha256\":\"22e9b05f7fa33e2e96a83d7c6c5b65a34e111a8b82a66e27e25e29bfee626e36\",\"bytes\":322,\"characters\":322,\"previewCharacters\":2000},\"fileChanges\":[{\"path\":\"inventory_distribution_pie.png\",\"changeType\":\"created\",\"bytes\":52449,\"sha256\":\"2ab76369adf33b6f86a4c27d6f7516a3adfeaa826a5e731c56666c4ba3d54ee9\"}],\"outputBindings\":[{\"targetId\":\"inventory_pie_chart\",\"path\":\"inventory_distribution_pie.png\"}],\"outputArtifacts\":[{\"targetId\":\"inventory_pie_chart\",\"path\":\"inventory_distribution_pie.png\",\"bytes\":52449,\"sha256\":\"2ab76369adf33b6f86a4c27d6f7516a3adfeaa826a5e731c56666c4ba3d54ee9\"}],\"fileChangesTruncated\":false,\"executionReceipt\":{\"schema\":\"agentloop.commandExecutionReceipt/v1\",\"startState\":\"started\",\"completionState\":\"exited\",\"effectScope\":\"unbounded\",\"workspaceFileChanges\":{\"coverage\":\"complete\",\"count\":1}},\"truncated\":false,\"timedOut\":false,\"computationReceipt\":{\"schema\":\"agentloop.commandComputationReceipt/v1\",\"receiptId\":\"14735430a14bb23d59114c6749d1de4efb12cd6153c6fbf32bde3d4121ee175c\",\"sourceType\":\"command_computation\",\"sourceRefs\":[{\"path\":\"query/verified_distribution.json\",\"sha256\":\"80b10ec473ddf0e98f345f1d81937314dfd96f2395c2d159994a99c9a2daeace\",\"bytes\":692}],\"output\":{\"stream\":\"stdout\",\"sha256\":\"22e9b05f7fa33e2e96a83d7c6c5b65a34e111a8b82a66e27e25e29bfee626e36\",\"bytes\":322,\"path\":\".agentloop/tool-results/22/22e9b05f7fa33e2e96a83d7c6c5b65a34e111a8b82a66e27e25e29bfee626e36.stdout.txt\"},\"facts\":{\"snapshot_date\":\"2026-11-07\",\"unit\":\"CNY\",\"labels\":[\"North\",\"South\",\"East\"],\"values\":[30,20,50],\"total\":100,\"shares_percent\":[30,20,50],\"output\":\"inventory_distribution_pie.png\"},\"caveats\":[],\"evidenceKinds\":{\"satisfied\":[],\"caveated\":[],\"failed\":[]}},\"deliveryBinding\":{\"schema\":\"agentloop.deliveryBindingObservation/v1\",\"status\":\"explicit\",\"admittedTargetIds\":[\"inventory_pie_chart\"],\"declaredBindings\":[{\"targetId\":\"inventory_pie_chart\",\"path\":\"inventory_distribution_pie.png\"}],\"observedPaths\":[\"inventory_distribution_pie.png\"],\"guidance\":\"Unknown or omitted bindings remain observed workspace files, not final delivery targets. They may be verified without changing the Plan. Explicitly select their complete file set for an existing target before delivery; verification alone does not establish purpose or completion.\"},\"resultRef\":{\"schema\":\"agentloop.resultRef/v1\",\"resultId\":\"rr_d96265df-68c0-4539-9054-240ea9a6eee0\"}}",
+            "invocationStatus": "completed",
+            "operationStatus": "succeeded",
+            "exitCode": 0,
+            "isError": false,
+            "resultRef": {
+              "schema": "agentloop.resultRef/v1",
+              "resultId": "rr_d96265df-68c0-4539-9054-240ea9a6eee0"
+            },
+            "admittedEvidenceKinds": [
+              "artifact_non_empty",
+              "artifact_path"
+            ]
+          },
+          {
+            "toolCallId": "call_445b7aac2bcd45b0b66d0e05",
+            "toolName": "verify_artifact_acceptance",
+            "result": "{\"schema\":\"agentloop.artifactAcceptance/v1\",\"verifierCapabilities\":[{\"id\":\"kernel.file\",\"version\":\"1\",\"profiles\":[\"generic_file\"],\"readiness\":\"ready\",\"checks\":[\"artifact_path\",\"artifact_non_empty\",\"artifact_integrity\",\"artifact_readable\"]}],\"artifact\":{\"path\":\"inventory_distribution_pie.png\",\"requestedPath\":\"inventory_distribution_pie.png\",\"bytes\":52449,\"sha256\":\"2ab76369adf33b6f86a4c27d6f7516a3adfeaa826a5e731c56666c4ba3d54ee9\",\"kind\":\"image\",\"profileId\":\"image\",\"inspectionTruncated\":false},\"verdict\":\"accepted\",\"checks\":[{\"id\":\"artifact_integrity\",\"status\":\"passed\",\"evidence\":{\"sha256\":\"2ab76369adf33b6f86a4c27d6f7516a3adfeaa826a5e731c56666c4ba3d54ee9\",\"bytes\":52449},\"capabilityRefs\":[{\"id\":\"kernel.file\",\"version\":\"1\"}]},{\"id\":\"artifact_non_empty\",\"status\":\"passed\",\"evidence\":{\"bytes\":52449},\"capabilityRefs\":[{\"id\":\"kernel.file\",\"version\":\"1\"}]},{\"id\":\"artifact_path\",\"status\":\"passed\",\"evidence\":{\"requestedPath\":\"inventory_distribution_pie.png\",\"path\":\"inventory_distribution_pie.png\"},\"capabilityRefs\":[{\"id\":\"kernel.file\",\"version\":\"1\"}]},{\"id\":\"artifact_readable\",\"status\":\"passed\",\"evidence\":{\"mode\":\"workspace_byte_read\",\"inspectionTruncated\":false},\"capabilityRefs\":[{\"id\":\"kernel.file\",\"version\":\"1\"}]}],\"evidenceKinds\":{\"satisfied\":[\"artifact_acceptance\",\"artifact_non_empty\",\"artifact_path\"],\"caveated\":[],\"failed\":[]},\"caveats\":[],\"requestedChecks\":[],\"resultRef\":{\"schema\":\"agentloop.resultRef/v1\",\"resultId\":\"rr_42bd59f9-2778-4176-9333-e1655f14c97e\"}}",
+            "invocationStatus": "completed",
+            "operationStatus": "succeeded",
+            "isError": false,
+            "resultRef": {
+              "schema": "agentloop.resultRef/v1",
+              "resultId": "rr_42bd59f9-2778-4176-9333-e1655f14c97e"
+            },
+            "admittedEvidenceKinds": [
+              "artifact_acceptance",
+              "artifact_non_empty",
+              "artifact_path"
+            ]
+          },
+          {
+            "toolCallId": "call_af7dd6dfb3d54830939a3d51",
+            "toolName": "computer_run_command",
+            "invokedToolName": "skill_3cc875fa4d2c290b24df05cac84d556361adaec9",
+            "result": "{\"exitCode\":0,\"signal\":null,\"stdout\":\"{\\\"schema\\\": \\\"fixture.verifiedDistribution/v1\\\", \\\"snapshot_date\\\": \\\"2026-11-07\\\", \\\"unit\\\": \\\"CNY\\\", \\\"dataset\\\": {\\\"rows\\\": [{\\\"warehouse\\\": \\\"North\\\", \\\"value\\\": 30}, {\\\"warehouse\\\": \\\"South\\\", \\\"value\\\": 20}, {\\\"warehouse\\\": \\\"East\\\", \\\"value\\\": 50}], \\\"complete\\\": true, \\\"row_count\\\": 3}, \\\"path\\\": \\\"/private/tmp/data-agent-pie-real-model-20261129/files/workspace/users/user-data-agent-user%3Apie-live-user%3Ascenario%3Agroup/conversations/4411d80b-ad78-4e74-9141-cd774bc69029/query/verified_distribution.json\\\", \\\"evidenceReceipt\\\": {\\\"schema\\\": \\\"agentloop.toolEvidenceReceipt/v1\\\", \\\"evidenceKinds\\\": {\\\"satisfied\\\": [\\\"source_summary\\\"], \\\"caveated\\\": [], \\\"failed\\\": []}}}\\n\",\"stderr\":\"\",\"stdoutRef\":{\"path\":\".agentloop/tool-results/3a/3a19f5d0a88b9f2b4928764a0f7cdcb4fedb4a50b5d092e25c14350c800cf840.stdout.txt\",\"sha256\":\"3a19f5d0a88b9f2b4928764a0f7cdcb4fedb4a50b5d092e25c14350c800cf840\",\"bytes\":629,\"characters\":629,\"previewCharacters\":2000},\"fileChanges\":[{\"path\":\"query/verified_distribution.json\",\"changeType\":\"modified\",\"bytes\":258,\"sha256\":\"a9af9b86542459595abf8ff6bf5ab211f03063a5b235fd07e0c831efb3d78eaf\"}],\"fileChangesTruncated\":false,\"executionReceipt\":{\"schema\":\"agentloop.commandExecutionReceipt/v1\",\"startState\":\"started\",\"completionState\":\"exited\",\"effectScope\":\"unbounded\",\"workspaceFileChanges\":{\"coverage\":\"complete\",\"count\":1}},\"truncated\":false,\"timedOut\":false,\"evidenceReceipt\":{\"schema\":\"agentloop.toolEvidenceReceipt/v1\",\"evidenceKinds\":{\"satisfied\":[\"source_summary\"],\"caveated\":[],\"failed\":[]}},\"workflowEvidenceReceipt\":{\"schema\":\"agentloop.skillWorkflowEvidenceReceipt/v1\",\"receiptId\":\"b0f47bc399c23e0d7bcfc9452059a200d3b208296927e05375350f63db8fa7dd\",\"sourceType\":\"skill_workflow_action\",\"skill\":{\"skillId\":\"discovered:data-analysis\",\"skillName\":\"data-analysis\",\"executorId\":\"probe\",\"actionId\":\"query\"},\"sourceRefs\":[],\"output\":{\"stream\":\"stdout\",\"sha256\":\"3a19f5d0a88b9f2b4928764a0f7cdcb4fedb4a50b5d092e25c14350c800cf840\",\"bytes\":629,\"path\":\".agentloop/tool-results/3a/3a19f5d0a88b9f2b4928764a0f7cdcb4fedb4a50b5d092e25c14350c800cf840.stdout.txt\"},\"evidenceKinds\":{\"satisfied\":[\"source_summary\"],\"caveated\":[],\"failed\":[]}},\"deliveryBinding\":{\"schema\":\"agentloop.deliveryBindingObservation/v1\",\"status\":\"omitted\",\"admittedTargetIds\":[\"inventory_pie_chart\"],\"observedPaths\":[\"query/verified_distribution.json\"],\"unboundObservedPaths\":[\"query/verified_distribution.json\"],\"guidance\":\"Unknown or omitted bindings remain observed workspace files, not final delivery targets. They may be verified without changing the Plan. Explicitly select their complete file set for an existing target before delivery; verification alone does not establish purpose or completion.\"},\"skillAction\":{\"schema\":\"agentloop.skillActionInvocation/v1\",\"tool\":\"skill_3cc875fa4d2c290b24df05cac84d556361adaec9\",\"skillId\":\"discovered:data-analysis\",\"packageHash\":\"b697f8ae3f4af46a811439fabeccd29696ca094c50007fa5ec6693590708e32d\",\"executorId\":\"probe\",\"actionId\":\"query\",\"deliveryOutputs\":[],\"effect\":\"write\",\"replayPolicy\":\"never\"},\"resultRef\":{\"schema\":\"agentloop.resultRef/v1\",\"resultId\":\"rr_3bc07a4c-15d4-48ee-ae64-3f7640761644\"}}",
+            "invocationStatus": "completed",
+            "operationStatus": "succeeded",
+            "exitCode": 0,
+            "isError": false,
+            "resultRef": {
+              "schema": "agentloop.resultRef/v1",
+              "resultId": "rr_3bc07a4c-15d4-48ee-ae64-3f7640761644"
+            },
+            "admittedEvidenceKinds": [
+              "source_summary"
+            ]
+          }
+        ],
+        "modelSteps": 9,
+        "publishedResult": {
+          "schema": "agentloop.runtimeResult/v1",
+          "ref": {
+            "schema": "agentloop.resultRef/v1",
+            "resultId": "rr_57f47ccd-54cc-44b9-a37c-f6e8e0377e16"
+          },
+          "kind": "step",
+          "producer": {
+            "runId": "831eedf8-253a-4750-9b8c-2fb2b436ecff",
+            "planId": "56e8c9ce-355e-4446-bd6a-d95652bdeba7",
+            "stepId": "data-analysis"
+          },
+          "inputs": [
+            {
+              "schema": "agentloop.resultRef/v1",
+              "resultId": "rr_3a245afd-bfdc-43d2-895c-6be975f651a6"
+            },
+            {
+              "schema": "agentloop.resultRef/v1",
+              "resultId": "rr_775a1a72-320f-4ab2-a84d-e18ba70a68ed"
+            },
+            {
+              "schema": "agentloop.resultRef/v1",
+              "resultId": "rr_141d67f7-3484-4112-93e3-6396570cbce6"
+            },
+            {
+              "schema": "agentloop.resultRef/v1",
+              "resultId": "rr_cfc10f7a-813e-48da-ad7e-23f810487c3f"
+            },
+            {
+              "schema": "agentloop.resultRef/v1",
+              "resultId": "rr_f77fe382-382b-46d1-8a71-b78b3fc7475f"
+            },
+            {
+              "schema": "agentloop.resultRef/v1",
+              "resultId": "rr_d96265df-68c0-4539-9054-240ea9a6eee0"
+            },
+            {
+              "schema": "agentloop.resultRef/v1",
+              "resultId": "rr_42bd59f9-2778-4176-9333-e1655f14c97e"
+            },
+            {
+              "schema": "agentloop.resultRef/v1",
+              "resultId": "rr_3bc07a4c-15d4-48ee-ae64-3f7640761644"
+            },
+            {
+              "schema": "agentloop.resultRef/v1",
+              "resultId": "rr_42ae7816-7bde-46bc-8c27-f31661260488"
+            }
+          ],
+          "publication": {
+            "status": "published",
+            "assessmentRef": "a9798523-bebf-4ff2-bc7d-55530db10684",
+            "decision": "approved"
+          },
+          "payload": {
+            "content": "饼图已交付：`inventory_distribution_pie.png`（PNG，52,449 字节，已通过产物验收）。\n\n- 数据来源：复用上轮已核实的库存分布，未刷新数据；快照日期 2026-11-07，单位 CNY，North、South、East 三条记录完整。\n- 分布：North 30（30%）、South 20（20%）、East 50（50%），合计 100。\n- 图表标题保留快照日期与单位，扇区标签使用英文仓库名。",
+            "contentFormat": "text",
+            "characters": 220,
+            "bytes": 424,
+            "sha256": "d96f2ad78535f99cc111c06689a74451b752f68f6fa9b9395cdd9173912d6268"
+          },
+          "createdAt": 1795915466512
+        }
+      },
+      "startedAt": 1795915439550,
+      "finishedAt": 1795915466512
+    }
+  ],
+  "createdAt": 1795915439549,
+  "updatedAt": 1795915466523
+}

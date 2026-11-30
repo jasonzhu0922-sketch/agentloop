@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { canonicalRunStateRef, type CanonicalRunState, type CanonicalRunStateRef, type CanonicalGoalGap } from "./canonical-run-state.ts";
+import { canonicalGapRepairAttempts, canonicalRunStateRef, type CanonicalRunState, type CanonicalRunStateRef, type CanonicalGoalGap } from "./canonical-run-state.ts";
 import type { ContentReference } from "./content-reference.ts";
 import type { AgentLoopToolEvidence } from "./contracts.ts";
 import type { StepSemanticFrame } from "./step-semantic-frame.ts";
@@ -8,6 +8,7 @@ import type { WorkProductObservationState } from "./work-product-observations.ts
 import type { WorkProductSemantics } from "./work-product-semantics.ts";
 import type { WorkProductDeliveryTarget } from "./work-product-semantics.ts";
 import { parseJsonRecord } from "./tool-result-evidence.ts";
+import { unreadRuntimeResultRefs, type RuntimeResultBinding, type RuntimeResultRef } from "./runtime-result.ts";
 
 /**
  * A snapshot of the authoritative Run at a decision boundary. The caller
@@ -16,6 +17,7 @@ import { parseJsonRecord } from "./tool-result-evidence.ts";
 export interface CurrentDecisionContext {
   readonly canonicalState: CanonicalRunState;
   readonly stepId: string;
+  readonly boundResults?: import("./bound-result-preparation.ts").BoundResultPreparation;
 }
 
 export interface WorkProductDiagnosticFact {
@@ -35,6 +37,12 @@ export interface CurrentDecisionWorkProductFacts {
 
 export type CurrentDiagnosticApplicability = "current" | "historical" | "unknown";
 
+export interface CandidateReadiness {
+  /** Ready to ask Assessment, never authority to publish or finish a Run. */
+  readonly readyForAssessment: boolean;
+  readonly blockedBy: readonly ("unread_results" | "missing_tool_evidence" | "unbound_delivery_target" | "pending_computation" | "recovery_decision")[];
+}
+
 export interface CurrentDecisionView {
   readonly schema: "agentloop.currentDecisionView/v1";
   readonly identity: {
@@ -51,6 +59,7 @@ export interface CurrentDecisionView {
     readonly decisionBasisDigest: string;
   };
   readonly contract: {
+    readonly resultBindings: readonly RuntimeResultBinding[];
     readonly phaseRole?: StepSemanticFrame["phaseRole"];
     readonly evidenceMode?: StepSemanticFrame["evidenceMode"];
     readonly completionBoundary: readonly string[];
@@ -65,6 +74,7 @@ export interface CurrentDecisionView {
       readonly sha256?: string;
       readonly observedBy?: string;
       readonly role: string;
+      readonly deliveryRelevant?: boolean;
       readonly checks: readonly { readonly id: string; readonly status: string; readonly binding: "current" | "historical" | "unknown" }[];
     }[];
     readonly issues: readonly {
@@ -97,8 +107,12 @@ export interface CurrentDecisionView {
     readonly fullStateRef?: ContentReference;
   };
   readonly currentGap: {
+    readonly unreadResultRefs: readonly RuntimeResultRef[];
+    readonly unboundDeliveryTargetIds: readonly string[];
     /** Open assessed gaps owned by this Step or its canonical repair scope. */
     readonly assessmentGaps: readonly CanonicalGoalGap[];
+    /** These gaps already have an admitted replacement scope executing this Step. */
+    readonly repairInProgressGapIds: readonly string[];
     readonly receipts: {
       readonly missingRequiredEvidenceKinds: readonly string[];
       readonly missingToolEvidenceKinds: readonly string[];
@@ -107,6 +121,7 @@ export interface CurrentDecisionView {
   };
   /** Semantic direction only; it never narrows the Run capability grant. */
   readonly nextAction: string;
+  readonly candidateReadiness: CandidateReadiness;
 }
 
 /** Model-safe projection. Its truncation never changes the full view or basis digest. */
@@ -125,12 +140,16 @@ export interface CurrentDecisionViewProjection {
     readonly workProduct: RuntimeStepEvidenceState["workProduct"];
     /** Receipt readiness is not a judgment that the requested facts are established. */
     readonly receiptNextAction: RuntimeStepEvidenceState["nextAction"];
+    readonly instruction: string;
+    readonly evidenceDecision?: RuntimeStepEvidenceState["evidenceDecision"];
+    readonly pendingComputation?: RuntimeStepEvidenceState["pendingComputation"];
     readonly evidenceProducingToolNames: readonly string[];
     readonly exploratoryToolNames: readonly string[];
     readonly requiredWorkflowAction?: RuntimeStepEvidenceState["requiredWorkflowAction"];
   };
   readonly workProducts: {
     readonly currentObjects: readonly CurrentDecisionView["workProducts"]["objects"][number][];
+    readonly deletedObjects: readonly CurrentDecisionView["workProducts"]["objects"][number][];
     readonly currentIssues: readonly CurrentDecisionView["workProducts"]["issues"][number][];
     readonly diagnostics: readonly CurrentDecisionView["workProducts"]["diagnostics"][number][];
     readonly deliveryTargets: readonly CurrentDecisionView["workProducts"]["deliveryTargets"][number][];
@@ -140,11 +159,13 @@ export interface CurrentDecisionViewProjection {
   };
   readonly currentGap: CurrentDecisionView["currentGap"];
   readonly nextAction: string;
+  readonly candidateReadiness: CandidateReadiness;
   readonly instruction: string;
 }
 
 export function deriveCurrentDecisionView(input: {
   readonly runId: string;
+  readonly resultBindings?: readonly RuntimeResultBinding[];
   readonly context?: CurrentDecisionContext;
   readonly stepSemanticFrame?: Pick<StepSemanticFrame, "phaseRole" | "evidenceMode" | "completionBoundary">;
   readonly evidence?: RuntimeStepEvidenceState;
@@ -156,7 +177,13 @@ export function deriveCurrentDecisionView(input: {
   readonly toolEvidence?: readonly AgentLoopToolEvidence[];
   readonly workProducts?: CurrentDecisionWorkProductFacts;
 }): CurrentDecisionView {
-  const objects = input.workProducts === undefined ? [] : currentObjects(input.workProducts);
+  const relevantPaths = new Set([
+    ...(input.workProducts?.semantics.deliverySelections ?? []).flatMap(selection => selection.selectedPaths ?? selection.bindings.map(binding => binding.path)),
+    ...(input.workProducts?.observations.operations ?? []).filter(operation => operation.status === "succeeded").flatMap(operation => operation.formalOutputPaths ?? []),
+  ]);
+  const objects = input.workProducts === undefined ? [] : currentObjects(input.workProducts).map(object => ({ ...object,
+    ...(relevantPaths.has(object.path) ? { deliveryRelevant: true } : {}),
+  }));
   const issues = input.workProducts?.semantics.issues ?? [];
   const issueByEvidence = new Map<string, (typeof issues)[number]>();
   for (const issue of issues) {
@@ -171,10 +198,15 @@ export function deriveCurrentDecisionView(input: {
     };
   });
   const contract = {
+    resultBindings: input.resultBindings ?? [],
     ...(input.stepSemanticFrame?.phaseRole === undefined ? {} : { phaseRole: input.stepSemanticFrame.phaseRole }),
     ...(input.stepSemanticFrame?.evidenceMode === undefined ? {} : { evidenceMode: input.stepSemanticFrame.evidenceMode }),
     completionBoundary: input.stepSemanticFrame?.completionBoundary ?? [],
   };
+  const deliveryTargets = deliveryTargetView(input.workProducts, input.context?.canonicalState, input.context?.stepId);
+  const unboundDeliveryTargetIds = (input.workProducts?.admittedDeliveryTargets ?? [])
+    .filter((target) => !deliveryTargets.some((binding) => binding.targetId === target.targetId && binding.versionId.length > 0))
+    .map((target) => target.targetId).sort();
   const basis = {
     runId: input.runId,
     stepId: input.context?.stepId ?? "unknown",
@@ -188,7 +220,8 @@ export function deriveCurrentDecisionView(input: {
       applicability: issue.applicability, claimedStatus: issue.claimedStatus, resolutionSupport: issue.resolutionSupport,
       pendingActions: issue.pendingActions, evidenceToolCallIds: issue.evidenceToolCallIds })),
     diagnostics: diagnostics.map(({ toolCallId, applicability, binding }) => ({ toolCallId, applicability, binding })),
-    deliveryTargets: deliveryTargetView(input.workProducts),
+    deliveryTargets,
+    unboundDeliveryTargetIds,
   };
   const decisionBasisDigest = digest(basis);
   const eventWatermark = input.workProducts?.observations.throughSeq ?? null;
@@ -207,12 +240,41 @@ export function deriveCurrentDecisionView(input: {
   const evidence = input.evidence;
   const assessmentGaps = state?.gaps.filter((gap) => gap.status === "open" && gap.stepId !== undefined
     && (gap.stepId === input.context!.stepId || gap.repairScopeStepIds?.includes(input.context!.stepId))) ?? [];
-  const nextAction = assessmentGaps.some((gap) => gap.suggestedAction === "fail") ? "stop"
-    : assessmentGaps.some((gap) => gap.suggestedAction === "ask_user") ? "request_input"
-    : assessmentGaps.some((gap) => gap.suggestedAction === "revise_plan") ? "revise_plan"
-    : assessmentGaps.some((gap) => gap.missingEvidenceKinds.length > 0) ? "resolve_evidence_gap"
-    : assessmentGaps.length > 0 ? "revise_completion_candidate"
+  const stepStatus = state?.steps[basis.stepId]?.status;
+  const repairInProgressGapIds = assessmentGaps.filter((gap) => canonicalGapRepairAttempts(gap) > 0
+    && gap.repairScopeStepIds?.includes(basis.stepId)
+    && (stepStatus === "pending" || stepStatus === "running")).map((gap) => gap.id);
+  const awaitingDecision = assessmentGaps.filter((gap) => !repairInProgressGapIds.includes(gap.id));
+  const turn = state?.intent.turnResolution;
+  const prepared = input.context?.boundResults;
+  const scopedPrepared = prepared !== undefined && prepared.scope.runId === input.runId
+    && prepared.scope.planId === state?.plan?.id
+    && prepared.scope.stepId === basis.stepId
+    && prepared.scope.planVersion === state?.plan?.version
+    && prepared.bindingDigest === createHash("sha256").update(JSON.stringify(contract.resultBindings)).digest("hex");
+  const unreadResultRefs = unreadRuntimeResultRefs(contract.resultBindings, input.toolEvidence ?? [],
+    turn?.mode === "reply" && turn.targetResult !== undefined ? [turn.targetResult] : [])
+    .filter(ref => !scopedPrepared || !prepared.entries.some(entry => entry.result.resultId === ref.resultId && entry.integrity === "verified"));
+  const nextAction = awaitingDecision.some((gap) => gap.suggestedAction === "fail") ? "stop"
+    : awaitingDecision.some((gap) => gap.suggestedAction === "ask_user") ? "request_input"
+    : awaitingDecision.some((gap) => gap.suggestedAction === "revise_plan") ? "revise_plan"
+    : awaitingDecision.some((gap) => gap.repairPrerequisite === "external_change") ? "resolve_evidence_gap"
+    : unreadResultRefs.length > 0 ? "read_bound_results"
+    : evidence?.pendingComputation !== undefined && (evidence.nextAction === "execute_repaired_computation" || evidence.nextAction === "repair_computation_binding") ? evidence.nextAction
+    : awaitingDecision.some((gap) => gap.missingEvidenceKinds.length > 0 || gap.repairPrerequisite === "new_observation") ? "resolve_evidence_gap"
+    : awaitingDecision.length > 0 ? "revise_completion_candidate"
+    : unboundDeliveryTargetIds.length > 0 && objects.some((object) => object.presence === "present") ? "bind_delivery_target"
     : evidence?.nextAction ?? input.stepSemanticFrame?.phaseRole ?? "inspect_current_state";
+  const blockedBy: CandidateReadiness["blockedBy"][number][] = [];
+  const receiptBlockers = evidence?.evidenceDecision?.assessmentBlockers;
+  if (unreadResultRefs.length > 0) blockedBy.push("unread_results");
+  if (receiptBlockers === undefined ? (evidence?.missingToolEvidenceKinds.length ?? 0) > 0
+    : receiptBlockers.some(blocker => blocker.kind !== "pending_computation")) blockedBy.push("missing_tool_evidence");
+  if (unboundDeliveryTargetIds.length > 0) blockedBy.push("unbound_delivery_target");
+  if (receiptBlockers === undefined ? evidence?.pendingComputation !== undefined
+    : receiptBlockers.some(blocker => blocker.kind === "pending_computation")) blockedBy.push("pending_computation");
+  if (awaitingDecision.some(gap => gap.suggestedAction !== "repair_leaf" || gap.missingEvidenceKinds.length > 0
+    || gap.repairPrerequisite === "new_observation" || gap.repairPrerequisite === "external_change")) blockedBy.push("recovery_decision");
   return {
     schema: "agentloop.currentDecisionView/v1",
     identity,
@@ -224,12 +286,15 @@ export function deriveCurrentDecisionView(input: {
         applicability: issue.applicability, claimedStatus: issue.claimedStatus, resolutionSupport: issue.resolutionSupport,
         pendingActions: issue.pendingActions, evidenceToolCallIds: issue.evidenceToolCallIds })),
       diagnostics,
-      deliveryTargets: deliveryTargetView(input.workProducts),
+      deliveryTargets,
       rejectedDeclarationCount: input.workProducts?.semantics.rejected.length ?? 0,
       ...(input.workProducts?.fullStateRef === undefined ? {} : { fullStateRef: input.workProducts.fullStateRef }),
     },
     currentGap: {
+      unreadResultRefs,
+      unboundDeliveryTargetIds,
       assessmentGaps,
+      repairInProgressGapIds,
       receipts: {
         missingRequiredEvidenceKinds: evidence?.missingRequiredEvidenceKinds ?? [],
         missingToolEvidenceKinds: evidence?.missingToolEvidenceKinds ?? [],
@@ -237,11 +302,18 @@ export function deriveCurrentDecisionView(input: {
       },
     },
     nextAction,
+    candidateReadiness: { readyForAssessment: blockedBy.length === 0, blockedBy },
   };
 }
 
 export function projectCurrentDecisionView(view: CurrentDecisionView): CurrentDecisionViewProjection {
-  const currentObjects = view.workProducts.objects.filter((object) => object.presence === "present");
+  const boundPaths = new Set(view.workProducts.deliveryTargets.map(binding => binding.path));
+  const issuePaths = new Set(view.workProducts.issues.filter(issue => issue.applicability === "current").map(issue => issue.path));
+  const priority = (object: CurrentDecisionView["workProducts"]["objects"][number]) =>
+    boundPaths.has(object.path) || object.deliveryRelevant ? 4 : issuePaths.has(object.path) ? 3
+      : object.checks.length > 0 ? 2 : object.role !== "unknown" ? 1 : 0;
+  const currentObjects = view.workProducts.objects.filter((object) => object.presence === "present")
+    .sort((a, b) => priority(b) - priority(a));
   const currentIssues = view.workProducts.issues.filter((issue) => issue.applicability === "current");
   const diagnostics = view.workProducts.diagnostics.filter((diagnostic) => diagnostic.applicability !== "historical");
   const objects = currentObjects.slice(0, 12);
@@ -261,12 +333,16 @@ export function projectCurrentDecisionView(view: CurrentDecisionView): CurrentDe
       missingToolEvidenceKinds: view.evidence.missingToolEvidenceKinds,
       workProduct: view.evidence.workProduct,
       receiptNextAction: view.evidence.nextAction,
+      instruction: view.evidence.instruction,
+      ...(view.evidence.evidenceDecision === undefined ? {} : { evidenceDecision: view.evidence.evidenceDecision }),
+      ...(view.evidence.pendingComputation === undefined ? {} : { pendingComputation: view.evidence.pendingComputation }),
       evidenceProducingToolNames: view.evidence.evidenceProducingToolNames,
       exploratoryToolNames: view.evidence.exploratoryToolNames,
       ...(view.evidence.requiredWorkflowAction === undefined ? {} : { requiredWorkflowAction: view.evidence.requiredWorkflowAction }),
     } }),
     workProducts: {
       currentObjects: objects,
+      deletedObjects: view.workProducts.objects.filter(object => object.presence === "deleted"),
       currentIssues: issues,
       diagnostics: displayedDiagnostics,
       deliveryTargets: view.workProducts.deliveryTargets,
@@ -278,7 +354,8 @@ export function projectCurrentDecisionView(view: CurrentDecisionView): CurrentDe
     },
     currentGap: view.currentGap,
     nextAction: view.nextAction,
-    instruction: "Use nextAction and currentGap from this committed canonical Run revision. Receipt readiness proves observed operations, not coverage of the requested facts. Open assessmentGaps remain unresolved until Assessment accepts the relevant result; a successful source receipt or a rewritten disclaimer cannot close them. Inspect existing observations or acquire missing evidence when needed; correct interpretation or delivery from existing evidence when sufficient. Tool choice remains within the Run grant. Historical diagnostics are audit material, not current blockers; an unbound diagnostic is not proof that the current object version is faulty.",
+    candidateReadiness: view.candidateReadiness,
+    instruction: "Use nextAction and currentGap from this committed canonical Run revision. For currentGap.unreadResultRefs, consume the original bound Result with read_result using only resultId before synthesizing or reacquiring its facts. Binding metadata and prior drafts are not the Result content. Receipt readiness proves observed operations, not coverage of the requested facts. Open assessmentGaps remain unresolved until Assessment accepts the relevant result; a successful source receipt or a rewritten disclaimer cannot close them. repairInProgressGapIds identify admitted repair scopes: execute and assess the current Plan step's completionBoundary, rather than repeating the already admitted plan revision or performing a downstream step's work. The shared gap closes only after its replacement scope is satisfied. Inspect existing observations or acquire missing evidence when needed; correct interpretation or delivery from existing evidence when sufficient. For currentGap.unboundDeliveryTargetIds, use bind_delivery_target with all current path/versionId members. Bind new Skill slots via deliveryBindings:[{targetId,outputId}]. Reuse successful outputs. A compatible file can be an experiment; its presence or physical check does not establish delivery purpose or semantic completion. Tool choice remains within the Run grant. Historical diagnostics are audit material, not current blockers; an unbound diagnostic is not proof that the current object version is faulty.",
   };
 }
 
@@ -295,28 +372,38 @@ function currentObjects(facts: CurrentDecisionWorkProductFacts): CurrentDecision
       ...(version?.sha256 === undefined ? {} : { sha256: version.sha256 }),
       ...(observation === undefined ? {} : { observedBy: observation.source.toolCallId }),
       role: roles.get(object.path)?.role ?? "unknown",
-      checks: object.checks.map((check) => ({ id: check.id, status: check.status, binding: check.binding })),
+      checks: object.checks.filter(check => check.binding !== "historical").map((check) => ({ id: check.id, status: check.status, binding: check.binding })),
     };
   }).sort((left, right) => left.path.localeCompare(right.path, "en"));
 }
 
-function deliveryTargetView(facts: CurrentDecisionWorkProductFacts | undefined): CurrentDecisionView["workProducts"]["deliveryTargets"] {
+function deliveryTargetView(
+  facts: CurrentDecisionWorkProductFacts | undefined,
+  canonicalState?: CanonicalRunState,
+  stepId?: string,
+): CurrentDecisionView["workProducts"]["deliveryTargets"] {
   if (facts === undefined) return [];
-  const bindings = new Map((facts.semantics.deliveryTargets ?? []).map((binding) => [binding.targetId, binding]));
-  return (facts.admittedDeliveryTargets ?? []).map((target) => {
-    const binding = bindings.get(target.targetId);
-    return {
-      targetId: target.targetId,
-      deliveryTargetId: target.deliveryTargetId ?? target.targetId,
-      purpose: target.purpose,
-      kind: target.kind,
+  const bindings = facts.semantics.deliveryTargets ?? [];
+  const admitted = facts.admittedDeliveryTargets ?? (stepId === undefined ? [] : (canonicalState?.steps[stepId]?.targetIds ?? [])
+    .flatMap((targetId) => {
+      const target = canonicalState?.targets[targetId];
+      return target === undefined ? [] : [{
+        targetId: target.targetId,
+        deliveryTargetId: target.targetId,
+        purpose: target.purpose,
+        kind: target.kind,
+        ...(target.format === undefined ? {} : { format: target.format }),
+      }];
+    }));
+  return admitted.flatMap((target) => {
+    const members = bindings.filter((binding) => binding.targetId === target.targetId);
+    return (members.length > 0 ? members : [undefined]).map((binding) => ({
+      targetId: target.targetId, deliveryTargetId: target.deliveryTargetId ?? target.targetId,
+      purpose: target.purpose, kind: target.kind,
       ...(target.format === undefined ? {} : { format: target.format }),
-      path: binding?.path ?? "",
-      versionId: binding?.versionId ?? "",
-      bytes: binding?.bytes ?? 0,
-      sha256: binding?.sha256 ?? "",
-      observedByToolCallId: binding?.observedByToolCallId ?? "",
-    };
+      path: binding?.path ?? "", versionId: binding?.versionId ?? "", bytes: binding?.bytes ?? 0,
+      sha256: binding?.sha256 ?? "", observedByToolCallId: binding?.observedByToolCallId ?? "",
+    }));
   });
 }
 
@@ -330,6 +417,7 @@ function evidenceBasis(evidence: RuntimeStepEvidenceState | undefined): unknown 
     missing: evidence.missingRequiredEvidenceKinds,
     missingTool: evidence.missingToolEvidenceKinds,
     nextAction: evidence.nextAction,
+    pendingComputation: evidence.pendingComputation,
     workProduct: evidence.workProduct,
   };
 }

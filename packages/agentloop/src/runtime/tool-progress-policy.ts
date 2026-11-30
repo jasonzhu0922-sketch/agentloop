@@ -1,4 +1,4 @@
-import { artifactFormatFamilyForPath, canonicalArtifactFormatFamily, isSourceArtifactPath, semanticArtifactFamily } from "../shared/artifact-format.ts";
+import { canonicalArtifactFormatFamily, isSourceArtifactPath, semanticArtifactFamily } from "../shared/artifact-format.ts";
 import type { ArtifactTarget, StepEvidenceProducerBinding } from "../planning/contracts.ts";
 import type { AgentLoopToolEvidence, ModelToolCall } from "./contracts.ts";
 import {
@@ -99,6 +99,8 @@ export type RuntimeStepNextAction =
   | "verify_existing_artifact"
   | "repair_artifact_source"
   | "repair_computation_binding"
+  | "execute_repaired_computation"
+  | "repair_command_contract"
   | "submit_completion_candidate"
   | "produce_required_evidence";
 
@@ -146,11 +148,33 @@ export interface RuntimeStepEvidenceState {
   readonly recentActionableDiagnostic: boolean;
   readonly recentComputationBindingMismatch: boolean;
   readonly recentPatchPreconditionFailure: boolean;
+  /** Request-local explanations, never a second persisted completion state. */
+  readonly evidenceDecision?: {
+    readonly diagnostics: readonly RuntimeComputationDiagnostic[];
+    readonly assessmentBlockers: readonly { readonly kind: string; readonly targetIds: readonly string[];
+      readonly sourceToolCallIds: readonly string[]; readonly sources: readonly RuntimeStepArtifactRef[];
+      readonly producers: readonly StepEvidenceProducerBinding[]; readonly missing: string; readonly reason: string;
+      readonly expectedAction: RuntimeStepNextAction }[];
+  };
+  /** Only an explicitly requested computation can create an execution obligation. */
+  readonly pendingComputation?: { readonly toolCallId: string; readonly sourceMutationCount: number };
   readonly nextAction: RuntimeStepNextAction;
   readonly requiredWorkflowAction?: RuntimeWorkflowEvidenceAction;
   readonly evidenceProducingToolNames: readonly string[];
   readonly exploratoryToolNames: readonly string[];
   readonly instruction: string;
+}
+
+export interface RuntimeComputationDiagnostic {
+  readonly toolCallId: string;
+  readonly resultRef?: AgentLoopToolEvidence["resultRef"];
+  readonly kind: string;
+  readonly error?: string;
+  readonly authentication: "unverified";
+  /** Output ownership is not proof that a calculation is necessary for it. */
+  readonly outputs: readonly unknown[];
+  readonly observation?: Readonly<Record<string, unknown>>;
+  readonly applicability: "unknown";
 }
 
 /**
@@ -261,20 +285,36 @@ export function deriveRuntimeStepEvidenceState(input: {
   const missingToolEvidenceKinds = missingRequiredEvidenceKinds
     .filter((kind) => !CANDIDATE_CONTAINED_EVIDENCE_KINDS.has(kind));
   const workProduct = classifyWorkProduct(input.evidence, policy, evidenceKinds);
-  const recentActionableDiagnostic = hasRecentActionableDiagnostic(input.evidence);
-  const recentComputationBindingMismatch = hasRecentComputationBindingMismatch(input.evidence);
-  const recentPatchPreconditionFailure = hasRecentPatchPreconditionFailure(input.evidence);
+  const pendingComputation = pendingComputationExecution(input.evidence);
+  const physicalCheckMissing = policy.artifactDeliveryRequired === true
+    && workProduct.status === "deliverable_available" && hasAnyTool(policy, ["verify_artifact_acceptance"]);
+  const currentMissing = physicalCheckMissing ? uniqueStrings([...missingRequiredEvidenceKinds, "artifact_acceptance"]) : missingRequiredEvidenceKinds;
+  const recentActionableDiagnostic = (currentMissing.some(kind => !CANDIDATE_CONTAINED_EVIDENCE_KINDS.has(kind)) || pendingComputation !== undefined)
+    && hasRecentActionableDiagnostic(input.evidence);
+  const recentComputationBindingMismatch = pendingComputation !== undefined && hasRecentComputationBindingMismatch(input.evidence);
+  const diagnostics = computationDiagnostics(input.evidence);
+  const recentPatchPreconditionFailure = recentActionableDiagnostic && hasRecentPatchPreconditionFailure(input.evidence);
   const nextAction = nextActionForEvidenceGap({
-    missingRequiredEvidenceKinds,
+    missingRequiredEvidenceKinds: currentMissing,
     satisfiedEvidenceKinds: [...evidenceKinds.satisfied],
     failedEvidenceKinds: [...evidenceKinds.failed],
     recentActionableDiagnostic,
     recentComputationBindingMismatch,
+    pendingComputation,
     workProduct,
     policy,
   });
   const evidenceProducingToolNames = evidenceProducingToolsForAction(nextAction, policy);
   const requiredWorkflowAction = pendingWorkflowEvidenceAction(policy, new Set(missingRequiredEvidenceKinds));
+  const assessmentBlockers = uniqueStrings([...missingToolEvidenceKinds, ...(physicalCheckMissing ? ["artifact_acceptance"] : []),
+    ...(pendingComputation === undefined ? [] : ["pending_computation"])])
+    .map(kind => ({ kind, targetIds: policy.targetIds,
+      sourceToolCallIds: kind === "pending_computation" ? [pendingComputation!.toolCallId]
+        : workProduct.deliverableArtifacts.map(artifact => artifact.toolCallId),
+      sources: workProduct.deliverableArtifacts,
+      producers: policy.evidenceProducers?.filter(producer => producer.evidenceKind === kind) ?? [],
+      missing: kind, reason: kind === "pending_computation" ? "The declared computation has no authenticated successful result."
+        : "The current admitted step evidence obligation is not satisfied by current receipts.", expectedAction: nextAction }));
   return {
     schema: "agentloop.runtimeStepEvidenceState/v1",
     requiredEvidenceKinds: policy.requiredEvidenceKinds,
@@ -290,32 +330,30 @@ export function deriveRuntimeStepEvidenceState(input: {
     recentActionableDiagnostic,
     recentComputationBindingMismatch,
     recentPatchPreconditionFailure,
+    // Existing receipt gaps already have their canonical projection. Add the
+    // explanation only when distinguishing diagnostics or implicit readiness.
+    ...(diagnostics.length === 0 && pendingComputation === undefined && !physicalCheckMissing
+      ? {} : { evidenceDecision: { diagnostics, assessmentBlockers } }),
+    ...(pendingComputation === undefined ? {} : { pendingComputation }),
     nextAction,
     ...(requiredWorkflowAction === undefined ? {} : { requiredWorkflowAction }),
     evidenceProducingToolNames,
     exploratoryToolNames: recentPatchPreconditionFailure
       ? policy.exploratoryToolNames.filter((name) => PATCH_REBASE_READ_TOOL_NAMES.has(name))
-      : recentActionableDiagnostic || nextAction === "verify_existing_artifact" || nextAction === "repair_computation_binding" ? [] : policy.exploratoryToolNames,
+      : recentActionableDiagnostic || nextAction === "verify_existing_artifact" || nextAction === "repair_computation_binding"
+        || nextAction === "execute_repaired_computation" || nextAction === "repair_command_contract" ? [] : policy.exploratoryToolNames,
     instruction: instructionForStepState({
       workProduct,
       nextAction,
       recentActionableDiagnostic,
       recentComputationBindingMismatch,
+      diagnostics,
+      pendingComputation,
       recentPatchPreconditionFailure,
       evidenceProducingToolNames,
       ...(requiredWorkflowAction === undefined ? {} : { requiredWorkflowAction }),
     }),
   };
-}
-
-export function artifactStepToolProgressPolicy(
-  requiredEvidenceKinds: readonly string[],
-  options: { readonly expectedArtifactKind?: string; readonly expectedArtifactFormat?: string; readonly artifactTargets?: readonly ArtifactTarget[] } = {},
-): RuntimeToolProgressPolicy {
-  return runtimeStepToolProgressPolicy(requiredEvidenceKinds, {
-    ...options,
-    scope: "artifact",
-  });
 }
 
 export function runtimeStepToolProgressPolicy(
@@ -336,6 +374,16 @@ export function runtimeStepToolProgressPolicy(
   const scope = options.scope ?? "generic";
   const observableRequiredEvidenceKinds = requiredEvidenceKinds.filter((kind) =>
     OBSERVABLE_COMPLETION_EVIDENCE_KINDS.has(kind)
+    // A semantic Plan requirement without an admitted receipt producer is
+    // still assessed against the original Results. It cannot be a Runtime
+    // receipt prerequisite: repeating an action cannot create a protocol
+    // that no authorized producer declares. Physical artifact facts and the
+    // candidate's delivery remain observable at their existing boundaries.
+    && (options.evidenceProducers === undefined
+      || ARTIFACT_WORK_PRODUCT_EVIDENCE_KINDS.has(kind)
+      || CANDIDATE_CONTAINED_EVIDENCE_KINDS.has(kind)
+      || options.evidenceProducers.some(producer => producer.evidenceKind === kind && producer.resolvedToolNames.length > 0)
+      || options.workflowEvidenceActions?.some(action => action.producesEvidenceKinds.includes(kind)))
   );
   return {
     schema: "agentloop.runtimeToolProgressPolicy/v1",
@@ -389,7 +437,8 @@ export function runtimeStepToolProgressPolicy(
       "computer_patch_file",
       "computer_write_file",
       "computer_run_command",
-      "computer_summarize_table_artifact",
+      "computer_inspect_table",
+      "computer_compute_table",
       "convert_artifact",
       "extract_source_tables",
       "visible_extract_tables",
@@ -581,8 +630,10 @@ function collectPolicyEvidenceKinds(
   }
   for (const item of evidence) {
     for (const kind of declaredWorkflowKinds) {
-      if (toolEvidenceSatisfiesDeclaredWorkflowAction(item, policy.workflowEvidenceActions, new Set([kind]))) {
-        evidenceKinds.satisfied.add(kind);
+      if (item.isError) continue;
+      for (const record of declaredWorkflowEvidenceRecords(item, policy.workflowEvidenceActions)) {
+        if (policy.workflowEvidenceActions.some(action => workflowRecordMatchesAction(record, action)
+          && action.producesEvidenceKinds.includes(kind))) collectOneEvidenceKindFromRecord(record, kind, evidenceKinds);
       }
     }
   }
@@ -625,9 +676,10 @@ function applyAdmittedEvidenceProducerBindings(
         if (!eligible.some((producer) => producer.skillId === undefined)) {
           const workflow = record.schema === "agentloop.skillWorkflowEvidenceReceipt/v1" ? record : asRecord(record.workflowEvidenceReceipt);
           const skill = asRecord(workflow?.skill);
-          if (workflow?.schema !== "agentloop.skillWorkflowEvidenceReceipt/v1"
-            || !eligible.some((producer) => producer.skillId === skill?.skillId)) continue;
-          collectOneEvidenceKindFromRecord(workflow, kind, evidenceKinds);
+          if (workflow?.schema === "agentloop.skillWorkflowEvidenceReceipt/v1"
+            && eligible.some((producer) => producer.skillId === skill?.skillId)) {
+            collectOneEvidenceKindFromRecord(workflow, kind, evidenceKinds);
+          }
           continue;
         }
         collectOneEvidenceKindFromRecord(record, kind, evidenceKinds);
@@ -636,6 +688,22 @@ function applyAdmittedEvidenceProducerBindings(
         const workflow = asRecord(record.workflowEvidenceReceipt);
         if (workflow === undefined || trustedWorkflowEvidenceRecord(item, workflow)) {
           collectOneEvidenceKindFromRecord(workflow, kind, evidenceKinds);
+        }
+      }
+      if (eligible.every(producer => producer.skillId !== undefined)) {
+        const envelope = parseJsonRecord(item.result);
+        const action = asRecord(envelope?.skillAction);
+        const execution = asRecord(envelope?.executionReceipt);
+        if (item.toolName === "computer_run_command" && item.invokedToolName !== undefined
+          && item.invocationStatus === "completed" && item.operationStatus === "succeeded"
+          && action?.schema === "agentloop.skillActionInvocation/v1" && action.tool === item.invokedToolName
+          && typeof action.packageHash === "string" && action.packageHash.length > 0
+          && eligible.some(producer => producer.skillId === action.skillId)
+          && execution?.schema === "agentloop.commandExecutionReceipt/v1"
+          && execution.startState === "started" && execution.completionState === "exited"
+          && envelope?.exitCode === 0 && envelope.timedOut !== true && envelope.truncated !== true
+          && envelope.workflowEvidenceReceipt === undefined) {
+          collectOneEvidenceKindFromRecord(asRecord(envelope.evidenceReceipt), kind, evidenceKinds);
         }
       }
     }
@@ -785,16 +853,25 @@ function collectKnownArtifacts(evidence: readonly AgentLoopToolEvidence[]): Runt
   for (const item of evidence) {
     if (item.isError) continue;
     for (const parsed of runtimeEvidenceRecordsFromToolResult(item.result)) {
+      // Delivery selection refers to existing observed versions. Its output
+      // artifacts are references, not new physical observations or producers.
+      // Merging them would erase provenance and could revive stale identities.
+      if (parsed.schema === "agentloop.deliverySelection/v1") continue;
+      if (parsed.presence === "deleted" && typeof parsed.path === "string") { byPath.delete(parsed.path); continue; }
+      // Broken historical character reads do not attest physical identity.
+      if (parsed.schema === "agentloop.contentReferenceRead/v1" && parsed.bytes === undefined) continue;
       for (const artifact of artifactRecordsFromResult(parsed)) {
-        const path = stringField(parsed, "path")
-          ?? stringField(artifact, "path")
+        const path = stringField(artifact, "path")
+          ?? stringField(parsed, "path")
           ?? stringField(asRecord(parsed.output), "path");
         if (path === undefined) continue;
         const previous = byPath.get(path);
         const observedSha256 = stringField(parsed, "sha256") ?? stringField(artifact, "sha256");
+        if (["computer_read_file", "kernel_recovery_observe_file"].includes(item.toolName) && observedSha256 === undefined) continue;
         byPath.set(path, {
           path,
-          sourceTool: item.toolName,
+          sourceTool: ["computer_read_file", "kernel_recovery_observe_file"].includes(item.toolName)
+            && previous !== undefined && previous.sha256 === observedSha256 ? previous.sourceTool : item.toolName,
           toolCallId: item.toolCallId,
           bytes: numberField(parsed, "bytes") ?? numberField(artifact, "bytes") ?? previous?.bytes,
           // A new materializing action without a digest starts a revision with
@@ -864,7 +941,6 @@ function classifyWorkProduct(
       : []
     : artifacts;
   const acceptanceSatisfied = prerequisiteArtifactOrderSatisfied
-    && acceptanceRequired
     && (evidenceKinds.satisfied.has("artifact_acceptance") || evidenceKinds.caveated.has("artifact_acceptance"))
     && !evidenceKinds.failed.has("artifact_acceptance");
   const status: RuntimeStepWorkProductStatus = deliverableArtifacts.length > 0 && acceptanceSatisfied
@@ -938,18 +1014,24 @@ function toolEvidenceSatisfiesDeclaredWorkflowAction(
   actions: readonly RuntimeWorkflowEvidenceAction[],
   kinds: ReadonlySet<string>,
 ): boolean {
-  if (evidence.toolName !== "computer_run_command") return false;
-  return runtimeEvidenceRecordsFromToolResult(evidence.result).some((record) => {
-    if (record.schema !== "agentloop.skillWorkflowEvidenceReceipt/v1") return false;
-    const skill = asRecord(record.skill);
+  return declaredWorkflowEvidenceRecords(evidence, actions).some((record) => {
     const receiptKinds = runtimeEvidenceKindArrays(record).satisfied;
     return actions.some((action) =>
-      skill?.skillName === action.skillName
-      && skill.executorId === action.executorId
-      && skill.actionId === action.actionId
+      workflowRecordMatchesAction(record, action)
       && action.producesEvidenceKinds.some((kind) => kinds.has(kind) && receiptKinds.includes(kind))
     );
   });
+}
+
+function workflowRecordMatchesAction(record: Record<string, unknown>, action: RuntimeWorkflowEvidenceAction): boolean {
+  const skill = asRecord(record.skill);
+  return skill?.skillName === action.skillName && skill.executorId === action.executorId && skill.actionId === action.actionId;
+}
+
+function declaredWorkflowEvidenceRecords(evidence: AgentLoopToolEvidence, actions: readonly RuntimeWorkflowEvidenceAction[]): readonly Record<string, unknown>[] {
+  if (evidence.toolName !== "computer_run_command") return [];
+  return runtimeEvidenceRecordsFromToolResult(evidence.result).filter(record =>
+    record.schema === "agentloop.skillWorkflowEvidenceReceipt/v1" && actions.some(action => workflowRecordMatchesAction(record, action)));
 }
 
 function isAcceptanceDeliverableArtifact(
@@ -1057,6 +1139,12 @@ function artifactRecordsFromResult(record: Record<string, unknown>): readonly Re
       if (artifact !== undefined) records.push(artifact);
     }
   }
+  if (Array.isArray(record.outputArtifacts)) {
+    for (const value of record.outputArtifacts) {
+      const artifact = asRecord(value);
+      if (artifact && typeof artifact.path === "string") records.push(artifact);
+    }
+  }
   if (Array.isArray(record.fileChanges)) {
     for (const item of record.fileChanges) {
       const fileChange = asRecord(item);
@@ -1072,6 +1160,7 @@ function nextActionForEvidenceGap(input: {
   readonly failedEvidenceKinds: readonly string[];
   readonly recentActionableDiagnostic?: boolean;
   readonly recentComputationBindingMismatch?: boolean;
+  readonly pendingComputation?: RuntimeStepEvidenceState["pendingComputation"];
   readonly workProduct: RuntimeStepWorkProductState;
   readonly policy: RuntimeToolProgressPolicy;
 }): RuntimeStepNextAction {
@@ -1081,6 +1170,10 @@ function nextActionForEvidenceGap(input: {
   if (prerequisiteAction !== undefined) return "produce_required_evidence";
   if (input.recentComputationBindingMismatch === true && hasAnyTool(input.policy, ["computer_run_command"])) {
     return "repair_computation_binding";
+  }
+  if (input.pendingComputation !== undefined && hasAnyTool(input.policy, ["computer_run_command"])
+    && (!input.recentActionableDiagnostic || input.pendingComputation.sourceMutationCount > 0)) {
+    return "execute_repaired_computation";
   }
   if (input.recentActionableDiagnostic === true && hasAnyTool(input.policy, ["computer_patch_file", "computer_write_file"])) {
     return "repair_artifact_source";
@@ -1169,6 +1262,7 @@ function evidenceProducingToolsForAction(
       );
     case "verify_existing_artifact":
       return tools.filter((name) => name === "verify_artifact_acceptance");
+    case "repair_command_contract":
     case "repair_artifact_source":
       return tools.filter((name) =>
         name === "computer_patch_file"
@@ -1177,6 +1271,7 @@ function evidenceProducingToolsForAction(
         || name === "verify_artifact_acceptance"
       );
     case "repair_computation_binding":
+    case "execute_repaired_computation":
       return tools.filter((name) => name === "computer_run_command");
     case "submit_completion_candidate":
       return [];
@@ -1207,7 +1302,7 @@ function hasArtifactProducer(policy: RuntimeToolProgressPolicy): boolean {
 const SOURCE_EVIDENCE_PRODUCER_TOOL_NAMES = [
   "computer_write_file",
   "computer_run_command",
-  "computer_summarize_table_artifact",
+  "computer_inspect_table",
   "extract_source_tables",
   "visible_extract_tables",
 ] as const;
@@ -1221,6 +1316,8 @@ function instructionForStepState(input: {
   readonly nextAction: RuntimeStepNextAction;
   readonly recentActionableDiagnostic: boolean;
   readonly recentComputationBindingMismatch: boolean;
+  readonly diagnostics: readonly RuntimeComputationDiagnostic[];
+  readonly pendingComputation?: RuntimeStepEvidenceState["pendingComputation"];
   readonly recentPatchPreconditionFailure: boolean;
   readonly evidenceProducingToolNames: readonly string[];
   readonly requiredWorkflowAction?: RuntimeWorkflowEvidenceAction;
@@ -1229,6 +1326,7 @@ function instructionForStepState(input: {
     "This current-step semantic state is advisory context for choosing a tool; it does not restrict otherwise authorized tools.",
     `Work product status is ${input.workProduct.status}.`,
   ];
+  if (input.diagnostics.length > 0) lines.push("Computation declarations with diagnostics remain unverified. Execution success, physical checks, assessment eligibility, semantic approval and formal delivery are separate facts. Do not repeat a successful mutation solely to remove a declaration diagnostic. Assessment must compare claims against authorized sources; an unverified observation is not authenticated computation evidence.");
   if (input.workProduct.expectedArtifactKind !== undefined) {
     lines.push(`The requested final artifact kind is ${input.workProduct.expectedArtifactKind}.`);
   }
@@ -1242,15 +1340,20 @@ function instructionForStepState(input: {
   }
   if (input.recentPatchPreconditionFailure) {
     lines.push("The last patch failed because its patch precondition did not match the current file.");
-    lines.push("Read that exact patch target once to rebase the edit. If the non-empty expected block is unique but its line number shifted, use computer_patch_file with match=\"unique\"; never guess a new line number. Then patch, write, run, or verify; do not broaden into directory listing or reference search.");
+    lines.push("When patchRecovery is present, review its current content and anchor candidates, then form new hunks with current.revisionId; never just swap the revision on old hunks. Otherwise read that exact patch target once to rebase the edit. If the non-empty expected block is unique but its line number shifted, use computer_patch_file with match=\"unique\"; never guess a new line number. Then patch, write, run, or verify; do not broaden into directory listing or reference search.");
     return lines.join(" ");
   }
-  if (input.recentComputationBindingMismatch) {
+  if (input.nextAction === "repair_computation_binding") {
     lines.push("A computation result was produced, but its source binding did not match the declared computationInputs.");
-    lines.push("Do not reread the source or rewrite the parser. Rerun the same command with computationInputs set to the exact paths listed in the command's inputRefs, and emit those same paths in inputRefs.");
+    lines.push("Reconcile the required computation against authorized immutable inputs and their current versions. stdout inputRefs and sourceResultId are unverified claims, never authorization or source identity. Correct the declaration or implementation against those inputs before executing the necessary repair; preserve the prior execution and file effects.");
     return lines.join(" ");
   }
-  if (input.recentActionableDiagnostic) {
+  if (input.nextAction === "execute_repaired_computation") {
+    lines.push(`Computation ${input.pendingComputation!.toolCallId} has no verified successful result after ${input.pendingComputation!.sourceMutationCount} source edit(s).`);
+    lines.push("The committed source is available; writing or renaming another script does not execute it. Run the computation with its declared computationInputs and emit agentloop.commandComputation/v1 with matching inputRefs and non-empty facts, inspect the returned output, then publish the derived facts. An unrelated successful command does not verify this computation.");
+    return lines.join(" ");
+  }
+  if (input.nextAction === "repair_artifact_source") {
     lines.push("A recent validator, build, render, parser, or acceptance result already named a concrete artifact diagnostic.");
     lines.push("Prefer patching, running, or verifying next; read only when it is needed to resolve the diagnostic.");
     return lines.join(" ");
@@ -1259,9 +1362,6 @@ function instructionForStepState(input: {
     case "verify_existing_artifact":
       lines.push("A deliverable artifact exists, but required artifact acceptance is still missing.");
       lines.push("Prefer verifying the artifact next; avoid rereading it solely to decide whether verification is needed.");
-      break;
-    case "repair_computation_binding":
-      lines.push("Rerun the same command with computationInputs set to the exact paths listed in the command's inputRefs, and emit those same paths in inputRefs.");
       break;
     case "produce_artifact":
       if (input.workProduct.status === "process_artifact_available") {
@@ -1278,11 +1378,8 @@ function instructionForStepState(input: {
       lines.push("Acquire only the missing source evidence required by the current evidence contract.");
       break;
     case "submit_completion_candidate":
-      lines.push("All tool-producible prerequisites are satisfied.");
-      lines.push("Submit a truthful user-visible completion candidate now; include the delivery receipt and any required caveats for Assessment.");
-      break;
-    case "repair_artifact_source":
-      lines.push("Repair the artifact source or rerun the named command based on the failed evidence.");
+      lines.push("Required tool receipts are present. This permits candidate assessment, not semantic completion or coverage of the requested facts.");
+      lines.push("If the current Step's requested facts and delivery are covered, submit a truthful completion candidate with required receipts and honest caveats for Assessment. Otherwise use the available tools to address missing facts within this Step's scope.");
       break;
     case "produce_required_evidence":
       lines.push("Produce the missing required evidence with one of the listed evidence-producing tools.");
@@ -1306,21 +1403,12 @@ export function evaluateRuntimeToolProgress(input: {
     return { state: input.state };
   }
   const priorEvidence = input.priorEvidence ?? [];
-  const priorEvidenceKinds = collectEvidenceKinds(priorEvidence);
-  const workProduct = classifyWorkProduct(priorEvidence, policy, priorEvidenceKinds);
-  const policyEvidenceKinds = collectPolicyEvidenceKinds(priorEvidence, policy);
-  const missingRequiredEvidenceKinds = policy.requiredEvidenceKinds
-    .filter((kind) => !policyEvidenceKinds.satisfied.has(kind));
-  const recentComputationBindingMismatch = hasRecentComputationBindingMismatch(priorEvidence);
-  const nextAction = nextActionForEvidenceGap({
-    missingRequiredEvidenceKinds,
-    satisfiedEvidenceKinds: [...policyEvidenceKinds.satisfied],
-    failedEvidenceKinds: [...policyEvidenceKinds.failed],
-    workProduct,
-    policy,
-    recentComputationBindingMismatch,
-  });
-  const recentActionableDiagnostic = hasRecentActionableDiagnostic(priorEvidence);
+  const current = deriveRuntimeStepEvidenceState({ policy, evidence: priorEvidence })!;
+  const workProduct = current.workProduct;
+  const missingRequiredEvidenceKinds = current.missingRequiredEvidenceKinds;
+  const recentComputationBindingMismatch = current.recentComputationBindingMismatch;
+  const nextAction = current.nextAction;
+  const recentActionableDiagnostic = current.recentActionableDiagnostic;
   const recentPatchPreconditionFailure = hasRecentPatchPreconditionFailure(priorEvidence);
   const recentPatchRebaseReadAfterPreconditionFailure = hasRecentPatchRebaseReadAfterPreconditionFailure(priorEvidence);
   const allExploratory = input.calls.every((call) => policy.exploratoryToolNames.includes(call.name));
@@ -1503,7 +1591,17 @@ export function artifactMatchesExpectedTarget(
   const effectiveArtifactKind = expectedArtifactKind ?? formatFamily;
   if (effectiveArtifactKind !== undefined && !artifactMatchesExpectedKind(artifact, effectiveArtifactKind)) return false;
   if (expectedArtifactFormat === undefined || formatFamily !== undefined) return true;
-  return artifactFormatFamilyForPath(artifact.path) === canonicalArtifactFormatFamily(expectedArtifactFormat);
+  const extension = pathExtension(artifact.path);
+  return extension !== undefined
+    && canonicalArtifactFormatFamily(extension) === canonicalArtifactFormatFamily(expectedArtifactFormat);
+}
+
+/** A format constraint must admit a physical filename in its declared family. */
+export function artifactFormatMatchesKind(format: string, kind: string): boolean {
+  const extension = format.trim().toLowerCase().replace(/^\./u, "");
+  return /^[a-z0-9][a-z0-9_-]*$/u.test(extension)
+    && semanticArtifactFamily(extension) === undefined
+    && artifactMatchesExpectedTarget({ path: `output.${extension}` }, kind, extension);
 }
 
 function artifactKindMatchesExpected(actual: string, expected: string): boolean {
@@ -1604,11 +1702,54 @@ function hasRecentActionableDiagnostic(evidence: readonly AgentLoopToolEvidence[
   return false;
 }
 
+/** File creation alone says nothing about calculation intent. Only an explicit
+ * computation invocation can create an obligation to execute a repair. */
+function pendingComputationExecution(evidence: readonly AgentLoopToolEvidence[]): RuntimeStepEvidenceState["pendingComputation"] {
+  let pending: RuntimeStepEvidenceState["pendingComputation"];
+  for (const item of evidence) {
+    if (item.toolName === "computer_run_command") {
+      const record = parseToolEvidenceRecord(item);
+      if (record === undefined) continue;
+      const failure = asRecord(record.computationEvidenceFailure);
+      if (failure?.remedy === "repair_command_contract") {
+        // The operation did execute; a wrong declaration is not an obligation
+        // to repeat a mutation or to fabricate immutable source data.
+        continue;
+      } else if (stringField(record, "computationEvidenceError") !== undefined) {
+        pending = { toolCallId: item.toolCallId, sourceMutationCount: 0 };
+      } else if (!item.isError && record.exitCode === 0
+        && asRecord(record.computationReceipt)?.schema === "agentloop.commandComputationReceipt/v1") {
+        pending = undefined;
+      }
+    } else if (pending !== undefined && !item.isError && (item.toolName === "computer_write_file" || item.toolName === "computer_patch_file")) {
+      pending = { ...pending, sourceMutationCount: pending.sourceMutationCount + 1 };
+    }
+  }
+  return pending;
+}
+
+function computationDiagnostics(evidence: readonly AgentLoopToolEvidence[]): RuntimeComputationDiagnostic[] {
+  return evidence.flatMap(item => {
+    if (item.toolName !== "computer_run_command") return [];
+    const record = parseToolEvidenceRecord(item);
+    const failure = asRecord(record?.computationEvidenceFailure);
+    const error = stringField(record, "computationEvidenceError");
+    if (!failure && !error) return [];
+    const observation = asRecord(record?.computationObservation);
+    return [{ toolCallId: item.toolCallId, ...(item.resultRef === undefined ? {} : { resultRef: item.resultRef }),
+      kind: stringField(failure, "kind") ?? "legacy_computation_error", ...(error === undefined ? {} : { error }),
+      authentication: "unverified" as const, applicability: "unknown" as const,
+      outputs: Array.isArray(record?.outputArtifacts) ? record.outputArtifacts : Array.isArray(record?.fileChanges) ? record.fileChanges : [],
+      ...(observation === undefined ? {} : { observation }) }];
+  });
+}
+
 function hasRecentComputationBindingMismatch(evidence: readonly AgentLoopToolEvidence[]): boolean {
   for (const item of [...evidence].reverse()) {
     if (item.toolName === "computer_write_file" || item.toolName === "computer_patch_file") return false;
     if (item.toolName !== "computer_run_command") continue;
     const record = parseToolEvidenceRecord(item);
+    if (asRecord(record?.computationEvidenceFailure)?.remedy === "repair_command_contract") return false;
     const observation = asRecord(record?.computationObservation);
     const binding = asRecord(observation?.binding);
     if (stringField(binding, "status") === "unverified") return true;
@@ -1678,16 +1819,20 @@ function readTargetPaths(call: ModelToolCall): string[] {
 }
 
 function isPatchPreconditionDiagnostic(result: string): boolean {
-  return /file revision is stale|baseRevisionId (?:is unknown|does not belong)|expectedLines do not match the current file/iu.test(result);
+  if (asRecord(parseJsonRecord(result)?.patchRecovery)?.schema === "agentloop.patchRecovery/v1") return true;
+  return /unique expectedLines|file revision is stale|baseRevisionId (?:is unknown|does not belong)|expectedLines do not match the current file/iu.test(result);
 }
 
 function isActionableDiagnostic(evidence: AgentLoopToolEvidence): boolean {
+  // A prepare rejection has no artifact inspection or execution result.
+  // Changing file bytes cannot repair tool arguments or target ownership.
+  if (evidence.failurePhase === "prepare" || evidence.invocationStatus === "rejected") return false;
   const result = parseToolEvidenceRecord(evidence);
   if (
     evidence.toolName === "computer_run_command"
     && typeof result?.computationEvidenceError === "string"
     && result.computationEvidenceError.trim().length > 0
-  ) return true;
+  ) return asRecord(result?.computationEvidenceFailure)?.remedy !== "repair_command_contract";
   const text = toolEvidenceText(evidence);
   if (evidence.toolName === "verify_artifact_acceptance") {
     const verdicts = runtimeEvidenceRecordsFromToolResult(evidence.result)

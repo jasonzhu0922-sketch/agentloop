@@ -1,0 +1,172 @@
+{
+  "provenance": {
+    "runId": "186ba939-dd18-4cc2-8258-050d4c655605",
+    "exportSha256": "1b22495ba132cbabd151352cd84000aa3749562d9ea41d3eae48732b08321220",
+    "note": "Extracted committed identities, ordering and operation outcomes; payloads replaced with neutral receipts. Not a captured provider request."
+  },
+  "rejectedReference": "@e10",
+  "toolCalls": [
+    {
+      "toolCallId": "call_38df087bfaba4957aa735bd2",
+      "toolName": "load_skill",
+      "resultRef": {
+        "schema": "agentloop.resultRef/v1",
+        "resultId": "rr_609082ed-df62-43e3-9689-3d06d3ba5f6f"
+      },
+      "invocationStatus": "completed",
+      "operationStatus": "succeeded",
+      "isError": false,
+      "result": "{\"exitCode\":0,\"stdout\":\"{\\\"schema\\\":\\\"fixture.receipt/v1\\\",\\\"status\\\":\\\"observed\\\",\\\"facts\\\":{\\\"detail\\\":\\\"source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation \\\"}}\\n\",\"stderr\":\"\"}",
+      "originalSeq": 85
+    },
+    {
+      "toolCallId": "call_b3d258f267404269b35ccfe6",
+      "toolName": "computer_run_command",
+      "resultRef": {
+        "schema": "agentloop.resultRef/v1",
+        "resultId": "rr_154be125-68b6-44dc-9978-88378af895b8"
+      },
+      "invocationStatus": "completed",
+      "operationStatus": "succeeded",
+      "exitCode": 0,
+      "isError": false,
+      "result": "{\"exitCode\":0,\"stdout\":\"{\\\"schema\\\":\\\"fixture.receipt/v1\\\",\\\"status\\\":\\\"observed\\\",\\\"facts\\\":{\\\"detail\\\":\\\"source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation \\\"}}\\n\",\"stderr\":\"\"}",
+      "originalSeq": 112
+    },
+    {
+      "toolCallId": "call_3dfd494f8d244c72b015a777",
+      "toolName": "verify_artifact_acceptance",
+      "resultRef": {
+        "schema": "agentloop.resultRef/v1",
+        "resultId": "rr_c79b62fd-3a53-41d3-8111-a2541d16bdbc"
+      },
+      "invocationStatus": "completed",
+      "operationStatus": "succeeded",
+      "isError": false,
+      "result": "{\"exitCode\":0,\"stdout\":\"{\\\"schema\\\":\\\"fixture.receipt/v1\\\",\\\"status\\\":\\\"observed\\\",\\\"facts\\\":{\\\"detail\\\":\\\"source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation \\\"}}\\n\",\"stderr\":\"\"}",
+      "originalSeq": 142
+    },
+    {
+      "toolCallId": "call_af1dd964631e4554ac74d12c",
+      "toolName": "computer_run_command",
+      "resultRef": {
+        "schema": "agentloop.resultRef/v1",
+        "resultId": "rr_855643d1-dede-44ba-aef3-0c7ca94fb10e"
+      },
+      "invocationStatus": "completed",
+      "operationStatus": "failed",
+      "exitCode": 2,
+      "isError": true,
+      "result": "{\"exitCode\":2,\"stdout\":\"{\\\"schema\\\":\\\"fixture.receipt/v1\\\",\\\"status\\\":\\\"failed\\\",\\\"facts\\\":{\\\"detail\\\":\\\"source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation \\\"}}\\n\",\"stderr\":\"\"}",
+      "originalSeq": 187
+    },
+    {
+      "toolCallId": "call_deaddfadc13942008f105b21",
+      "toolName": "verify_artifact_acceptance",
+      "resultRef": {
+        "schema": "agentloop.resultRef/v1",
+        "resultId": "rr_cd675f6d-4a20-4a39-a708-2fa84ec9d197"
+      },
+      "invocationStatus": "completed",
+      "operationStatus": "succeeded",
+      "isError": false,
+      "result": "{\"exitCode\":0,\"stdout\":\"{\\\"schema\\\":\\\"fixture.receipt/v1\\\",\\\"status\\\":\\\"observed\\\",\\\"facts\\\":{\\\"detail\\\":\\\"source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation \\\"}}\\n\",\"stderr\":\"\"}",
+      "originalSeq": 214
+    },
+    {
+      "toolCallId": "call_4aa2d875db74405290127ab8",
+      "toolName": "computer_run_command",
+      "resultRef": {
+        "schema": "agentloop.resultRef/v1",
+        "resultId": "rr_2f8381f0-be3a-41d6-a456-04d54fc992de"
+      },
+      "invocationStatus": "completed",
+      "operationStatus": "succeeded",
+      "exitCode": 0,
+      "isError": false,
+      "result": "{\"exitCode\":0,\"stdout\":\"{\\\"schema\\\":\\\"fixture.receipt/v1\\\",\\\"status\\\":\\\"observed\\\",\\\"facts\\\":{\\\"detail\\\":\\\"source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation \\\"}}\\n\",\"stderr\":\"\"}",
+      "originalSeq": 242
+    },
+    {
+      "toolCallId": "call_4c98ae1b8e87440eb7b9c52a",
+      "toolName": "verify_artifact_acceptance",
+      "resultRef": {
+        "schema": "agentloop.resultRef/v1",
+        "resultId": "rr_ebd99ece-492b-44e1-b459-eb6c0c287984"
+      },
+      "invocationStatus": "completed",
+      "operationStatus": "succeeded",
+      "isError": false,
+      "result": "{\"exitCode\":0,\"stdout\":\"{\\\"schema\\\":\\\"fixture.receipt/v1\\\",\\\"status\\\":\\\"observed\\\",\\\"facts\\\":{\\\"detail\\\":\\\"source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation \\\"}}\\n\",\"stderr\":\"\"}",
+      "originalSeq": 271
+    },
+    {
+      "toolCallId": "call_dec0306a5bf64e9fa4af0b54",
+      "toolName": "computer_run_command",
+      "resultRef": {
+        "schema": "agentloop.resultRef/v1",
+        "resultId": "rr_e7f8e6c4-7ff4-4858-8e44-bfafc8750c16"
+      },
+      "invocationStatus": "completed",
+      "operationStatus": "succeeded",
+      "exitCode": 0,
+      "isError": false,
+      "result": "{\"exitCode\":0,\"stdout\":\"{\\\"schema\\\":\\\"fixture.receipt/v1\\\",\\\"status\\\":\\\"observed\\\",\\\"facts\\\":{\\\"detail\\\":\\\"source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation \\\"}}\\n\",\"stderr\":\"\"}",
+      "originalSeq": 300
+    },
+    {
+      "toolCallId": "call_8f631432f2f8445db6fd924e",
+      "toolName": "computer_run_command",
+      "resultRef": {
+        "schema": "agentloop.resultRef/v1",
+        "resultId": "rr_c4c85d3f-871f-4b6f-bff1-9f022c6d5925"
+      },
+      "invocationStatus": "completed",
+      "operationStatus": "succeeded",
+      "exitCode": 0,
+      "isError": false,
+      "result": "{\"exitCode\":0,\"stdout\":\"{\\\"schema\\\":\\\"fixture.receipt/v1\\\",\\\"status\\\":\\\"observed\\\",\\\"facts\\\":{\\\"detail\\\":\\\"source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation \\\"}}\\n\",\"stderr\":\"\"}",
+      "originalSeq": 329
+    },
+    {
+      "toolCallId": "call_670330fb116341e1987dc924",
+      "toolName": "computer_run_command",
+      "resultRef": {
+        "schema": "agentloop.resultRef/v1",
+        "resultId": "rr_8efb579d-52eb-4c16-aada-6dd6c4f09a91"
+      },
+      "invocationStatus": "completed",
+      "operationStatus": "succeeded",
+      "exitCode": 0,
+      "isError": false,
+      "result": "{\"exitCode\":0,\"stdout\":\"{\\\"schema\\\":\\\"fixture.receipt/v1\\\",\\\"status\\\":\\\"observed\\\",\\\"facts\\\":{\\\"detail\\\":\\\"source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation \\\"}}\\n\",\"stderr\":\"\"}",
+      "originalSeq": 356
+    },
+    {
+      "toolCallId": "call_d33c45c936004dbe83c83d0b",
+      "toolName": "verify_artifact_acceptance",
+      "resultRef": {
+        "schema": "agentloop.resultRef/v1",
+        "resultId": "rr_808173da-b9c2-4d0c-b238-4f3fe782ac45"
+      },
+      "invocationStatus": "completed",
+      "operationStatus": "succeeded",
+      "isError": false,
+      "result": "{\"exitCode\":0,\"stdout\":\"{\\\"schema\\\":\\\"fixture.receipt/v1\\\",\\\"status\\\":\\\"observed\\\",\\\"facts\\\":{\\\"detail\\\":\\\"source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation \\\"}}\\n\",\"stderr\":\"\"}",
+      "originalSeq": 386
+    },
+    {
+      "toolCallId": "call_a8580c4ce0394fd5ad103811",
+      "toolName": "verify_artifact_acceptance",
+      "resultRef": {
+        "schema": "agentloop.resultRef/v1",
+        "resultId": "rr_290f970e-fc12-461c-8ee4-aaa5f74ce1e7"
+      },
+      "invocationStatus": "completed",
+      "operationStatus": "succeeded",
+      "isError": false,
+      "result": "{\"exitCode\":0,\"stdout\":\"{\\\"schema\\\":\\\"fixture.receipt/v1\\\",\\\"status\\\":\\\"observed\\\",\\\"facts\\\":{\\\"detail\\\":\\\"source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation source observation \\\"}}\\n\",\"stderr\":\"\"}",
+      "originalSeq": 415
+    }
+  ]
+}

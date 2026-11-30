@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import test from "node:test";
 import { promisify } from "node:util";
 import { resolve } from "node:path";
-import { readSkillExecutionManifest } from "../../../packages/agentloop/src/skills/skill-execution-manifest.ts";
+import { readSkillExecutionManifest } from "@zhujun/agentloop";
 
 const executeFile = promisify(execFile);
 const AIHOT_SKILL_ROOT = resolve(import.meta.dirname, "..", "custom-skills", "aihot");

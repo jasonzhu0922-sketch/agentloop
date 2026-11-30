@@ -2,8 +2,10 @@ import { randomUUID } from "node:crypto";
 import { AppError } from "../shared/errors.ts";
 import type { ConversationTurnResolution, ExecutionPlan, FailedBoundary, SkillComplianceAssessment, StepEvidence } from "../planning/contracts.ts";
 import type { StructuredTaskUnderstanding } from "./task-intent.ts";
+import type { WorkProductObservationState } from "./work-product-observations.ts";
 import type { WorkProductSemantics } from "./work-product-semantics.ts";
 import type { RuntimeDeliveryClaim } from "./contracts.ts";
+import type { RuntimeClock } from "./runtime-clock.ts";
 
 export type CanonicalRunPhase =
   | "understood"
@@ -32,9 +34,15 @@ export interface CanonicalGoalGap {
   readonly missingEvidenceKinds: readonly string[];
   readonly violatedSkillRequirements: readonly string[];
   readonly evidenceRefs: readonly string[];
+  /** The assessor's reuse candidates are distinct from the full evidence provenance. */
+  readonly reusableEvidenceRefs?: readonly string[];
+  readonly evidenceConcerns?: FailedBoundary["evidenceConcerns"];
+  readonly concernResolutions?: SkillComplianceAssessment["concernResolutions"];
   readonly suggestedAction: FailedBoundary["suggestedRepairShape"];
+  readonly repairPrerequisite?: FailedBoundary["repairPrerequisite"];
   readonly openedAt: number;
   readonly resolvedAt?: number;
+  readonly supersededByMessageId?: string;
   /** Ordered owners of this same unresolved gap; Plan revisions do not reset it. */
   readonly repairStepIds?: readonly string[];
   /** Active leaves sharing this unresolved goal, including recovery prerequisites. */
@@ -44,6 +52,7 @@ export interface CanonicalGoalGap {
 }
 
 export interface CanonicalStepProgress {
+  readonly evaluationContractDigest?: string;
   readonly stepId: string;
   readonly targetIds: readonly string[];
   readonly status: CanonicalStepStatus;
@@ -53,17 +62,22 @@ export interface CanonicalStepProgress {
 }
 
 export interface CanonicalDeliveryTarget {
+  /** Admitted result obligations survive replacement of their producing Step. */
+  readonly requirements?: readonly import("../planning/contracts.ts").SuccessCriterion[];
   readonly targetId: string;
   readonly purpose: string;
   readonly surface: "conversation" | "workspace_artifact";
   readonly kind: string;
   readonly format?: string;
+  /** Immutable number of requested logical instances; each may realize a file bundle. */
   readonly expectedCount: number;
   readonly terminalRequired: true;
   readonly status: "open" | "accepted";
   readonly ownerStepIds: readonly string[];
   /** Current user-delivery identity, derived from an admitted target binding. */
   readonly artifactBinding?: {
+    /** Logical instance, independent of the number of physical files in its bundle. */
+    readonly targetId?: string;
     readonly stepId: string;
     readonly declarationId: string;
     readonly path: string;
@@ -73,16 +87,22 @@ export interface CanonicalDeliveryTarget {
     readonly observedByToolCallId: string;
     readonly boundAt: number;
   };
+  readonly artifactBindings?: readonly NonNullable<CanonicalDeliveryTarget["artifactBinding"]>[];
   readonly claims: readonly {
     readonly stepId: string;
     readonly assessmentId: string;
+    /** Accepted conversation material survives retirement of its producing Step. */
+    readonly output?: string;
     readonly evidenceRefs: readonly string[];
     readonly artifact?: RuntimeDeliveryClaim["artifact"];
+    readonly artifacts?: RuntimeDeliveryClaim["artifacts"];
     readonly acceptedAt: number;
   }[];
 }
 
 export interface CanonicalRunState {
+  /** Absent only on persisted legacy Runs; never inferred from a new host. */
+  readonly evaluationContractVersion?: "agentloop.goalEvaluationContract/v1";
   readonly schema: "agentloop.canonicalRunState/v1";
   readonly stateId: string;
   readonly runId: string;
@@ -90,8 +110,11 @@ export interface CanonicalRunState {
   readonly phase: CanonicalRunPhase;
   readonly intent: {
     readonly id: string;
-    readonly revision: 1;
+    readonly revision: number;
     readonly userInput: string;
+    readonly originalUserInput?: string;
+    readonly amendments?: readonly { readonly messageId: string; readonly seq: number; readonly text: string; readonly explanation: string }[];
+    readonly runtimeClock?: RuntimeClock;
     readonly turnResolution?: ConversationTurnResolution;
     readonly understanding: StructuredTaskUnderstanding;
     /** Exact ToolSource identities explicitly required by the user for this Run. */
@@ -115,8 +138,10 @@ export interface CanonicalRunState {
 }
 
 export function createCanonicalRunState(input: {
+  readonly enableGoalEvaluationContract?: boolean;
   readonly runId: string;
   readonly userInput: string;
+  readonly runtimeClock?: RuntimeClock;
   readonly turnResolution?: ConversationTurnResolution;
   readonly understanding: StructuredTaskUnderstanding;
   readonly requiredToolSourceIds?: readonly string[];
@@ -149,6 +174,7 @@ export function createCanonicalRunState(input: {
     openedAt: now,
   }));
   const state: CanonicalRunState = Object.freeze({
+    ...(input.enableGoalEvaluationContract === true ? { evaluationContractVersion: "agentloop.goalEvaluationContract/v1" as const } : {}),
     schema: "agentloop.canonicalRunState/v1",
     stateId: randomUUID(),
     runId: input.runId,
@@ -158,6 +184,7 @@ export function createCanonicalRunState(input: {
       id: randomUUID(),
       revision: 1 as const,
       userInput: input.userInput,
+      ...(input.runtimeClock === undefined ? {} : { runtimeClock: input.runtimeClock }),
       ...(input.turnResolution === undefined ? {} : { turnResolution: input.turnResolution }),
       understanding: input.understanding,
       requiredToolSourceIds: Object.freeze([...new Set((input.requiredToolSourceIds ?? []).map((id) => id.trim()).filter(Boolean))]),
@@ -256,6 +283,7 @@ export function bindCanonicalPlan(
   if (plan.runId !== state.runId) throw conflict("Canonical state cannot bind a Plan from another Run");
   const steps = Object.fromEntries(plan.steps.map((step) => [step.id, {
     stepId: step.id,
+    ...(step.executionBinding.evaluationContract === undefined ? {} : { evaluationContractDigest: step.executionBinding.evaluationContract.digest }),
     targetIds: Object.freeze([...step.executionBinding.targetIds]),
     status: "pending" as const,
     evidenceRefs: Object.freeze([] as string[]),
@@ -267,6 +295,51 @@ export function bindCanonicalPlan(
     steps: Object.freeze(steps),
     targets: bindTargetOwners(state.targets, plan.steps),
   }, now);
+}
+
+/** Begins a fresh execution scope while preserving the Run-owned goal and gaps. */
+export function beginCanonicalRound(state: CanonicalRunState, now = Date.now()): CanonicalRunState {
+  assertMutable(state);
+  if (state.phase !== "executing" && state.phase !== "planned") throw conflict("A new Round requires an active completed Plan");
+  return next(state, {
+    phase: "understood",
+    plan: undefined,
+    steps: Object.freeze({}),
+    targets: Object.freeze(Object.fromEntries(Object.entries(state.targets).map(([targetId, target]) => [targetId,
+      target.status === "accepted" ? target : Object.freeze({ ...target, ownerStepIds: Object.freeze([]) }),
+    ]))),
+  }, now);
+}
+
+/** A new intent revision invalidates delivery acceptance, never recorded Actions or facts. */
+export function amendCanonicalIntent(state: CanonicalRunState, input: {
+  readonly messageId: string; readonly seq: number; readonly text: string; readonly explanation: string;
+  readonly understanding: StructuredTaskUnderstanding;
+  readonly turnResolution?: ConversationTurnResolution;
+}, now = Date.now()): CanonicalRunState {
+  assertMutable(state);
+  const fresh = createCanonicalRunState({ runId: state.runId, userInput: state.intent.userInput,
+    understanding: input.understanding, ...(input.turnResolution === undefined ? {} : { turnResolution: input.turnResolution }), now });
+  const amendments = [...(state.intent.amendments ?? []), { messageId: input.messageId, seq: input.seq, text: input.text, explanation: input.explanation }];
+  const originalUserInput = state.intent.originalUserInput ?? state.intent.userInput;
+  const progressed = next(state, {
+    phase: state.plan === undefined ? "understood" : state.phase,
+    targets: fresh.targets,
+    // Keep open goal identities/budgets when the target survives the amendment.
+    // Superseded Step contracts remain in the historical state revisions.
+    gaps: [...state.gaps.filter(gap => gap.targetId === undefined),
+      ...state.gaps.filter(gap => gap.targetId !== undefined && fresh.targets[gap.targetId] === undefined).map(gap => ({ ...gap, status: "resolved" as const, resolvedAt: now, supersededByMessageId: input.messageId })),
+      ...fresh.gaps.map(gap => {
+      const previous = state.gaps.find(old => old.targetId === gap.targetId);
+      return previous === undefined ? gap : { ...gap, id: previous.id, openedAt: previous.openedAt, repairAttempts: previous.repairAttempts };
+    })],
+  }, now);
+  const result: CanonicalRunState = Object.freeze({ ...progressed, intent: { ...state.intent, revision: state.intent.revision + 1, originalUserInput,
+      userInput: [originalUserInput, ...amendments.map(item => `User steer ${item.seq}:\n${item.text}`)].join("\n\n"),
+      understanding: input.understanding, amendments,
+      ...(input.turnResolution === undefined ? {} : { turnResolution: input.turnResolution }) } });
+  assertCanonicalDeliveryTargetInventory(result);
+  return result;
 }
 
 export function reviseCanonicalPlan(
@@ -295,6 +368,7 @@ export function reviseCanonicalPlan(
     if (current !== undefined) continue;
     steps[step.id] = Object.freeze({
       stepId: step.id,
+      ...(step.executionBinding.evaluationContract === undefined ? {} : { evaluationContractDigest: step.executionBinding.evaluationContract.digest }),
       targetIds: Object.freeze([...step.executionBinding.targetIds]),
       status: "pending" as const,
       evidenceRefs: Object.freeze([] as string[]),
@@ -343,18 +417,25 @@ export function startCanonicalStep(state: CanonicalRunState, stepId: string, now
 
 export function recordCanonicalAssessment(
   state: CanonicalRunState,
-  assessment: Pick<SkillComplianceAssessment, "id" | "stepId" | "approved" | "criteria" | "failedBoundary">,
+  assessment: Pick<SkillComplianceAssessment, "id" | "stepId" | "approved" | "criteria" | "failedBoundary" | "concernResolutions" | "evaluationContractDigest">,
   evidence: StepEvidence,
   now = Date.now(),
 ): CanonicalRunState {
   assertMutable(state);
   const step = requiredStep(state, assessment.stepId);
+  if (step.evaluationContractDigest !== undefined && step.evaluationContractDigest !== assessment.evaluationContractDigest) {
+    throw conflict("Assessment does not reference this canonical Step evaluation contract");
+  }
   const evidenceRefs = canonicalEvidenceRefs(evidence);
   const currentGap = state.gaps.find((gap) => gap.targetId === undefined && (gap.stepId === assessment.stepId || gap.repairScopeStepIds?.includes(assessment.stepId)) && gap.status === "open");
+  // Assessment owns the request-matching judgment. Historical evidence
+  // concerns remain audit facts, not a second semantic completion gate.
   const acceptedTargetIds = new Set(assessment.criteria
     .filter((criterion) => criterion.satisfied && criterion.targetId !== undefined)
     .map((criterion) => criterion.targetId!)
     .filter((targetId) => step.targetIds.includes(targetId))
+    .filter((targetId) => step.evaluationContractDigest === undefined || assessment.criteria.every(criterion =>
+      criterion.blocking !== true || criterion.satisfied || criterion.targetId !== undefined && criterion.targetId !== targetId))
     .filter((targetId) => deliveryClaimMatchesCurrentTargetBinding(
       state.targets[targetId],
       evidence.deliveryCandidate?.deliveryClaims.find((claim) => claim.targetId === targetId),
@@ -368,8 +449,10 @@ export function recordCanonicalAssessment(
       claims: Object.freeze([...target.claims, {
         stepId: assessment.stepId,
         assessmentId: assessment.id,
+        ...(target.surface === "conversation" ? { output: evidence.deliveryCandidate!.output } : {}),
         evidenceRefs,
         ...(claim?.artifact === undefined ? {} : { artifact: claim.artifact }),
+        ...(claim?.artifacts === undefined ? {} : { artifacts: claim.artifacts }),
         acceptedAt: now,
       }]),
     })];
@@ -382,7 +465,8 @@ export function recordCanonicalAssessment(
     const resolved = progressedGaps.map((gap) =>
       gap.id === currentGap?.id && (gap.repairScopeStepIds ?? [assessment.stepId]).every((id) =>
         id === assessment.stepId || state.steps[id]?.status === "satisfied")
-        ? { ...gap, status: "resolved" as const, resolvedAt: now }
+        ? { ...gap, status: "resolved" as const, resolvedAt: now,
+          ...(assessment.concernResolutions === undefined ? {} : { concernResolutions: assessment.concernResolutions.filter((item) => item.gapId === gap.id) }) }
         : gap);
     return next(state, {
       steps: replaceStep(state, {
@@ -407,7 +491,13 @@ export function recordCanonicalAssessment(
     missingEvidenceKinds: Object.freeze([...boundary.missingEvidenceKinds]),
     violatedSkillRequirements: Object.freeze([...boundary.violatedSkillRequirements]),
     evidenceRefs: Object.freeze([...new Set([...(currentGap?.evidenceRefs ?? []), ...boundary.reusableEvidenceRefs, ...evidenceRefs])]),
+    reusableEvidenceRefs: Object.freeze([...boundary.reusableEvidenceRefs]),
+    ...((boundary.evidenceConcerns ?? currentGap?.evidenceConcerns) === undefined ? {} : {
+      evidenceConcerns: Object.freeze([...(currentGap?.evidenceConcerns ?? []), ...(boundary.evidenceConcerns ?? []).filter((concern) =>
+        !(currentGap?.evidenceConcerns ?? []).some((prior) => JSON.stringify(prior) === JSON.stringify(concern)))]),
+    }),
     suggestedAction: boundary.suggestedRepairShape,
+    ...(boundary.repairPrerequisite === undefined ? {} : { repairPrerequisite: boundary.repairPrerequisite }),
     ...(boundary.unmetCriteria === undefined ? {} : { unmetCriteria: Object.freeze([...boundary.unmetCriteria]) }),
     openedAt: currentGap?.openedAt ?? now,
     repairStepIds: currentGap?.repairStepIds ?? Object.freeze([assessment.stepId]),
@@ -433,7 +523,9 @@ export function recordCanonicalAssessment(
 /**
  * Reconcile current target/version bindings from committed ActionResult facts.
  * This does not assign ownership or alter the Plan: a single leaf may bind
- * many targets. Rewriting a bound path clears acceptance for that target until
+ * many targets. The input is a partial observation of the Step's work, so an
+ * omitted target is left untouched unless its current physical identity was
+ * invalidated. Rewriting a bound path clears acceptance for that target until
  * the new current version is explicitly re-bound and accepted.
  */
 export function reconcileCanonicalDeliveryTargetBindings(
@@ -441,6 +533,9 @@ export function reconcileCanonicalDeliveryTargetBindings(
   input: {
     readonly stepId: string;
     readonly bindings: NonNullable<WorkProductSemantics["deliveryTargets"]>;
+    readonly observations?: WorkProductObservationState;
+    /** Complete selection namespace, including invalidated latest selections. */
+    readonly selectedTargetIds?: readonly string[];
     readonly now?: number;
   },
 ): CanonicalRunState {
@@ -453,18 +548,41 @@ export function reconcileCanonicalDeliveryTargetBindings(
   }
   let changed = false;
   const targets = Object.fromEntries(Object.entries(state.targets).map(([targetId, target]) => {
-    if (!target.ownerStepIds.includes(input.stepId)) return [targetId, target];
+    // Physical identity belongs to the Run, including deliveries whose producer
+    // was retired. Any later committed observation can invalidate that identity.
+    const currentBindings = target.artifactBindings ?? (target.artifactBinding === undefined ? [] : [target.artifactBinding]);
+    const invalidated = currentBindings.some((binding) => {
+      const object = input.observations?.objects.find((item) => item.path === binding.path);
+      if (object === undefined) return false;
+      const version = object.versions.find((item) => item.id === object.currentVersionId);
+      // A later write is a new incarnation even with identical bytes or no
+      // digest. An ordinary read of the same bytes does not revoke acceptance.
+      const rewritten = version?.id !== binding.versionId && input.observations!.observations.some((observation) => version?.observationIds.includes(observation.id)
+        && (observation.kind === "created" || observation.kind === "modified")
+        && observation.source.toolCallId !== binding.observedByToolCallId);
+      return object.presence !== "present" || rewritten
+        || version?.sha256 !== undefined && version.sha256 !== binding.sha256
+        || version?.bytes !== undefined && version.bytes !== binding.bytes;
+    });
+    const clearBinding = () => {
+      if (currentBindings.length === 0 && target.status === "open") return [targetId, target];
+      changed = true;
+      return [targetId, Object.freeze({ ...target, status: "open" as const, artifactBinding: undefined, artifactBindings: undefined })];
+    };
+    if (!target.ownerStepIds.includes(input.stepId)) return invalidated ? clearBinding() : [targetId, target];
     const bindings = byTarget.get(targetId) ?? [];
     if (bindings.length === 0) {
-      if (target.artifactBinding?.stepId !== input.stepId) return [targetId, target];
-      changed = true;
-      return [targetId, Object.freeze({ ...target, status: "open" as const, artifactBinding: undefined })];
+      // A WorkProductSemantics snapshot is a projection of the observations
+      // available at this callback, not a replacement instruction for every
+      // target owned by the Step.  A command may produce several files while
+      // declaring only one output binding, and later verify/read operations do
+      // not repeat that binding.  Preserve the current identity unless the
+      // physical observation above proved that this target was invalidated.
+      return invalidated || input.selectedTargetIds?.some((id) => id === targetId || currentBindings.some((binding) => binding.targetId === id))
+        ? clearBinding() : [targetId, target];
     }
-    // The single field is the current decision projection for a target. The
-    // full target cardinality remains in the candidate's exact artifact list;
-    // this prevents plural outputs from being turned into additional leaves.
-    const binding = bindings[0]!;
-    const nextBinding = {
+    const nextBindings = bindings.map((binding) => ({
+      targetId: binding.targetId,
       stepId: input.stepId,
       declarationId: binding.declarationId,
       path: binding.path,
@@ -473,21 +591,21 @@ export function reconcileCanonicalDeliveryTargetBindings(
       bytes: binding.bytes,
       observedByToolCallId: binding.observedByToolCallId,
       boundAt: now,
-    };
-    const current = target.artifactBinding;
-    if (current !== undefined
-      && current.stepId === nextBinding.stepId
-      && current.declarationId === nextBinding.declarationId
-      && current.path === nextBinding.path
-      && current.versionId === nextBinding.versionId
-      && current.sha256 === nextBinding.sha256
-      && current.bytes === nextBinding.bytes
-      && current.observedByToolCallId === nextBinding.observedByToolCallId) return [targetId, target];
+    }));
+    const identity = (binding: NonNullable<CanonicalDeliveryTarget["artifactBinding"]>) =>
+      JSON.stringify([binding.targetId, binding.stepId, binding.declarationId, binding.path, binding.versionId, binding.sha256, binding.bytes, binding.observedByToolCallId]);
+    const current = target.artifactBindings ?? (target.artifactBinding === undefined ? [] : [target.artifactBinding]);
+    if (!invalidated && current.length === nextBindings.length
+      && current.map(identity).sort().every((value, index) => value === nextBindings.map(identity).sort()[index])) return [targetId, target];
     changed = true;
-    return [targetId, Object.freeze({ ...target, status: "open" as const, artifactBinding: Object.freeze(nextBinding) })];
+    return [targetId, Object.freeze({ ...target, status: "open" as const, artifactBinding: Object.freeze(nextBindings[0]!), artifactBindings: Object.freeze(nextBindings.map((binding) => Object.freeze(binding))) })];
   }));
   if (!changed) return state;
-  return next(state, { targets: Object.freeze(targets) }, now);
+  return next(state, {
+    targets: Object.freeze(targets),
+    gaps: Object.freeze(state.gaps.map((gap) => gap.targetId !== undefined && gap.status === "resolved" && targets[gap.targetId]?.status === "open"
+      ? Object.freeze({ ...gap, status: "open" as const, resolvedAt: undefined }) : gap)),
+  }, now);
 }
 
 export function recordCanonicalStepResult(
@@ -520,7 +638,7 @@ export function markCanonicalReadyForTerminal(state: CanonicalRunState, now = Da
   if (state.gaps.some((gap) => gap.status === "open")) {
     throw conflict("Canonical state cannot become terminal-ready with open GoalGaps");
   }
-  if (Object.values(state.targets).some((target) => target.terminalRequired && target.status !== "accepted")) {
+  if (Object.values(state.targets).some((target) => target.terminalRequired && acceptedCanonicalDelivery(target) === undefined)) {
     throw conflict("Canonical state cannot become terminal-ready before every delivery target is accepted");
   }
   return next(state, { phase: "ready_for_terminal" }, now);
@@ -537,25 +655,67 @@ function bindTargetOwners(
       owners.set(targetId, [...(owners.get(targetId) ?? []), step.id]);
     }
   }
-  return Object.freeze(Object.fromEntries(Object.entries(targets).map(([targetId, target]) => [targetId, Object.freeze({
-    ...target,
-    ownerStepIds: Object.freeze(owners.get(targetId) ?? []),
-  })])));
+  return Object.freeze(Object.fromEntries(Object.entries(targets).map(([targetId, target]) => {
+    const plannedOwners = owners.get(targetId) ?? [];
+    if (acceptedCanonicalDelivery(target) !== undefined) {
+      if (plannedOwners.some((id) => !target.ownerStepIds.includes(id))) throw conflict(`Plan cannot reassign accepted delivery target ${targetId}`);
+      return [targetId, target];
+    }
+    const requirements = steps.filter(step => step.executionBinding.targetIds.includes(targetId)).flatMap(step => step.executionBinding.evaluationContract?.requirements
+      .filter(requirement => (requirement.targetId === undefined || requirement.targetId === targetId
+        || step.executionBinding.artifactTargets?.some(artifact => artifact.id === requirement.targetId && artifact.deliveryTargetId === targetId))
+        && (requirement.criterion.targetId === undefined || requirement.criterion.targetId === targetId))
+      .map(requirement => ({ ...requirement.criterion, targetId,
+        ...(requirement.criterion.basis === undefined ? {} : { basis: { ...requirement.criterion.basis, targetIds: [targetId] } }) })) ?? [])
+      .filter(criterion => !criterion.id.startsWith("delivery_target:"));
+    return [targetId, Object.freeze({ ...target, ownerStepIds: Object.freeze(plannedOwners),
+      ...(requirements.length === 0 ? {} : { requirements: Object.freeze([...new Map([...(target.requirements ?? []), ...requirements]
+        .map(criterion => [JSON.stringify(criterion), criterion])).values()]) }) })];
+  })));
+}
+
+/** One delivery ledger, independent of the lifetime of its producing Step. */
+export function acceptedCanonicalDelivery(target: CanonicalDeliveryTarget): CanonicalDeliveryTarget["claims"][number] | undefined {
+  if (target.status !== "accepted") return undefined;
+  return [...target.claims].reverse().find((claim) => claim.assessmentId.length > 0
+    && (target.surface !== "conversation" || (claim.output?.trim().length ?? 0) > 0)
+    && deliveryClaimMatchesCurrentTargetBinding(target, { ...claim, targetId: target.targetId }));
+}
+
+/** Planning schedules unresolved obligations; accepted realizations remain Run-owned. */
+export function canonicalDeliveryPlanScope(state: CanonicalRunState, targetIds = Object.keys(state.targets)): {
+  readonly acceptedTargets: readonly CanonicalDeliveryTarget[];
+  readonly outstandingTargets: readonly CanonicalDeliveryTarget[];
+} {
+  const targets = targetIds.map((id) => {
+    const target = state.targets[id];
+    if (target === undefined) throw conflict(`Unknown canonical delivery target ${id}`);
+    if (target.status === "accepted" && acceptedCanonicalDelivery(target) === undefined) {
+      throw conflict(`Accepted delivery target ${id} has no current assessed realization`);
+    }
+    return target;
+  });
+  return {
+    acceptedTargets: targets.filter((target) => acceptedCanonicalDelivery(target) !== undefined),
+    outstandingTargets: targets.filter((target) => acceptedCanonicalDelivery(target) === undefined),
+  };
 }
 
 function deliveryClaimMatchesCurrentTargetBinding(
   target: CanonicalDeliveryTarget | undefined,
   claim: RuntimeDeliveryClaim | undefined,
 ): boolean {
-  if (target === undefined || claim === undefined) return false;
-  if (target.artifactBinding === undefined) return true;
+  if (target === undefined || claim === undefined || claim.targetId !== target.targetId) return false;
+  const bindings = target.artifactBindings ?? (target.artifactBinding === undefined ? [] : [target.artifactBinding]);
+  if (bindings.length === 0) return target.surface !== "workspace_artifact";
   const artifacts = claim.artifacts ?? (claim.artifact === undefined ? [] : [claim.artifact]);
-  if (artifacts.length < target.expectedCount) return false;
-  return artifacts.some((artifact) => artifact.path === target.artifactBinding!.path
-    && artifact.versionId === target.artifactBinding!.versionId
-    && artifact.sha256 === target.artifactBinding!.sha256
-    && artifact.bytes === target.artifactBinding!.bytes
-    && artifact.observedByToolCallId === target.artifactBinding!.observedByToolCallId);
+  const instances = new Set(bindings.map((binding) => binding.targetId ?? binding.path));
+  if (instances.size !== target.expectedCount || artifacts.length !== bindings.length) return false;
+  return bindings.every((binding) => artifacts.some((artifact) => artifact.path === binding.path
+    && artifact.versionId === binding.versionId
+    && artifact.sha256 === binding.sha256
+    && artifact.bytes === binding.bytes
+    && artifact.observedByToolCallId === binding.observedByToolCallId && artifact.acceptanceToolCallId.length > 0));
 }
 
 export function commitCanonicalTerminal(

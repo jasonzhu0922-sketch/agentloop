@@ -4,16 +4,16 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { parseEnv } from "node:util";
+import { runtimeHostPaths, assertRuntimeHistoryConfiguration } from "./local-deployment-paths.mjs";
 import { colorizeTerminalLogLabel } from "@zhujun/agentloop";
 import { ensureLocalRuntimeTools, localRuntimeHostEnvironment } from "./local-runtime-tools.mjs";
-import { localAgentPort as resolveLocalAgentPort } from "../src/shared/local-agent-endpoint.mjs";
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const runtimeCount = parseRuntimeCount(process.argv.slice(2));
 const routerPort = positiveInteger(process.env.PORT, 8788);
 const webPort = positiveInteger(process.env.WEB_PORT, 5174);
-const localAgentPort = resolveLocalAgentPort();
 const runtimePort = positiveInteger(process.env.RUNTIME_BASE_PORT, 8791);
 const runtimeHost = process.env.RUNTIME_HOST ?? "127.0.0.1";
 const routerHost = process.env.HOST ?? "127.0.0.1";
@@ -22,12 +22,15 @@ const publicRouterUrl = process.env.ROUTER_URL ?? `http://${publicRouterHost}:${
 const dispatchToken = process.env.RUNTIME_DISPATCH_TOKEN ?? "development-dispatch-token-123";
 const attachmentToken = process.env.RUNTIME_ATTACHMENT_TOKEN ?? "development-attachment-token-123";
 const runtimeDataRoot = resolve(appRoot, process.env.RUNTIME_DATA_ROOT ?? "./data/local");
-const localAgentDatabasePath = resolve(appRoot, process.env.LOCAL_AGENT_DATABASE_PATH ?? join(runtimeDataRoot, "local-agent", "agentloop.db"));
 const sharedStateDatabasePath = resolve(appRoot, process.env.AGENTLOOP_STATE_SQLITE_PATH ?? join(runtimeDataRoot, "agentloop.db"));
 const sharedWorkspaceRoot = resolve(appRoot, process.env.RUNTIME_WORKSPACE_ROOT ?? join(runtimeDataRoot, "workspace"));
 const providerConfigPath = resolve(
   appRoot,
   process.env.LLM_PROVIDER_CONFIG_PATH ?? "./config/llm-providers.json",
+);
+const mcpConfigurationPath = resolve(
+  appRoot,
+  process.env.MCP_SERVERS_CONFIG_PATH ?? "./config/mcp-servers.json",
 );
 if (!existsSync(providerConfigPath)) {
   throw new Error(`LLM_PROVIDER_CONFIG_PATH does not exist: ${providerConfigPath}. Copy config/llm-providers.example.json first.`);
@@ -53,7 +56,27 @@ if (providerEnvFileSetting !== undefined && !existsSync(providerEnvFile)) {
 }
 const providerEnvFiles = existsSync(providerEnvFile) ? [providerEnvFile] : [];
 const localEnvFiles = existsSync(join(appRoot, ".env")) ? [join(appRoot, ".env")] : [];
-await mkdir(dirname(localAgentDatabasePath), { recursive: true });
+const providerEnvironment = existsSync(providerEnvFile) ? parseEnv(readFileSync(providerEnvFile, "utf8")) : {};
+const runtimeStateBackend = process.env.AGENTLOOP_RUNTIME_STATE_BACKEND
+  ?? providerEnvironment.AGENTLOOP_RUNTIME_STATE_BACKEND
+  ?? "redis";
+const runtimeHistoryUrl = process.env.RUNTIME_HISTORY_DATABASE_URL
+  ?? process.env.AGENTLOOP_ROUTER_STATE_DATABASE_URL
+  ?? process.env.AGENTLOOP_STATE_DATABASE_URL
+  ?? process.env.RUNTIME_HISTORY_TIDB_URL
+  ?? process.env.RUNTIME_SUMMARY_TIDB_URL
+  ?? providerEnvironment.RUNTIME_HISTORY_DATABASE_URL
+  ?? providerEnvironment.AGENTLOOP_ROUTER_STATE_DATABASE_URL
+  ?? providerEnvironment.AGENTLOOP_STATE_DATABASE_URL
+  ?? providerEnvironment.RUNTIME_HISTORY_TIDB_URL
+  ?? providerEnvironment.RUNTIME_SUMMARY_TIDB_URL
+  ?? "mysql://root@127.0.0.1:4000/agentloop_router";
+assertRuntimeHistoryConfiguration({
+  ...providerEnvironment,
+  ...process.env,
+  AGENTLOOP_RUNTIME_STATE_BACKEND: runtimeStateBackend,
+  RUNTIME_HISTORY_DATABASE_URL: runtimeHistoryUrl,
+});
 // Local development has no container image to own execution dependencies.
 // Provision them before launching Hosts, then make the venv the first PATH entry.
 const runtimeToolsBin = await ensureLocalRuntimeTools({ appRoot });
@@ -61,7 +84,6 @@ try {
   await assertPortsAvailable([
     { label: "Router", host: routerHost, port: routerPort },
     { label: "Web", host: routerHost, port: webPort },
-    { label: "Local Runtime Agent", host: "127.0.0.1", port: localAgentPort },
     ...Array.from({ length: runtimeCount }, (_, index) => ({
       label: `Runtime Host general-${String(index + 1).padStart(2, "0")}`,
       host: runtimeHost,
@@ -72,6 +94,8 @@ try {
   process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
   process.exit(1);
 }
+await mkdir(dirname(sharedStateDatabasePath), { recursive: true });
+await mkdir(sharedWorkspaceRoot, { recursive: true });
 const tempRoot = await mkdtemp(join(tmpdir(), "agentloop-multi-runtime-"));
 const configPath = join(tempRoot, "runtimes.json");
 const config = {
@@ -95,6 +119,10 @@ const children = [];
 let closing = false;
 const common = localRuntimeHostEnvironment({
   ...process.env,
+  AGENTLOOP_RUNTIME_STATE_BACKEND: runtimeStateBackend,
+  RUNTIME_HISTORY_DATABASE_URL: runtimeHistoryUrl,
+  AGENTLOOP_RUNTIME_REDIS_URL: process.env.AGENTLOOP_RUNTIME_REDIS_URL ?? providerEnvironment.AGENTLOOP_RUNTIME_REDIS_URL ?? "redis://127.0.0.1:6379",
+  AGENTLOOP_RUNTIME_REDIS_NAMESPACE: process.env.AGENTLOOP_RUNTIME_REDIS_NAMESPACE ?? providerEnvironment.AGENTLOOP_RUNTIME_REDIS_NAMESPACE ?? "agentloop-runtime-state",
   RUNTIME_DISPATCH_TOKEN: dispatchToken,
   RUNTIME_ATTACHMENT_TOKEN: attachmentToken,
   // Child stdout is piped so this launcher can add a Runtime prefix.  The
@@ -114,6 +142,7 @@ children.push(start("router", "src/router/main.ts", {
   HOST: routerHost,
   PORT: String(routerPort),
   RUNTIME_CONFIG_PATH: configPath,
+  IDENTITY_SERVICE_URL: process.env.IDENTITY_SERVICE_URL ?? "http://127.0.0.1:8795",
   WEB_ORIGIN: process.env.WEB_ORIGIN ?? defaultWebOrigins,
   ATTACHMENT_BASE_URL: process.env.ATTACHMENT_BASE_URL ?? publicRouterUrl,
   // The Router artifact catalog and Runtime Hosts must resolve the same
@@ -129,62 +158,45 @@ children.push(start("router", "src/router/main.ts", {
 // a shared SQLite/WAL file during local development.
 await waitForRouterHealth(publicRouterUrl);
 
-children.push(start("local-agent", "local-agent-runtime/src/main.ts", {
-  ...common,
-  LOCAL_AGENT_PORT: String(localAgentPort),
-  ROUTER_URL: publicRouterUrl,
-  WEB_ORIGIN: defaultWebOrigins,
-  LOCAL_AGENT_STATE_PATH: process.env.LOCAL_AGENT_STATE_PATH ?? "./data/local-agent/device-identity.json",
-  LOCAL_AGENT_DATABASE_PATH: localAgentDatabasePath,
-  LOCAL_AGENT_WORKSPACE_ROOT: process.env.LOCAL_AGENT_WORKSPACE_ROOT ?? join(runtimeDataRoot, "local-agent", "workspace"),
-  LOCAL_AGENT_SKILL_PACKAGE_STORE_ROOT: process.env.LOCAL_AGENT_SKILL_PACKAGE_STORE_ROOT ?? join(runtimeDataRoot, "local-agent", "skill-packages"),
-  LOCAL_AGENT_RUNTIME_DATA_ROOT: process.env.LOCAL_AGENT_RUNTIME_DATA_ROOT ?? join(runtimeDataRoot, "local-agent", "runtimes"),
-  LOCAL_AGENT_SUPERVISOR_DATABASE_PATH: process.env.LOCAL_AGENT_SUPERVISOR_DATABASE_PATH ?? join(runtimeDataRoot, "local-agent", "supervisor.db"),
-  LLM_PROVIDER_CONFIG_PATH: providerConfigPath,
-  STEP_EXECUTION_STRATEGY_CONFIG_PATH: stepExecutionStrategyConfigPath,
-  PRACTICE_PROFILE_CONFIG_PATH: practiceProfileConfigPath,
-  SKILL_DIRECTORIES_CONFIG_PATH: process.env.SKILL_DIRECTORIES_CONFIG_PATH ?? "./config/skill-directories.json",
-  LLM_PROVIDER_ENV_FILE: providerEnvFile,
-  // Local Agent integrations remain device-owned. The root deployment file is
-  // for Router and Runtime Hosts; an operator can still provide an explicit
-  // Local Agent environment-file override.
-  LOCAL_AGENT_RUNTIME_ENV_FILE: process.env.LOCAL_AGENT_RUNTIME_ENV_FILE ?? ".env",
-}, providerEnvFiles));
-
 for (let index = 0; index < runtimeCount; index += 1) {
   const ordinal = String(index + 1).padStart(2, "0");
   const runtimeId = `general-${ordinal}`;
-  await mkdir(runtimeDataRoot, { recursive: true });
-  await mkdir(sharedWorkspaceRoot, { recursive: true });
+  const hostPaths = runtimeHostPaths(appRoot, runtimeId);
+  await mkdir(dirname(resolve(appRoot, hostPaths.DATABASE_PATH)), { recursive: true });
+  await mkdir(dirname(resolve(appRoot, hostPaths.RUNTIME_CATALOGUE_FILE)), { recursive: true });
+  await mkdir(resolve(appRoot, hostPaths.SKILL_PACKAGE_STORE_ROOT), { recursive: true });
+  await mkdir(resolve(appRoot, hostPaths.RUNTIME_ARCHIVE_ROOT), { recursive: true });
   children.push(start(`runtime-${runtimeId}`, "src/runtime-host/main.ts", {
     ...common,
     HOST: runtimeHost,
     PORT: String(runtimePort + index),
     RUNTIME_ID: runtimeId,
+    ...hostPaths,
     ROUTER_URL: publicRouterUrl,
     LLM_PROVIDER_CONFIG_PATH: providerConfigPath,
+    MCP_SERVERS_CONFIG_PATH: mcpConfigurationPath,
     STEP_EXECUTION_STRATEGY_CONFIG_PATH: stepExecutionStrategyConfigPath,
     AGENTLOOP_STATE_DRIVER: process.env.AGENTLOOP_STATE_DRIVER ?? "sqlite",
     AGENTLOOP_STATE_SQLITE_PATH: sharedStateDatabasePath,
     WORKSPACE_ROOT: sharedWorkspaceRoot,
   }, providerEnvFiles));
 }
-
 children.push(start("web", "web/server.mjs", {
   ...common,
   HOST: routerHost,
   WEB_PORT: String(webPort),
   ROUTER_URL: publicRouterUrl,
-  LOCAL_AGENT_URL: process.env.LOCAL_AGENT_URL ?? `http://127.0.0.1:${localAgentPort}`,
   LLM_PROVIDER_CONFIG_PATH: providerConfigPath,
+  MCP_SERVERS_CONFIG_PATH: mcpConfigurationPath,
   RUNTIME_CONTROL_DEV_MODE: process.env.RUNTIME_CONTROL_DEV_MODE ?? "1",
   RUNTIME_CONTROL_DEV_TOKEN: process.env.RUNTIME_CONTROL_DEV_TOKEN ?? "development-operator-token",
   RUNTIME_CONTROL_DEV_ROOT: process.env.RUNTIME_CONTROL_DEV_ROOT ?? join(runtimeDataRoot, "cloud-skills"),
   RUNTIME_CONTROL_DEV_SKILLS_ROOT: process.env.RUNTIME_CONTROL_DEV_SKILLS_ROOT ?? join(appRoot, "custom-skills"),
+  RUNTIME_CONTROL_DEV_ENVIRONMENT: providerEnvFile,
 }));
 
 process.stdout.write(`Starting multi-runtime locally with ${runtimeCount} Runtime Host(s).\n`);
-process.stdout.write(`Router: http://${routerHost}:${routerPort}; Web: http://${routerHost}:${webPort}; Local Agent: http://127.0.0.1:${localAgentPort}\n`);
+process.stdout.write(`Router: http://${routerHost}:${routerPort}; Web: http://${routerHost}:${webPort}\n`);
 process.stdout.write(`Shared workspace: ${sharedWorkspaceRoot}; shared state: ${sharedStateDatabasePath}\n`);
 
 function shutdown(signal) {
@@ -221,7 +233,6 @@ function start(label, entrypoint, environment, envFiles = []) {
   });
   return child;
 }
-
 function parseRuntimeCount(args) {
   if (args.includes("--help") || args.includes("-h")) {
     process.stdout.write("Usage: npm run start:multi-runtime -- --runtimes <count>\n");

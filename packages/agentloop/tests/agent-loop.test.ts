@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ModelPlanner } from "../src/planning/planner.ts";
 import { runAgentLoop } from "../src/runtime/agent-loop.ts";
-import { buildRuntimeDeliveryCandidate } from "../src/runtime/delivery-candidate.ts";
+import { buildRuntimeDeliveryCandidate, deliveryClaimsForCurrentTargetBindings } from "../src/runtime/delivery-candidate.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { formatPracticePromptAugmentation } from "../src/runtime/dynamic-prompt.ts";
@@ -12,7 +12,6 @@ import { createStepExecutionStrategyProfile, type StepExecutionStrategy } from "
 import { classifyTaskIntent, understandTask } from "../src/runtime/task-intent.ts";
 import { inferOperationProfile } from "../src/runtime/operation-profiles.ts";
 import {
-  artifactStepToolProgressPolicy,
   deriveRuntimeStepEvidenceState,
   runtimeStepToolProgressPolicy,
 } from "../src/runtime/tool-progress-policy.ts";
@@ -25,9 +24,202 @@ import type {
   RuntimeEvent,
 } from "../src/runtime/contracts.ts";
 import { AppError } from "../src/shared/errors.ts";
+import { ComputerExecutor } from "../src/computer/computer-executor.ts";
+import { createComputerTools } from "../src/tools/computer-tools.ts";
 import { ToolRegistry } from "../src/tools/tool-registry.ts";
 import type { RuntimeTool } from "../src/tools/tool-registry.ts";
-import { TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
+import { artifactProgressPolicyForTest, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
+
+test("authoring a helper does not declare a computation or discharge missing source facts", () => {
+  const policy = runtimeStepToolProgressPolicy(["source_summary"]);
+  const source = { toolCallId: "write-source", toolName: "computer_write_file", isError: false,
+    result: JSON.stringify({ path: "compute.py", bytes: 100, sha256: "a".repeat(64) }) };
+  const unrelated = { toolCallId: "unrelated", toolName: "computer_run_command", isError: false,
+    result: JSON.stringify({ exitCode: 0, stdout: "ready" }) };
+  const evidence = [source, unrelated];
+  const pending = deriveRuntimeStepEvidenceState({ policy, evidence });
+  assert.equal(pending?.pendingComputation, undefined);
+  assert.equal(pending?.nextAction, "acquire_source_evidence");
+  assert.ok(pending?.missingToolEvidenceKinds.includes("source_summary"));
+  assert.equal(pending?.workProduct.status, "none", "Auxiliary code is not a deliverable");
+  const completed = deriveRuntimeStepEvidenceState({ policy, evidence: [...evidence, {
+    toolCallId: "execute", toolName: "computer_run_command", isError: false,
+    result: JSON.stringify({ exitCode: 0, computationReceipt: { schema: "agentloop.commandComputationReceipt/v1", facts: { total: 140 } } }),
+  }] });
+  assert.equal(completed?.pendingComputation, undefined);
+  assert.equal(deriveRuntimeStepEvidenceState({ policy: artifactProgressPolicyForTest(["artifact_path"], [{ id: "artifact", kind: "code", terminalRequired: true }]), evidence: [source] })?.pendingComputation, undefined);
+  assert.equal(deriveRuntimeStepEvidenceState({ policy: artifactProgressPolicyForTest(["artifact_path"], [{ id: "artifact", kind: "document", format: "pdf", terminalRequired: true }]), evidence: [source] })?.pendingComputation, undefined);
+});
+
+test("source-only step still needs source evidence after writing a helper", async () => {
+  let turns = 0;
+  let executions = 0;
+  const tools: RuntimeTool<unknown>[] = [
+    { name: "computer_write_file", description: "Author auxiliary source", inputSchema: { type: "object" }, parse: value => value,
+      execute: async () => ({ path: "compute.py", bytes: 100, sha256: "a".repeat(64) }) },
+    { name: "computer_run_command", description: "Compute", inputSchema: { type: "object" }, parse: value => value,
+      execute: async () => { executions += 1; return { exitCode: 0, computationReceipt: { schema: "agentloop.commandComputationReceipt/v1", facts: { total: 140 } },
+        evidenceReceipt: { evidenceKinds: { satisfied: ["source_summary"] } } }; } },
+  ];
+  const grant = makeGrant(tools.map(tool => tool.name));
+  const result = await runAgentLoop({ runId: grant.runId, systemPrompt: "Compute from the acquired source.", input: "Compute the total.",
+    tools: new ToolRegistry(tools), grant, maxSteps: 5,
+    progressPolicy: { ...runtimeStepToolProgressPolicy(["source_summary"]), autoCompleteFromEvidence: false },
+    requireStructuredCandidateSynthesis: true,
+    model: { limits: TEST_MODEL_LIMITS, complete: async request => {
+      turns += 1;
+      if (turns === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "author", name: "computer_write_file", arguments: { path: "compute.py", content: "compute source" } }] };
+      if (turns === 2) {
+        assert.doesNotMatch(request.runtimeContext!.content, /execute_authored_computation/);
+        assert.match(request.runtimeContext!.content, /acquire_source_evidence/);
+        assert.equal(request.tools.length, tools.length);
+        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "compute", name: "computer_run_command", arguments: { command: "python3", args: ["compute.py"], computationInputs: [{ path: "records.json" }] } }] };
+      }
+      return { content: "The total is 140.", finishReason: "stop", toolCalls: [] };
+    } },
+  });
+  assert.equal(result.output, "The total is 140.");
+  assert.equal(executions, 1);
+  assert.equal(turns, 3);
+});
+
+test("repeated helper rewrites do not invent a computation execution obligation", () => {
+  const evidence = Array.from({ length: 3 }, (_, index) => ({ toolCallId: `write-${index}`,
+    toolName: "computer_write_file", isError: false, result: JSON.stringify({ path: "compute.py", sha256: "a".repeat(64) }) }));
+  const state = deriveRuntimeStepEvidenceState({ policy: runtimeStepToolProgressPolicy(["source_summary"]), evidence });
+  assert.equal(state?.pendingComputation, undefined);
+  assert.ok(state?.missingToolEvidenceKinds.includes("source_summary"));
+});
+
+test("a failed computation is executed after its repair instead of converging on the write receipt", async () => {
+  let executions = 0;
+  let writes = 0;
+  let turns = 0;
+  const events: RuntimeEvent[] = [];
+  const tools: RuntimeTool<unknown>[] = [
+    { name: "computer_run_command", description: "Compute from the existing records", inputSchema: { type: "object" },
+      parse: value => value, execute: async () => {
+        executions += 1;
+        return executions === 1
+          ? { exitCode: 1, stdout: "", stderr: "Traceback at line 17: KeyError: 0", computationEvidenceError: "Command did not succeed, so computation provenance cannot be verified." }
+          : { exitCode: 0, stdout: "{\"total\":140}", stderr: "",
+            computationReceipt: { schema: "agentloop.commandComputationReceipt/v1", facts: { total: 140 } } };
+      } },
+    { name: "computer_write_file", description: "Repair the computation", inputSchema: { type: "object" },
+      parse: value => value, execute: async () => { writes += 1; return { path: "compute.py" }; } },
+  ];
+  const grant = makeGrant(tools.map(tool => tool.name));
+  const result = await runAgentLoop({ runId: grant.runId, systemPrompt: "Compute and explain the total.", input: "Compute the recorded total.",
+    grant, tools: new ToolRegistry(tools), maxSteps: 5, progressPolicy: runtimeStepToolProgressPolicy(["delivery_receipt"]),
+    emit: event => { events.push(event); },
+    model: { limits: TEST_MODEL_LIMITS, complete: async request => {
+      turns += 1;
+      if (turns === 3) {
+        const frame = runtimeStepSemanticState(request.runtimeContext!.content);
+        assert.equal(frame.nextAction, "execute_repaired_computation");
+        assert.deepEqual(frame.pendingComputation, { toolCallId: "compute-1", sourceMutationCount: 1 });
+        assert.ok(request.tools.some(tool => tool.name === "computer_run_command"));
+        assert.ok(request.tools.some(tool => tool.name === "computer_write_file"), "The complete grant stays available");
+      }
+      if (turns === 1 || turns === 3) return { content: "", finishReason: "tool_calls", toolCalls: [{
+        id: `compute-${turns}`, name: "computer_run_command", arguments: { command: "python3", args: ["compute.py"], computationInputs: [{ path: "records.json" }] },
+      }] };
+      if (turns === 2) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "repair", name: "computer_write_file",
+        arguments: { path: "compute.py", mode: "overwrite", content: "corrected computation" } }] };
+      return { content: "The recorded total is 140.", finishReason: "stop", toolCalls: [] };
+    } },
+  });
+  assert.equal(result.output, "The recorded total is 140.");
+  assert.equal(executions, 2);
+  assert.equal(writes, 1);
+  assert.equal(events.some(event => event.type === "loop.no_progress"), false);
+});
+
+test("chunked repair authoring retains the pending computation without spending the rewrite budget", async () => {
+  let turns = 0;
+  const events: RuntimeEvent[] = [];
+  const tools: RuntimeTool<unknown>[] = [
+    { name: "computer_run_command", description: "Compute", inputSchema: { type: "object" }, parse: value => value,
+      execute: async () => turns === 1
+        ? { exitCode: 1, computationEvidenceError: "Command did not succeed." }
+        : { exitCode: 0, computationReceipt: { schema: "agentloop.commandComputationReceipt/v1", facts: { total: 140 } } } },
+    { name: "computer_write_file", description: "Append repair", inputSchema: { type: "object" }, parse: value => value,
+      execute: async () => ({ path: "compute.py" }) },
+  ];
+  const grant = makeGrant(tools.map(tool => tool.name));
+  const result = await runAgentLoop({ runId: grant.runId, systemPrompt: "Compute the total.", input: "Compute the total.",
+    grant, tools: new ToolRegistry(tools), maxSteps: 8, progressPolicy: runtimeStepToolProgressPolicy(["delivery_receipt"]),
+    emit: event => { events.push(event); },
+    model: { limits: TEST_MODEL_LIMITS, complete: async request => {
+      turns += 1;
+      if (turns >= 3 && turns <= 6) {
+        assert.equal(runtimeStepSemanticState(request.runtimeContext!.content).nextAction, "execute_repaired_computation");
+        assert.equal(request.tools.length, tools.length);
+      }
+      if (turns === 1 || turns === 6) return { content: "", finishReason: "tool_calls", toolCalls: [{
+        id: `compute-${turns}`, name: "computer_run_command", arguments: { command: "python3", args: ["compute.py"] },
+      }] };
+      if (turns < 6) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `chunk-${turns}`,
+        name: "computer_write_file", arguments: { path: "compute.py", mode: "append", content: `chunk-${turns}` } }] };
+      return { content: "The total is 140.", finishReason: "stop", toolCalls: [] };
+    } },
+  });
+  assert.equal(result.output, "The total is 140.");
+  assert.equal(turns, 7);
+  assert.equal(events.some(event => event.type === "loop.no_progress" && event.data.reason === "pending_computation_execution"), false);
+});
+
+test("repeated computation rewrites stop without consuming the entire execution budget", async () => {
+  let writes = 0;
+  let turns = 0;
+  const events: RuntimeEvent[] = [];
+  const tools: RuntimeTool<unknown>[] = [
+    { name: "computer_run_command", description: "Run computation", inputSchema: { type: "object" }, parse: value => value,
+      execute: async () => ({ exitCode: 1, stdout: "", stderr: "KeyError: 0", computationEvidenceError: "Command did not succeed." }) },
+    { name: "computer_write_file", description: "Write source", inputSchema: { type: "object" }, parse: value => value,
+      execute: async () => { writes += 1; return { path: `variant-${writes}.py` }; } },
+  ];
+  const grant = makeGrant(tools.map(tool => tool.name));
+  await assert.rejects(() => runAgentLoop({ runId: grant.runId, systemPrompt: "Compute the total.", input: "Compute the total.",
+    grant, tools: new ToolRegistry(tools), maxSteps: 64, progressPolicy: runtimeStepToolProgressPolicy(["delivery_receipt"]),
+    emit: event => { events.push(event); },
+    model: { limits: TEST_MODEL_LIMITS, complete: async request => {
+      if (request.tools.length === 0) return { content: "The computation did not complete.", finishReason: "stop", toolCalls: [] };
+      turns += 1;
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `action-${turns}`,
+        name: turns === 1 ? "computer_run_command" : "computer_write_file",
+        arguments: turns === 1 ? { command: "python3", args: ["compute.py"] }
+          : { path: `variant-${turns}.py`, mode: "create", content: `rewritten-${turns}` },
+      }] };
+    } },
+  }), error => {
+    assert.ok(error instanceof AppError);
+    assert.equal(error.code, "STEP_NOT_COMPLETED");
+    assert.equal(error.details?.reason, "pending_computation_execution");
+    return true;
+  });
+  assert.equal(turns, 4);
+  assert.equal(writes, 3);
+  const stopped = events.filter(event => event.type === "loop.no_progress");
+  assert.deepEqual(stopped.map(event => event.data.stalled), [false, true]);
+  assert.equal(stopped.at(-1)?.data.failedToolCallId, "action-1");
+});
+
+test("plural delivery claim requires every bound instance to have matching acceptance", () => {
+  const targets = [1, 2, 3].map((n) => ({ targetId: `pdf.${n}`, deliveryTargetId: "pdf" }));
+  const bindings = targets.map((target, index) => ({ ...target, path: `part${index + 1}.pdf`, versionId: `v${index}`,
+    bytes: 10, sha256: String(index + 1).repeat(64), observedByToolCallId: "split" }));
+  const evidence = bindings.map((binding, index) => ({ toolCallId: `verify-${index}`, toolName: "verify_artifact_acceptance", isError: false,
+    result: JSON.stringify({ schema: "agentloop.artifactAcceptance/v1", artifact: { path: binding.path, versionId: binding.versionId, sha256: binding.sha256 }, verdict: "accepted" }) }));
+  assert.deepEqual(deliveryClaimsForCurrentTargetBindings(bindings, evidence.slice(0, 2), targets), []);
+  const claims = deliveryClaimsForCurrentTargetBindings(bindings, evidence, targets);
+  assert.equal(claims.length, 1);
+  assert.equal(claims[0]?.targetId, "pdf");
+  assert.deepEqual(claims[0]?.artifacts?.map((item) => item.path), bindings.map((item) => item.path));
+  assert.deepEqual(deliveryClaimsForCurrentTargetBindings(bindings.slice(0, 2), evidence, targets), []);
+  assert.deepEqual(deliveryClaimsForCurrentTargetBindings(bindings, evidence.map((item, index) => index === 1
+    ? { ...item, result: JSON.stringify({ schema: "agentloop.artifactAcceptance/v1", artifact: { path: bindings[1]!.path, sha256: "f".repeat(64) }, verdict: "accepted" }) } : item), targets), []);
+});
 
 test("parallel tools settle into model source order while completion events stay truthful", async () => {
   const model = new ParallelScenarioModel();
@@ -375,6 +567,38 @@ test("standard context enrichment activates tabular guidance from committed visi
   assert.deepEqual(secondRequest?.data.runtimePromptAugmentationIds, activation?.data.augmentationIds);
 });
 
+test("initial Runtime prompt augmentations reach the first model request", async () => {
+  const events: RuntimeEvent[] = [];
+  let observedContext = "";
+  const result = await runAgentLoop({
+    runId: "run-initial-memory-guidance",
+    systemPrompt: "Complete the step.",
+    input: "你好",
+    model: {
+      limits: TEST_MODEL_LIMITS,
+      complete: async (request) => {
+        observedContext = request.runtimeContext?.content ?? "";
+        return { content: "好的俊爷", finishReason: "stop", toolCalls: [] };
+      },
+    },
+    tools: new ToolRegistry([]),
+    grant: makeGrant([]),
+    maxSteps: 1,
+    initialRuntimePromptAugmentations: [{
+      schema: "agentloop.promptAugmentation/v1",
+      id: "memory:response:13:revision-1",
+      source: "local_memory",
+      content: "<user_interaction_memory>\n称呼偏好：俊爷\n</user_interaction_memory>",
+      provenance: { target: "response", memoryEpoch: 13 },
+    }],
+    emit: (event) => { events.push(event); },
+  });
+  assert.equal(result.output, "好的俊爷");
+  assert.match(observedContext, /称呼偏好：俊爷/);
+  const activation = events.find((event) => event.type === "prompt_augmentation.activated");
+  assert.deepEqual(activation?.data.augmentationIds, ["memory:response:13:revision-1"]);
+});
+
 test("custom step execution strategy keeps deprioritized Run-authorized tools callable", async () => {
   const events: RuntimeEvent[] = [];
   const observedTools: string[][] = [];
@@ -669,12 +893,12 @@ test("the runtime, not model prose, enforces the step budget", async () => {
       && "code" in error
       && (error as { code: unknown }).code === "RUN_LIMIT_EXCEEDED",
   );
-  assert.equal(events.filter((event) => event.type === "tool.completed").length, 1);
+  assert.equal(events.filter((event) => event.type === "tool.completed").length, 2);
   assert.equal(events.filter((event) => event.type === "loop.convergence_requested").length, 1);
-  assert.equal(events.filter((event) => event.type === "tool.rejected").length, 1);
+  assert.equal(events.filter((event) => event.type === "tool.rejected").length, 0);
 });
 
-test("the final budgeted turn converges without tools and submits existing evidence for assessment", async () => {
+test("the final budgeted turn retains tools and submits existing evidence for assessment", async () => {
   let executions = 0;
   const tool: RuntimeTool<unknown> = {
     name: "collect_evidence",
@@ -715,7 +939,7 @@ test("the final budgeted turn converges without tools and submits existing evide
   assert.equal(events.some((event) => event.type === "loop.limit_exceeded"), false);
 });
 
-test("current-step evidence completion forces the next model turn to be tool-free", async () => {
+test("receipt readiness leaves complementary acquisition to the Agent before candidate submission", async () => {
   let modelCalls = 0;
   const source = receiptTool("collect_source", ["source_summary"]);
   const grant = makeGrant(["collect_source"]);
@@ -732,7 +956,10 @@ test("current-step evidence completion forces the next model turn to be tool-fre
           assert.equal(request.tools.some((tool) => tool.name === "collect_source"), true);
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "source", name: "collect_source", arguments: {} }] };
         }
-        assert.equal(request.tools.length, 0);
+        assert.ok(request.tools.length > 0);
+        assert.doesNotMatch(request.runtimeContext?.content ?? "", /<runtime_convergence/);
+        assert.match(request.runtimeContext?.content ?? "", /permits candidate assessment, not semantic completion/);
+        if (modelCalls === 2) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "source-detail", name: "collect_source", arguments: {} }] };
         return { content: "current source step complete", finishReason: "stop", toolCalls: [] };
       },
     },
@@ -745,14 +972,14 @@ test("current-step evidence completion forces the next model turn to be tool-fre
   });
 
   assert.equal(result.output, "current source step complete");
-  assert.equal(modelCalls, 2);
+  assert.equal(modelCalls, 3);
   assert.equal(events.some((event) =>
     event.type === "loop.convergence_requested"
     && event.data.reason === "current_step_evidence_complete"
-  ), true);
+  ), false);
 });
 
-test("completion preparation exposes only bounded evidence observers and assesses after the exact read", async () => {
+test("completion preparation retains the Run catalog and assesses after the exact observation", async () => {
   let modelCalls = 0;
   let readExecutions = 0;
   let effectExecutions = 0;
@@ -795,7 +1022,7 @@ test("completion preparation exposes only bounded evidence observers and assesse
         if (modelCalls === 1) {
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "source", name: "collect_source", arguments: {} }] };
         }
-        assert.deepEqual(request.tools.map((tool) => tool.name), ["read_result"]);
+        assert.deepEqual(request.tools.map((tool) => tool.name), ["collect_source", "read_result", "future_step_work"]);
         if (modelCalls === 2) {
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "read", name: "read_result", arguments: {} }] };
         }
@@ -825,7 +1052,7 @@ test("completion preparation exposes only bounded evidence observers and assesse
   ), true);
 });
 
-test("completion preparation reopens the full Run catalog for an authorized Tool it cannot execute", async () => {
+test("completion preparation executes an exposed Run-authorized call without reopening", async () => {
   let modelCalls = 0;
   let effectExecutions = 0;
   let assessments = 0;
@@ -866,9 +1093,10 @@ test("completion preparation reopens the full Run catalog for an authorized Tool
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "source", name: "collect_source", arguments: {} }] };
         }
         if (modelCalls === 2) {
-          assert.deepEqual(request.tools.map((tool) => tool.name), ["read_result"]);
-          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "hidden", name: "future_step_work", arguments: {} }] };
+          assert.deepEqual(request.tools.map((tool) => tool.name), ["collect_source", "read_result", "future_step_work"]);
+          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "authorized", name: "future_step_work", arguments: {} }] };
         }
+        assert.equal(request.messages.some((message) => message.role === "tool" && message.toolCallId === "authorized"), true);
         return { content: "source summary complete", finishReason: "stop", toolCalls: [] };
       },
     },
@@ -886,18 +1114,14 @@ test("completion preparation reopens the full Run catalog for an authorized Tool
   assert.equal(result.output, "source summary complete");
   assert.deepEqual(catalogs, [
     ["collect_source", "future_step_work", "read_result"],
-    ["read_result"],
+    ["collect_source", "future_step_work", "read_result"],
     ["collect_source", "future_step_work", "read_result"],
   ]);
-  assert.equal(effectExecutions, 0);
+  assert.equal(effectExecutions, 1);
   assert.equal(assessments, 1);
   assert.equal(events.some((event) =>
     event.type === "loop.convergence_reopened"
-    && event.data.reason === "authorized_tool_requested_during_completion_preparation"
-    && Array.isArray(event.data.toolNames)
-    && event.data.toolNames.includes("future_step_work")
-    && event.data.requestedToolCallCount === 1
-  ), true);
+  ), false);
   assert.equal(events.some((event) => event.type === "candidate.rejected"), false);
   assert.equal(events.some((event) =>
     event.type === "tool.rejected" && event.data.toolName === "future_step_work"
@@ -923,7 +1147,7 @@ test("completion-preparation metadata cannot authorize an effectful or result-pu
   );
 });
 
-test("Assessment rejection reopens the full Run-authorized catalog for one repair turn", async () => {
+test("Assessment rejection retains the full Run-authorized catalog for repair", async () => {
   let modelCalls = 0;
   let assessments = 0;
   const source = receiptTool("collect_source", ["source_summary"]);
@@ -956,14 +1180,14 @@ test("Assessment rejection reopens the full Run-authorized catalog for one repai
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "source", name: "collect_source", arguments: {} }] };
         }
         if (modelCalls === 2) {
-          assert.equal(request.tools.length, 0);
+          assert.ok(request.tools.length > 0);
           return { content: "first candidate", finishReason: "stop", toolCalls: [] };
         }
         if (modelCalls === 3) {
           assert.deepEqual(request.tools.map((tool) => tool.name).sort(), ["collect_source", "future_step_work"]);
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "repair", name: "future_step_work", arguments: {} }] };
         }
-        assert.equal(request.tools.length, 0);
+        assert.ok(request.tools.length > 0);
         return { content: "repaired candidate", finishReason: "stop", toolCalls: [] };
       },
     },
@@ -1146,7 +1370,7 @@ test("accepted artifact receipts allow a final semantic completion candidate", a
     grant,
     maxSteps: 8,
     convergenceGraceSteps: 4,
-    progressPolicy: artifactStepToolProgressPolicy(["artifact_path", "artifact_non_empty", "artifact_acceptance"]),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance"], [{ id: "artifact", kind: "html", format: "html", terminalRequired: true }]),
     shouldConvergeAfterToolStep: () => ({ converge: true, reason: "required_file_artifacts_observed:html" }),
     emit: (event) => { events.push(event); },
     evaluateCandidate: async (candidate) => {
@@ -1171,6 +1395,79 @@ test("accepted artifact receipts allow a final semantic completion candidate", a
   assert.equal(events.filter((event) => event.type === "candidate.evidence_completion_detected").length, 0);
   assert.equal(events.filter((event) => event.type === "loop.convergence_requested").length, 0);
   assert.equal(events.filter((event) => event.type === "candidate.approved").length, 1);
+});
+
+test("repeating the same accepted artifact check after candidate rejection stops with a bounded reason", async () => {
+  let modelCalls = 0;
+  let verifications = 0;
+  let assessments = 0;
+  const events: RuntimeEvent[] = [];
+  const tools = new ToolRegistry([
+    {
+      name: "computer_write_file", description: "Write artifact", effect: "write", inputSchema: { type: "object" },
+      executionMode: "exclusive", replaySafe: false, parse: value => value,
+      execute: async () => ({ path: "report.html", bytes: 24, sha256: "a".repeat(64), artifactReceipt: {
+        schema: "agentloop.artifactReceipt/v1", artifact: { path: "report.html", kind: "html", bytes: 24, sha256: "a".repeat(64) },
+        evidenceKinds: { satisfied: ["artifact_path", "artifact_non_empty"], caveated: [], failed: [] },
+      } }),
+    },
+    {
+      name: "verify_artifact_acceptance", description: "Verify artifact", inputSchema: { type: "object" },
+      executionMode: "parallel", replaySafe: true, parse: value => value,
+      execute: async () => {
+        verifications += 1;
+        return {
+          schema: "agentloop.artifactAcceptance/v1",
+          artifact: { path: "report.html", requestedPath: "report.html", kind: "html", profileId: "html", bytes: 24, sha256: "a".repeat(64) },
+          verdict: "accepted", requestedChecks: ["format_matches_request"],
+          evidenceKinds: { satisfied: ["artifact_acceptance", "format_matches_request"], caveated: [], failed: [] },
+          checks: [{ id: "format_matches_request", status: "passed", evidence: {} }], caveats: [],
+        };
+      },
+    },
+  ]);
+  const grant = makeGrant(["computer_write_file", "verify_artifact_acceptance"]);
+  await assert.rejects(() => runAgentLoop({
+    runId: grant.runId, input: "Create and check report.html.", systemPrompt: "Create and check the report.",
+    model: { limits: TEST_MODEL_LIMITS, complete: async request => {
+      modelCalls += 1;
+      if (modelCalls === 1) return { content: "", finishReason: "tool_calls", toolCalls: [
+        { id: "write-report", name: "computer_write_file", arguments: { path: "report.html" } },
+      ] };
+      if ([2, 3, 5].includes(modelCalls)) return { content: "", finishReason: "tool_calls", toolCalls: [
+        { id: `verify-report-${modelCalls}`, name: "verify_artifact_acceptance", arguments: {
+          artifactPath: "report.html", profileId: "html", checks: ["format_matches_request"],
+        } },
+      ] };
+      if (modelCalls === 4) assert.match(request.runtimeContext?.content ?? "", /already passed for this exact file version and configuration/);
+      else assert.match(request.runtimeContext?.content ?? "", /Completion was rejected/);
+      return { content: "report.html is complete and passed the requested format check.", finishReason: "stop", toolCalls: [] };
+    } },
+    tools, grant, maxSteps: 8,
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance"], [
+      { id: "report", kind: "html", format: "html", terminalRequired: true },
+    ]),
+    emit: event => { events.push(event); },
+    evaluateCandidate: async candidate => {
+      assessments += 1;
+      assert.match(candidate.output, /report\.html is complete/);
+      assert.equal(candidate.toolEvidence.filter(item => item.toolName === "verify_artifact_acceptance" && !item.isError
+        && item.result.includes('"schema":"agentloop.artifactAcceptance/v1"')).length, 1,
+        "The cached repeat is not promoted to a second acceptance receipt");
+      return { approved: false, feedback: "The report content does not satisfy the requested semantics." };
+    },
+  }), error => {
+    assert.ok(error instanceof AppError);
+    assert.equal(error.details?.reason, "repeated_artifact_acceptance");
+    assert.equal(error.details?.repairExhausted, true);
+    return true;
+  });
+  assert.equal(verifications, 1);
+  assert.equal(assessments, 1);
+  assert.ok(modelCalls <= 6, `bounded repeated-check stop used ${modelCalls} model calls: ${events.map(event => event.type).join(",")}`);
+  assert.equal(events.filter(event => event.type === "runtime.artifact_acceptance.reused").length, 2);
+  assert.equal(events.filter(event => event.type === "loop.artifact_acceptance_stopped").length, 1);
+  assert.equal(events.filter(event => event.type === "candidate.rejected").length, 1);
 });
 
 test("automatic artifact acceptance derives a Word profile from the final path instead of forwarding document semantics", async () => {
@@ -1226,7 +1523,7 @@ test("automatic artifact acceptance derives a Word profile from the final path i
           toolCalls: [{ id: "write-report", name: "computer_write_file", arguments: { path: "risk-report.docx" } }],
         };
       }
-      assert.equal(request.tools.length, 0);
+      assert.ok(request.tools.length > 0);
       return { content: "risk-report.docx 已完成并通过验收。", finishReason: "stop", toolCalls: [] };
     },
   };
@@ -1241,10 +1538,7 @@ test("automatic artifact acceptance derives a Word profile from the final path i
     tools: new ToolRegistry([writeTool, verifyTool]),
     grant,
     maxSteps: 8,
-    progressPolicy: artifactStepToolProgressPolicy(
-      ["artifact_path", "artifact_non_empty", "artifact_acceptance"],
-      { expectedArtifactKind: "document" },
-    ),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance"], [{ id: "artifact", kind: "document", terminalRequired: true }]),
     emit: (event) => { events.push(event); },
     evaluateCandidate: async () => ({ approved: true, feedback: "" }),
   });
@@ -1254,14 +1548,14 @@ test("automatic artifact acceptance derives a Word profile from the final path i
   assert.equal(events.some((event) => event.type === "tool.rejected"), false);
   const scheduled = events.find((event) => event.type === "runtime.artifact_acceptance.scheduled");
   assert.deepEqual(scheduled?.data, {
-    step: 1,
+    step: 2,
     toolCallId: scheduled?.data.toolCallId,
     artifactPath: "risk-report.docx",
     reason: "deliverable_available_missing_artifact_acceptance",
   });
 });
 
-test("post-commit delivery binding registers one unambiguous receipt before automatic acceptance", async () => {
+test("post-commit explicit delivery selection registers the receipt before candidate acceptance", async () => {
   const sha256 = "f".repeat(64);
   const observedBindings: readonly { readonly targetId: string; readonly path: string; readonly sha256: string; readonly bindingAuthority: string }[][] = [];
   let verifyExecutions = 0;
@@ -1279,6 +1573,7 @@ test("post-commit delivery binding registers one unambiguous receipt before auto
       sha256,
       artifactReceipt: {
         schema: "agentloop.artifactReceipt/v1",
+        deliveryTargetId: "analysis-report",
         artifact: { path: "results/analysis.md", bytes: 32, sha256 },
         evidenceKinds: { satisfied: ["artifact_path", "artifact_non_empty"], caveated: [], failed: [] },
       },
@@ -1308,7 +1603,7 @@ test("post-commit delivery binding registers one unambiguous receipt before auto
     complete: async () => {
       modelCalls += 1;
       return modelCalls === 1
-        ? { content: "", finishReason: "tool_calls", toolCalls: [{ id: "write-report", name: "computer_write_file", arguments: { path: "results/analysis.md" } }] }
+        ? { content: "", finishReason: "tool_calls", toolCalls: [{ id: "write-report", name: "computer_write_file", arguments: { path: "results/analysis.md", deliveryTargetId: "analysis-report" } }] }
         : { content: "The Markdown report is complete.", finishReason: "stop", toolCalls: [] };
     },
   };
@@ -1325,10 +1620,7 @@ test("post-commit delivery binding registers one unambiguous receipt before auto
     tools: new ToolRegistry([writeTool, verifyTool]),
     grant,
     maxSteps: 8,
-    progressPolicy: artifactStepToolProgressPolicy(
-      ["artifact_path", "artifact_non_empty", "artifact_acceptance"],
-      { expectedArtifactKind: "document", expectedArtifactFormat: "markdown", artifactTargets: [target] },
-    ),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance"], [target]),
     workProductContext: {
       goalId: "plan:v1:analysis-report",
       goal: "Produce the ODS analysis report.",
@@ -1369,7 +1661,7 @@ test("post-commit delivery binding registers one unambiguous receipt before auto
     && bindings[0]?.targetId === "analysis-report"
     && bindings[0]?.path === "results/analysis.md"
     && bindings[0]?.sha256 === sha256
-    && bindings[0]?.bindingAuthority === "runtime"));
+    && bindings[0]?.bindingAuthority === "model"));
 });
 
 test("automatic artifact acceptance skips command stdout when the admitted target is PDF", async () => {
@@ -1443,7 +1735,7 @@ test("automatic artifact acceptance skips command stdout when the admitted targe
           ],
         };
       }
-      assert.equal(request.tools.length, 0);
+      assert.ok(request.tools.length > 0);
       return { content: "outputs/merged.pdf 已完成并通过验收。", finishReason: "stop", toolCalls: [] };
     },
   };
@@ -1458,10 +1750,7 @@ test("automatic artifact acceptance skips command stdout when the admitted targe
     tools: new ToolRegistry([commandTool, writeTool, verifyTool]),
     grant,
     maxSteps: 8,
-    progressPolicy: artifactStepToolProgressPolicy(
-      ["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"],
-      { expectedArtifactKind: "document", expectedArtifactFormat: "pdf" },
-    ),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "document", format: "pdf", terminalRequired: true }]),
     emit: (event) => { events.push(event); },
     evaluateCandidate: async () => ({ approved: true, feedback: "" }),
   });
@@ -1551,10 +1840,7 @@ test("automatic artifact acceptance visits every distinct path required by a tar
     grant,
     maxSteps: 12,
     convergenceGraceSteps: 6,
-    progressPolicy: artifactStepToolProgressPolicy(
-      ["artifact_path", "artifact_non_empty", "artifact_acceptance", "artifact_openable", "format_matches_request"],
-      { artifactTargets },
-    ),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "artifact_openable", "format_matches_request"], artifactTargets),
     emit: (event) => { events.push(event); },
     evaluateCandidate: async () => ({ approved: true, feedback: "" }),
   });
@@ -1674,7 +1960,7 @@ test("Runtime returns control for a concrete acceptance diagnostic so the model 
       if (modelCalls === 1) {
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "write-1", name: "computer_write_file", arguments: { path: "report.html" } }] };
       }
-      if (modelCalls === 2) {
+      if (modelCalls === 3) {
         assert.equal(runtimeStepSemanticState(request.runtimeContext?.content ?? "").nextAction, "repair_artifact_source");
         assert.match(request.runtimeContext?.content ?? "", /html_parse/);
         assert.match(request.runtimeContext?.content ?? "", /close the missing body tag/);
@@ -1691,7 +1977,7 @@ test("Runtime returns control for a concrete acceptance diagnostic so the model 
     tools: new ToolRegistry([write, verify]),
     grant: makeGrant(["computer_write_file", "verify_artifact_acceptance"]),
     maxSteps: 4,
-    progressPolicy: artifactStepToolProgressPolicy(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], { expectedArtifactKind: "html" }),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "html", terminalRequired: true }]),
     emit: (event) => { events.push(event); },
     evaluateCandidate: async (candidate) => ({
       approved: candidate.toolEvidence.some((item) => item.toolName === "verify_artifact_acceptance" && item.result.includes('"verdict":"accepted"')),
@@ -1700,7 +1986,7 @@ test("Runtime returns control for a concrete acceptance diagnostic so the model 
   });
 
   assert.match(result.output, /report\.html/);
-  assert.equal(modelCalls, 3);
+  assert.equal(modelCalls, 4);
   assert.equal(writeExecutions, 2);
   assert.equal(verifyExecutions, 2);
   assert.deepEqual(result.toolEvidence.filter((item) => item.toolName === "computer_read_file"), []);
@@ -1763,7 +2049,7 @@ test("source-only evidence receipts do not replace a produce step delivery candi
     tools: new ToolRegistry([readSourceTool]),
     grant,
     maxSteps: 3,
-    progressPolicy: artifactStepToolProgressPolicy(["source_summary", "explicit_caveats"]),
+    progressPolicy: runtimeStepToolProgressPolicy(["source_summary", "explicit_caveats"], { scope: "artifact" }),
     emit: (event) => { events.push(event); },
     evaluateCandidate: async (candidate) => {
       assert.doesNotMatch(candidate.output, /Runtime evidence satisfies the current step evidence contract/);
@@ -1778,7 +2064,7 @@ test("source-only evidence receipts do not replace a produce step delivery candi
   assert.equal(events.filter((event) => event.type === "candidate.approved").length, 1);
 });
 
-test("conversation produce candidates carry explicit caveats as structured delivery evidence", async () => {
+test("a caveat completion requirement does not fabricate limitations or evidence", async () => {
   let modelCalls = 0;
   const model: ModelAdapter = {
     limits: TEST_MODEL_LIMITS,
@@ -1810,9 +2096,10 @@ test("conversation produce candidates carry explicit caveats as structured deliv
     evaluateCandidate: async (candidate) => {
       assert.ok(candidate.deliveryCandidate);
       assert.equal(candidate.deliveryCandidate.schema, "agentloop.runtimeDeliveryCandidate/v1");
-      assert.equal(candidate.deliveryCandidate.caveats.length > 0, true);
+      assert.deepEqual(candidate.deliveryCandidate.caveats, []);
+      assert.deepEqual(candidate.deliveryCandidate.evidenceKinds.caveated, []);
       assert.equal(candidate.stepSemanticFrame?.completionBoundary.includes("explicit_caveats"), true);
-      assert.match(candidate.deliveryCandidate.output, /## (?:限制说明|Limitations)/);
+      assert.equal(candidate.deliveryCandidate.output, "已完成汇总分析，团队整体表现较好。");
       return { approved: true, feedback: "" };
     },
   });
@@ -1820,8 +2107,9 @@ test("conversation produce candidates carry explicit caveats as structured deliv
   assert.equal(modelCalls, 1);
   assert.ok(result.deliveryCandidate);
   assert.equal(result.deliveryCandidate.schema, "agentloop.runtimeDeliveryCandidate/v1");
-  assert.equal(result.deliveryCandidate.caveats.length > 0, true);
-  assert.match(result.deliveryCandidate.output, /## (?:限制说明|Limitations)/);
+  assert.deepEqual(result.deliveryCandidate.caveats, []);
+  assert.deepEqual(result.deliveryCandidate.evidenceKinds.caveated, []);
+  assert.equal(result.deliveryCandidate.output, "已完成汇总分析，团队整体表现较好。");
   assert.equal(events.filter((event) => event.type === "candidate.approved").length, 1);
 });
 
@@ -1900,7 +2188,8 @@ test("conversation delivery does not turn a helper script into an artifact-accep
     emit: (event) => { events.push(event); },
     evaluateCandidate: async (candidate) => {
       assert.ok(candidate.deliveryCandidate);
-      assert.match(candidate.deliveryCandidate.output, /## (?:限制说明|Limitations)/);
+      assert.deepEqual(candidate.deliveryCandidate.caveats, []);
+      assert.equal(candidate.deliveryCandidate.output, "研发组共 18 人，已完成绩效汇总。");
       return { approved: true, feedback: "" };
     },
   });
@@ -2143,7 +2432,7 @@ test("structured source candidates wait for required artifact acceptance evidenc
       path: "employee-profile-api.html",
       artifactReceipt: {
         schema: "agentloop.artifactReceipt/v1",
-        artifact: { path: "employee-profile-api.html", kind: "html" },
+        artifact: { path: "employee-profile-api.html", kind: "html", bytes: 13 },
         evidenceKinds: { satisfied: ["artifact_path", "artifact_non_empty"], caveated: [], failed: [] },
       },
     }),
@@ -2157,7 +2446,7 @@ test("structured source candidates wait for required artifact acceptance evidenc
     parse: (value) => value,
     execute: async () => JSON.stringify({
       schema: "agentloop.artifactAcceptance/v1",
-      artifact: { path: "employee-profile-api.html", kind: "html" },
+      artifact: { path: "employee-profile-api.html", kind: "html", bytes: 13 },
       verdict: "accepted",
       evidenceKinds: {
         satisfied: ["artifact_acceptance", "artifact_openable", "format_matches_request"],
@@ -2177,7 +2466,7 @@ test("structured source candidates wait for required artifact acceptance evidenc
         assert.equal(runtimeStepSemanticState(request.runtimeContext?.content ?? "").nextAction, "produce_artifact");
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "write", name: "computer_write_file", arguments: { path: "employee-profile-api.html", content: "<html></html>" } }] };
       }
-      assert.equal(request.tools.length, 0);
+      assert.ok(request.tools.length > 0);
       return { content: "employee-profile-api.html 已完成并通过验收。", finishReason: "stop", toolCalls: [] };
     },
   };
@@ -2191,10 +2480,7 @@ test("structured source candidates wait for required artifact acceptance evidenc
     tools: new ToolRegistry([lookup, write, verify]),
     grant,
     maxSteps: 3,
-    progressPolicy: artifactStepToolProgressPolicy(
-      ["source_summary", "artifact_path", "artifact_non_empty", "artifact_acceptance", "artifact_openable", "format_matches_request"],
-      { expectedArtifactKind: "html" },
-    ),
+    progressPolicy: artifactProgressPolicyForTest(["source_summary", "artifact_path", "artifact_non_empty", "artifact_acceptance", "artifact_openable", "format_matches_request"], [{ id: "artifact", kind: "html", terminalRequired: true }]),
     emit: (event) => { events.push(event); },
     evaluateCandidate: async (candidate) => {
       assessmentCalls += 1;
@@ -2297,7 +2583,7 @@ test("a declared Skill workflow fact must precede the accepted artifact that con
         assert.equal(state.workProduct.status, "process_artifact_available");
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "report", name: "computer_write_file", arguments: {} }] };
       }
-      assert.equal(request.tools.length, 0);
+      assert.ok(request.tools.length > 0);
       return { content: "trend.html 已完成并通过验收。", finishReason: "stop", toolCalls: [] };
     },
   };
@@ -2440,7 +2726,7 @@ test("conflicting structured tool observations require one synthesis turn instea
             ],
           };
         }
-        assert.deepEqual(request.tools, []);
+        assert.ok(request.tools.length > 0);
         assert.match(request.runtimeContext?.content ?? "", /runtime_structured_observation_synthesis/);
         assert.match(request.runtimeContext?.content ?? "", /\"match_count\":9/);
         assert.match(request.runtimeContext?.content ?? "", /\"match_count\":0/);
@@ -2723,7 +3009,7 @@ test("two empty completion candidates compact context before one bounded deliver
   assert.equal(events.some((event) => event.type === "candidate.approved" && event.data.output === ""), false);
 });
 
-test("repeated empty completion candidates fail explicitly after the compacted retry is exhausted", async () => {
+test("empty completion fails explicitly when only protected user input remains", async () => {
   const events: RuntimeEvent[] = [];
   let compactionCalls = 0;
   const model: ModelAdapter = {
@@ -2753,8 +3039,8 @@ test("repeated empty completion candidates fail explicitly after the compacted r
     (error: unknown) => error instanceof AppError && error.code === "STEP_NOT_COMPLETED",
   );
 
-  assert.equal(compactionCalls, 1);
-  assert.equal(events.filter((event) => event.type === "candidate.rejected").length, 4);
+  assert.equal(compactionCalls, 0);
+  assert.equal(events.filter((event) => event.type === "candidate.rejected").length, 2);
   assert.equal(events.some((event) => event.type === "candidate.approved"), false);
 });
 
@@ -2877,7 +3163,7 @@ test("a length-truncated execution turn with tools receives a forward-action rep
           toolCalls: [{ id: "collect", name: "collect_evidence", arguments: { value: 1 } }],
         };
       }
-      assert.deepEqual(request.tools, []);
+      assert.ok(request.tools.length > 0);
       return { content: "evidence collected", finishReason: "stop", toolCalls: [] };
     },
   };
@@ -2963,6 +3249,65 @@ test("a truncated unexecuted Tool call receives the same bounded-action repair i
   assert.equal(events.filter((event) => event.type === "loop.candidate_repair_grace_granted").length, 1);
 });
 
+test("repeated output-truncated Tool calls stop instead of consuming the whole Run budget", async () => {
+  const events: RuntimeEvent[] = [];
+  const grant = makeGrant(["computer_write_file"]);
+  const registry = new ToolRegistry([{
+    name: "computer_write_file",
+    description: "Write a file in bounded chunks.",
+    inputSchema: {
+      type: "object",
+      properties: { path: { type: "string" }, content: { type: "string", maxLength: 48_000 } },
+      required: ["path", "content"],
+    },
+    executionMode: "exclusive",
+    replaySafe: false,
+    parse: (value) => value,
+    execute: async () => ({ ok: true }),
+  }]);
+  let calls = 0;
+  const model: ModelAdapter = {
+    limits: TEST_MODEL_LIMITS,
+    complete: async () => {
+      calls += 1;
+      return {
+        content: "",
+        finishReason: "length",
+        toolCalls: [{
+          id: `oversized-${calls}`,
+          name: "computer_write_file",
+          arguments: '{"path":"deck.json","content":"unterminated',
+        }],
+      };
+    },
+  };
+
+  await assert.rejects(
+    () => runAgentLoop({
+      runId: grant.runId,
+      systemPrompt: "Create the requested artifact.",
+      input: "create a large artifact",
+      model,
+      tools: registry,
+      grant,
+      maxSteps: 20,
+      candidateRepairGraceSteps: 4,
+      deferFailureReport: true,
+      emit: (event) => { events.push(event); },
+    }),
+    (error: unknown) => error !== null
+      && typeof error === "object"
+      && "code" in error
+      && (error as { code: unknown }).code === "RUN_LIMIT_EXCEEDED",
+  );
+  assert.equal(calls, 3);
+  assert.equal(events.filter((event) => event.type === "loop.no_progress").length, 2);
+  assert.match(
+    events.filter((event) => event.type === "loop.no_progress").at(-1)?.data.reason ?? "",
+    /repeated an output-truncated Tool call/u,
+  );
+});
+
 test("modify-artifact writes overwrite a same-Run read target without another model turn", async () => {
   const writeModes: string[] = [];
   const events: RuntimeEvent[] = [];
@@ -3040,6 +3385,40 @@ test("modify-artifact writes overwrite a same-Run read target without another mo
   }]);
 });
 
+test("computer_search_text prepare rejection preserves structured argument diagnostics in tool.rejected", async () => {
+  let calls = 0;
+  const events: RuntimeEvent[] = [];
+  const tools = createComputerTools(new ComputerExecutor(process.cwd()));
+  const grant = makeGrant(["computer_search_text"]);
+  const result = await runAgentLoop({
+    runId: grant.runId,
+    systemPrompt: "Search the workspace.",
+    input: "Find the record.",
+    model: {
+      limits: TEST_MODEL_LIMITS,
+      complete: async () => {
+        calls += 1;
+        return calls === 1
+          ? { content: "", finishReason: "tool_calls", toolCalls: [{ id: "bad-search", name: "computer_search_text", arguments: { path: "records.json", query: "needle", contextBefore: 21 } }] }
+          : { content: "done", finishReason: "stop", toolCalls: [] };
+      },
+    },
+    tools: new ToolRegistry(tools),
+    grant,
+    maxSteps: 3,
+    emit: event => { events.push(event); },
+  });
+  assert.equal(result.output, "done");
+  const rejected = events.find(event => event.type === "tool.rejected" && event.data.toolCallId === "bad-search");
+  assert.ok(rejected);
+  assert.equal(rejected.data.code, "invalid_tool_argument");
+  assert.equal(rejected.data.path, "/contextBefore");
+  assert.equal(rejected.data.received, 21);
+  assert.deepEqual(rejected.data.expected, { type: "integer", minimum: 0, maximum: 20, unit: "lines" });
+  assert.equal(rejected.data.suggested_tool, "computer_read_file");
+  assert.equal(rejected.data.reason, "Use computer_read_file with select.kind=json for structured JSON artifacts");
+});
+
 test("prepare-stage argument rejection receives a schema repair directive", async () => {
   let calls = 0;
   let executions = 0;
@@ -3089,7 +3468,7 @@ test("prepare-stage argument rejection receives a schema repair directive", asyn
           }],
         };
       }
-      assert.deepEqual(request.tools, []);
+      assert.ok(request.tools.length > 0);
       return { content: "report written", finishReason: "stop", toolCalls: [] };
     },
   };
@@ -3110,7 +3489,67 @@ test("prepare-stage argument rejection receives a schema repair directive", asyn
   assert.equal(executions, 1);
 });
 
-test("repeated prepare-stage argument rejection stops before burning the step budget", async () => {
+test("missing command is rejected before execution and the corrected structured call runs once", async () => {
+  let calls = 0;
+  let executions = 0;
+  const tool: RuntimeTool<unknown> = {
+    name: "computer_run_command",
+    description: "Run a command",
+    inputSchema: { type: "object" },
+    executionMode: "exclusive",
+    replaySafe: false,
+    parse: (value) => {
+      const record = value as { command?: string };
+      if (!record.command) throw new AppError("BAD_REQUEST", "command is required", 400);
+      return value;
+    },
+    execute: async () => {
+      executions += 1;
+      return { exitCode: 0, stdout: "done" };
+    },
+  };
+  const model: ModelAdapter = {
+    limits: TEST_MODEL_LIMITS,
+    complete: async (request) => {
+      calls += 1;
+      if (calls === 1) {
+        return { content: "", finishReason: "tool_calls", toolCalls: [{
+          id: "command-missing-executable", name: "computer_run_command", arguments: { args: ["scripts/query.py"] },
+        }] };
+      }
+      if (calls === 2) {
+        assert.match(request.runtimeContext?.content ?? "", /runtime_tool_argument_repair/);
+        assert.match(request.runtimeContext?.content ?? "", /failed validation before any Tool executed/);
+        return { content: "", finishReason: "tool_calls", toolCalls: [{
+          id: "command-corrected", name: "computer_run_command", arguments: {
+            command: "python3", args: ["scripts/query.py"],
+          },
+        }] };
+      }
+      return { content: "done", finishReason: "stop", toolCalls: [] };
+    },
+  };
+  const events: RuntimeEvent[] = [];
+  const grant = makeGrant(["computer_run_command"]);
+
+  const result = await runAgentLoop({
+    runId: grant.runId,
+    systemPrompt: "Query the source and report the result.",
+    input: "query the source",
+    model,
+    tools: new ToolRegistry([tool]),
+    grant,
+    maxSteps: 5,
+    emit: (event) => { events.push(event); },
+  });
+
+  assert.equal(result.output, "done");
+  assert.equal(calls, 3);
+  assert.equal(executions, 1);
+  assert.equal(events.filter((event) => event.type === "tool.rejected").length, 1);
+});
+
+test("repeated prepare-stage argument rejection produces a recoverable Step boundary", async () => {
   let calls = 0;
   let executions = 0;
   const tool: RuntimeTool<unknown> = {
@@ -3151,6 +3590,12 @@ test("repeated prepare-stage argument rejection stops before burning the step bu
   };
   const events: RuntimeEvent[] = [];
   const grant = makeGrant(["computer_write_file"]);
+  const state = createCanonicalRunState({
+    runId: grant.runId,
+    userInput: "write report",
+    understanding: understandTask({ objective: "write report", toolNames: ["computer_write_file"] }),
+  });
+  let persistedBoundary: any;
   await assert.rejects(
     () => runAgentLoop({
       runId: grant.runId,
@@ -3160,11 +3605,16 @@ test("repeated prepare-stage argument rejection stops before burning the step bu
       tools: new ToolRegistry([tool]),
       grant,
       maxSteps: 8,
+      currentDecisionContext: () => ({ canonicalState: state, stepId: "write-report" }),
+      onLocalRepairExhausted: async (failure) => { persistedBoundary = failure.failedBoundary; },
       emit: (event) => { events.push(event); },
     }),
     (error: unknown) => error instanceof AppError
-      && error.code === "RUN_LIMIT_EXCEEDED"
-      && error.message.includes("without forward progress"),
+      && error.code === "STEP_NOT_COMPLETED"
+      && error.details?.reason === "repeated_prepare_rejection"
+      && error.details?.repairExhausted === true
+      && (error.details?.failedBoundary as any)?.suggestedRepairShape === "repair_leaf"
+      && (error.details?.failedBoundary as any)?.unmetCriteria?.[0]?.criterionId === "valid_tool_invocation",
   );
 
   assert.equal(calls, 4); // One terminal report after the no-progress stop.
@@ -3172,6 +3622,8 @@ test("repeated prepare-stage argument rejection stops before burning the step bu
   const noProgress = events.filter((event) => event.type === "loop.no_progress");
   assert.equal(noProgress.length, 2);
   assert.equal(noProgress.at(-1)?.data.stalled, true);
+  assert.equal(persistedBoundary.stepId, "write-report");
+  assert.equal(persistedBoundary.repairPrerequisite, "new_observation");
 });
 
 test("a rejected assessed candidate grants bounded tool repair grace", async () => {
@@ -3220,8 +3672,9 @@ test("a rejected assessed candidate grants bounded tool repair grace", async () 
   assert.equal(events.some((event) => event.type === "loop.limit_exceeded"), false);
 });
 
-test("paraphrasing an unresolved result remains bounded after changed candidates are reassessed", async () => {
+test("paraphrasing an evidence-dependent gap reaches Recovery without another assessment", async () => {
   let calls = 0;
+  let assessments = 0;
   let repairRuntimeContext = "";
   const events: RuntimeEvent[] = [];
   const grant = makeGrant(["read_evidence"]);
@@ -3255,7 +3708,7 @@ test("paraphrasing an unresolved result remains bounded after changed candidates
       maxSteps: 3,
       deferFailureReport: true,
       emit: (event) => { events.push(event); },
-      evaluateCandidate: async () => ({
+      evaluateCandidate: async () => { assessments += 1; return ({
         approved: false,
         feedback: "The catalog detail needed for the requested parameters is still missing.",
         requiresEvidenceProgress: true,
@@ -3266,7 +3719,7 @@ test("paraphrasing an unresolved result remains bounded after changed candidates
           reusableEvidenceRefs: [],
           suggestedRepairShape: "repair_leaf",
         },
-      }),
+      }); },
     }),
     (error: unknown) =>
       error instanceof AppError
@@ -3274,10 +3727,12 @@ test("paraphrasing an unresolved result remains bounded after changed candidates
       && error.details?.feedback === "The catalog detail needed for the requested parameters is still missing.",
   );
 
-  assert.equal(calls, 3);
+  assert.equal(calls, 2);
+  assert.equal(assessments, 1);
   assert.match(repairRuntimeContext, /emit the Tool call structurally/u);
   assert.match(repairRuntimeContext, /Naming the Tool, path, or ResultRef in prose does not execute it/u);
-  assert.equal(events.filter((event) => event.type === "candidate.rejected").length, 3);
+  assert.equal(events.filter((event) => event.type === "candidate.rejected").length, 2);
+  assert.match(String(events.find(event => event.type === "candidate.rejected")?.data.decisionBasisDigest), /^[a-f0-9]{64}$/u);
   const blocked = events.find((event) =>
     event.type === "candidate.repair_limit_blocked"
     && (event.data as { reason?: string }).reason === "assessment_requires_decision_basis_transition"
@@ -3287,6 +3742,15 @@ test("paraphrasing an unresolved result remains bounded after changed candidates
     (blocked.data as { feedback?: string }).feedback,
     "The catalog detail needed for the requested parameters is still missing.",
   );
+  const checkpoint = events.filter(event => event.type === "candidate.rejected").map(event => ({
+    output: String(event.data.output), feedback: String(event.data.feedback), decisionBasisDigest: String(event.data.decisionBasisDigest),
+  }));
+  await assert.rejects(() => runAgentLoop({ runId: grant.runId, grant, systemPrompt: "Answer from the catalog evidence.",
+    input: "query catalog", tools: new ToolRegistry([]), maxSteps: 4, deferFailureReport: true,
+    initialCandidateRejections: checkpoint,
+    model: { limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "Another wording of the missing result.", finishReason: "stop", toolCalls: [] }) },
+    evaluateCandidate: async () => { assert.fail("Restoring the Step cannot reset an evidence-dependent rejection"); },
+  }), (error: unknown) => error instanceof AppError && error.details?.decisionBasisUnchanged === true);
 });
 
 test("rejected completion candidates are not projected as prior assistant answers during repair", async () => {
@@ -3606,7 +4070,7 @@ test("artifact grace records excessive read-only exploration as advice without v
     grant,
     maxSteps: 1,
     convergenceGraceSteps: 6,
-    progressPolicy: artifactStepToolProgressPolicy(["artifact_path", "artifact_acceptance"]),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_acceptance"], [{ id: "artifact", kind: "code", format: "json", terminalRequired: true }]),
     stepExecutionStrategy: createStepExecutionStrategyProfile("full-catalog"),
     emit: (event) => { events.push(event); },
   });
@@ -3642,7 +4106,7 @@ test("artifact progress policy advises after excessive read-only exploration bef
     parse: (value) => value,
     execute: async (_context, input) => {
       executions.push(`write:${JSON.stringify(input)}`);
-      return JSON.stringify({ path: "outline.json", fileChanges: [{ path: "outline.json", changeType: "created" }] });
+      return JSON.stringify({ path: "outline.json", bytes: 2, fileChanges: [{ path: "outline.json", changeType: "created", bytes: 2 }] });
     },
   };
   const verifyTool: RuntimeTool<unknown> = {
@@ -3655,7 +4119,8 @@ test("artifact progress policy advises after excessive read-only exploration bef
     execute: async (_context, input) => {
       executions.push(`verify:${JSON.stringify(input)}`);
       return JSON.stringify({
-        artifactPath: "outline.json",
+        schema: "agentloop.artifactAcceptance/v1",
+        artifact: { path: "outline.json", kind: "code", bytes: 2 },
         verdict: "accepted",
         evidenceKinds: {
           satisfied: ["artifact_acceptance"],
@@ -3691,8 +4156,8 @@ test("artifact progress policy advises after excessive read-only exploration bef
       }
       if (calls === 6) {
         const semanticState = runtimeStepSemanticState(request.runtimeContext?.content ?? "");
-        assert.equal(semanticState.workProduct.status, "accepted");
-        assert.equal(semanticState.nextAction, "submit_completion_candidate");
+        assert.equal(semanticState.workProduct.status, "deliverable_available");
+        assert.equal(semanticState.nextAction, "verify_existing_artifact");
         assert.equal(request.tools.some((tool) => tool.name === "computer_write_file"), true);
         return { content: "Done and verified for the current step.\nArtifact: outline.json.", finishReason: "stop", toolCalls: [] };
       }
@@ -3710,7 +4175,7 @@ test("artifact progress policy advises after excessive read-only exploration bef
     grant,
     maxSteps: 10,
     convergenceGraceSteps: 0,
-    progressPolicy: artifactStepToolProgressPolicy(["artifact_path", "artifact_acceptance"]),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_acceptance"], [{ id: "artifact", kind: "code", format: "json", terminalRequired: true }]),
     stepExecutionStrategy: createStepExecutionStrategyProfile("full-catalog"),
     shouldConvergeAfterToolStep: (context) => ({
       converge: context.toolEvidence.some((item) => item.toolName === "verify_artifact_acceptance" && !item.isError),
@@ -3748,7 +4213,7 @@ test("artifact progress policy advises verification after artifact evidence with
         path: "report.html",
         artifactReceipt: {
           schema: "agentloop.artifactReceipt/v1",
-          artifact: { path: "report.html", kind: "html" },
+          artifact: { path: "report.html", kind: "html", bytes: 13 },
           evidenceKinds: {
             satisfied: ["artifact_path", "artifact_non_empty"],
             caveated: [],
@@ -3781,7 +4246,7 @@ test("artifact progress policy advises verification after artifact evidence with
       executions.push(`verify:${JSON.stringify(input)}`);
       return JSON.stringify({
         schema: "agentloop.artifactAcceptance/v1",
-        artifact: { path: "report.html", kind: "html" },
+        artifact: { path: "report.html", kind: "html", bytes: 13 },
         verdict: "accepted",
         evidenceKinds: {
           satisfied: ["artifact_acceptance", "artifact_openable", "format_matches_request"],
@@ -3824,7 +4289,7 @@ test("artifact progress policy advises verification after artifact evidence with
     grant,
     maxSteps: 4,
     convergenceGraceSteps: 0,
-    progressPolicy: artifactStepToolProgressPolicy(["artifact_path", "artifact_acceptance"]),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_acceptance"], [{ id: "artifact", kind: "html", format: "html", terminalRequired: true }]),
     shouldConvergeAfterToolStep: (context) => ({
       converge: context.toolEvidence.some((item) => item.toolName === "verify_artifact_acceptance" && !item.isError),
       reason: "artifact_acceptance_observed",
@@ -3853,7 +4318,7 @@ test("artifact execution keeps multi-tool provider choice auto while Runtime evi
       return JSON.stringify({
         path: "poster.png",
         artifactReceipt: {
-          artifact: { path: "poster.png", artifactKind: "image" },
+          artifact: { path: "poster.png", artifactKind: "image", bytes: 128 },
           evidenceKinds: { satisfied: ["artifact_path", "artifact_non_empty", "format_matches_request"] },
         },
       });
@@ -3869,7 +4334,8 @@ test("artifact execution keeps multi-tool provider choice auto while Runtime evi
     execute: async (_context, input) => {
       executions.push(`verify:${JSON.stringify(input)}`);
       return JSON.stringify({
-        artifactPath: "poster.png",
+        schema: "agentloop.artifactAcceptance/v1",
+        artifact: { path: "poster.png", kind: "image", bytes: 128 },
         verdict: "accepted",
         evidenceKinds: {
           satisfied: ["artifact_acceptance", "artifact_openable", "format_matches_request"],
@@ -3892,8 +4358,8 @@ test("artifact execution keeps multi-tool provider choice auto while Runtime evi
         };
       }
       if (calls === 2) {
-        assert.equal(request.toolChoice, undefined);
-        assert.equal(request.tools.length, 0);
+        assert.equal(request.toolChoice, "auto");
+        assert.ok(request.tools.length > 0);
         return { content: "Done and verified for the current step.\nArtifact: poster.png.", finishReason: "stop", toolCalls: [] };
       }
       throw new Error(`unexpected model call ${calls}`);
@@ -3909,10 +4375,7 @@ test("artifact execution keeps multi-tool provider choice auto while Runtime evi
     grant,
     maxSteps: 4,
     convergenceGraceSteps: 0,
-    progressPolicy: artifactStepToolProgressPolicy(
-      ["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"],
-      { expectedArtifactKind: "image" },
-    ),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "image", terminalRequired: true }]),
     shouldConvergeAfterToolStep: (context) => ({
       converge: context.toolEvidence.some((item) => item.toolName === "verify_artifact_acceptance" && !item.isError),
       reason: "artifact_acceptance_observed",
@@ -4051,7 +4514,7 @@ test("artifact progress policy treats generated build scripts as source until a 
       }
       if (calls === 4) {
         const semanticState = runtimeStepSemanticState(request.runtimeContext?.content ?? "");
-        assert.equal(semanticState.nextAction, "submit_completion_candidate");
+        assert.equal(semanticState.nextAction, "verify_existing_artifact");
         assert.deepEqual(semanticState.knownArtifacts.map((artifact) => artifact.path), ["report.html"]);
         return { content: "report.html accepted", finishReason: "stop", toolCalls: [] };
       }
@@ -4069,7 +4532,7 @@ test("artifact progress policy treats generated build scripts as source until a 
     grant,
     maxSteps: 6,
     convergenceGraceSteps: 0,
-    progressPolicy: artifactStepToolProgressPolicy(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"]),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "html", format: "html", terminalRequired: true }]),
     shouldConvergeAfterToolStep: (context) => ({
       converge: context.toolEvidence.some((item) => item.toolName === "verify_artifact_acceptance" && !item.isError),
       reason: "artifact_acceptance_observed",
@@ -4236,7 +4699,7 @@ test("artifact progress policy treats mismatched typed intermediates as source u
       }
       if (calls === 5) {
         const semanticState = runtimeStepSemanticState(request.runtimeContext?.content ?? "");
-        assert.equal(semanticState.nextAction, "submit_completion_candidate");
+        assert.equal(semanticState.nextAction, "verify_existing_artifact");
         assert.deepEqual(semanticState.knownArtifacts.map((artifact) => artifact.path), ["poster.png"]);
         return { content: "poster.png accepted", finishReason: "stop", toolCalls: [] };
       }
@@ -4254,10 +4717,7 @@ test("artifact progress policy treats mismatched typed intermediates as source u
     grant,
     maxSteps: 7,
     convergenceGraceSteps: 0,
-    progressPolicy: artifactStepToolProgressPolicy(
-      ["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"],
-      { expectedArtifactKind: "image" },
-    ),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "image", terminalRequired: true }]),
     shouldConvergeAfterToolStep: (context) => ({
       converge: context.toolEvidence.some((item) => item.toolName === "verify_artifact_acceptance" && !item.isError),
       reason: "artifact_acceptance_observed",
@@ -4304,14 +4764,8 @@ test("artifact progress policy treats DOC and DOCX receipts as the same Word del
     }),
   }];
 
-  const wordPolicy = artifactStepToolProgressPolicy(
-    ["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"],
-    { expectedArtifactKind: "word" },
-  );
-  const documentPolicy = artifactStepToolProgressPolicy(
-    ["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"],
-    { expectedArtifactKind: "document" },
-  );
+  const wordPolicy = artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "word", terminalRequired: true }]);
+  const documentPolicy = artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "document", terminalRequired: true }]);
 
   const legacyAsWord = deriveRuntimeStepEvidenceState({ policy: wordPolicy, evidence: evidenceFor("legacy.doc") });
   const modernAsWord = deriveRuntimeStepEvidenceState({ policy: wordPolicy, evidence: evidenceFor("modern.docx") });
@@ -4327,10 +4781,7 @@ test("artifact progress policy treats DOC and DOCX receipts as the same Word del
 });
 
 test("artifact progress policy keeps a converted mismatched format out of automatic acceptance", () => {
-  const policy = artifactStepToolProgressPolicy(
-    ["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"],
-    { expectedArtifactKind: "html" },
-  );
+  const policy = artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "html", terminalRequired: true }]);
   const state = deriveRuntimeStepEvidenceState({
     policy,
     evidence: [{
@@ -4362,10 +4813,7 @@ test("artifact progress policy keeps a converted mismatched format out of automa
 });
 
 test("artifact progress policy treats requested source code as the deliverable instead of an intermediate", () => {
-  const policy = artifactStepToolProgressPolicy(
-    ["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"],
-    { expectedArtifactKind: "code" },
-  );
+  const policy = artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "code", terminalRequired: true }]);
   const state = deriveRuntimeStepEvidenceState({
     policy,
     evidence: [{
@@ -4393,10 +4841,7 @@ test("artifact progress policy treats requested source code as the deliverable i
 });
 
 test("artifact progress policy never accepts a generator script for a requested audio deliverable", () => {
-  const policy = artifactStepToolProgressPolicy(
-    ["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"],
-    { expectedArtifactKind: "audio" },
-  );
+  const policy = artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "audio", terminalRequired: true }]);
   const state = deriveRuntimeStepEvidenceState({
     policy,
     evidence: [{
@@ -4424,10 +4869,7 @@ test("artifact progress policy never accepts a generator script for a requested 
 });
 
 test("artifact progress policy does not bind a mismatched acceptance receipt to requested code", () => {
-  const policy = artifactStepToolProgressPolicy(
-    ["artifact_path", "artifact_non_empty", "artifact_acceptance", "artifact_openable", "format_matches_request"],
-    { expectedArtifactKind: "code" },
-  );
+  const policy = artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "artifact_openable", "format_matches_request"], [{ id: "artifact", kind: "code", terminalRequired: true }]);
   const state = deriveRuntimeStepEvidenceState({
     policy,
     evidence: [{
@@ -4538,7 +4980,7 @@ test("failed setup does not divert requested code from automatic acceptance", as
           toolCalls: [{ id: "write-player", name: "computer_write_file", arguments: { path: "play_wanfeng.py" } }],
         };
       }
-      assert.equal(request.tools.length, 0);
+      assert.ok(request.tools.length > 0);
       return { content: "play_wanfeng.py 已完成并通过验收。", finishReason: "stop", toolCalls: [] };
     },
   };
@@ -4552,10 +4994,7 @@ test("failed setup does not divert requested code from automatic acceptance", as
     tools: new ToolRegistry([runTool, writeTool, verifyTool]),
     grant,
     maxSteps: 8,
-    progressPolicy: artifactStepToolProgressPolicy(
-      ["artifact_path", "artifact_non_empty", "artifact_acceptance", "artifact_openable", "format_matches_request"],
-      { expectedArtifactKind: "code" },
-    ),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "artifact_openable", "format_matches_request"], [{ id: "artifact", kind: "code", terminalRequired: true }]),
     emit: (event) => { events.push(event); },
     evaluateCandidate: async () => ({ approved: true, feedback: "" }),
   });
@@ -4568,10 +5007,7 @@ test("failed setup does not divert requested code from automatic acceptance", as
 });
 
 test("artifact progress policy treats a successful PPTX acceptance receipt as the presentation deliverable", () => {
-  const policy = artifactStepToolProgressPolicy(
-    ["artifact_path", "artifact_non_empty", "artifact_acceptance", "artifact_openable", "format_matches_request"],
-    { expectedArtifactKind: "presentation" },
-  );
+  const policy = artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "artifact_openable", "format_matches_request"], [{ id: "artifact", kind: "presentation", terminalRequired: true }]);
   const state = deriveRuntimeStepEvidenceState({
     policy,
     evidence: [{
@@ -4607,10 +5043,7 @@ test("artifact progress policy treats a successful PPTX acceptance receipt as th
 });
 
 test("a later hashless artifact write invalidates an earlier acceptance receipt", () => {
-  const policy = artifactStepToolProgressPolicy(
-    ["artifact_path", "artifact_non_empty", "artifact_acceptance", "artifact_openable", "format_matches_request"],
-    { expectedArtifactFormat: "html" },
-  );
+  const policy = artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "artifact_openable", "format_matches_request"], [{ id: "artifact", kind: "html", format: "html", terminalRequired: true }]);
   const writeEvidence = (toolCallId: string, sha256?: string) => ({
     toolCallId,
     toolName: "computer_write_file",
@@ -4722,10 +5155,7 @@ test("agent loop rejects an HTML acceptance profile before it can self-validate 
     tools: new ToolRegistry([verifyTool]),
     grant,
     maxSteps: 3,
-    progressPolicy: artifactStepToolProgressPolicy(
-      ["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"],
-      { expectedArtifactKind: "presentation", expectedArtifactFormat: "pptx" },
-    ),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "presentation", format: "pptx", terminalRequired: true }]),
     evaluateCandidate: async () => ({ approved: true, feedback: "" }),
     emit: (event) => { events.push(event); },
   });
@@ -4736,7 +5166,7 @@ test("agent loop rejects an HTML acceptance profile before it can self-validate 
   assert.match(rejected?.data.reason ?? "", /target mismatch.*html_ppt.*pptx/);
 });
 
-test("agent loop permits Markdown verification for a structured Markdown target despite a legacy XLSX projection", async () => {
+test("agent loop permits Markdown verification for its structured target alongside an XLSX target", async () => {
   let verificationExecutions = 0;
   let turns = 0;
   const model: ModelAdapter = {
@@ -4770,17 +5200,10 @@ test("agent loop permits Markdown verification for a structured Markdown target 
     tools: new ToolRegistry([verifyTool]),
     grant,
     maxSteps: 3,
-    progressPolicy: artifactStepToolProgressPolicy(
-      ["artifact_acceptance"],
-      {
-        expectedArtifactKind: "spreadsheet",
-        expectedArtifactFormat: "xlsx",
-        artifactTargets: [
-          { id: "qc-report", kind: "document", format: "markdown", terminalRequired: true },
-          { id: "ods-workbook", kind: "spreadsheet", format: "xlsx", terminalRequired: true },
-        ],
-      },
-    ),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_acceptance"], [
+      { id: "qc-report", kind: "document", format: "markdown", terminalRequired: true },
+      { id: "ods-workbook", kind: "spreadsheet", format: "xlsx", terminalRequired: true },
+    ]),
     evaluateCandidate: async () => ({ approved: true, feedback: "" }),
     emit: (event) => { events.push(event); },
   });
@@ -4911,7 +5334,7 @@ test("artifact progress policy allows diagnostic-driven intermediate source repa
         };
       }
       if (calls === 5) {
-        assert.equal(request.tools.length, 0);
+        assert.ok(request.tools.length > 0);
         return { content: "poster.png accepted", finishReason: "stop", toolCalls: [] };
       }
       throw new Error(`unexpected model call ${calls}`);
@@ -4928,10 +5351,7 @@ test("artifact progress policy allows diagnostic-driven intermediate source repa
     grant,
     maxSteps: 7,
     convergenceGraceSteps: 0,
-    progressPolicy: artifactStepToolProgressPolicy(
-      ["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"],
-      { expectedArtifactKind: "image" },
-    ),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "image", terminalRequired: true }]),
     shouldConvergeAfterToolStep: (context) => ({
       converge: context.toolEvidence.some((item) => item.toolName === "verify_artifact_acceptance" && !item.isError),
       reason: "artifact_acceptance_observed",
@@ -5085,10 +5505,7 @@ test("artifact progress policy does not require a semantic source receipt after 
     maxSteps: 6,
     convergenceGraceSteps: 0,
     stepExecutionStrategy: createStepExecutionStrategyProfile("full-catalog"),
-    progressPolicy: artifactStepToolProgressPolicy(
-      ["source_summary", "artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"],
-      { expectedArtifactKind: "html" },
-    ),
+    progressPolicy: artifactProgressPolicyForTest(["source_summary", "artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "html", terminalRequired: true }]),
     shouldConvergeAfterToolStep: (context) => ({
       converge: context.toolEvidence.some((item) => item.toolName === "verify_artifact_acceptance" && !item.isError),
       reason: "artifact_acceptance_observed",
@@ -5247,7 +5664,7 @@ test("artifact progress policy allows a targeted rebase read after patch precond
         };
       }
       if (calls === 6) {
-        assert.equal(request.tools.length, 0);
+        assert.ok(request.tools.length > 0);
         return { content: "poster.png accepted", finishReason: "stop", toolCalls: [] };
       }
       throw new Error(`unexpected model call ${calls}`);
@@ -5264,10 +5681,7 @@ test("artifact progress policy allows a targeted rebase read after patch precond
     grant,
     maxSteps: 8,
     convergenceGraceSteps: 0,
-    progressPolicy: artifactStepToolProgressPolicy(
-      ["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"],
-      { expectedArtifactKind: "image" },
-    ),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "image", terminalRequired: true }]),
     shouldConvergeAfterToolStep: (context) => ({
       converge: context.toolEvidence.some((item) => item.toolName === "verify_artifact_acceptance" && !item.isError),
       reason: "artifact_acceptance_observed",
@@ -5371,7 +5785,7 @@ test("artifact diagnostics advise source repair without vetoing a targeted rerea
     grant,
     maxSteps: 10,
     convergenceGraceSteps: 0,
-    progressPolicy: artifactStepToolProgressPolicy(["artifact_path", "artifact_acceptance"]),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_acceptance"], [{ id: "artifact", kind: "code", format: "json", terminalRequired: true }]),
     emit: (event) => { events.push(event); },
   });
 
@@ -5470,7 +5884,7 @@ test("artifact diagnostics retain a read-only grace turn as advice after a concr
     grant,
     maxSteps: 5,
     convergenceGraceSteps: 0,
-    progressPolicy: artifactStepToolProgressPolicy(["artifact_path", "artifact_acceptance"]),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_acceptance"], [{ id: "artifact", kind: "code", format: "json", terminalRequired: true }]),
     emit: (event) => { events.push(event); },
   });
 
@@ -5716,16 +6130,16 @@ test("a looping model reaches the real hard limit when it repeats authorized too
       && (error as { code: unknown }).code === "RUN_LIMIT_EXCEEDED"
       && (error as unknown as { message: string }).message.includes("Run exceeded its 6-step limit"),
   );
-  // The sixth and final turn is reserved for no-tool convergence; all five
-  // preceding authorized repeated calls still execute.
-  assert.equal(executions, 5);
+  // All six authorized calls execute, including the final convergence turn;
+  // repeated production calls do not receive an observer continuation.
+  assert.equal(executions, 6);
   assert.equal(events.filter((event) => event.type === "loop.no_progress").length, 0);
   assert.equal(events.filter((event) => event.type === "loop.limit_exceeded").length, 1);
   const limitEvent = events.find((event) => event.type === "loop.limit_exceeded");
   assert.equal(limitEvent?.data.stalled, false);
 });
 
-test("a converged turn that emits an unexecuted tool invocation gets one no-tool repair before assessment", async () => {
+test("a converged turn that emits an unexecuted tool invocation gets one candidate repair before assessment", async () => {
   let executions = 0;
   let assessments = 0;
   const tool: RuntimeTool<unknown> = {
@@ -5770,7 +6184,7 @@ test("a converged turn that emits an unexecuted tool invocation gets one no-tool
   assert.equal(events.filter((event) => event.type === "loop.limit_exceeded").length, 0);
 });
 
-test("a converged Kimi-style text tool invocation gets one no-tool repair before assessment", async () => {
+test("a converged Kimi-style text tool invocation gets one candidate repair before assessment", async () => {
   let executions = 0;
   let assessments = 0;
   const tool: RuntimeTool<unknown> = {
@@ -5814,7 +6228,10 @@ test("a converged Kimi-style text tool invocation gets one no-tool repair before
   assert.equal(events.some((event) => event.type === "candidate.approved"), true);
 });
 
-test("a no-tool candidate with embedded provider tool protocol is rejected before assessment", async () => {
+for (const textInvocation of [
+  '我需要重新生成。<|tool_calls_section_begin|><|tool_call_begin|>functions.web_research:0<|tool_call_argument_begin|>{"query":"test"}<|tool_call_end|><|tool_calls_section_end|>',
+  '<｜DSML｜ calls>\n<｜DSML｜ invoke name="computer_run_command">\n<｜DSML｜ parameter name="command">node</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>',
+]) test("a no-tool candidate with embedded provider tool protocol is rejected before assessment", async () => {
   let assessments = 0;
   const events: RuntimeEvent[] = [];
   const grant = makeGrant([]);
@@ -5823,9 +6240,7 @@ test("a no-tool candidate with embedded provider tool protocol is rejected befor
       runId: grant.runId,
       systemPrompt: "Answer directly.",
       input: "regenerate the artifact",
-      model: new TextToolInvocationOnlyModel(
-        '我需要重新生成。<|tool_calls_section_begin|><|tool_call_begin|>functions.web_research:0<|tool_call_argument_begin|>{"query":"test"}<|tool_call_end|><|tool_calls_section_end|>',
-      ),
+      model: new TextToolInvocationOnlyModel(textInvocation),
       tools: new ToolRegistry([]),
       grant,
       maxSteps: 1,
@@ -5963,7 +6378,7 @@ test("an invalid final convergence candidate receives bounded repair grace befor
           toolCalls: [{ id: "read-1", name: "read_evidence", arguments: {} }],
         };
       }
-      assert.deepEqual(request.tools, []);
+      assert.ok(request.tools.length > 0);
       if (calls < 4) {
         return { content: internalMarkup, finishReason: "stop", toolCalls: [] };
       }
@@ -6069,7 +6484,7 @@ test("convergence keeps tools available until every receipt-backed evidence obli
           toolCalls: [{ id: "aggregate-1", name: "aggregate_table", arguments: {} }],
         };
       }
-      assert.deepEqual(request.tools, []);
+      assert.ok(request.tools.length > 0);
       return {
         content: "已按责任人完成任务数聚合，并保留了数据范围说明。",
         finishReason: "stop",
@@ -6253,7 +6668,7 @@ test("per-tool search quota rejects excess searches and converges from the bound
           })),
         };
       }
-      assert.deepEqual(request.tools, []);
+      assert.ok(request.tools.length > 0);
       return { content: "已基于三轮检索结果完成摘要，并标注尚未核实的部分。", finishReason: "stop", toolCalls: [] };
     },
   };
@@ -6550,7 +6965,7 @@ test("progress policy advises after an intermediate artifact read without vetoin
       return JSON.stringify({
         path: "poster.png",
         artifactReceipt: {
-          artifact: { path: "poster.png", artifactKind: "image" },
+          artifact: { path: "poster.png", artifactKind: "image", bytes: 128 },
           evidenceKinds: { satisfied: ["artifact_path", "artifact_non_empty", "format_matches_request"] },
         },
       });
@@ -6567,7 +6982,7 @@ test("progress policy advises after an intermediate artifact read without vetoin
       executions.push(`verify:${JSON.stringify(input)}`);
       return JSON.stringify({
         artifactReceipt: {
-          artifact: { path: "poster.png", artifactKind: "image", acceptanceProfile: "image" },
+          artifact: { path: "poster.png", artifactKind: "image", acceptanceProfile: "image", bytes: 128 },
           evidenceKinds: { satisfied: ["artifact_acceptance", "artifact_openable", "format_matches_request"] },
         },
       });
@@ -6610,7 +7025,7 @@ test("progress policy advises after an intermediate artifact read without vetoin
         return { content: "", finishReason: "tool_calls", toolCalls: [call] };
       }
       if (calls === 4) {
-        assert.equal(request.tools.length, 0);
+        assert.ok(request.tools.length > 0);
         return { content: "poster.png accepted", finishReason: "stop", toolCalls: [] };
       }
       throw new Error(`unexpected model call ${calls}`);
@@ -6626,10 +7041,7 @@ test("progress policy advises after an intermediate artifact read without vetoin
     grant,
     maxSteps: 6,
     convergenceGraceSteps: 0,
-    progressPolicy: artifactStepToolProgressPolicy(
-      ["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"],
-      { expectedArtifactKind: "image" },
-    ),
+    progressPolicy: artifactProgressPolicyForTest(["artifact_path", "artifact_non_empty", "artifact_acceptance", "format_matches_request"], [{ id: "artifact", kind: "image", terminalRequired: true }]),
     shouldConvergeAfterToolStep: (context) => ({
       converge: context.toolEvidence.some((item) => item.toolName === "verify_artifact_acceptance" && !item.isError),
       reason: "artifact_acceptance_observed",
@@ -6737,7 +7149,7 @@ class ConvergenceScenarioModel implements ModelAdapter {
         toolCalls: [{ id: "collect-1", name: "collect_evidence", arguments: {} }],
       };
     }
-    assert.deepEqual(request.tools, []);
+    assert.ok(request.tools.length > 0);
     assert.match(request.runtimeContext?.content ?? "", /runtime_convergence/);
     assert.equal(request.maxOutputTokens, 4_096);
     const evidence = request.messages.find((message) => message.role === "tool" && message.name === "collect_evidence");
@@ -6772,7 +7184,7 @@ class FinalEvidenceAtLimitModel implements ModelAdapter {
         toolCalls: [{ id: "accept-1", name: "verify_artifact_acceptance", arguments: { artifactPath: "poster.png" } }],
       };
     }
-    assert.deepEqual(request.tools, []);
+    assert.ok(request.tools.length > 0);
     assert.match(request.runtimeContext?.content ?? "", /runtime_convergence/);
     return {
       content: "poster.png accepted with artifact_acceptance evidence",
@@ -6796,7 +7208,7 @@ class LengthCompletionRepairModel implements ModelAdapter {
       };
     }
     if (this.calls === 2) {
-      assert.deepEqual(request.tools, []);
+      assert.ok(request.tools.length > 0);
       return {
         content: "long incomplete candidate",
         finishReason: "length",
@@ -6841,7 +7253,7 @@ class EmptyThenConvergedModel implements ModelAdapter {
         toolCalls: [{ id: "collect-1", name: "collect_evidence", arguments: {} }],
       };
     }
-    assert.deepEqual(request.tools, []);
+    assert.ok(request.tools.length > 0);
     assert.equal(request.maxOutputTokens, 4_096);
     if (this.calls === 2) {
       return { content: "", finishReason: "stop", toolCalls: [] };
@@ -6933,7 +7345,7 @@ class EarlyConvergenceModel implements ModelAdapter {
         toolCalls: [{ id: "render-1", name: "render", arguments: {} }],
       };
     }
-    assert.deepEqual(request.tools, []);
+    assert.ok(request.tools.length > 0);
     assert.match(request.runtimeContext?.content ?? "", /runtime_convergence/);
     return {
       content: "poster artifact ready; evidence: render",
@@ -6980,7 +7392,7 @@ class ConvergedToolInvocationModel implements ModelAdapter {
         toolCalls: [{ id: "render-1", name: "render", arguments: {} }],
       };
     }
-    assert.deepEqual(request.tools, []);
+    assert.ok(request.tools.length > 0);
     if (this.calls === 2) {
       assert.match(request.runtimeContext?.content ?? "", /runtime_convergence/);
     }
@@ -7296,6 +7708,87 @@ function runtimeStepSemanticState(content: string): {
     readonly requiredWorkflowAction?: { readonly actionId: string };
   };
 }
+
+for (const recovered of [false, true]) {
+  test(`a bounded probe permits reassessment only when observations change: recovered=${recovered}`, async () => {
+    const grant = makeGrant(["read_source"]);
+    let calls = 0, reads = 0, assessments = 0;
+    const events: RuntimeEvent[] = [];
+    const operation = () => runAgentLoop({ runId: grant.runId, grant, systemPrompt: "Read the source.", input: "Report the total.",
+      maxSteps: 8, deferFailureReport: true, emit: event => { events.push(event); },
+      tools: new ToolRegistry([{
+        name: "read_source", description: "Read a source", inputSchema: { type: "object" }, executionMode: "parallel",
+        replaySafe: true, parse: value => value, execute: async () => {
+          reads += 1;
+          return recovered && reads === 2 ? { exitCode: 0, stdout: '{"total":42}', stderr: "" }
+            : { exitCode: 1, stdout: '{"status":"unavailable"}', stderr: "" };
+        },
+      }]),
+      model: { limits: TEST_MODEL_LIMITS, complete: async () => {
+        calls += 1;
+        return calls % 2 === 1 ? { content: "", finishReason: "tool_calls", toolCalls: [{
+          id: `read-${calls}`, name: "read_source", arguments: {},
+        }] } : { content: calls === 2 ? "The source is unavailable." : recovered ? "The total is 42." : "Still unable to read the source.",
+          finishReason: "stop", toolCalls: [] };
+      } },
+      evaluateCandidate: async () => {
+        assessments += 1;
+        return reads === 2 && recovered ? { approved: true, feedback: "The observed total is delivered." }
+          : { approved: false, feedback: "A source observation is still required.", failedBoundary: {
+            stepId: "read", missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: [],
+            suggestedRepairShape: "repair_leaf", repairPrerequisite: "new_observation",
+          } };
+      },
+    });
+    if (recovered) assert.equal((await operation()).output, "The total is 42.");
+    else await assert.rejects(operation, (error: unknown) => error instanceof AppError
+      && error.code === "STEP_NOT_COMPLETED" && error.details?.decisionBasisUnchanged === true);
+    assert.equal(reads, 2);
+    assert.equal(calls, 4);
+    assert.equal(assessments, recovered ? 2 : 1);
+  });
+}
+
+test("a changed-condition prerequisite hands off to the existing Recovery boundary immediately", async () => {
+  const grant = makeGrant([]);
+  let assessments = 0, calls = 0;
+  const events: RuntimeEvent[] = [];
+  await assert.rejects(() => runAgentLoop({ runId: grant.runId, grant, systemPrompt: "Use observed facts.", input: "Read the source.",
+    maxSteps: 8, deferFailureReport: true, tools: new ToolRegistry([]), emit: event => { events.push(event); },
+    model: { limits: TEST_MODEL_LIMITS, complete: async () => {
+      calls += 1; return { content: "The source requires a changed condition.", finishReason: "stop", toolCalls: [] };
+    } },
+    evaluateCandidate: async () => {
+      assessments += 1;
+      return { approved: false, feedback: "Recovery must select an alternative or stop.", failedBoundary: {
+        stepId: "read", missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: [],
+        suggestedRepairShape: "repair_leaf", repairPrerequisite: "external_change",
+      } };
+    },
+  }), (error: unknown) => error instanceof AppError && error.code === "STEP_NOT_COMPLETED"
+    && error.details?.repairExhausted === true);
+  assert.equal(calls, 1);
+  assert.equal(assessments, 1);
+  assert.equal(events.find(event => event.type === "candidate.repair_stopped")?.data.reason, "assessment_requires_changed_conditions");
+});
+
+test("an evidence-independent interpretation can be corrected without another source action", async () => {
+  const grant = makeGrant([]);
+  let calls = 0, assessments = 0;
+  const result = await runAgentLoop({ runId: grant.runId, grant, systemPrompt: "Interpret the observed total 42.", input: "Report the total.",
+    maxSteps: 4, tools: new ToolRegistry([]),
+    model: { limits: TEST_MODEL_LIMITS, complete: async () => ({ content: ++calls === 1 ? "The total is 24." : "The total is 42.",
+      finishReason: "stop", toolCalls: [] }) },
+    evaluateCandidate: async candidate => {
+      assessments += 1;
+      return { approved: candidate.output.includes("42"), feedback: "Correct the interpretation of the observed total.",
+        failedBoundary: { stepId: "answer", missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: [],
+          suggestedRepairShape: "repair_leaf", repairPrerequisite: "existing_evidence" } };
+    },
+  });
+  assert.equal(result.output, "The total is 42.");
+  assert.equal(assessments, 2);
+});
 
 function makeGrant(toolNames: readonly string[]): CapabilityGrant {
   return {

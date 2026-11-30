@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { AppDatabase } from "../src/storage/database.ts";
 import { HumanLoopRepository } from "../src/runtime/human-loop.ts";
-import { recoveryProposalSuccessCriteria, RunService } from "../src/runtime/run-service.ts";
+import { recoveryProposalSuccessCriteria, repairLeafForFailedBoundary, RunService } from "../src/runtime/run-service.ts";
 import { admitPlan } from "../src/planning/admission.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
@@ -20,6 +20,39 @@ import { AppError } from "../src/shared/errors.ts";
 import { TEST_MODEL_LIMITS, approvingTestAssessor, singleStepTestPlanner } from "./runtime-test-helpers.ts";
 import type { ModelInvocation, ModelResponse } from "../src/runtime/contracts.ts";
 import type { RuntimeEvent, RuntimeTool } from "../src/index.ts";
+import { ModelStepAssessor } from "../src/planning/assessor.ts";
+
+for (const unavailable of [false, true]) test(`HIL recovery registers the canonical terminal outcome once; unavailable Memory=${unavailable}`, async t => {
+  const database = new AppDatabase(":memory:"); t.after(() => database.close());
+  let calls = 0;
+  const enqueued: { runId: string; terminalCommitRef: string }[] = [];
+  const runs = new RunService({ database, skills: new SkillService(database), plannerFactory: singleStepTestPlanner,
+    assessorFactory: approvingTestAssessor,
+    memory: { name: "test", recall: async () => undefined, commitExplicit: async () => ({ kind: "not_applicable" }),
+      enqueueSettlement: async input => {
+        const outcome = await database.prepare("SELECT result_ref FROM run_outcomes WHERE run_id = ?").get(input.runId) as { result_ref: string };
+        assert.equal(input.terminalCommitRef, outcome.result_ref, "enqueue sees the committed result, not a provisional tool receipt");
+        enqueued.push(input);
+        if (unavailable) throw new Error("memory temporarily unavailable");
+        return { kind: "enqueued", settlementJobId: "job", enqueuedAt: 1 };
+      } },
+    modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => ++calls === 1
+      ? { content: "", finishReason: "tool_calls", toolCalls: [{ id: "choose", name: HUMAN_LOOP_TOOL_NAME, arguments: {
+        kind: "selection", title: "Select source", prompt: "Choose source", rationale: "User chooses the current scope", evidenceRefs: [],
+        responseSchema: { type: "select", minSelections: 1, maxSelections: 1, options: [{ id: "group", label: "Group" }] }, resume: { mode: "continue_step" },
+      } }] }
+      : { content: "Current scope query completed", finishReason: "stop", toolCalls: [] } }),
+  });
+  const run = await runs.execute("alice", "Query the selected source");
+  const request = await waitForHumanLoop(runs, "alice", run.id, "test-step");
+  assert.deepEqual(enqueued, [], "a paused Run is not a learning case yet");
+  await runs.respondHumanLoop("alice", run.id, request.id, ["group"], request.revision);
+  assert.equal((await waitForRunCompletion(runs, "alice", run.id)).status, "completed");
+  assert.equal(enqueued.length, 1);
+  const events = await runs.events("alice", run.id);
+  assert.ok(events.some(event => event.type === "run.completed" && event.data.recovered === true));
+  assert.ok(events.some(event => event.type === (unavailable ? "memory.settlement_enqueue_failed" : "memory.settlement_enqueued")));
+});
 
 test("recovery proposals let Admission derive delivery-target criteria exactly once", () => {
   const targetId = "data-distribution-analysis";
@@ -92,10 +125,17 @@ test("an assessment gap cannot become a Recovery approval even when it carries e
   try {
     const owner = { user: { id: "user-recovery-evidence-projection" } };
     const reusableEvidenceRefs = Array.from({ length: 90 }, (_, index) => `tool-call-${String(index + 1).padStart(2, "0")}`);
+    let observed = false;
     const runs = new RunService({
-      database, skills: new SkillService(database), tools: [], plannerFactory: singleStepTestPlanner,
+      database, skills: new SkillService(database), tools: [{ name: "observe_fixture", description: "Read a neutral fixture",
+        inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true, parse: value => value, execute: async () => ({ observed: true }) }],
+      plannerFactory: singleStepTestPlanner,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS,
-        complete: async () => ({ content: "candidate requiring user direction", finishReason: "stop" as const, toolCalls: [] }) }),
+        complete: async () => {
+          if (!observed) { observed = true; return { content: "", finishReason: "tool_calls" as const,
+            toolCalls: reusableEvidenceRefs.map(id => ({ id, name: "observe_fixture", arguments: {} })) }; }
+          return { content: "candidate requiring user direction", finishReason: "stop" as const, toolCalls: [] };
+        } }),
       assessorFactory: () => ({ assess: async (input) => ({
         ...await approvingTestAssessor().assess(input), approved: false,
         criteria: input.step.successCriteria.map((criterion) => ({ criterionId: criterion.id, satisfied: false,
@@ -221,6 +261,121 @@ test("HumanLoopRepository persists a typed request and accepts exactly one schem
   } finally { database.close(); }
 });
 
+test("an empty optional selection does not create an exact decision", async () => {
+  const database = new AppDatabase(":memory:");
+  try {
+    await new RunRepository(database).insertRun({ id: "run-empty-selection", ownerUserId: "user-hil", allowDangerousTools: false, input: "choose", createdAt: Date.now() });
+    const loops = new HumanLoopRepository(database);
+    const request = await loops.create({ runId: "run-empty-selection", origin: "tool", kind: "selection", title: "Choose", prompt: "Choose or leave empty", rationale: "Partial options", evidenceRefs: [],
+      responseSchema: { type: "select", minSelections: 0, maxSelections: 1, options: [{ id: "a", label: "A", identityRefs: ["identity-a"] }] }, resume: { mode: "continue_step" } });
+    await loops.respond({ requestId: request.id, runId: "run-empty-selection", actorUserId: "user-hil", expectedRevision: request.revision, value: [] });
+    const decision = await database.prepare("SELECT payload_json FROM run_events WHERE run_id = ? AND type = 'decision.committed'").get("run-empty-selection");
+    assert.equal(decision, undefined);
+    assert.equal(await loops.current("run-empty-selection"), undefined);
+  } finally { database.close(); }
+});
+
+test("accepted selection, form and confirmation survive resume, independent assessment and replacement repair steps", async () => {
+  const database = new AppDatabase(":memory:");
+  const userId = "user-authority-test";
+  const originalInput = "为我选定的分公司写一段欢迎词";
+  const requests = [
+    { kind: "selection", title: "选择主体", prompt: "确认欢迎词面向哪个主体？", rationale: "主体不同", evidenceRefs: [],
+      responseSchema: { type: "select", minSelections: 1, maxSelections: 1, options: [
+        { id: "parent", label: "母公司", identityRefs: ["parent-code"] },
+        { id: "branch", label: "西南分公司", identityRefs: ["branch-code"] },
+      ] }, resume: { mode: "continue_step" } },
+    { kind: "input", title: "补充范围", prompt: "欢迎词需要包含哪些内容？", rationale: "范围待确认", evidenceRefs: [],
+      responseSchema: { type: "form", fields: [{ id: "scope", label: "内容范围", valueType: "textarea", required: true }] },
+      resume: { mode: "continue_step" } },
+    { kind: "confirmation", title: "确认范围", prompt: "仅为选定分公司写欢迎词，是否继续？", rationale: "确认范围", evidenceRefs: [],
+      responseSchema: { type: "confirm", acceptLabel: "继续", rejectLabel: "取消" }, resume: { mode: "continue_step" } },
+  ];
+  const answers = [["branch"], { scope: "只写选定分公司，不添加未提供的事实" }, true];
+  let executionCalls = 0;
+  let assessments = 0;
+  let recoveryPlanned = false;
+  let revisionAssessed = false;
+  let lastAuthority: unknown;
+  try {
+    const runs = new RunService({ database, skills: new SkillService(database), plannerFactory: singleStepTestPlanner,
+      assessorFactory: model => new ModelStepAssessor(model),
+      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, async complete(invocation) {
+        if (invocation.tools[0]?.name === "submit_recovery_decision") {
+          const context = JSON.parse(invocation.runtimeContext!.content);
+          assert.deepEqual(context.userAuthority, lastAuthority);
+          const repair = repairLeafForFailedBoundary(context.currentPlan.steps.find((step: any) => step.id === context.failedBoundary.stepId),
+            context.failedBoundary, context.currentPlan.version);
+          recoveryPlanned = true;
+          return { content: "", finishReason: "tool_calls" as const, toolCalls: [{ id: "recovery", name: "submit_recovery_decision", arguments: {
+            actionId: context.recoveryAction.id, expectedActionRevision: context.recoveryAction.revision, decision: "revise_plan",
+            rationale: "Write the greeting for the same user-selected branch.", evidenceRefs: [],
+            planRevision: { retainedStepIds: [], schema: "agentloop.outcomePlan/v2", shape: "recovery_patch", goal: context.currentPlan.goal,
+              selectedSkillIds: [], steps: [{ ...repair, targetIds: repair.targetIds ?? [],
+                successCriteria: repair.successCriteria.map(({ basis, ...criterion }) => ({ ...criterion,
+                  ...(basis === undefined ? {} : { basis: { kind: basis.kind, targetIds: basis.targetIds, rationale: basis.rationale } }),
+                })),
+              }] },
+          } }] };
+        }
+        if (invocation.tools[0]?.name === "submit_plan_revision_assessment") {
+          const context = JSON.parse(invocation.runtimeContext!.content);
+          assert.deepEqual(context.userAuthority, lastAuthority);
+          assert.notEqual(context.proposedPlan.steps[0].id, "test-step");
+          revisionAssessed = true;
+          return { content: "", finishReason: "tool_calls" as const, toolCalls: [{ id: "revision", name: "submit_plan_revision_assessment",
+            arguments: { approved: true, feedback: "The repair preserves the accepted HIL scope.", evidenceRefs: [] } }] };
+        }
+        if (invocation.phase === "assessment") {
+          const context = JSON.parse(invocation.runtimeContext!.content.match(/<assessment_context source="server">\n([^\n]+)\n/)![1]!);
+          assert.deepEqual(context.userAuthority, lastAuthority);
+          assert.equal(context.userAuthority.originalUserInput, originalInput);
+          assert.deepEqual(context.userAuthority.humanLoopAnswers.map((item: any) => item.value), answers);
+          assert.deepEqual(context.userAuthority.decisionLedger[0].selectedOptions.map((item: any) => item.id), ["branch"]);
+          assert.equal(JSON.stringify(context.userAuthority).includes("parent-code"), false);
+          assessments++;
+          const satisfied = assessments > 1;
+          const schema = invocation.tools[0]!.inputSchema as any;
+          return { content: "", finishReason: "tool_calls" as const, toolCalls: [{ id: "assess", name: "submit_assessment", arguments: {
+            criteria: schema.properties.criteria.items.properties.criterionId.enum.map((criterionId: string) => ({ criterionId, satisfied,
+              rationale: satisfied ? "The greeting addresses the confirmed subject." : "Deliver the greeting rather than its outline.", evidenceRefs: ["candidateOutput"],
+              contractCheck: { status: "valid", rationale: "The original source constraint and accepted HIL answers define the scope." } })),
+            skills: [], feedback: satisfied ? "Selected subject delivered" : "Write the greeting for the selected branch.",
+            failedBoundary: satisfied ? null : { stepId: context.step.id, missingEvidenceKinds: [], violatedSkillRequirements: [],
+              reusableEvidenceRefs: [], suggestedRepairShape: "revise_plan" }, concernResolutions: [],
+          } }] };
+        }
+        const context = JSON.parse(invocation.runtimeContext!.content.match(/<execution_context source="server">\n([^\n]+)\n/)![1]!);
+        assert.equal(context.userAuthority.originalUserInput, originalInput);
+        assert.equal(context.userAuthority.humanLoopAnswers.length, Math.min(executionCalls, answers.length));
+        assert.deepEqual(context.userAuthority.humanLoopAnswers.map((item: any) => item.value), answers.slice(0, executionCalls));
+        lastAuthority = context.userAuthority;
+        const requirement = requests[executionCalls++];
+        if (requirement !== undefined) return { content: "", finishReason: "tool_calls" as const,
+          toolCalls: [{ id: `ask-${executionCalls}`, name: HUMAN_LOOP_TOOL_NAME, arguments: requirement }] };
+        return { content: assessments === 0 ? "西南分公司欢迎词提纲" : "欢迎西南分公司的各位同事！", finishReason: "stop" as const, toolCalls: [] };
+      } }), maxSteps: 8,
+    });
+    const run = await runs.execute(userId, originalInput);
+    for (const answer of answers) {
+      const request = await waitForHumanLoop(runs, userId, run.id, "test-step");
+      await runs.whenRunIdle(run.id);
+      await runs.respondHumanLoop(userId, run.id, request.id, answer, request.revision);
+    }
+    const completed = await waitForRunCompletion(runs, userId, run.id);
+    assert.equal(completed.status, "completed", JSON.stringify({ code: completed.errorCode,
+      tail: (await runs.events(userId, run.id)).filter(event => /failed|rejected/.test(event.type)).slice(-4) }));
+    assert.equal(assessments, 2);
+    assert.equal(recoveryPlanned, true);
+    assert.equal(revisionAssessed, true);
+    assert.equal(executionCalls, 5);
+    const persisted = await new HumanLoopRepository(database).answers(run.id);
+    assert.deepEqual(persisted.map(answer => answer.question.responseType), ["select", "form", "confirm"]);
+    assert.ok(persisted.every((answer, index) => index === 0 || answer.eventSeq > persisted[index - 1]!.eventSeq));
+    assert.equal((await new HumanLoopRepository(database).answers("other-run")).length, 0);
+  } finally { database.close(); }
+});
+
 test("generic request_human_loop Tool stops the loop before a completion candidate", async () => {
   const grant = createCapabilityGrant({ actorUserId: "user-hil", runId: "run-hil-tool", depth: 0, allowedToolNames: [HUMAN_LOOP_TOOL_NAME], allowedSkillIds: [] });
   await assert.rejects(() => runAgentLoop({
@@ -341,7 +496,7 @@ test("a repeatedly malformed request_human_loop call fails closed after its boun
   assert.equal(events.some((event) => event.type === "human_loop.required"), false);
 });
 
-test("a projected Skill command HIL signal pauses before the next model call", async () => {
+test("a server-promoted Skill command HIL signal pauses before the next model call", async () => {
   const grant = createCapabilityGrant({ actorUserId: "user-hil", runId: "run-hil-command", depth: 0, allowedToolNames: ["computer_run_command"], allowedSkillIds: [] });
   const requirement = {
     kind: "selection" as const,
@@ -357,11 +512,8 @@ test("a projected Skill command HIL signal pauses before the next model call", a
     parse: () => ({}),
     execute: async () => ({
       exitCode: 0,
-      stdout: JSON.stringify({
-        schema: "agentloop.commandOutputProjection/v1",
-        stream: "stdout",
-        controlSignals: [{ schema: "agentloop.runtimeControlSignal/v1", kind: "human_loop", requirement }],
-      }),
+      stdout: JSON.stringify({ humanLoopRequirement: requirement }),
+      controlSignals: [{ schema: "agentloop.runtimeControlSignal/v1", kind: "human_loop", requirement }],
     }),
   };
   const events: RuntimeEvent[] = [];
@@ -457,7 +609,7 @@ test("a resumed Step that pauses again creates a new HIL Recovery Action for tha
           stepId: input.step.id,
           attempt: input.attempt,
           approved: true,
-          criteria: input.step.successCriteria.map((criterion) => ({ criterionId: criterion.id, satisfied: true, evidenceRefs: ["candidate"] })),
+          criteria: input.step.successCriteria.map((criterion) => ({ criterionId: criterion.id, satisfied: true, evidenceRefs: ["candidateOutput"] })),
           skills: [],
           evidenceDigest: "approved",
           feedback: "approved",
@@ -551,7 +703,12 @@ test("resumed Human-in-the-Loop artifact delivery updates canonical targets befo
 
     assert.equal(completed.status, "completed");
     assert.equal(outcome?.status, "completed");
-    assert.equal(outcome?.reason_code, "plan_assessed_and_completed");
+    assert.equal(outcome?.reason_code, "completed_with_unverified_quality");
+    const plan = (await new PlanRepository(database).getByRun(started.id))!;
+    const assessments = await new PlanRepository(database).assessments(plan.id);
+    const format = assessments.at(-1)!.criteria.find(criterion => criterion.criterionId === "format_matches_request")!;
+    assert.equal(format.status, "unverified");
+    assert.equal(format.blocking, false);
     assert.equal(state.targets?.["hil-report"]?.status, "accepted");
     assert.equal(state.gaps?.some((gap) => gap.targetId === "hil-report" && gap.status === "open"), false);
     assert.equal(events.some((event) => event.type === "human_loop.resume_failed"), false);
@@ -596,7 +753,7 @@ class HilArtifactDeliveryModel {
             },
             evidenceStrategy: "none",
             sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-            userConstraints: [],
+            userConstraints: [], memoryAction: "none", memoryIntents: [],
           },
         }],
       };
@@ -667,3 +824,75 @@ async function waitForRunCompletion(runs: RunService, userId: string, runId: str
   }
   throw new Error("Timed out waiting for Run completion");
 }
+
+test("a required rejection reason is validated before the Human Loop answer is committed", async () => {
+  const database = new AppDatabase(':memory:');
+  try {
+    await new RunRepository(database).insertRun({ id: 'run-reason', ownerUserId: 'owner', allowDangerousTools: false, input: 'confirm', createdAt: Date.now() });
+    const loops = new HumanLoopRepository(database);
+    const request = await loops.create({ runId: 'run-reason', origin: 'tool', kind: 'confirmation', title: 'Confirm', prompt: 'Continue?', rationale: 'Need a decision', evidenceRefs: [], responseSchema: { type: 'confirm', acceptLabel: 'Yes', rejectLabel: 'No', requireReasonOnReject: true }, resume: { mode: 'continue_step' } });
+    const input = { requestId: request.id, runId: request.runId, actorUserId: 'owner', expectedRevision: request.revision };
+    await assert.rejects(loops.respond({ ...input, value: { accepted: false } }), /reason is required/);
+    assert.equal((await loops.current(request.runId))?.revision, 1);
+    await loops.respond({ ...input, value: { accepted: false, reason: 'Please stop' } });
+    assert.equal(await loops.current(request.runId), undefined);
+  } finally { database.close(); }
+});
+
+for (const mode of ["retained", "replaced", "revoked", "unavailable"] as const) test(`HIL resumes with freshly validated memory after service recreation: ${mode}`, async t => {
+  const database = new AppDatabase(":memory:"); t.after(() => database.close());
+  let resumed = false, calls = 0;
+  const seen: string[] = [], recalled: string[] = [];
+  const create = () => new RunService({ database, skills: new SkillService(database), plannerFactory: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
+    memory: {name: "revalidated-memory", commitExplicit: async () => ({kind: "not_applicable"}),
+      recall: async ({runId, target}) => {
+        recalled.push(`${resumed ? "resume" : "initial"}:${target}`);
+        if (resumed && mode === "unavailable") throw new Error("local memory unavailable");
+        if (resumed && mode === "revoked") return undefined;
+        const marker = resumed && mode === "replaced" ? "MEMORY_CURRENT_REVISION" : "MEMORY_INITIAL_REVISION";
+        if (target === "planner") return {
+          schema: "agentloop.memoryProjection/v1", id: `methods:${marker}`, runId, target: "planner", memoryEpoch: resumed ? 2 : 1,
+          memoryRevisionIds: [marker], retrievalReasons: [], contentHash: marker, createdAt: Date.now(), expiresAt: Date.now() + 300_000,
+          relevantFacts: [], preferenceConstraints: [], planningPriors: [{ schema: "agentloop.planningPrior/v1", id: `prior:${marker}`, source: "experience_procedure",
+            applicability: "Current task scope is selected", strategy: "Inspect the current scope before reading",
+            suggestedSteps: [{ objective: `METHOD_${marker}`, toolNames: ["unavailable.memory_tool"], conditions: ["Current scope matches"], verification: "Confirm current scope" }],
+            knowledgeBindings: [{ knowledgeId: "path", section: "classicPath" }], evidenceExpectations: [], warnings: [], confidence: 0.8, sourceRefs: [marker] }],
+        };
+        if (target !== "response") return undefined;
+        return {schema: "agentloop.memoryProjection/v1", id: `projection:${marker}`, runId, target: "response", memoryEpoch: resumed ? 2 : 1,
+          memoryRevisionIds: [marker], retrievalReasons: [], contentHash: marker, createdAt: Date.now(), expiresAt: Date.now() + 300_000,
+          guidance: {}, facts: [], promptMarkdown: marker};
+      }, enqueueSettlement: async () => ({kind: "enqueued", settlementJobId: "job", enqueuedAt: 1})},
+    modelFactory: () => ({limits: TEST_MODEL_LIMITS, complete: async invocation => {
+      assert.equal(invocation.tools.some(tool => tool.name === "unavailable.memory_tool"), false);
+      seen.push(invocation.runtimeContext?.content ?? "");
+      if (++calls === 1) return {content: "", finishReason: "tool_calls", toolCalls: [{id: "choose", name: HUMAN_LOOP_TOOL_NAME, arguments: {
+        kind: "selection", title: "Select source", prompt: "Choose source", rationale: "User chooses the current scope", evidenceRefs: [],
+        responseSchema: {type: "select", minSelections: 1, maxSelections: 1, options: [{id: "group", label: "Group"}]}, resume: {mode: "continue_step"},
+      }}]};
+      return {content: "Current task completed", finishReason: "stop", toolCalls: []};
+    }}),
+  });
+  const first = create();
+  const run = await first.execute("alice", "Query the selected source");
+  const request = await waitForHumanLoop(first, "alice", run.id, "test-step");
+  assert.match(seen[0], /MEMORY_INITIAL_REVISION/);
+  assert.match(seen[0], /METHOD_MEMORY_INITIAL_REVISION/);
+  resumed = true;
+  const restarted = create();
+  await restarted.respondHumanLoop("alice", run.id, request.id, ["group"], request.revision);
+  assert.equal((await waitForRunCompletion(restarted, "alice", run.id)).status, "completed");
+  assert.ok(recalled.includes("resume:planner"));
+  assert.ok(recalled.includes("resume:response"));
+  if (mode === "retained") assert.match(seen.at(-1)!, /METHOD_MEMORY_INITIAL_REVISION/);
+  else if (mode === "replaced") { assert.match(seen.at(-1)!, /METHOD_MEMORY_CURRENT_REVISION/); assert.doesNotMatch(seen.at(-1)!, /MEMORY_INITIAL_REVISION/); }
+  else assert.doesNotMatch(seen.at(-1)!, /MEMORY_INITIAL_REVISION/);
+  const events = await restarted.events("alice", run.id);
+  if (mode === "retained" || mode === "replaced") {
+    const marker = mode === "replaced" ? "MEMORY_CURRENT_REVISION" : "MEMORY_INITIAL_REVISION";
+    assert.ok(events.some(event => event.type === "prompt_augmentation.activated" && event.data.stepId === "test-step"
+      && (event.data.augmentations as any[]).some(item => item.provenance?.bindings?.some((binding: any) => binding.memoryRevisionId === marker && binding.knowledgeId === "path"))));
+  }
+  assert.ok(events.some(event => event.type === (mode === "unavailable" ? "memory.recall_failed" : mode === "revoked" ? "run.completed" : "prompt_augmentation.activated")
+    && (mode === "unavailable" ? event.data.phase === "execution_resume" : true)));
+});

@@ -108,14 +108,6 @@ export interface StoredConversationTurn {
  */
 export interface ControlPlaneRepository {
   seedRuntimes(runtimes: readonly (RuntimeInstance & { readonly endpoint: string })[], now?: number): Promise<void>;
-  registerLocalRuntime(input: {
-    readonly runtimeId: string; readonly deviceId: string; readonly tenantId: string; readonly ownerUserId: string;
-    readonly connectionId: string; readonly connectionEpoch: number; readonly profile: RuntimeProfile;
-    readonly capabilities: readonly string[]; readonly maxConcurrentRuns: number; readonly status: "ready" | "draining";
-    readonly catalogVersion: string; readonly leaseExpiresAt: number; readonly now?: number;
-  }): Promise<void>;
-  unregisterLocalRuntime(runtimeId: string, connectionId: string, now?: number): Promise<void>;
-  disconnectLocalRuntimes(connectionId: string, now?: number): Promise<void>;
   heartbeat(heartbeat: RuntimeHeartbeat): Promise<void>;
   runtimeEndpoints(tenantId?: string, ownerUserId?: string): Promise<readonly StoredRuntimeEndpoint[]>;
   runtimeCatalog(tenantId?: string, ownerUserId?: string): Promise<readonly RuntimeCatalogEntry[]>;

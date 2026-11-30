@@ -1,0 +1,30 @@
+{
+  "name": "agentloop-desktop",
+  "version": "0.1.10",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "prestart": "npm run build --workspace @zhujun/agentloop && npm run build --workspace @zhujun/agentloop-memory && npm run build --workspace @zhujun/agentloop-local-runtime",
+    "start": "node src/main.ts",
+    "test": "node --test --test-isolation=process tests/*.test.ts tests/*.test.mjs",
+    "package:mac": "node scripts/package-desktop.mjs --platform mac",
+    "package:win": "node scripts/package-desktop.mjs --platform win",
+    "test:packaging": "node --test tests/packaging.test.mjs tests/packaged-tools.test.mjs tests/python-requirements.test.mjs tests/macos-installer.test.mjs"
+  },
+  "dependencies": {
+    "@zhujun/agentloop": "*",
+    "@zhujun/agentloop-artifact-preview": "*",
+    "@zhujun/agentloop-identity": "*",
+    "@zhujun/agentloop-local-runtime": "*",
+    "esbuild": "^0.28.2"
+  },
+  "devDependencies": {
+    "@types/node": "^26.3.0",
+    "typescript": "^7.0.2"
+  }
+}

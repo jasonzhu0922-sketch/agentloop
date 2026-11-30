@@ -2,16 +2,21 @@ import { randomUUID } from "node:crypto";
 import { AppError } from "../shared/errors.ts";
 import { buildSkillReferenceMap } from "../skills/skill-identity.ts";
 import type { PrivateSkill } from "../skills/skill-service.ts";
+import { hasSkillSourceContract } from "../skills/agentloop-metadata.ts";
 import { taskEvidencePolicyForTaskUnderstanding, type StructuredTaskUnderstanding } from "../runtime/task-intent.ts";
 import {
   assertCanonicalDeliveryTargetInventory,
   canonicalRunStateRef,
+  canonicalDeliveryPlanScope,
   type CanonicalDeliveryTarget,
   type CanonicalRunState,
 } from "../runtime/canonical-run-state.ts";
 import type { ArtifactTarget, ConversationTurnResolution, ConversationWorkingSet, EvidenceContract, EvidenceKind, ExecutionPlan, PlanProposal, PlanStep, PlanningCapability, PlanningToolSummary, RefinementState, RequiredFact, StepExecutionBinding, SuccessCriterion } from "./contracts.ts";
-import { parseRuntimeResultBinding, type RuntimeResultBinding } from "../runtime/runtime-result.ts";
+import { mergeRuntimeResultBindings, parseRuntimeResultBinding, parseRuntimeResultRef, type RuntimeResultBinding, type RuntimeResultRef } from "../runtime/runtime-result.ts";
 import { admitCriterionBasis, assertCriterionBasis } from "./criterion-basis.ts";
+import { validateRoundScope } from "./round-scope.ts";
+import { compileGoalEvaluationContract, assertGoalEvaluationContract, inheritTargetRequirements } from "./evaluation-contract.ts";
+import { withWorkspaceArtifactDeliveryFacts } from "./artifact-delivery-contract.ts";
 import {
   createStepExecutionBinding,
   unknownUploadedSourceIds,
@@ -23,6 +28,7 @@ import {
   planningCapabilitiesFromToolNames,
   planningCapabilitiesFromTools,
   skillSourceProviderCapabilityId,
+  sourceProviderSkillIdFromCapabilityId,
 } from "./step-execution-binding.ts";
 
 const FILE_PRODUCER_TOOL_NAMES = new Set([
@@ -80,6 +86,8 @@ const SOURCE_PROVIDER_EVIDENCE_KINDS = new Set<EvidenceKind>([
 export function admitPlan(input: {
   runId: string;
   proposal: PlanProposal;
+  /** Persisted recovery authority; retained Steps bypass definition regeneration. */
+  currentPlan?: ExecutionPlan;
   availableSkills: readonly PrivateSkill[];
   availableToolNames: ReadonlySet<string>;
   availableTools?: readonly PlanningToolSummary[];
@@ -88,20 +96,84 @@ export function admitPlan(input: {
   availableVisibleDirectoryIds?: readonly string[];
   /** Accepted evidence canonically bound to the resolved prior Run. */
   reusableEvidenceKinds?: readonly EvidenceKind[];
+  reusableToolSourceIds?: readonly string[];
   /** Server-validated Runtime Result inputs for this new Plan. */
   resultBindings?: readonly RuntimeResultBinding[];
+  /** Persisted Results verified by the caller, from which new leaves may select inputs. */
+  availableResultRefs?: readonly RuntimeResultRef[];
+  /** Delivery targets owned by this Round. Omit for the initial whole-goal Plan. */
+  targetScopeIds?: readonly string[];
   /** The Run-owned state is the only task-semantics authority at Admission. */
   canonicalState: CanonicalRunState;
   now?: number;
 }): ExecutionPlan {
   if (input.canonicalState.runId !== input.runId) reject("Canonical Run State belongs to another Run");
+  if (input.currentPlan !== undefined && input.currentPlan.runId !== input.runId) reject("Current Plan belongs to another Run");
   assertCanonicalDeliveryTargetInventory(input.canonicalState);
   const taskSemantics = input.canonicalState.intent.understanding;
-  const canonicalTargets = Object.values(input.canonicalState.targets);
+  const allCanonicalTargets = Object.values(input.canonicalState.targets);
+  const roundScope = validateRoundScope(input.proposal, input.canonicalState, input.targetScopeIds);
+  const ownedTargetIds = roundScope === undefined ? input.targetScopeIds
+    : roundScope.kind === "prerequisite" ? [] : roundScope.targetIds;
+  const targetScope = ownedTargetIds === undefined
+    ? allCanonicalTargets
+    : allCanonicalTargets.filter((target) => ownedTargetIds.includes(target.targetId));
+  if (ownedTargetIds !== undefined && targetScope.length !== new Set(ownedTargetIds).size) {
+    reject("Plan target scope contains unknown canonical delivery target(s)");
+  }
+  const canonicalTargets = targetScope;
+  const deliveryScope = canonicalDeliveryPlanScope(input.canonicalState, targetScope.map((target) => target.targetId));
+  const acceptedTargetIds = new Set(deliveryScope.acceptedTargets.map((target) => target.targetId));
   const taskIntent = taskSemantics.intent;
   const canonicalRequiredToolSourceIds = input.canonicalState.intent.requiredToolSourceIds;
-  const proposal = bindRequiredSkillCompanions(input.proposal, input.availableSkills);
-  assertRuntimeResultBindings(input.resultBindings ?? []);
+  const retainedIds = input.proposal.retainedStepIds ?? [];
+  assertUnique(retainedIds, "retained step IDs");
+  const retained = new Map<string, PlanStep>();
+  if (retainedIds.length > 0 && (input.proposal.shape !== "recovery_patch" || input.currentPlan?.runId !== input.runId)) {
+    reject("Retaining Steps requires the persisted current Plan of this Run and a recovery_patch");
+  }
+  for (const id of retainedIds) {
+    const step = input.currentPlan?.steps.find(step => step.id === id && step.retiredAt === undefined);
+    if (step === undefined) reject(`Cannot retain unknown or retired Step ${id}`);
+    retained.set(id, step);
+  }
+  for (const step of input.proposal.steps) {
+    if (input.currentPlan?.steps.some(old => old.id === step.id)) {
+      reject(`Existing Step ${step.id} must be retained by reference; a replacement requires a new Step id`);
+    }
+  }
+  for (const step of input.currentPlan?.steps ?? []) {
+    if (step.status === "completed" && step.retiredAt === undefined && !retained.has(step.id)) {
+      reject(`Completed Step ${step.id} must be retained by reference`);
+    }
+  }
+  const retainedProposals = [...retained.values()].map(step => ({
+    ...step,
+    targetIds: step.executionBinding.targetIds,
+  }));
+  const proposal = bindRequiredSkillCompanions({
+    ...input.proposal, steps: [...retainedProposals, ...input.proposal.steps],
+  }, input.availableSkills);
+  // Recovery changes the schedule, not the authority of its accepted inputs.
+  // These bindings come from persisted/server-validated state, never from the
+  // model's replacement Plan (whose schema intentionally cannot grant inputs).
+  const resultBindings = mergeRuntimeResultBindings(input.currentPlan?.resultBindings ?? [], input.resultBindings ?? []);
+  assertRuntimeResultBindings(resultBindings);
+  const availableResultIds = new Set([
+    ...(input.availableResultRefs ?? []),
+    ...resultBindings.map(binding => binding.result),
+    ...(input.currentPlan?.steps ?? []).flatMap(step => step.evidence?.publishedResult === undefined ? [] : [step.evidence.publishedResult.ref]),
+    ...(input.currentPlan?.steps ?? []).flatMap(step => step.executionBinding.inputResultRefs ?? []),
+  ].map(ref => ref.resultId));
+  for (const step of input.proposal.steps) {
+    const seen = new Set<string>();
+    for (const ref of step.inputResultRefs ?? []) {
+      const parsed = parseRuntimeResultRef(ref);
+      if (parsed === undefined || !availableResultIds.has(parsed.resultId)) reject(`Step ${step.id} selects an unavailable Runtime Result`);
+      if (seen.has(parsed.resultId)) reject(`Step ${step.id} selects a duplicate Runtime Result`);
+      seen.add(parsed.resultId);
+    }
+  }
   if (proposal.steps.length === 0 || proposal.steps.length > 100) {
     reject("Plan must contain between 1 and 100 steps");
   }
@@ -135,6 +207,20 @@ export function admitPlan(input: {
       : planningCapabilitiesFromTools(input.availableTools));
 
   const steps: PlanStep[] = proposal.steps.map((step, position) => {
+    const persisted = retained.get(step.id);
+    if (persisted !== undefined) {
+      for (const id of persisted.dependencies) {
+        if (!stepIdSet.has(id)) reject(`Retained Step ${step.id} has omitted dependency ${id}; replace the dependent with a new Step id`);
+      }
+      if (persisted.parentId !== undefined && !stepIdSet.has(persisted.parentId)) reject(`Retained Step ${step.id} has omitted parent ${persisted.parentId}`);
+      for (const id of persisted.skillIds) {
+        if (!selectedSet.has(id)) reject(`Retained Step ${step.id} binds unselected Skill ${id}`);
+        boundSkillIds.add(id);
+      }
+      // The reference carries no editable fields. Keep the original execution,
+      // evidence and acceptance contract, including its canonical provenance.
+      return persisted;
+    }
     const kind = step.kind ?? "leaf";
     const refinementState = normalizeRefinementState(kind, step.refinementState);
     const requiredFacts = step.requiredFacts ?? [];
@@ -200,7 +286,7 @@ export function admitPlan(input: {
       );
     }
     const targetIds = normalizeTargetIdsForStep(step, canonicalTargets);
-    const relatedTargetIds = [...new Set([ ...targetIds, ...proposal.steps
+    const relatedTargetIds = [...new Set([ ...targetIds, ...(roundScope?.kind === "prerequisite" ? roundScope.targetIds : []), ...proposal.steps
       .filter((candidate) => dependsOnStep(candidate.id, step.id, proposal.steps))
       .flatMap((candidate) => normalizeTargetIdsForStep(candidate, canonicalTargets)) ])];
     for (const fact of requiredFacts) {
@@ -229,15 +315,11 @@ export function admitPlan(input: {
       terminalLeaf: kind === "leaf" && !dependedOnStepIds.has(step.id),
       fileProducingStep,
       taskIntent: stepTaskIntent,
-      artifactAcceptanceAvailable,
     });
     const requiredCapabilities = new Set(step.requiredCapabilities);
     if (kind === "leaf" && stepSkillIds.length > 0) requiredCapabilities.add("skill_instruction_load");
-    // Artifact delivery observations are a single receipt family. A planner
-    // may ask for openability or format matching without repeating the
-    // receipt's umbrella name. Bind the verifier from the Runtime-owned
-    // capability catalog instead of making that redundant spelling a
-    // precondition for admission.
+    // Retain the unified evidence entrypoint for physical file observations.
+    // Binding this capability does not add an acceptance success criterion.
     if (
       kind === "leaf"
       && evidenceContract?.requiredKinds.some((kind) => ARTIFACT_DELIVERY_EVIDENCE_KINDS.has(kind))
@@ -249,15 +331,18 @@ export function admitPlan(input: {
       step.role,
       evidenceContract,
       stepTaskIntent,
-      fileProducingStep && artifactAcceptanceAvailable,
     );
-    const completionCriteria = ensureArtifactDeliverySuccessCriteria(
+    const completionCriteria = [...ensureArtifactDeliverySuccessCriteria(
       normalizeCompletionSuccessCriteria(step.role, step.successCriteria, stepTaskIntent),
       completionEvidenceContract,
-    );
+    )];
+    if (roundScope?.kind === "prerequisite") completionCriteria.push({
+      id: "round_completion", description: `${roundScope.purpose}: ${roundScope.completionBoundary}. Preserve sources and unresolved questions for ${roundScope.continuation}.`,
+      source: "planner", verification: "model_judged", blocking: true,
+    });
     const targetCriteria = deliveryTargetSuccessCriteria(targetIds, canonicalTargets);
     normalizeCompletionCapabilities(step.role, requiredCapabilities, stepTaskIntent);
-    const criteria: SuccessCriterion[] = [...completionCriteria, ...targetCriteria].map((criterion) => {
+    const criteria: SuccessCriterion[] = inheritTargetRequirements([...completionCriteria, ...targetCriteria], targetIds, input.canonicalState).map((criterion) => {
       const runtimeCondition = criterion.targetId !== undefined
         || ARTIFACT_DELIVERY_EVIDENCE_KINDS.has(criterion.id) || criterion.id === "delivery_receipt"
         || step.role === "fact_acquisition" && SOURCE_GROUNDING_EVIDENCE_KINDS.has(criterion.id as EvidenceKind);
@@ -305,6 +390,21 @@ export function admitPlan(input: {
       availableCapabilities,
       evidenceContract: completionEvidenceContract,
     });
+    const capabilityById = new Map(availableCapabilities.map((capability) => [capability.id, capability]));
+    const unboundSourceProviderCapabilities = executionBinding.requiredCapabilities.flatMap((capabilityId) => {
+      const capability = capabilityById.get(capabilityId);
+      if (capability?.category !== "skill_source_provider") return [];
+      const declaringSkillId = sourceProviderSkillIdFromCapabilityId(capabilityId);
+      if (declaringSkillId === undefined || stepSkillIds.includes(declaringSkillId)) return [];
+      return [{ capabilityId, declaringSkillId }];
+    });
+    if (unboundSourceProviderCapabilities.length > 0) {
+      reject(
+        `Step ${step.id} requires source-provider capability(ies) without binding the declaring Skill: ${unboundSourceProviderCapabilities
+          .map((item) => `${item.capabilityId} (Skill ${item.declaringSkillId})`)
+          .join(", ")}`,
+      );
+    }
     const unknownCapabilities = unknownPlanningCapabilities(
       executionBinding.requiredCapabilities,
       input.availableTools,
@@ -353,18 +453,30 @@ export function admitPlan(input: {
     };
   });
 
-  const admittedSteps = normalizeDependencyEvidenceReuse(steps);
-  assertDeliveryTargetCoverage(admittedSteps, canonicalTargets);
-  assertArtifactTargetCoverage(admittedSteps, taskSemantics);
+  const admittedSteps = normalizeDependencyEvidenceReuse(steps, new Set(retainedIds));
+  assertDeliveryTargetCoverage(admittedSteps, canonicalTargets, acceptedTargetIds, new Set(retainedIds));
+  assertArtifactTargetCoverage(admittedSteps, taskSemantics, ownedTargetIds, acceptedTargetIds);
   assertStructuredCapabilitiesMatchTaskSemantics(admittedSteps, taskSemantics);
-  assertTerminalArtifactDelivery(admittedSteps, taskIntent);
   assertRequiredSourceGrounding(
     admittedSteps,
     { evidenceDemand: taskIntent.sourceNeed },
     availableCapabilities,
     input.reusableEvidenceKinds ?? [],
   );
-  for (const step of admittedSteps) {
+  const contractedSteps = admittedSteps.map(step => {
+    if (retainedIds.includes(step.id)) {
+      const contract = step.executionBinding.evaluationContract;
+      if (contract !== undefined) assertGoalEvaluationContract(contract, step.successCriteria, step.executionBinding.artifactTargets ?? []);
+      return step;
+    }
+    if (input.canonicalState.evaluationContractVersion === undefined
+      || step.kind !== "leaf" || (step.executionBinding.artifactTargets?.length ?? 0) === 0) return step;
+    const capabilities = availableCapabilities.flatMap(capability => capability.artifactVerification ?? []);
+    const evaluationContract = compileGoalEvaluationContract({ state: input.canonicalState, criteria: step.successCriteria,
+      targets: step.executionBinding.artifactTargets ?? [], capabilities });
+    return { ...step, executionBinding: { ...step.executionBinding, evaluationContract } };
+  });
+  for (const step of contractedSteps) {
     assertEvidenceContractIsProducible({
       stepId: step.id,
       role: step.role,
@@ -383,12 +495,24 @@ export function admitPlan(input: {
       reject(`Selected Skill ${skillId} is not bound to any Plan step`);
     }
   }
+  // A user-named Skill is an execution requirement, not merely an available
+  // catalog entry. Enforce it on the initial whole-goal Plan; prerequisite
+  // Rounds and recovery patches have their own scoped execution contracts.
+  if (!recoveryPlan && roundScope === undefined) {
+    const required = (input.canonicalState.intent.turnResolution?.requiredCapabilityReferences ?? [])
+      .filter((item) => item.kind === "skill");
+    for (const reference of required) {
+      const skill = availableSkills.get(reference.reference);
+      if (skill === undefined) reject(`User-required Skill ${reference.reference} is unavailable for this Plan`);
+      if (!boundSkillIds.has(skill.id)) reject(`Plan does not bind user-required Skill ${skill.id} to a concrete step`);
+    }
+  }
   if (admittedSteps.every((step) => step.kind !== "leaf")) {
     reject("Plan must contain at least one executable leaf step");
   }
   const requiredToolSourceIds = new Set(canonicalRequiredToolSourceIds);
   if (requiredToolSourceIds.size > 0) {
-    const boundToolSourceIds = new Set(admittedSteps.flatMap((step) => step.executionBinding.requiredToolSourceIds ?? []));
+    const boundToolSourceIds = new Set([...admittedSteps.flatMap((step) => step.executionBinding.requiredToolSourceIds ?? []), ...(input.reusableToolSourceIds ?? [])]);
     const missingToolSourceIds = [...requiredToolSourceIds].filter((sourceId) => !boundToolSourceIds.has(sourceId));
     if (missingToolSourceIds.length > 0) {
       reject(`Plan does not bind user-required ToolSource(s): ${missingToolSourceIds.join(", ")}`);
@@ -403,10 +527,11 @@ export function admitPlan(input: {
     version: 1,
     goal: proposal.goal,
     selectedSkillIds,
+    ...(roundScope === undefined ? {} : { roundScope }),
     canonicalStateRef: canonicalRunStateRef(input.canonicalState),
-    ...(input.resultBindings === undefined || input.resultBindings.length === 0 ? {} : { resultBindings: input.resultBindings }),
+    ...(resultBindings.length === 0 ? {} : { resultBindings }),
     status: "admitted",
-    steps: admittedSteps,
+    steps: contractedSteps,
     createdAt: now,
     updatedAt: now,
   };
@@ -525,24 +650,6 @@ function assertRuntimeResultBindings(bindings: readonly RuntimeResultBinding[]):
   }
 }
 
-function assertTerminalArtifactDelivery(
-  steps: readonly PlanStep[],
-  taskIntent: {
-    readonly deliverySurface?: "conversation" | "workspace_artifact";
-    readonly artifactKind?: string;
-  } | undefined,
-): void {
-  if (taskIntent?.deliverySurface !== "workspace_artifact" || taskIntent.artifactKind === undefined || taskIntent.artifactKind === "none") return;
-  const dependedOn = new Set(steps.flatMap((step) => step.dependencies));
-  const terminalLeaves = steps.filter((step) => step.kind === "leaf" && !dependedOn.has(step.id));
-  const hasArtifactProducer = terminalLeaves.some((step) =>
-    step.evidenceContract === undefined
-      || step.evidenceContract.requiredKinds.some((kind) => ARTIFACT_DELIVERY_EVIDENCE_KINDS.has(kind)),
-  );
-  if (!hasArtifactProducer) {
-    reject("Requested workspace artifact has no terminal producer with observable artifact evidence; a Human-in-the-Loop-only or text-only terminal step must be repaired before execution");
-  }
-}
 
 function assertRequiredSourceGrounding(
   steps: readonly PlanStep[],
@@ -665,11 +772,13 @@ export function bindRequiredSkillCompanions(
  */
 function normalizeDependencyEvidenceReuse(
   steps: readonly PlanStep[],
+  retainedIds: ReadonlySet<string> = new Set(),
 ): readonly PlanStep[] {
   const byId = new Map(steps.map((step) => [step.id, step]));
   return steps.map((step) => {
     if (
-      step.kind !== "leaf"
+      retainedIds.has(step.id)
+      || step.kind !== "leaf"
       || step.role === "repair"
       || step.evidenceContract === undefined
     ) return step;
@@ -826,18 +935,15 @@ function normalizeEvidenceContract(contract: EvidenceContract | undefined): Evid
 }
 
 /**
- * Extension and legacy planners can bypass ModelPlanner's proposal
- * normalization. Admission is therefore the final common boundary that turns
- * a requested workspace artifact into an observable delivery contract rather
- * than a text-only terminal leaf. This is format-neutral: the acceptance Tool
- * selects the applicable profile from the produced artifact.
+ * Extension and legacy planners can bypass ModelPlanner's normalization.
+ * Apply the same physical delivery floor without adding verification criteria
+ * based on the installed tool catalog. Preserve declared checks unchanged.
  */
 function normalizeWorkspaceArtifactEvidenceContract(input: {
   readonly contract: EvidenceContract | undefined;
   readonly terminalLeaf: boolean;
   readonly fileProducingStep: boolean;
   readonly taskIntent: { readonly deliverySurface?: "conversation" | "workspace_artifact"; readonly artifactKind?: string } | undefined;
-  readonly artifactAcceptanceAvailable: boolean;
 }): EvidenceContract | undefined {
   if (
     !input.terminalLeaf
@@ -846,25 +952,13 @@ function normalizeWorkspaceArtifactEvidenceContract(input: {
     || input.taskIntent.artifactKind === undefined
     || input.taskIntent.artifactKind === "none"
   ) return input.contract;
-  return {
-    requiredKinds: uniqueEvidenceKindList([
-      ...(input.contract?.requiredKinds ?? []),
-      "artifact_path",
-      "artifact_non_empty",
-      "format_matches_request",
-      ...(input.artifactAcceptanceAvailable
-        ? ["artifact_acceptance" as const, "artifact_openable" as const]
-        : []),
-    ]),
-    caveatPolicy: input.contract?.caveatPolicy ?? "none",
-  };
+  return withWorkspaceArtifactDeliveryFacts(input.contract);
 }
 
 function normalizeCompletionEvidenceContract(
   role: PlanProposal["steps"][number]["role"],
   contract: EvidenceContract | undefined,
   taskIntent: { readonly deliverySurface?: "conversation" | "workspace_artifact"; readonly artifactKind?: string } | undefined,
-  requireArtifactAcceptance: boolean,
 ): EvidenceContract | undefined {
   // Evidence contracts are explicit semantic requirements, not a generic
   // delivery protocol. Runtime records every delivery and Tool result for
@@ -876,16 +970,7 @@ function normalizeCompletionEvidenceContract(
     );
     return requiredKinds.length === 0 ? undefined : { ...contract, requiredKinds };
   }
-  if (role === undefined) return contract;
-  if (!requireArtifactAcceptance || taskIntent?.deliverySurface !== "workspace_artifact") return contract;
-  return {
-    ...contract,
-    requiredKinds: uniqueEvidenceKindList([
-      ...contract.requiredKinds,
-      "artifact_acceptance",
-      "artifact_openable",
-    ]),
-  };
+  return contract;
 }
 
 /**
@@ -899,7 +984,7 @@ function ensureArtifactDeliverySuccessCriteria(
 ): readonly SuccessCriterion[] {
   if (contract === undefined) return criteria;
   const requiredTerminalKinds = contract.requiredKinds.filter((kind) =>
-    kind === "artifact_acceptance" || kind === "artifact_openable",
+    ARTIFACT_DELIVERY_EVIDENCE_KINDS.has(kind),
   );
   if (requiredTerminalKinds.length === 0) return criteria;
   const byId = new Map(criteria.map((criterion) => [criterion.id, criterion]));
@@ -907,17 +992,21 @@ function ensureArtifactDeliverySuccessCriteria(
     if (byId.has(kind)) continue;
     byId.set(kind, {
       id: kind,
-      description: kind === "artifact_acceptance"
-        ? "The final artifact has an accepted or caveated Runtime acceptance receipt."
-        : "The final artifact can be opened by the applicable Runtime acceptance check.",
+      description: artifactEvidenceCriterionDescription(kind),
       source: "planner",
     });
   }
   return [...byId.values()];
 }
 
-function uniqueEvidenceKindList(values: readonly EvidenceKind[]): EvidenceKind[] {
-  return [...new Set(values)];
+function artifactEvidenceCriterionDescription(kind: string): string {
+  switch (kind) {
+    case "artifact_path": return "The requested file has an observed workspace path bound to the delivery target.";
+    case "artifact_non_empty": return "The current file bound to the delivery target is non-empty.";
+    case "format_matches_request": return "The declared format check establishes the requested artifact format.";
+    case "artifact_openable": return "The declared openability check has evidence for the current artifact.";
+    default: return "The declared artifact acceptance requirement has a current Runtime receipt.";
+  }
 }
 
 function normalizeCompletionSuccessCriteria(
@@ -959,7 +1048,7 @@ function criterionBlocksCompletion(
   } | undefined,
 ): boolean {
   if (criterionId === "explicit_caveats") return false;
-  if (criterionId === "artifact_acceptance" || criterionId === "artifact_openable") return false;
+  if (criterionId === "artifact_acceptance" || criterionId === "artifact_openable" || criterionId === "format_matches_request") return false;
   if (criterionId === "source_summary" || criterionId === "source_urls") {
     return step.role === "fact_acquisition" || taskIntent?.sourceNeed === "strict_user_source";
   }
@@ -1039,7 +1128,7 @@ function capabilitiesRequiredBySkill(skill: PrivateSkill): string[] {
   // separate lets a source provider execute a bounded query for a
   // conversation-only delivery without manufacturing artifact semantics.
   if (profiles.includes("local_script")) capabilities.add("skill_local_script_execution");
-  if (skill.agentLoop?.roles.includes("source_provider") && (skill.agentLoop.producesEvidenceKinds?.length ?? 0) > 0) {
+  if (hasSkillSourceContract(skill.agentLoop)) {
     for (const sourceKind of skill.agentLoop.sourceKinds) {
       capabilities.add(skillSourceProviderCapabilityId(skill.id, sourceKind));
     }
@@ -1175,15 +1264,22 @@ function deliveryTargetSuccessCriteria(
 function assertDeliveryTargetCoverage(
   steps: readonly PlanStep[],
   canonicalTargets: readonly CanonicalDeliveryTarget[],
+  acceptedTargetIds: ReadonlySet<string>,
+  retainedStepIds: ReadonlySet<string>,
 ): void {
   if (canonicalTargets.length === 0) return;
   const owners = new Map<string, string[]>();
   for (const step of steps) {
     for (const targetId of step.executionBinding.targetIds) {
+      if (acceptedTargetIds.has(targetId) && !retainedStepIds.has(step.id)) {
+        reject(`Accepted delivery target ${targetId} already has an assessed realization; a new Step cannot reassign or reproduce it. Preserve its canonical acceptance and current binding.`);
+      }
       owners.set(targetId, [...(owners.get(targetId) ?? []), step.id]);
     }
   }
-  const missing = canonicalTargets.filter((target) => (owners.get(target.targetId)?.length ?? 0) === 0);
+  // Coverage is a sum of durable accepted deliveries and scheduled producers,
+  // not a demand to produce every target again in each Plan revision.
+  const missing = canonicalTargets.filter((target) => !acceptedTargetIds.has(target.targetId) && (owners.get(target.targetId)?.length ?? 0) === 0);
   const duplicate = [...owners].filter(([, stepIds]) => stepIds.length > 1);
   if (missing.length > 0 || duplicate.length > 0) {
     const details = [
@@ -1197,9 +1293,12 @@ function assertDeliveryTargetCoverage(
 function assertArtifactTargetCoverage(
   steps: readonly PlanStep[],
   taskSemantics?: StructuredTaskUnderstanding,
+  targetScopeIds?: readonly string[],
+  acceptedTargetIds: ReadonlySet<string> = new Set(),
 ): void {
   const requested = taskSemantics?.artifactTargets ?? [];
-  if (requested.length === 0) return;
+  const scopedRequested = targetScopeIds === undefined ? requested : requested.filter((target) => targetScopeIds.includes(target.id));
+  if (scopedRequested.length === 0) return;
   const targets = steps.flatMap((step) => step.executionBinding.artifactTargets ?? []);
   const ids = new Set<string>();
   for (const target of targets) {
@@ -1211,9 +1310,10 @@ function assertArtifactTargetCoverage(
     item.surface === "workspace_artifact" && item.kind !== "none"
   ).every((item) => item.targetId !== undefined && item.purpose !== undefined) === true;
   if (requestedHasExplicitIdentity) {
-    const terminalIds = new Set(terminal.map((target) => target.id));
-    const missing = requested.filter((target) => !terminalIds.has(target.id));
-    const unexpected = terminal.filter((target) => !requested.some((requestedTarget) => requestedTarget.id === target.id));
+    const terminalIds = new Set([...terminal.map((target) => target.id), ...scopedRequested
+      .filter((target) => acceptedTargetIds.has(target.deliveryTargetId ?? target.id)).map((target) => target.id)]);
+    const missing = scopedRequested.filter((target) => !terminalIds.has(target.id));
+    const unexpected = terminal.filter((target) => !scopedRequested.some((requestedTarget) => requestedTarget.id === target.id));
     if (missing.length > 0 || unexpected.length > 0) {
       const details = [
         ...(missing.length === 0 ? [] : [`missing ${missing.map((target) => target.id).join(", ")}`]),
@@ -1224,7 +1324,7 @@ function assertArtifactTargetCoverage(
     return;
   }
   const targetCounts = countArtifactTargetShapes(terminal);
-  const requestedCounts = countArtifactTargetShapes(requested);
+  const requestedCounts = countArtifactTargetShapes(scopedRequested.filter((target) => !acceptedTargetIds.has(target.deliveryTargetId ?? target.id)));
   for (const [shape, count] of requestedCounts) {
     if ((targetCounts.get(shape) ?? 0) < count) {
       reject(`Plan has no terminal artifactTargets covering requested ${shape} deliverable(s)`);

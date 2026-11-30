@@ -5,7 +5,7 @@ export interface ToolOperationOutcome {
   readonly status: ToolOperationStatus;
   readonly exitCode?: number | null;
   readonly signal?: string | null;
-  readonly reason?: "nonzero_exit_code" | "terminated_by_signal" | "missing_exit_status";
+  readonly reason?: "nonzero_exit_code" | "terminated_by_signal" | "missing_exit_status" | "timed_out" | "cancelled";
 }
 
 /**
@@ -22,6 +22,12 @@ export function classifyToolOperationOutcome(value: unknown): ToolOperationOutco
   const signal = typeof record.signal === "string" || record.signal === null
     ? record.signal
     : undefined;
+  if (record.timedOut === true || record.cancelled === true) return {
+    status: "failed",
+    ...(typeof exitCode === "number" || exitCode === null ? { exitCode } : {}),
+    ...(signal === undefined ? {} : { signal }),
+    reason: record.timedOut === true ? "timed_out" : "cancelled",
+  };
   if (exitCode === 0) {
     return {
       status: "succeeded",

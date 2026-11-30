@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
+import type { ExecutionPlan, PlanStep } from "../planning/contracts.ts";
+import type { AgentLoopToolEvidence } from "./contracts.ts";
 
 export type RuntimeResultKind = "tool" | "step" | "run";
 
@@ -28,6 +30,62 @@ export interface RuntimeResultBinding {
   readonly relation: RuntimeResultBindingRelation;
 }
 
+/** The same admitted inputs are used by Context, execution and Result publication. */
+export function runtimeResultBindingsForStep(
+  plan: Pick<ExecutionPlan, "resultBindings" | "steps">,
+  step: Pick<PlanStep, "dependencies"> & Partial<Pick<PlanStep, "executionBinding">>,
+): readonly RuntimeResultBinding[] {
+  const bindings: RuntimeResultBinding[] = [...(plan.resultBindings ?? []),
+    ...(step.executionBinding?.inputResultRefs ?? []).map(result => ({ schema: "agentloop.resultBinding/v1" as const, result, relation: "dependency" as const })),
+    ...step.dependencies.flatMap(id => {
+    const result = plan.steps.find(candidate => candidate.id === id)?.evidence?.publishedResult;
+    return result === undefined ? [] : [{ schema: "agentloop.resultBinding/v1" as const, result: result.ref, relation: "dependency" as const }];
+  })];
+  const seen = new Set<string>();
+  return bindings.filter(binding => {
+    const identity = `${binding.relation}:${binding.result.resultId}`;
+    if (seen.has(identity)) return false;
+    seen.add(identity);
+    return true;
+  });
+}
+
+/** Step dependencies and explicitly selected inputs must be observed. Other Plan bindings remain available context. */
+export function unreadRuntimeResultRefs(
+  bindings: readonly RuntimeResultBinding[],
+  evidence: readonly AgentLoopToolEvidence[],
+  selectedInputs: readonly RuntimeResultRef[] = [],
+): readonly RuntimeResultRef[] {
+  const coverage = new Map<string, { total: number; windows: { start: number; end: number }[] }>();
+  for (const call of evidence) {
+    if (call.isError || call.operationStatus === "failed" || call.invocationStatus === "failed"
+      || call.invocationStatus === "rejected" || call.toolName !== "read_result") continue;
+    let value: any;
+    try { value = JSON.parse(call.result); } catch { continue; }
+    if (value?.source?.view !== undefined && value.source.view !== "result" || value?.pointer !== undefined && value.pointerApplied !== false) continue;
+    const ref = parseRuntimeResultRef(value?.sourceResultRef);
+    const total = value?.source?.characters;
+    const start = value?.characterOffset;
+    const count = value?.returnedCharacters;
+    if (!ref || !Number.isInteger(total) || !Number.isInteger(start) || !Number.isInteger(count)
+      || total < 0 || start < 0 || count < 0 || start + count > total) continue;
+    const entry: { total: number; windows: { start: number; end: number }[] } = coverage.get(ref.resultId) ?? { total, windows: [] };
+    if (entry.total !== total) continue;
+    entry.windows.push({ start, end: start + count });
+    coverage.set(ref.resultId, entry);
+  }
+  const consumed = new Set([...coverage].filter(([, entry]) => {
+    let end = 0;
+    for (const window of entry.windows.sort((a, b) => a.start - b.start)) {
+      if (window.start > end) return false;
+      end = Math.max(end, window.end);
+    }
+    return end === entry.total;
+  }).map(([id]) => id));
+  const required = [...selectedInputs, ...bindings.filter(binding => binding.relation === "dependency").map(binding => binding.result)];
+  return [...new Map(required.filter(ref => !consumed.has(ref.resultId)).map(ref => [ref.resultId, ref])).values()];
+}
+
 export function parseRuntimeResultBinding(value: unknown): RuntimeResultBinding | undefined {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
@@ -38,6 +96,27 @@ export function parseRuntimeResultBinding(value: unknown): RuntimeResultBinding 
     || !isRuntimeResultBindingRelation(record.relation)
   ) return undefined;
   return { schema: "agentloop.resultBinding/v1", result, relation: record.relation };
+}
+
+/** Merge independently derived inputs without adding the same binding twice.
+ * Duplicates within either source remain visible to admission validation. */
+export function mergeRuntimeResultBindings(
+  first: readonly RuntimeResultBinding[],
+  second: readonly RuntimeResultBinding[],
+): readonly RuntimeResultBinding[] {
+  const identities = new Set(first.flatMap((binding) => {
+    const parsed = parseRuntimeResultBinding(binding);
+    return parsed === undefined ? [] : [`${parsed.relation}:${parsed.result.resultId}`];
+  }));
+  const seenSecond = new Set<string>();
+  return [...first, ...second.filter((binding) => {
+    const parsed = parseRuntimeResultBinding(binding);
+    if (parsed === undefined) return true;
+    const identity = `${parsed.relation}:${parsed.result.resultId}`;
+    const repeatedWithinSecond = seenSecond.has(identity);
+    seenSecond.add(identity);
+    return repeatedWithinSecond || !identities.has(identity);
+  })];
 }
 
 export interface RuntimeResultPayload {

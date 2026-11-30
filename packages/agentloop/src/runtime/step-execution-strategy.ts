@@ -7,6 +7,7 @@ export interface StepExecutionInput {
   readonly modelStep: number;
   readonly maxSteps: number;
   readonly hardLimit: number;
+  /** Prefer a completion candidate; this never narrows the Run-authorized catalog. */
   readonly convergenceOnly: boolean;
   readonly availableTools: readonly ModelToolDefinition[];
   readonly priorToolEvidence: readonly AgentLoopToolEvidence[];
@@ -79,6 +80,8 @@ export interface LoopStepFrame {
   readonly workProductContext?: Readonly<Record<string, unknown>>;
   readonly currentDecisionView?: CurrentDecisionViewProjection;
   readonly currentStage: {
+    /** Advisory workflow phase; independent of budget convergence and authorization. */
+    readonly phase?: "execution" | "candidate_preparation";
     readonly objective: string;
     readonly toolUsePolicy: string;
     readonly availableToolCount: number;
@@ -95,8 +98,27 @@ export interface LoopStepFrame {
   readonly projectionIntent?: PromptProjectionDecision;
 }
 
+/** Model-only view; the strategy decision retains its full public shape. */
+export function projectLoopStepFrameForPrompt(decision: StepExecutionDecision) {
+  const { projectionIntent, currentStage, ...frame } = decision.loopStepFrame;
+  const { toolUsePolicy, ...stage } = currentStage;
+  return {
+    ...frame,
+    currentStage: frame.currentDecisionView !== undefined && toolUsePolicy === frame.currentDecisionView.instruction
+      ? stage
+      : currentStage,
+    // ContextAssembler presents decision.promptProjection in its own block.
+    // Custom strategies can supply a distinct frame policy; preserve it.
+    ...(projectionIntent === undefined || JSON.stringify(projectionIntent) === JSON.stringify(decision.promptProjection)
+      ? {}
+      : { projectionIntent }),
+  };
+}
+
 export interface CompactLoopEvidenceState {
+  readonly evidenceDecision?: RuntimeStepEvidenceState["evidenceDecision"];
   readonly nextAction: RuntimeStepEvidenceState["nextAction"];
+  readonly pendingComputation?: RuntimeStepEvidenceState["pendingComputation"];
   readonly requiredWorkflowAction?: RuntimeStepEvidenceState["requiredWorkflowAction"];
   readonly missingRequiredEvidenceKinds: readonly string[];
   readonly pendingCandidateEvidenceKinds: readonly string[];
@@ -228,6 +250,8 @@ export class DefaultLoopStepPolicy implements LoopStepPolicy {
     const mode = input.convergenceOnly || input.toolCatalog.mode === "none"
       ? "terminal_candidate"
       : "current_to_next";
+    const candidatePreparation = input.currentDecisionView?.candidateReadiness.readyForAssessment === true
+      && ["submit_completion_candidate", "revise_completion_candidate"].includes(input.currentDecisionView.nextAction);
     return {
       schema: "agentloop.loopStepFrame/v2",
       mode,
@@ -262,9 +286,14 @@ export class DefaultLoopStepPolicy implements LoopStepPolicy {
         }
         : { currentDecisionView: input.currentDecisionView }),
       currentStage: {
-        objective: loopCurrentStageObjective(mode, input.priorToolEvidence.length),
-        toolUsePolicy: input.convergenceOnly
-          ? "No tools are available in this stage; return a completion candidate from existing evidence."
+        phase: candidatePreparation ? "candidate_preparation" : "execution",
+        objective: candidatePreparation
+          ? "Prepare the current Step's user-facing completion candidate from authorized sources and current results for independent semantic Assessment."
+          : loopCurrentStageObjective(mode, input.priorToolEvidence.length),
+        toolUsePolicy: candidatePreparation
+          ? "Current assessment prerequisites are satisfied. Compare the requested scope, authorized source content and current work product, then submit a truthful completion candidate. An unverified declaration stays unverified. If this comparison reveals a concrete missing fact or defect, use the Run-authorized tools to address that gap and consume the result before submitting. Execution success and physical acceptance do not approve the candidate or commit delivery."
+          : input.convergenceOnly
+          ? "Prefer a completion candidate from existing evidence. The Run-authorized catalog remains available for a bounded read or required missing evidence; consume its results before completing."
           : input.currentDecisionView !== undefined
             ? input.currentDecisionView.instruction
           : input.workProductContext !== undefined
@@ -287,7 +316,7 @@ export class DefaultLoopStepPolicy implements LoopStepPolicy {
         }),
       handoffContract: {
         reusableOutputPolicy:
-          "Name durable tool evidence, source summaries, artifact refs, caveats, and missing facts so the next loop step does not rediscover them.",
+          "Name durable tool evidence, source summaries, artifact refs, caveats, and missing facts so the next loop step does not rediscover them. During execution prefer direct tool calls with complete arguments; expand the final delivery to the user's requested detail. Historical assistant statements are not a style example or confirmed facts.",
         forbiddenMoves: [
           "do not repeat a successful prior tool call for the same fact set",
           "do not request one obvious missing fact per model step when the same source family can provide the batch now",
@@ -312,14 +341,7 @@ export class DefaultToolExposurePolicy implements ToolExposurePolicy {
   selectTools(input: StepExecutionInput): ToolCatalogDecision {
     const availableToolNames = input.availableTools.map((tool) => tool.name);
     if (input.convergenceOnly) {
-      return {
-        schema: "agentloop.toolCatalogDecision/v2",
-        policyId: this.id,
-        mode: "none",
-        availableToolNames: [],
-        preferredToolNames: [],
-        deprioritizedToolGroups: [],
-      };
+      return fullToolCatalog(this.id, availableToolNames);
     }
     if (input.stepEvidenceState === undefined) {
       return fullToolCatalog(this.id, availableToolNames);
@@ -394,7 +416,7 @@ export class FullCatalogToolExposurePolicy implements ToolExposurePolicy {
   readonly id = "agentloop.fullCatalogToolExposurePolicy/v1";
 
   selectTools(input: StepExecutionInput): ToolCatalogDecision {
-    const availableToolNames = input.convergenceOnly ? [] : input.availableTools.map((tool) => tool.name);
+    const availableToolNames = input.availableTools.map((tool) => tool.name);
     return fullToolCatalog(this.id, availableToolNames);
   }
 }
@@ -449,11 +471,13 @@ function activeToolNamesForEvidenceState(
       return state.recentPatchPreconditionFailure
         ? uniqueStrings([...setupToolNames, ...state.exploratoryToolNames, ...state.evidenceProducingToolNames])
         : uniqueStrings([...setupToolNames, ...state.evidenceProducingToolNames]);
+    case "repair_command_contract":
     case "repair_artifact_source":
       return state.recentPatchPreconditionFailure
         ? uniqueStrings([...setupToolNames, ...state.exploratoryToolNames, ...state.evidenceProducingToolNames])
         : uniqueStrings([...setupToolNames, ...state.evidenceProducingToolNames]);
     case "repair_computation_binding":
+    case "execute_repaired_computation":
       // The progress policy has already narrowed this state to the exact
       // command rerun needed to rebind declared computation inputs. Keep that
       // command preferred without inventing a second, looser recovery path.
@@ -518,10 +542,13 @@ function unlockWhenForEvidenceState(state: RuntimeStepEvidenceState): string {
       return "the authorized Runtime Result set is materialized and Assessment can verify its provenance, or the evidence state names a different next action";
     case "produce_artifact":
       return "a deliverable artifact exists, an actionable diagnostic requires repair, or source acquisition becomes the next action";
+    case "repair_command_contract":
     case "repair_artifact_source":
       return "the artifact source has been repaired, rerun, or the evidence state names a different next action";
     case "repair_computation_binding":
       return "the command is rerun with declared computationInputs bound to its exact inputRefs, or the evidence state names a different next action";
+    case "execute_repaired_computation":
+      return "the committed computation is executed and its result is verified, or a new execution diagnostic requires repair";
     case "verify_existing_artifact":
       return "artifact acceptance is recorded or verification produces a diagnostic requiring repair";
     case "submit_completion_candidate":
@@ -586,6 +613,7 @@ const EXPLORATORY_TOOL_NAMES = new Set([
   "computer_read_file",
   "computer_read_files",
   "computer_read_json",
+  "computer_inspect_table",
   "computer_search_text",
   "extract_source_tables",
   "read_source",
@@ -609,7 +637,9 @@ const EVIDENCE_PRODUCING_TOOL_NAMES = new Set([
 
 function compactLoopEvidenceState(state: RuntimeStepEvidenceState): CompactLoopEvidenceState {
   return {
+    ...(state.evidenceDecision === undefined ? {} : { evidenceDecision: state.evidenceDecision }),
     nextAction: state.nextAction,
+    ...(state.pendingComputation === undefined ? {} : { pendingComputation: state.pendingComputation }),
     ...(state.requiredWorkflowAction === undefined ? {} : { requiredWorkflowAction: state.requiredWorkflowAction }),
     missingRequiredEvidenceKinds: state.missingRequiredEvidenceKinds,
     pendingCandidateEvidenceKinds: state.pendingCandidateEvidenceKinds,

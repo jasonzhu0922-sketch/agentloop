@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { deriveWorkProductObservations, type WorkProductToolEvent } from "../src/runtime/work-product-observations.ts";
 import { deriveWorkProductSemantics, workProductDeclarationFromContent, type WorkProductDeclarationEvent } from "../src/runtime/work-product-semantics.ts";
+import { artifactFormatMatchesKind, artifactMatchesExpectedTarget } from "../src/runtime/tool-progress-policy.ts";
 
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/work-product/b.json", import.meta.url), "utf8"));
 const facts = deriveWorkProductObservations(fixture);
@@ -17,6 +18,41 @@ function declaration(step: number, updates: unknown[]): WorkProductDeclarationEv
     modelStep: step, throughSeq: facts.throughSeq, content: `<work_product_progress>${JSON.stringify({ updates })}</work_product_progress>` })!;
 }
 const derive = (declarations: WorkProductDeclarationEvent[]) => deriveWorkProductSemantics({ facts, goalId, declarations });
+
+test("concrete source formats retain their encoding inside the code family", () => {
+  assert.equal(artifactFormatMatchesKind("py", "code"), true);
+  assert.equal(artifactFormatMatchesKind("ts", "code"), true);
+  assert.equal(artifactMatchesExpectedTarget({ path: "script.py" }, "code", "py"), true);
+  assert.equal(artifactMatchesExpectedTarget({ path: "script.ts" }, "code", "py"), false);
+  assert.equal(artifactMatchesExpectedTarget({ path: "script.ts" }, "code", "code"), true);
+});
+
+test("e5a39e3f: the actual PNG receipts bind an image target without inventing a chart file encoding", () => {
+  const path = "monthly_sales_line_chart.png";
+  const sha256 = "0e650b1a25839a338d8095142cfb224305d5deb8badc990b9936cf2f015ec490";
+  assert.equal(artifactFormatMatchesKind("chart", "image"), false);
+  assert.equal(artifactFormatMatchesKind("png", "image"), true);
+  assert.equal(artifactFormatMatchesKind("svg", "image"), true);
+  assert.equal(artifactFormatMatchesKind("pdf", "document"), true);
+  assert.equal(artifactFormatMatchesKind("pdf", "image"), false);
+  for (const explicit of [false, true]) {
+    const facts = deriveWorkProductObservations({ runId: fixture.runId, workspaceId: fixture.workspaceId, events: [{
+      runId: fixture.runId, workspaceId: fixture.workspaceId, seq: explicit ? 685 : 616, evidence: {
+        toolCallId: explicit ? "call_eba8c5a48bca4b55aa4e513c" : "call_ed310d0e621a412792fa9195",
+        toolName: "computer_run_command", operationStatus: "succeeded", isError: false,
+        result: JSON.stringify({ exitCode: 0, fileChangesTruncated: false,
+          fileChanges: [{ path, changeType: explicit ? "modified" : "created", bytes: 127199, sha256 }],
+          ...(explicit ? { outputBindings: [{ targetId: "monthly_sales_line_chart", path }] } : {}) }),
+      },
+    }] });
+    for (const format of [undefined, "png"]) {
+      const state = deriveWorkProductSemantics({ facts, goalId, declarations: [], deliveryTargets: [{
+        targetId: "monthly_sales_line_chart", purpose: "Monthly sales line chart", kind: "image", ...(format === undefined ? {} : { format }),
+      }] });
+      assert.deepEqual(state.deliveryTargets.map(binding => ({ path: binding.path, sha256: binding.sha256, bytes: binding.bytes })), explicit ? [{ path, sha256, bytes: 127199 }] : []);
+    }
+  }
+});
 
 test("stage 2: old events remain readable; no declaration means unknown, not filename-based purpose", () => {
   const state = derive([]);
@@ -78,7 +114,7 @@ test("an admitted delivery target binds one observed artifact version, never a s
   assert.equal(wrong.rejected[0]?.reason, "unknown_delivery_target");
 });
 
-test("a single compatible committed receipt binds its admitted target without model progress prose", () => {
+test("a single compatible receipt remains unbound even when its path names the report", () => {
   const sha256 = "c".repeat(64);
   const boundFacts = deriveWorkProductObservations({
     runId: fixture.runId,
@@ -94,22 +130,10 @@ test("a single compatible committed receipt binds its admitted target without mo
   const target = { targetId: "analysis-report", purpose: "ODS analysis report", kind: "document", format: "markdown" };
   const state = deriveWorkProductSemantics({ facts: boundFacts, goalId, deliveryTargets: [target], declarations: [] });
 
-  assert.deepEqual(state.deliveryTargets?.map((binding) => ({
-    targetId: binding.targetId,
-    path: binding.path,
-    sha256: binding.sha256,
-    observedByToolCallId: binding.observedByToolCallId,
-    bindingAuthority: binding.bindingAuthority,
-  })), [{
-    targetId: "analysis-report",
-    path: "results/analysis.md",
-    sha256,
-    observedByToolCallId: "write-report",
-    bindingAuthority: "runtime",
-  }]);
+  assert.deepEqual(state.deliveryTargets, []);
 });
 
-test("a unique hash-identified command output binds its compatible target without binding its sibling target", () => {
+test("unique hash-identified command outputs require explicit target selection", () => {
   const sha256 = "9".repeat(64);
   const boundFacts = deriveWorkProductObservations({
     runId: fixture.runId,
@@ -133,17 +157,7 @@ test("a unique hash-identified command output binds its compatible target withou
     ],
   });
 
-  assert.deepEqual(state.deliveryTargets?.map((binding) => ({
-    targetId: binding.targetId,
-    path: binding.path,
-    sha256: binding.sha256,
-    bindingAuthority: binding.bindingAuthority,
-  })), [{
-    targetId: "ingestion-standard",
-    path: "results/ingestion-standard.xlsx",
-    sha256,
-    bindingAuthority: "runtime",
-  }]);
+  assert.deepEqual(state.deliveryTargets, []);
 });
 
 test("post-commit command output bindings select same-format targets without model prose", () => {
@@ -182,6 +196,34 @@ test("post-commit command output bindings select same-format targets without mod
     ["split-part-2", "split-part-2.pdf", "runtime"],
     ["split-part-3", "split-part-3.pdf", "runtime"],
   ]);
+});
+
+test("an output binding for a target outside the admitted Plan stays observed but unbound", () => {
+  const sha256 = "f".repeat(64);
+  const facts = deriveWorkProductObservations({
+    runId: fixture.runId,
+    workspaceId: fixture.workspaceId,
+    events: [{ runId: fixture.runId, workspaceId: fixture.workspaceId, seq: 1, evidence: {
+      toolCallId: "generate-1301", toolName: "computer_run_command", operationStatus: "succeeded", isError: false,
+      result: JSON.stringify({
+        exitCode: 0,
+        fileChangesTruncated: false,
+        fileChanges: [{ path: "reports/prepay_overdue_1301_202610.docx", changeType: "created", bytes: 128, sha256 }],
+        outputBindings: [{ targetId: "prepay-overdue-1301", path: "reports/prepay_overdue_1301_202610.docx" }],
+        deliveryBinding: { schema: "agentloop.deliveryBindingObservation/v1", status: "unknown_target" },
+      }),
+    } }],
+  });
+  const state = deriveWorkProductSemantics({
+    facts,
+    goalId,
+    declarations: [],
+    deliveryTargets: [{ targetId: "prepay-overdue-1001", purpose: "1001 report", kind: "document", format: "docx" }],
+  });
+  assert.equal(facts.objects[0]?.presence, "present");
+  assert.equal(facts.observations[0]?.deliveryTargetId, "prepay-overdue-1301");
+  assert.equal(facts.observations[0]?.deliveryBindingStatus, "unknown_target");
+  assert.deepEqual(state.deliveryTargets, []);
 });
 
 test("same-format receipts remain unbound when Runtime cannot identify one delivery target", () => {
@@ -273,7 +315,7 @@ test("a replacement receipt advances the Runtime binding to the current artifact
         mode: seq === 1 ? "create" : "overwrite",
         bytes: 12 + seq,
         sha256,
-        artifactReceipt: { schema: "agentloop.artifactReceipt/v1", artifact: { path: "results/analysis.md", bytes: 12 + seq, sha256 } },
+        artifactReceipt: { schema: "agentloop.artifactReceipt/v1", deliveryTargetId: "analysis-report", artifact: { path: "results/analysis.md", bytes: 12 + seq, sha256 } },
       }),
     },
   });

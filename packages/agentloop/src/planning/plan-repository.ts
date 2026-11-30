@@ -1,6 +1,6 @@
-import type { SqlConnection } from "../storage/connection.ts";
-import { insertIgnoreConflictsSql } from "../storage/dialect-sql.ts";
-import { notFound } from "../shared/errors.ts";
+import { RunInputRepository } from "../runtime/run-input-repository.ts";
+import { ascending, runtimePersistence, type RuntimePersistence, type RuntimePersistenceInput } from "../storage/runtime-records.ts";
+import { AppError, notFound } from "../shared/errors.ts";
 import type {
   AssessmentMethod,
   AssessmentProfileId,
@@ -11,9 +11,11 @@ import type {
   SkillComplianceAssessment,
   StepEvidence,
 } from "./contracts.ts";
-import { parseRuntimeResult, parseRuntimeResultBinding } from "../runtime/runtime-result.ts";
+import { parseRuntimeResult, parseRuntimeResultBinding, parseRuntimeResultRef } from "../runtime/runtime-result.ts";
+import { assertGoalEvaluationContract } from "./evaluation-contract.ts";
 import type { RuntimeResultBinding } from "../runtime/runtime-result.ts";
 import type { CanonicalRunStateRef } from "../runtime/canonical-run-state.ts";
+import { parseRoundScope } from "./round-scope.ts";
 
 interface PlanRow {
   id: string;
@@ -61,187 +63,161 @@ interface PlanRevisionInput {
   readonly retiredStepIds: readonly string[];
   readonly reason: string;
   readonly actionId: string;
+  /** Explicit input decision may supersede a completed contract; its evidence stays archived. */
+  readonly steerMessageId?: string;
 }
 
 export class PlanRepository {
-  private readonly database: SqlConnection;
+  private readonly database: RuntimePersistence;
 
-  constructor(database: SqlConnection) {
-    this.database = database;
+  constructor(database: RuntimePersistenceInput) {
+    this.database = runtimePersistence(database);
   }
 
   async create(plan: ExecutionPlan): Promise<ExecutionPlan> {
-    await this.database.transaction(async () => {
-      await this.database.prepare(`
-        INSERT INTO plans(id, run_id, version, goal, selected_skill_ids_json, canonical_state_ref_json, input_bindings_json, status, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
-        plan.id,
-        plan.runId,
-        plan.version,
-        plan.goal,
-        JSON.stringify(plan.selectedSkillIds),
-        JSON.stringify(plan.canonicalStateRef),
-        JSON.stringify(plan.resultBindings ?? []),
-        plan.status,
-        plan.createdAt,
-        plan.updatedAt,
-      );
-      const insertStep = this.database.prepare(`
-        INSERT INTO plan_steps(
-          plan_id, step_id, kind, parent_step_id, position, objective, dependencies_json,
-          role, refinement_state, required_facts_json, skill_ids_json,
-          required_capabilities_json, recommended_tool_names_json, execution_binding_json,
-          evidence_contract_json, success_criteria_json, status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      for (const step of plan.steps) {
-        await insertStep.run(
-          plan.id,
-          step.id,
-          step.kind,
-          step.parentId ?? null,
-          step.position,
-          step.objective,
-          JSON.stringify(step.dependencies),
-          step.role ?? null,
-          step.refinementState,
-          JSON.stringify(step.requiredFacts),
-          JSON.stringify(step.skillIds),
-          JSON.stringify(step.requiredCapabilities),
-          JSON.stringify([]),
-          JSON.stringify(step.executionBinding),
-          step.evidenceContract === undefined ? null : JSON.stringify(step.evidenceContract),
-          JSON.stringify(step.successCriteria),
-          step.status,
-        );
-      }
+    return await this.database.transaction(async () => {
+      await this.database.records.insert("plans", { id: plan.id, run_id: plan.runId, version: plan.version, goal: plan.goal,
+        selected_skill_ids_json: JSON.stringify(plan.selectedSkillIds), canonical_state_ref_json: JSON.stringify(plan.canonicalStateRef),
+        input_bindings_json: JSON.stringify(plan.resultBindings ?? []), status: storedPlanStatus(plan.status), created_at: plan.createdAt, updated_at: plan.updatedAt });
+      for (const step of plan.steps) await this.insertStep(plan.id, step);
       await this.saveSnapshot(plan, "initial_admission", undefined, plan.createdAt);
+      await this.saveRoundScope(plan);
+      return await this.get(plan.id);
     });
-    return await this.get(plan.id);
+  }
+
+  private async insertStep(planId: string, step: PlanStep): Promise<void> {
+    await this.database.records.insert("plan_steps", { plan_id: planId, step_id: step.id, kind: step.kind, parent_step_id: step.parentId ?? null,
+      position: step.position, objective: step.objective, dependencies_json: JSON.stringify(step.dependencies), role: step.role ?? null,
+      refinement_state: step.refinementState, required_facts_json: JSON.stringify(step.requiredFacts), skill_ids_json: JSON.stringify(step.skillIds),
+      required_capabilities_json: JSON.stringify(step.requiredCapabilities), recommended_tool_names_json: "[]", execution_binding_json: JSON.stringify(step.executionBinding),
+      evidence_contract_json: step.evidenceContract === undefined ? null : JSON.stringify(step.evidenceContract),
+      success_criteria_json: JSON.stringify(step.successCriteria), status: step.status });
   }
 
   async getByRun(runId: string): Promise<ExecutionPlan> {
-    const row = await this.database.prepare("SELECT * FROM plans WHERE run_id = ?").get(runId) as PlanRow | undefined;
-    if (row === undefined) throw notFound("Plan");
-    return await this.hydrate(row);
+    return await this.database.transaction(async () => {
+      const rounds = await this.database.records.find("run_rounds", { run_id: runId });
+      const bound = new Set(rounds.map(row => row.plan_id));
+      const rows = await this.database.records.find("plans", { run_id: runId });
+      rows.sort((a, b) => Number(bound.has(b.id)) - Number(bound.has(a.id)) || b.created_at - a.created_at || b.id.localeCompare(a.id));
+      if (!rows[0]) throw notFound("Plan");
+      return await this.hydrate(rows[0]);
+    });
+  }
+
+  async listByRun(runId: string): Promise<ExecutionPlan[]> {
+    return await this.database.transaction(async () => {
+      const rows = (await this.database.records.find("plans", { run_id: runId })).sort(ascending("created_at", "id"));
+      if (!rows.length) throw notFound("Plan");
+      return await Promise.all(rows.map(row => this.hydrate(row)));
+    });
   }
 
   async get(planId: string): Promise<ExecutionPlan> {
-    const row = await this.database.prepare("SELECT * FROM plans WHERE id = ?").get(planId) as PlanRow | undefined;
-    if (row === undefined) throw notFound("Plan");
-    return await this.hydrate(row);
+    return await this.database.transaction(async () => {
+      const row = (await this.database.records.find("plans", { id: planId }))[0];
+      if (!row) throw notFound("Plan");
+      return await this.hydrate(row);
+    });
   }
 
   async markPlan(planId: string, status: PlanStatus): Promise<ExecutionPlan> {
-    await this.database.prepare("UPDATE plans SET status = ?, updated_at = ? WHERE id = ?")
-      .run(status, Date.now(), planId);
-    return await this.get(planId);
+    return await this.database.transaction(async () => {
+      await this.database.records.update("plans", { id: planId }, () => ({ status: storedPlanStatus(status), updated_at: Date.now() }));
+      return await this.get(planId);
+    });
   }
 
   async startStep(planId: string, stepId: string): Promise<ExecutionPlan> {
-    const now = Date.now();
-    await this.database.transaction(async () => {
-      await this.database.prepare("UPDATE plans SET status = 'running', updated_at = ? WHERE id = ?")
-        .run(now, planId);
-      await this.database.prepare(`
-        UPDATE plan_steps SET status = 'running', started_at = ?
-        WHERE plan_id = ? AND step_id = ? AND status = 'pending'
-      `).run(now, planId, stepId);
+    return await this.database.transaction(async () => {
+      const now = Date.now();
+      await this.database.records.update("plans", { id: planId }, () => ({ status: "running" as const, updated_at: now }));
+      await this.database.records.update("plan_steps", { plan_id: planId, step_id: stepId, status: "pending" }, () => ({ status: "running" as const, started_at: now }));
+      return await this.get(planId);
     });
-    return await this.get(planId);
   }
 
   async completeStep(planId: string, stepId: string, output: string, evidence: StepEvidence): Promise<ExecutionPlan> {
-    const now = Date.now();
-    await this.database.transaction(async () => {
-      await this.database.prepare(`
-        UPDATE plan_steps
-        SET status = 'completed', output = ?, evidence_json = ?, finished_at = ?
-        WHERE plan_id = ? AND step_id = ? AND status = 'running'
-          AND EXISTS (
-            SELECT 1 FROM plans
-            JOIN runs ON runs.id = plans.run_id
-            WHERE plans.id = plan_steps.plan_id AND runs.status = 'running'
-          )
-      `).run(output, JSON.stringify(evidence), now, planId, stepId);
-      await this.database.prepare("UPDATE plans SET updated_at = ? WHERE id = ?").run(now, planId);
+    return await this.database.transaction(async () => {
+      const now = Date.now(), plan = await this.get(planId);
+      await new RunInputRepository(this.database).assertDrained(plan.runId);
+      const run = (await this.database.records.find("runs", { id: plan.runId }))[0];
+      if (run?.status === "running") await this.database.records.update("plan_steps", { plan_id: planId, step_id: stepId, status: "running" as const },
+        () => ({ status: "completed" as const, output, evidence_json: JSON.stringify(evidence), finished_at: now }));
+      await this.database.records.update("plans", { id: planId }, () => ({ updated_at: now }));
+      return await this.get(planId);
     });
-    return await this.get(planId);
   }
 
   async failStep(planId: string, stepId: string, error: string): Promise<ExecutionPlan> {
-    const now = Date.now();
-    await this.database.transaction(async () => {
-      await this.database.prepare(`
-        UPDATE plan_steps SET status = 'failed', error = ?, finished_at = ?
-        WHERE plan_id = ? AND step_id = ?
-      `).run(error, now, planId, stepId);
-      await this.database.prepare("UPDATE plans SET status = 'failed', updated_at = ? WHERE id = ?")
-        .run(now, planId);
+    return await this.database.transaction(async () => {
+      const now = Date.now();
+      await this.database.records.update("plan_steps", { plan_id: planId, step_id: stepId }, () => ({ status: "failed" as const, error, finished_at: now }));
+      await this.database.records.update("plans", { id: planId }, () => ({ status: "failed" as const, updated_at: now }));
+      return await this.get(planId);
     });
-    return await this.get(planId);
   }
 
   async saveAssessment(assessment: SkillComplianceAssessment): Promise<void> {
-    await this.database.prepare(`
-      INSERT INTO skill_compliance_assessments(
-        id, plan_id, step_id, attempt, assessment_profile, assessment_method,
-        approved, criteria_json, skills_json,
-        evidence_digest, feedback, failed_boundary_json, decision_bindings_json, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      assessment.id,
-      assessment.planId,
-      assessment.stepId,
-      assessment.attempt,
-      assessment.assessmentProfile ?? "result_judged",
-      assessment.assessmentMethod ?? "model",
-      assessment.approved ? 1 : 0,
-      JSON.stringify(assessment.criteria),
-      JSON.stringify(assessment.skills),
-      assessment.evidenceDigest,
-      assessment.feedback,
-      assessment.failedBoundary === undefined ? null : JSON.stringify(assessment.failedBoundary),
-      JSON.stringify(assessment.decisionBindings ?? []),
-      assessment.createdAt,
-    );
+    assertStoredAssessmentReferences(assessment, false);
+    if (assessment.evidenceReferenceAudit) {
+      const plan = (await this.database.records.find("plans", { id: assessment.planId }))[0];
+      assertAssessmentReferenceScope(assessment, plan?.run_id);
+    }
+    await this.database.records.insert("skill_compliance_assessments", { id: assessment.id, plan_id: assessment.planId, step_id: assessment.stepId,
+      attempt: assessment.attempt, assessment_profile: assessment.assessmentProfile ?? "result_judged", assessment_method: assessment.assessmentMethod ?? "model",
+      approved: assessment.approved ? 1 : 0, criteria_json: JSON.stringify(assessment.criteria), skills_json: JSON.stringify(assessment.skills),
+      claim_dependencies_json: JSON.stringify(assessment.claimDependencies ?? []),
+      inspection_json: assessment.evidenceReferenceAudit === undefined && assessment.concernResolutions === undefined && assessment.evaluationContractDigest === undefined && assessment.boundResultAssessment === undefined ? null
+        : JSON.stringify({ schema: "agentloop.assessmentInspection/v1", evidenceReferenceAudit: assessment.evidenceReferenceAudit,
+          boundResultAssessment: assessment.boundResultAssessment, concernResolutions: assessment.concernResolutions, evaluationContractDigest: assessment.evaluationContractDigest }),
+      evidence_digest: assessment.evidenceDigest, feedback: assessment.feedback,
+      failed_boundary_json: assessment.failedBoundary === undefined ? null : JSON.stringify(assessment.failedBoundary),
+      decision_bindings_json: JSON.stringify(assessment.decisionBindings ?? []), created_at: assessment.createdAt });
   }
 
   async assessments(planId: string): Promise<SkillComplianceAssessment[]> {
-    const rows = await this.database.prepare(`
-      SELECT id, plan_id, step_id, attempt, assessment_profile, assessment_method,
-             approved, criteria_json, skills_json,
-             evidence_digest, feedback, failed_boundary_json, decision_bindings_json, created_at
-      FROM skill_compliance_assessments WHERE plan_id = ? ORDER BY step_id, attempt
-    `).all(planId) as unknown as Array<{
-      id: string; plan_id: string; step_id: string; attempt: number;
-      assessment_profile?: string; assessment_method?: string; approved: number;
-      criteria_json: string; skills_json: string; evidence_digest: string; feedback: string;
-      failed_boundary_json: string | null; decision_bindings_json: string | null; created_at: number;
-    }>;
-    return rows.map((row) => ({
-      id: row.id,
-      planId: row.plan_id,
-      stepId: row.step_id,
-      attempt: row.attempt,
-      assessmentProfile: parseAssessmentProfile(row.assessment_profile),
-      assessmentMethod: parseAssessmentMethod(row.assessment_method),
-      approved: row.approved === 1,
-      criteria: JSON.parse(row.criteria_json),
-      decisionBindings: JSON.parse(row.decision_bindings_json ?? "[]"),
-      skills: JSON.parse(row.skills_json),
-      evidenceDigest: row.evidence_digest,
-      feedback: row.feedback,
-      ...(row.failed_boundary_json === null ? {} : { failedBoundary: JSON.parse(row.failed_boundary_json) }),
-      createdAt: row.created_at,
-    }));
+    const rows = (await this.database.records.find("skill_compliance_assessments", { plan_id: planId })).sort(ascending("step_id", "attempt"));
+    const plan = rows.length === 0 ? undefined : (await this.database.records.find("plans", { id: planId }))[0];
+    return rows.map((row) => {
+      const inspection = row.inspection_json == null ? undefined : JSON.parse(row.inspection_json);
+      const referenceState = inspection?.schema === "agentloop.assessmentInspection/v1" ? inspection : undefined;
+      const assessment: SkillComplianceAssessment = {
+        id: row.id,
+        planId: row.plan_id,
+        stepId: row.step_id,
+        attempt: row.attempt,
+        assessmentProfile: parseAssessmentProfile(row.assessment_profile),
+        assessmentMethod: parseAssessmentMethod(row.assessment_method),
+        approved: row.approved === 1,
+        criteria: JSON.parse(row.criteria_json),
+        decisionBindings: JSON.parse(row.decision_bindings_json ?? "[]"),
+        skills: JSON.parse(row.skills_json),
+        claimDependencies: JSON.parse(row.claim_dependencies_json ?? "[]"),
+        ...(referenceState?.boundResultAssessment === undefined ? {} : { boundResultAssessment: referenceState.boundResultAssessment }),
+        ...(referenceState?.evidenceReferenceAudit === undefined ? {} : { evidenceReferenceAudit: referenceState.evidenceReferenceAudit }),
+        ...(referenceState?.concernResolutions === undefined ? {} : { concernResolutions: referenceState.concernResolutions }),
+        ...(referenceState?.evaluationContractDigest === undefined ? {} : { evaluationContractDigest: referenceState.evaluationContractDigest }),
+        evidenceDigest: row.evidence_digest,
+        feedback: row.feedback,
+        ...(row.failed_boundary_json === null ? {} : { failedBoundary: JSON.parse(row.failed_boundary_json) }),
+        createdAt: row.created_at,
+      };
+      assertStoredAssessmentReferences(assessment, true);
+      assertAssessmentReferenceScope(assessment, plan?.run_id);
+      return assessment;
+    });
   }
 
   async validateRevision(input: PlanRevisionInput): Promise<ExecutionPlan> {
     const current = await this.get(input.planId);
     const next = input.proposal;
-    if (next.runId !== current.runId) throw new Error("Plan revision must remain in the same Run");
+    if (next.runId !== current.runId) throw invalidRevision("Plan revision must remain in the same Run");
+    if (input.steerMessageId !== undefined) {
+      const message = (await this.database.records.find("run_input_messages", { id: input.steerMessageId, run_id: current.runId, status: "processing" }))[0];
+      if (message === undefined) throw invalidRevision("Steer revision requires the current durable input decision");
+    }
     const currentById = new Map(current.steps.map((step) => [step.id, step]));
     const proposedById = new Map(next.steps.map((step) => [step.id, step]));
     for (const step of current.steps.filter((item) => item.retiredAt === undefined)) {
@@ -251,105 +227,64 @@ export class PlanRepository {
         && !samePlanStepDefinition(step, proposed)
         && !isSafeRecoveryDependencyRewire(step, proposed, currentById, input.retiredStepIds)
       ) {
-        throw new Error(`Plan revision cannot alter existing step ${step.id}`);
+        throw invalidRevision(`Plan revision cannot alter existing step ${step.id}`);
       }
-      if (step.status === "completed" && proposed === undefined) {
-        throw new Error(`Plan revision cannot remove completed step ${step.id}`);
+      if (step.status === "completed" && proposed === undefined && input.steerMessageId === undefined) {
+        throw invalidRevision(`Plan revision cannot remove completed step ${step.id}`);
       }
     }
     for (const step of current.steps) {
       if (proposedById.has(step.id) || step.retiredAt !== undefined) continue;
       if (!input.retiredStepIds.includes(step.id)) {
-        throw new Error(`Plan revision must explicitly retire omitted step ${step.id}`);
+        throw invalidRevision(`Plan revision must explicitly retire omitted step ${step.id}`);
       }
-      if (step.status === "completed") throw new Error(`Plan revision cannot retire completed step ${step.id}`);
+      if (step.status === "completed" && input.steerMessageId === undefined) throw invalidRevision(`Plan revision cannot retire completed step ${step.id}`);
     }
     for (const stepId of input.retiredStepIds) {
       const step = currentById.get(stepId);
-      if (step === undefined || step.status === "completed" || step.retiredAt !== undefined) {
-        throw new Error(`Plan revision cannot retire step ${stepId}`);
+      if (step === undefined || (step.status === "completed" && input.steerMessageId === undefined) || step.retiredAt !== undefined) {
+        throw invalidRevision(`Plan revision cannot retire step ${stepId}`);
       }
-      if (proposedById.has(stepId)) throw new Error(`Retired step ${stepId} is still in the revised Plan`);
+      if (proposedById.has(stepId)) throw invalidRevision(`Retired step ${stepId} is still in the revised Plan`);
     }
     return current;
   }
 
   async revise(input: PlanRevisionInput): Promise<ExecutionPlan> {
-    const current = await this.validateRevision(input);
-    const next = input.proposal;
-    const currentById = new Map(current.steps.map((step) => [step.id, step]));
-
-    const now = Date.now();
-    await this.database.transaction(async () => {
+    return await this.database.transaction(async () => {
+      const current = await this.validateRevision(input), next = input.proposal, now = Date.now();
+      const currentById = new Map(current.steps.map(step => [step.id, step]));
       await this.saveSnapshot(current, "before_revision", input.actionId, now);
-      await this.database.prepare(`
-        UPDATE plans
-        SET version = ?, goal = ?, selected_skill_ids_json = ?, status = 'running', updated_at = ?
-        WHERE id = ?
-      `).run(current.version + 1, next.goal, JSON.stringify(next.selectedSkillIds), now, current.id);
-      const insertStep = this.database.prepare(`
-        INSERT INTO plan_steps(
-          plan_id, step_id, kind, parent_step_id, position, objective, dependencies_json,
-          role, refinement_state, required_facts_json, skill_ids_json,
-          required_capabilities_json, recommended_tool_names_json, execution_binding_json,
-          evidence_contract_json, success_criteria_json, status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
-      `);
-      const updateDependencies = this.database.prepare(`
-        UPDATE plan_steps SET dependencies_json = ?
-        WHERE plan_id = ? AND step_id = ? AND status IN ('pending', 'failed')
-      `);
-      let nextPosition = Math.max(-1, ...current.steps.map((step) => step.position)) + 1;
+      await this.database.records.update("plans", { id: current.id }, () => ({ version: current.version + 1, goal: next.goal,
+        selected_skill_ids_json: JSON.stringify(next.selectedSkillIds), input_bindings_json: JSON.stringify(next.resultBindings ?? []),
+        canonical_state_ref_json: JSON.stringify(next.canonicalStateRef), status: "running" as const, updated_at: now }));
+      let nextPosition = Math.max(-1, ...current.steps.map(step => step.position)) + 1;
       for (const step of next.steps) {
         const existing = currentById.get(step.id);
-        if (existing !== undefined) {
+        if (existing) {
           if (JSON.stringify(existing.dependencies) !== JSON.stringify(step.dependencies)) {
-            await updateDependencies.run(JSON.stringify(step.dependencies), current.id, step.id);
+            await this.database.records.update("plan_steps", { plan_id: current.id, step_id: step.id }, row =>
+              row.status === "pending" || row.status === "failed" ? { dependencies_json: JSON.stringify(step.dependencies) } : undefined);
           }
-          continue;
-        }
-        await insertStep.run(
-          current.id,
-          step.id,
-          step.kind,
-          step.parentId ?? null,
-          nextPosition,
-          step.objective,
-          JSON.stringify(step.dependencies),
-          step.role ?? null,
-          step.refinementState,
-          JSON.stringify(step.requiredFacts),
-          JSON.stringify(step.skillIds),
-          JSON.stringify(step.requiredCapabilities),
-          JSON.stringify([]),
-          JSON.stringify(step.executionBinding),
-          step.evidenceContract === undefined ? null : JSON.stringify(step.evidenceContract),
-          JSON.stringify(step.successCriteria),
-        );
-        nextPosition += 1;
+        } else await this.insertStep(current.id, { ...step, position: nextPosition++, status: "pending" });
       }
-      const retire = this.database.prepare(`
-        INSERT INTO plan_step_retirements(plan_id, step_id, action_id, reason, retired_at)
-        VALUES (?, ?, ?, ?, ?)
-      `);
-      for (const stepId of input.retiredStepIds) {
-        await retire.run(current.id, stepId, input.actionId, input.reason, now);
-      }
+      for (const stepId of input.retiredStepIds) await this.database.records.insert("plan_step_retirements", {
+        plan_id: current.id, step_id: stepId, action_id: input.actionId, reason: input.reason, retired_at: now });
+      await this.saveRoundScope({ ...next, ...(next.roundScope === undefined && current.roundScope !== undefined ? { roundScope: current.roundScope } : {}), id: current.id, version: current.version + 1 });
       const revised = await this.get(current.id);
       await this.saveSnapshot(revised, "recovery_revision", input.actionId, now);
+      return revised;
     });
-    return await this.get(current.id);
   }
 
   private async hydrate(row: PlanRow): Promise<ExecutionPlan> {
-    const steps = await this.database.prepare(`
-      SELECT plan_steps.*, plan_step_retirements.retired_at, plan_step_retirements.reason AS retirement_reason
-      FROM plan_steps
-      LEFT JOIN plan_step_retirements
-        ON plan_step_retirements.plan_id = plan_steps.plan_id
-        AND plan_step_retirements.step_id = plan_steps.step_id
-      WHERE plan_steps.plan_id = ? ORDER BY position
-    `).all(row.id) as unknown as StepRow[];
+    const scopeRow = (await this.database.records.find("plan_round_scopes", { plan_id: row.id, plan_version: row.version }))[0];
+    const roundScope = scopeRow === undefined ? undefined : parseRoundScope(JSON.parse(scopeRow.scope_json));
+    const retirements = await this.database.records.find("plan_step_retirements", { plan_id: row.id });
+    const steps: StepRow[] = (await this.database.records.find("plan_steps", { plan_id: row.id })).sort(ascending("position")).map(step => {
+      const retired = retirements.find(item => item.step_id === step.step_id);
+      return { ...step, role: step.role as StepRow["role"], retired_at: retired?.retired_at ?? null, retirement_reason: retired?.reason ?? null };
+    });
     return {
       id: row.id,
       runId: row.run_id,
@@ -358,6 +293,7 @@ export class PlanRepository {
       selectedSkillIds: JSON.parse(row.selected_skill_ids_json),
       canonicalStateRef: parseCanonicalStateRef(row.canonical_state_ref_json, row.run_id),
       resultBindings: parseResultBindings(row.input_bindings_json),
+      ...(roundScope === undefined ? {} : { roundScope }),
       status: row.status,
       steps: steps.map(toStep),
       createdAt: row.created_at,
@@ -371,6 +307,7 @@ export class PlanRepository {
       selectedSkillIds: plan.selectedSkillIds,
       canonicalStateRef: plan.canonicalStateRef,
       resultBindings: plan.resultBindings ?? [],
+      ...(plan.roundScope === undefined ? {} : { roundScope: plan.roundScope }),
       steps: plan.steps.map((step) => ({
         id: step.id,
         kind: step.kind,
@@ -388,12 +325,36 @@ export class PlanRepository {
         ...(step.retiredAt === undefined ? {} : { retiredAt: step.retiredAt }),
       })),
     };
-    await this.database.prepare(insertIgnoreConflictsSql({
-      dialect: this.database.dialect,
-      insert: `INSERT INTO plan_revision_snapshots(plan_id, version, proposal_json, reason, action_id, created_at)
-        VALUES (?, ?, ?, ?, ?, ?)`,
-      tidbNoopColumn: "plan_id",
-    })).run(plan.id, plan.version, JSON.stringify(proposal), reason, actionId ?? null, createdAt);
+    await this.database.records.insert("plan_revision_snapshots", { plan_id: plan.id, version: plan.version,
+      proposal_json: JSON.stringify(proposal), reason, action_id: actionId ?? null, created_at: createdAt }, "ignore");
+  }
+
+  private async saveRoundScope(plan: ExecutionPlan): Promise<void> {
+    if (plan.roundScope === undefined) return;
+    await this.database.records.insert("plan_round_scopes", { plan_id: plan.id, plan_version: plan.version, scope_json: JSON.stringify(plan.roundScope) });
+  }
+}
+
+function assertStoredAssessmentReferences(assessment: SkillComplianceAssessment, legacy: boolean): void {
+  const hasLocalRefs = (value: unknown): boolean => Array.isArray(value) ? value.some(hasLocalRefs)
+    : value !== null && typeof value === "object" && Object.entries(value).some(([key, child]) =>
+      ["evidenceRefs", "affectedEvidenceRefs", "reusableEvidenceRefs"].includes(key) && Array.isArray(child)
+        ? child.some(ref => typeof ref === "string" && (ref.startsWith("@e") || ref.startsWith("#/"))) : hasLocalRefs(child));
+  // Audit contains the original submitted alias by design; only the actual
+  // assessment fields must contain canonical identities.
+  const { evidenceReferenceAudit: _audit, ...fields } = assessment;
+  if (hasLocalRefs(fields)) throw new AppError("ASSESSMENT_ERROR", "Assessment contains an unbound request-local reference", 422,
+    { referenceError: legacy ? "legacy_unbound_reference" : "unresolved_reference", assessmentId: assessment.id,
+      planId: assessment.planId, stepId: assessment.stepId,
+      instruction: "Resolve with the original Runtime binding snapshot before saving or interpreting this record. Do not rebind historical aliases against a current table." });
+}
+
+function assertAssessmentReferenceScope(assessment: SkillComplianceAssessment, runId: string | undefined): void {
+  const audit = assessment.evidenceReferenceAudit;
+  if (audit && (audit.schema !== "agentloop.assessmentEvidenceReferences/v1" || audit.planId !== assessment.planId
+    || audit.stepId !== assessment.stepId || audit.runId !== runId)) {
+    throw new AppError("ASSESSMENT_ERROR", "Assessment reference scope does not match its persisted owner", 422,
+      { referenceError: "persisted_scope_mismatch", assessmentId: assessment.id, planId: assessment.planId, stepId: assessment.stepId });
   }
 }
 
@@ -453,12 +414,16 @@ function toStep(row: StepRow): PlanStep {
     throw new Error(`Plan step ${row.step_id} lacks execution binding; replan required`);
   }
   const executionBinding = JSON.parse(row.execution_binding_json);
+  if (executionBinding.evaluationContract !== undefined) assertGoalEvaluationContract(executionBinding.evaluationContract,
+    JSON.parse(row.success_criteria_json), executionBinding.artifactTargets ?? []);
   if (
     executionBinding.schema !== "agentloop.stepExecutionBinding/v1"
     || !Array.isArray(executionBinding.requiredCapabilities)
     || !Array.isArray(executionBinding.targetIds)
     || !Array.isArray(executionBinding.evidenceProducers)
     || !executionBinding.evidenceProducers.every(isValidEvidenceProducerBinding)
+    || (executionBinding.inputResultRefs !== undefined && (!Array.isArray(executionBinding.inputResultRefs)
+      || !executionBinding.inputResultRefs.every((ref: unknown) => parseRuntimeResultRef(ref) !== undefined)))
   ) {
     throw new Error(`Plan step ${row.step_id} has invalid execution binding; replan required`);
   }
@@ -475,6 +440,7 @@ function toStep(row: StepRow): PlanStep {
     skillIds: JSON.parse(row.skill_ids_json),
     requiredCapabilities: executionBinding.requiredCapabilities,
     executionBinding,
+    ...(executionBinding.inputResultRefs === undefined ? {} : { inputResultRefs: executionBinding.inputResultRefs }),
     ...(evidenceContract === undefined ? {} : { evidenceContract }),
     successCriteria: JSON.parse(row.success_criteria_json),
     status: row.status,
@@ -547,4 +513,13 @@ function isSafeRecoveryDependencyRewire(
     && removed.length === added.length
     && removed.every((dependency) => retiredStepIds.includes(dependency))
     && added.every((dependency) => !currentById.has(dependency));
+}
+
+function invalidRevision(message: string): AppError {
+  return new AppError("PLAN_NOT_ADMITTED", message, 422, { recoveryStage: "definition" });
+}
+
+function storedPlanStatus(status: PlanStatus): Exclude<PlanStatus, "pending"> {
+  if (status === "pending") throw new AppError("CONFLICT", "A pending Plan must be admitted before persistence", 409);
+  return status;
 }

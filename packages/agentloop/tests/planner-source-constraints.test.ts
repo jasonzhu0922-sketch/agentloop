@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DEFAULT_MAX_PLANNING_TURNS, MAX_SUPPORTED_PLANNING_TURNS, ModelPlanner } from "../src/planning/planner.ts";
 import { admitPlan } from "../src/planning/admission.ts";
+import { enforceAdmittedAssessment } from "../src/planning/assessor.ts";
 import type { TaskSpec } from "../src/planning/contracts.ts";
 import type { ModelAdapter, ModelInvocation, ModelResponse } from "../src/runtime/contracts.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import type { PrivateSkill } from "../src/skills/skill-service.ts";
 import { planningCapabilitiesFromSkills, planningCapabilitiesFromToolNames, skillSourceProviderCapabilityId } from "../src/planning/step-execution-binding.ts";
-import { ModelRecoveryPlanner } from "../src/runtime/recovery-planning.ts";
+import { ModelRecoveryPlanner, type RecoveryPlannerInput } from "../src/runtime/recovery-planning.ts";
 import { recoveryProposalSuccessCriteria } from "../src/runtime/run-service.ts";
 
 class RedundantSourceConstraintPlannerModel implements ModelAdapter {
@@ -64,7 +65,7 @@ class RedundantSourceConstraintPlannerModel implements ModelAdapter {
 }
 
 function planningRetryTask(): TaskSpec {
-  const tools = [{ name: "computer_write_file", description: "Write a workspace artifact." }];
+  const tools = [{ name: "computer_write_file", description: "Write a workspace artifact." }, { name: "verify_artifact_acceptance", description: "Verify the requested artifact structure." }];
   const runId = "run-planning-turn-limit";
   return {
     runId,
@@ -83,6 +84,136 @@ function planningRetryTask(): TaskSpec {
     availableTools: tools,
   };
 }
+
+test("Planner previews a proposal against the selected Skill capability closure", async () => {
+  const selectedSource = {
+    id: "discovered:selected-source",
+    name: "selected-source",
+    description: "Read the requested source records.",
+    instructions: "Read the requested source records.",
+    sourceKind: "package",
+    version: 1,
+    contentHash: "selected-source",
+    updatedAt: 1,
+    agentLoop: {
+      roles: ["source_provider"], artifactKinds: ["none"], sourceKinds: ["database"], qaKinds: [],
+      executionProfiles: ["local_script"], producesEvidenceKinds: ["source_summary"],
+    },
+  } as PrivateSkill;
+  const unselectedSource = {
+    id: "discovered:unselected-source",
+    name: "unselected-source",
+    description: "Read a different source namespace.",
+    instructions: "Read a different source namespace.",
+    sourceKind: "package",
+    version: 1,
+    contentHash: "unselected-source",
+    updatedAt: 1,
+    agentLoop: {
+      roles: ["source_provider"], artifactKinds: ["none"], sourceKinds: ["database"], qaKinds: [],
+      executionProfiles: ["local_script"], producesEvidenceKinds: ["source_summary"],
+    },
+  } as PrivateSkill;
+  const selectedCapability = skillSourceProviderCapabilityId(selectedSource.id, "database");
+  const unselectedCapability = skillSourceProviderCapabilityId(unselectedSource.id, "database");
+  const runId = "run-planner-selected-skill-capability-closure";
+  const understanding = understandTask({ objective: "Read the requested source records." });
+  const task: TaskSpec = {
+    runId,
+    canonicalState: createCanonicalRunState({ runId, userInput: "Read the requested source records.", understanding, now: 1 }),
+    availableSkills: [selectedSource, unselectedSource],
+    selectedSkillRoles: [
+      { skillId: selectedSource.id, role: "source_provider", reason: "Candidate source." },
+      { skillId: unselectedSource.id, role: "source_provider", reason: "Candidate source." },
+    ],
+    availableToolNames: ["load_skill", "computer_run_command"],
+    availableCapabilities: [
+      ...planningCapabilitiesFromToolNames(["load_skill", "computer_run_command"]),
+      ...planningCapabilitiesFromSkills([selectedSource, unselectedSource]),
+    ],
+  };
+  let calls = 0;
+  const failures: Array<Readonly<Record<string, unknown>>> = [];
+  const model: ModelAdapter = {
+    limits: { contextWindowTokens: 40_000, maxOutputTokens: 2_048 },
+    async complete(): Promise<ModelResponse> {
+      calls += 1;
+      const requiredCapabilities = calls === 1
+        ? [selectedCapability, unselectedCapability]
+        : [selectedCapability];
+      return {
+        content: "",
+        finishReason: "tool_calls",
+        toolCalls: [{
+          id: `plan-${calls}`,
+          name: "submit_outcome_plan",
+          arguments: {
+            schema: "agentloop.outcomePlan/v2",
+            goal: "Read the requested source records.",
+            shape: "single_leaf",
+            selectedSkillRoles: [{ skillId: selectedSource.id, role: "source_provider", reason: "Use the requested source." }],
+            leaves: [{
+              id: "source-facts",
+              objective: "Read the requested source records.",
+              dependsOn: [],
+              role: "fact_acquisition",
+              skillIds: [selectedSource.id],
+              requiredCapabilities,
+              sourceConstraint: null,
+              targetIds: [],
+              requiredFacts: [],
+              evidenceContract: { requiredKinds: ["source_summary"], caveatPolicy: "mark_unverified_facts" },
+              successCriteria: [{ id: "source_summary", description: "Source records are observed.", source: "planner" }],
+            }],
+          },
+        }],
+      };
+    },
+  };
+
+  const proposal = await new ModelPlanner(model, { maxPlanningTurns: 2 }).plan(task, undefined, async (event) => {
+    if (event.type === "planning.contract_failed") failures.push(event.data);
+  });
+
+  assert.equal(calls, 2);
+  assert.equal(failures.length, 1);
+  // Inventory knowledge does not expand the selected Skill execution closure.
+  // The preview rejects this capability before it can reach Plan admission.
+  assert.match(String(failures[0]!.validationError), /requires unknown capabilities:/);
+  assert.ok(String(failures[0]!.validationError).includes(unselectedCapability));
+  assert.equal(failures[0]!.stage, "admission");
+  assert.equal(failures[0]!.errorCode, "PLAN_NOT_ADMITTED");
+  assert.equal(failures[0]!.planningTurn, 1);
+  assert.equal(failures[0]!.maxPlanningTurns, 2);
+  assert.deepEqual(proposal.steps[0]?.requiredCapabilities, [selectedCapability]);
+  assert.deepEqual(proposal.steps[0]?.skillIds, [selectedSource.id]);
+});
+
+test("Planner records response and proposal failure boundaries without retaining model content", async () => {
+  for (const [kind, response, stage] of [
+    ["truncated response", { content: "private response", finishReason: "length", toolCalls: [] }, "response"],
+    ["invalid proposal", { content: "private response", finishReason: "tool_calls", toolCalls: [
+      { id: "invalid", name: "submit_outcome_plan", arguments: {} },
+    ] }, "proposal"],
+  ] as const) {
+    const events: Array<Readonly<Record<string, unknown>>> = [];
+    const model: ModelAdapter = {
+      limits: { contextWindowTokens: 40_000, maxOutputTokens: 2_048 },
+      complete: async () => response,
+    };
+    await assert.rejects(new ModelPlanner(model, { maxPlanningTurns: 1 }).plan(
+      planningRetryTask(), undefined, async (event) => {
+        if (event.type === "planning.contract_failed") events.push(event.data);
+      },
+    ), kind);
+    assert.equal(events.length, 1, kind);
+    assert.equal(events[0]!.stage, stage, kind);
+    assert.equal(events[0]!.errorCode, "PLANNING_ERROR", kind);
+    assert.equal(events[0]!.planningTurn, 1, kind);
+    assert.equal(events[0]!.maxPlanningTurns, 1, kind);
+    assert.doesNotMatch(JSON.stringify(events[0]), /private response/, kind);
+  }
+});
 
 function retryingPlannerModel(): { readonly model: ModelAdapter; readonly calls: () => number } {
   let count = 0;
@@ -163,7 +294,7 @@ test("submit_outcome_plan uses the provider-supported strict schema subset for d
     truncated: false,
   };
   const runId = "run-provider-supported-planning-schema";
-  const tools = [{ name: "computer_write_file", description: "Write a workspace artifact." }];
+  const tools = [{ name: "computer_write_file", description: "Write a workspace artifact." }, { name: "verify_artifact_acceptance", description: "Verify the requested artifact structure." }];
   const understanding = understandTask({
     objective: "Create a Markdown report from the uploaded design.",
     toolNames: tools.map((tool) => tool.name),
@@ -197,6 +328,18 @@ test("submit_outcome_plan uses the provider-supported strict schema subset for d
     async complete(request): Promise<ModelResponse> {
       const schema = request.tools.find((tool) => tool.name === "submit_outcome_plan")?.inputSchema;
       assert.equal(JSON.stringify(schema).includes('"uniqueItems"'), false);
+      assert.equal(JSON.stringify(schema).includes('"type":["object","null"]'), false);
+      const properties = schema!.properties as any;
+      assert.deepEqual(properties.roundScope.anyOf[1], { type: "null" });
+      const leaf = properties.leaves.items;
+      const binding = leaf.properties.sourceConstraint.anyOf[0];
+      assert.equal(binding.additionalProperties, false);
+      assert.deepEqual(binding.required, ["bindings"]);
+      assert.equal(binding.properties.bindings.minItems, 1);
+      assert.deepEqual(leaf.properties.sourceConstraint.anyOf[1], { type: "null" });
+      const contract = leaf.properties.evidenceContract.anyOf[0];
+      assert.equal(contract.additionalProperties, false);
+      assert.deepEqual(contract.required, ["requiredKinds", "caveatPolicy"]);
       return {
         content: "",
         finishReason: "tool_calls",
@@ -312,7 +455,7 @@ test("deterministic response plan owns every canonical conversation delivery tar
 
 test("Admission scopes artifact evidence to the leaf that owns the workspace target", () => {
   const runId = "run-mixed-delivery-targets";
-  const tools = [{ name: "computer_write_file", description: "Write a workspace artifact." }];
+  const tools = [{ name: "computer_write_file", description: "Write a workspace artifact." }, { name: "verify_artifact_acceptance", description: "Verify the requested artifact structure." }];
   const canonicalState = createCanonicalRunState({
     runId,
     userInput: "Create the requested DDM artifacts and summarize the execution evidence in chat.",
@@ -426,7 +569,7 @@ test("ModelPlanner honors the configured contract-repair turn limit while preser
   );
   assert.equal(configuredBudget.calls(), 5);
   assert.deepEqual(proposal.steps.map((step) => step.id), ["write-report"]);
-  assert.deepEqual(started, [{ availableSkillCount: 0, availableToolCount: 1, maxPlanningTurns: 5 }]);
+  assert.deepEqual(started, [{ availableSkillCount: 0, availableToolCount: 2, maxPlanningTurns: 5 }]);
 });
 
 test("ModelPlanner rejects an unsafe configured planning turn limit", () => {
@@ -451,7 +594,7 @@ test("Planner schema exposes no sourceConstraint namespace when canonical inputs
         }],
       },
     },
-    { name: "computer_write_file", description: "Write a workspace artifact." },
+    { name: "computer_write_file", description: "Write a workspace artifact." }, { name: "verify_artifact_acceptance", description: "Verify the requested artifact structure." },
   ];
   const task: TaskSpec = {
     runId: "run-source-constraint-regression",
@@ -517,9 +660,19 @@ test("externally grounded data analysis cannot collapse acquisition and delivery
     availableToolNames: tools.map((tool) => tool.name),
     availableTools: tools,
   };
+  let topologyAttempts = 0;
+  const topologyFailures: string[] = [];
   const model: ModelAdapter = {
     limits: { contextWindowTokens: 40_000, maxOutputTokens: 2_048 },
     complete: async (request) => {
+      topologyAttempts += 1;
+      if (topologyAttempts === 2) {
+        const context = request.runtimeContext?.content ?? "";
+        assert.match(context, /"receivedShape":"single_leaf"/);
+        assert.match(context, /"missingRoles":\["deliver"\]/);
+        assert.match(context, /"missingDependencies":\[\{"predecessorRole":"fact_acquisition","successorRole":"deliver"\}\]/);
+        assert.match(context, /Required topology:/);
+      }
       const submitTool = request.tools.find((tool) => tool.name === "submit_outcome_plan");
       const leaves = submitTool?.inputSchema.properties?.leaves as Record<string, unknown> | undefined;
       const leafItems = leaves?.items as Record<string, unknown> | undefined;
@@ -555,12 +708,17 @@ test("externally grounded data analysis cannot collapse acquisition and delivery
   };
 
   await assert.rejects(
-    new ModelPlanner(model, { maxPlanningTurns: 1 }).plan(task),
-    /violates required plan topology.*fact_then_produce.*deliver/,
+    new ModelPlanner(model, { maxPlanningTurns: 3 }).plan(task, undefined, async (event) => {
+      if (event.type === "planning.contract_failed") topologyFailures.push(String(event.data.validationError));
+    }),
+    /violates required plan topology.*deliver.*fact_then_produce/,
   );
+  assert.equal(topologyAttempts, 2);
+  assert.match(topologyFailures[0]!, /"missingRoles":\["deliver"\]/);
+  assert.match(topologyFailures[0]!, /"successorRole":"deliver"/);
 });
 
-test("source-grounded conversation lookup receives a single delivery boundary in its planning schema", async () => {
+test("source-grounded lookup permits research Rounds while preserving one canonical delivery target", async () => {
   const objective = "宝信软件的董事长是谁，总裁又是谁？需给出可核验的来源。";
   const targetId = "company-leadership";
   const tools = [
@@ -601,12 +759,13 @@ test("source-grounded conversation lookup receives a single delivery boundary in
       const leaves = properties?.leaves as Record<string, unknown>;
       const leaf = leaves?.items as Record<string, unknown>;
       const leafProperties = leaf?.properties as Record<string, unknown>;
-      assert.deepEqual(shape?.enum, ["single_leaf"]);
+      assert.ok((shape?.enum as string[]).includes("single_leaf"));
+      assert.ok((shape?.enum as string[]).includes("fact_then_produce"));
       assert.equal(leaves?.minItems, 1);
-      assert.equal(leaves?.maxItems, 1);
-      assert.deepEqual((leafProperties?.role as Record<string, unknown>)?.enum, ["deliver"]);
-      assert.equal((leafProperties?.dependsOn as Record<string, unknown>)?.maxItems, 0);
-      assert.equal((leafProperties?.targetIds as Record<string, unknown>)?.minItems, 1);
+      assert.ok(Number(leaves?.maxItems) > 1);
+      assert.ok((properties?.roundScope as Record<string, unknown>) !== undefined);
+      assert.equal((leafProperties?.targetIds as Record<string, unknown>)?.minItems, 0);
+      assert.deepEqual(((leafProperties?.targetIds as Record<string, unknown>)?.items as Record<string, unknown>)?.enum, [targetId]);
       return {
         content: "",
         finishReason: "tool_calls",
@@ -673,7 +832,6 @@ function webpageSummaryPlanningFixture() {
     evidenceKinds: ["source_summary"],
     basis: {
       kind: "user_requirement",
-      intentId: canonicalState.intent.id,
       targetIds: [targetId],
       rationale: "The fetched page is the evidence needed to summarize the requested webpage.",
     },
@@ -707,6 +865,160 @@ function webpageSummaryPlanningFixture() {
     },
   };
 }
+
+test("Recovery Planner rejects duplicate criteria for the shared Runtime correction loop", async () => {
+  const fixture = webpageSummaryPlanningFixture();
+  let calls = 0;
+  const model: ModelAdapter = {
+    limits: { contextWindowTokens: 40_000, maxOutputTokens: 4_096 },
+    complete: async (request) => {
+      calls += 1;
+      const schema = request.tools.find(tool => tool.name === "submit_recovery_decision")!.inputSchema;
+      assert.equal(JSON.stringify(schema).includes('"type":["object","null"]'), false);
+      if (calls === 2) assert.match(request.systemPrompt, /duplicate ids/);
+      const criterion = { id: "repair-result", description: "Deliver the repaired result.", source: "planner" };
+      return {
+        content: "",
+        finishReason: "tool_calls" as const,
+        toolCalls: [{
+          id: `recovery-${calls}`,
+          name: "submit_recovery_decision",
+          arguments: calls === 1 ? {
+            actionId: "recovery-action", expectedActionRevision: 1, decision: "revise_plan",
+            rationale: "Repair the malformed proposal.", evidenceRefs: [],
+            planRevision: { retainedStepIds: [],
+              goal: fixture.task.canonicalState.intent.userInput,
+              shape: "recovery_patch", selectedSkillIds: [],
+              steps: [{ id: "repair", objective: "Repair the result.", dependencies: [], skillIds: [],
+                requiredCapabilities: [], targetIds: [], successCriteria: [criterion, criterion] }],
+            },
+          } : {
+            actionId: "recovery-action", expectedActionRevision: 1, decision: "fail",
+            rationale: "No valid continuation remains.", evidenceRefs: [],
+          },
+        }],
+      };
+    },
+  };
+  const input: RecoveryPlannerInput = {
+    runId: fixture.task.runId,
+    userInput: fixture.task.canonicalState.intent.userInput,
+    action: {
+      id: "recovery-action", runId: fixture.task.runId, kind: "recovery_review", state: "recovery_required",
+      attempt: 1, maxAttempts: 3, replayPolicy: "safe", fence: 1, revision: 1,
+      metadata: {}, effectState: "not_started", createdAt: 1, updatedAt: 1,
+    },
+    canonicalState: fixture.task.canonicalState,
+    events: [], userResponses: [],
+  };
+  await assert.rejects(new ModelRecoveryPlanner(model).decide(input), /duplicate ids/);
+  assert.equal(calls, 1);
+});
+
+test("Recovery Planner retains referenced evidence outside the recent event window", async () => {
+  const fixture = webpageSummaryPlanningFixture();
+  const input: RecoveryPlannerInput = {
+    runId: fixture.task.runId, userInput: fixture.task.canonicalState.intent.userInput,
+    action: { id: "recovery-action", runId: fixture.task.runId, kind: "recovery_review", state: "recovery_required",
+      attempt: 1, maxAttempts: 3, replayPolicy: "safe", fence: 1, revision: 1, metadata: {}, effectState: "not_started", createdAt: 1, updatedAt: 1 },
+    canonicalState: fixture.task.canonicalState,
+    failedBoundary: { stepId: "answer", missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: [],
+      suggestedRepairShape: "revise_plan", evidenceConcerns: [{ observation: "Rows conflict with the claimed scope.",
+        hypothesis: "The request may have been interpreted incorrectly.", evidenceRefs: ["rr_old"], affectedEvidenceRefs: [] }] },
+    events: [
+      { seq: 1, type: "assistant.tool_call.committed", data: { toolCallId: "call-old", name: "read", arguments: { path: "plan.json" } } },
+      { seq: 2, type: "tool.result_committed", data: { toolCallId: "call-old", resultRef: { resultId: "rr_old" }, resultPreview: "actual condition" } },
+      ...Array.from({ length: 150 }, (_, index) => ({ seq: index + 3, type: "step.started", data: {} })),
+    ], userResponses: [],
+  };
+  await new ModelRecoveryPlanner({ limits: { contextWindowTokens: 40_000, maxOutputTokens: 4_096 }, async complete(request) {
+    const context = JSON.parse(request.runtimeContext!.content);
+    assert.deepEqual(context.events.map((event: any) => event.seq), [1, 2], "the recovery view is selected by failure dependencies rather than a recent-N window");
+    assert.equal(context.historyNavigation.runId, input.runId);
+    assert.deepEqual(context.referencedEvidenceEvents.map((event: any) => event.seq), [1, 2]);
+    assert.match(context.referencedEvidenceEvents[1].dataPreview, /actual condition/);
+    assert.match(request.systemPrompt, /unverified hypotheses/);
+    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "decision", name: "submit_recovery_decision",
+      arguments: { actionId: "recovery-action", expectedActionRevision: 1, decision: "fail", rationale: "No safe continuation.", evidenceRefs: [] } }] };
+  } }).decide(input);
+});
+
+test("Recovery Planner rejects a blocking execution method for the shared Runtime correction loop", async () => {
+  const fixture = webpageSummaryPlanningFixture();
+  let calls = 0;
+  const model: ModelAdapter = {
+    limits: { contextWindowTokens: 40_000, maxOutputTokens: 4_096 },
+    complete: async (request) => {
+      calls += 1;
+      if (calls === 2) assert.match(request.systemPrompt, /cannot become a blocking user obligation/);
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `recovery-${calls}`, name: "submit_recovery_decision",
+        arguments: calls === 1 ? {
+          actionId: "recovery-action", expectedActionRevision: 1, decision: "revise_plan", rationale: "Repair.", evidenceRefs: [],
+          planRevision: { retainedStepIds: [], goal: fixture.task.canonicalState.intent.userInput, shape: "recovery_patch", selectedSkillIds: [], steps: [{
+            id: "repair", objective: "Repair.", dependencies: [], skillIds: [], requiredCapabilities: [], targetIds: [],
+            successCriteria: [{ id: "recheck", description: "Recheck sources.", source: "planner", blocking: true,
+              basis: { kind: "execution_method", targetIds: [], rationale: "A search method." } }],
+          }] },
+        } : { actionId: "recovery-action", expectedActionRevision: 1, decision: "fail", rationale: "No continuation.", evidenceRefs: [] },
+      }] };
+    },
+  };
+  const input: RecoveryPlannerInput = { runId: fixture.task.runId, userInput: fixture.task.canonicalState.intent.userInput,
+    action: { id: "recovery-action", runId: fixture.task.runId, kind: "recovery_review", state: "recovery_required",
+      attempt: 1, maxAttempts: 3, replayPolicy: "safe", fence: 1, revision: 1, metadata: {}, effectState: "not_started", createdAt: 1, updatedAt: 1 },
+    canonicalState: fixture.task.canonicalState, events: [], userResponses: [] };
+  await assert.rejects(new ModelRecoveryPlanner(model).decide(input), /cannot become a blocking user obligation/);
+  assert.equal(calls, 1);
+});
+
+test("Recovery Planner requires a complete plan revision for revise_plan", async () => {
+  const fixture = webpageSummaryPlanningFixture();
+  let calls = 0;
+  const model: ModelAdapter = {
+    limits: { contextWindowTokens: 40_000, maxOutputTokens: 4_096 },
+    complete: async (request) => {
+      calls += 1;
+      const schema = request.tools[0]!.inputSchema as any;
+      assert.equal(schema.oneOf.length, 4);
+      const revisePlanVariant = schema.oneOf.find((variant: any) => variant.properties.decision.enum[0] === "revise_plan");
+      assert.ok(revisePlanVariant);
+      assert.ok(revisePlanVariant.required.includes("planRevision"));
+      assert.equal(revisePlanVariant.properties.planRevision, schema.properties.planRevision);
+      const failVariant = schema.oneOf.find((variant: any) => variant.properties.decision.enum[0] === "fail");
+      assert.ok(failVariant);
+      assert.equal(failVariant.properties.planRevision, undefined);
+      if (calls === 2) assert.match(request.systemPrompt, /planRevision is required for revise_plan/);
+      return {
+        content: "",
+        finishReason: "tool_calls" as const,
+        toolCalls: [{
+          id: `recovery-${calls}`,
+          name: "submit_recovery_decision",
+          arguments: calls === 1 ? {
+            actionId: "recovery-action", expectedActionRevision: 1, decision: "revise_plan",
+            rationale: "The replacement plan was not available.", evidenceRefs: [],
+          } : {
+            actionId: "recovery-action", expectedActionRevision: 1, decision: "fail",
+            rationale: "No complete replacement plan is available.", evidenceRefs: [],
+          },
+        }],
+      };
+    },
+  };
+  const input: RecoveryPlannerInput = {
+    runId: fixture.task.runId,
+    userInput: fixture.task.canonicalState.intent.userInput,
+    action: {
+      id: "recovery-action", runId: fixture.task.runId, kind: "recovery_review", state: "recovery_required",
+      attempt: 1, maxAttempts: 3, replayPolicy: "safe", fence: 1, revision: 1,
+      metadata: {}, effectState: "not_started", createdAt: 1, updatedAt: 1,
+    },
+    canonicalState: fixture.task.canonicalState,
+    events: [], userResponses: [],
+  };
+  await assert.rejects(new ModelRecoveryPlanner(model).decide(input), /planRevision is required/);
+  assert.equal(calls, 1);
+});
 
 test("webpage summary provenance is Runtime-bound and both live paraphrases are rejected as model fields", async (t) => {
   for (const requirement of [undefined, "向用户提供该网页内容的中文摘要", "输出为中文摘要"]) {
@@ -751,7 +1063,7 @@ test("Planner repairs independent basis and target-ownership violations without 
       calls += 1;
       if (calls > 1) {
         assert.match(request.runtimeContext?.content ?? "", /requiredFacts\[\].basis\.targetIds records which canonical targets a fact supports/);
-        assert.match(request.runtimeContext?.content ?? "", /Bind every canonical delivery target exactly once across leaves/);
+        assert.match(request.runtimeContext?.content ?? "", /With roundScope=null, bind every target in the current allowed scope exactly once across leaves/);
       }
       return fixture.response(calls === 1 ? "quote" : calls === 2 ? "ownership" : undefined);
     },
@@ -768,6 +1080,8 @@ test("Planner repairs independent basis and target-ownership violations without 
   });
   const acquisition = admitted.steps.find((step) => step.id === "fetch-page")!;
   const delivery = admitted.steps.find((step) => step.id === "deliver-summary")!;
+  assert.equal(acquisition.successCriteria.find((criterion) => criterion.id === "required_fact:webpage-content")?.blocking, false);
+  assert.equal(delivery.successCriteria.find((criterion) => criterion.id === "required_fact:webpage-content")?.blocking, true);
   assert.deepEqual(acquisition.executionBinding.targetIds, []);
   assert.deepEqual(delivery.executionBinding.targetIds, ["webpage-summary"]);
   const acquisitionCore = acquisition.successCriteria.find((criterion) => criterion.id === "fetch-page-core-result");
@@ -781,11 +1095,30 @@ test("Planner repairs independent basis and target-ownership violations without 
   }
 });
 
+test("bounded acquisition preserves an unverified fact as a gap without approving an incomplete final answer", async () => {
+  const fixture = webpageSummaryPlanningFixture();
+  const proposal = await new ModelPlanner({ limits: { contextWindowTokens: 40_000, maxOutputTokens: 4_096 },
+    complete: async () => fixture.response() }).plan(fixture.task);
+  const plan = admitPlan({ ...fixture.task, proposal, availableToolNames: new Set(fixture.task.availableToolNames) });
+  for (const [id, expected] of [["fetch-page", true], ["deliver-summary", false]] as const) {
+    const step = plan.steps.find((item) => item.id === id)!;
+    const criteria = step.successCriteria.map((criterion) => ({ criterionId: criterion.id,
+      satisfied: criterion.id !== "required_fact:webpage-content", rationale: "Page content remains unavailable.", evidenceRefs: [] }));
+    const assessment = enforceAdmittedAssessment({ runId: fixture.task.runId, planId: plan.id, canonicalState: fixture.task.canonicalState,
+      step, skills: [], attempt: 1, evidence: { candidateOutput: "Source was unavailable; the content is unverified.", modelSteps: 1, toolCalls: [] } },
+    { id: `assessment-${id}`, planId: plan.id, stepId: id, attempt: 1, approved: false, criteria,
+      skills: [], evidenceDigest: "", feedback: "The source remains unavailable.", createdAt: 1 });
+    assert.equal(assessment.approved, expected);
+    assert.equal(assessment.criteria.find((item) => item.criterionId === "required_fact:webpage-content")?.satisfied, false);
+  }
+});
+
 test("Planner stops repeated ownership failures and respects the total turn budget across distinct failures", async (t) => {
   for (const repeated of [true, false]) {
     await t.test(repeated ? "same violation stops early" : "different violations cannot exceed turn limit", async () => {
       const fixture = webpageSummaryPlanningFixture();
       let calls = 0;
+      const decisions: Array<Readonly<Record<string, unknown>>> = [];
       const planner = new ModelPlanner({
         limits: { contextWindowTokens: 40_000, maxOutputTokens: 4_096 },
         async complete() {
@@ -793,8 +1126,13 @@ test("Planner stops repeated ownership failures and respects the total turn budg
           return fixture.response(!repeated && calls === 1 ? "quote" : "ownership");
         },
       }, { maxPlanningTurns: repeated ? 8 : 2 });
-      await assert.rejects(planner.plan(fixture.task), /multiply owned webpage-summary/);
+      await assert.rejects(planner.plan(fixture.task, undefined, async (event) => {
+        if (event.type === "planning.repair.decided") decisions.push(event.data);
+      }), /multiply owned webpage-summary/);
       assert.equal(calls, 2);
+      assert.equal(decisions[0]!.decision, "retry");
+      assert.equal(decisions[1]!.decision, repeated ? "repeated_failure" : "budget_exhausted");
+      assert.equal(decisions[1]!.planningTurn, 2);
     });
   }
 });
@@ -825,14 +1163,14 @@ test("Recovery resubmits explicit ownership and downstream fact provenance throu
         assert.equal(Object.hasOwn(stepSchema.properties.requiredFacts.items.properties.basis.properties, "requirement"), false);
         assert.equal(Object.hasOwn(stepSchema.properties.successCriteria.items.properties.basis.properties, "requirement"), false);
         assert.match(request.systemPrompt, /executionBinding.targetIds/);
-        assert.match(request.systemPrompt, /complete replacement proposal/);
+        assert.match(request.systemPrompt, /steps contains only new Step definitions/);
         const context = JSON.parse(request.runtimeContext!.content);
         assert.deepEqual(context.currentPlan.steps.map((step: any) => step.executionBinding.targetIds), [[], ["webpage-summary"]]);
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "correct-contract", name: "submit_recovery_decision", arguments: {
           actionId: input.action.id, expectedActionRevision: 1, decision: "revise_plan",
           rationale: "Retain source evidence and repair only the unsupported artifact criterion.", evidenceRefs: ["fetch-result"],
-          planRevision: { goal: plan.goal, shape: "fact_then_produce", selectedSkillIds: [], steps: plan.steps.map((step) => ({
-            id: step.id, objective: step.objective, role: step.role, dependencies: step.dependencies,
+          planRevision: { retainedStepIds: [], goal: plan.goal, shape: "fact_then_produce", selectedSkillIds: [], steps: plan.steps.map((step) => ({
+            id: `${step.id}.replacement`, objective: step.objective, role: step.role, dependencies: step.dependencies.map(id => `${id}.replacement`),
             skillIds: step.skillIds, requiredCapabilities: step.requiredCapabilities,
             ...(binding === "missing" ? {} : { targetIds: binding === "duplicate" ? ["webpage-summary"]
               : binding === "foreign" ? ["foreign-target"] : step.executionBinding.targetIds }),
@@ -855,8 +1193,8 @@ test("Recovery resubmits explicit ownership and downstream fact provenance throu
       await assert.rejects(recovery.decide(input), /planRevision.steps\[0\].targetIds must be an array/);
       continue;
     }
-    if (binding === "forged-fact" || binding === "forged-criterion") {
-      await assert.rejects(recovery.decide(input), /requirement is Runtime-owned and must not be submitted/);
+    if (binding === "forged-fact" || binding === "forged-criterion" || binding === "foreign-intent") {
+      await assert.rejects(recovery.decide(input), /(?:requirement|intentId) is Runtime-owned and must not be submitted/);
       continue;
     }
     const decision = await recovery.decide(input);
@@ -868,13 +1206,13 @@ test("Recovery resubmits explicit ownership and downstream fact provenance throu
     const revised = readmit();
     assert.deepEqual(revised.steps.map((step) => step.executionBinding.targetIds), [[], ["webpage-summary"]]);
     assert.deepEqual(revised.steps.map((step) => step.requiredFacts), plan.steps.map((step) => step.requiredFacts));
-    assert.deepEqual(revised.steps[1]!.dependencies, ["fetch-page"]);
+    assert.deepEqual(revised.steps[1]!.dependencies, ["fetch-page.replacement"]);
     assert.equal(revised.steps[1]!.successCriteria.filter((criterion) => criterion.id === "delivery_target:webpage-summary").length, 1);
   }
 });
 
 function modelBasis(basis: import("../src/planning/contracts.ts").CriterionBasis) {
-  const { requirement: _requirement, ...metadata } = basis;
+  const { requirement: _requirement, intentId: _intentId, ...metadata } = basis;
   return metadata;
 }
 
@@ -942,7 +1280,7 @@ test("Planner repair uses a bound prior Result instead of recreating its fact-ac
       };
     },
   };
-  const tools = [{ name: "computer_write_file", description: "Write a workspace artifact." }];
+  const tools = [{ name: "computer_write_file", description: "Write a workspace artifact." }, { name: "verify_artifact_acceptance", description: "Verify the requested artifact structure." }];
   const task: TaskSpec = {
     runId: "run-prior-result-materialization-regression",
     canonicalState: createCanonicalRunState({
@@ -1130,7 +1468,7 @@ test("a bound-Result producer leaves ToolSource selection to canonical Runtime i
         capabilities: [{ id: "data_asset.ods_read", category: "data_asset" }],
       },
     },
-    { name: "computer_write_file", description: "Write a workspace artifact." },
+    { name: "computer_write_file", description: "Write a workspace artifact." }, { name: "verify_artifact_acceptance", description: "Verify the requested artifact structure." },
   ];
   const proposal = await new ModelPlanner(
     priorResultProducerModel(["workspace_artifact_write"]),
@@ -1158,7 +1496,7 @@ test("Planner retains a current source capability without a model-owned ToolSour
         }],
       },
     },
-    { name: "computer_write_file", description: "Write a workspace artifact." },
+    { name: "computer_write_file", description: "Write a workspace artifact." }, { name: "verify_artifact_acceptance", description: "Verify the requested artifact structure." },
   ];
   const proposal = await new ModelPlanner(
     priorResultProducerModel(["workspace_artifact_write", "data_asset.ods_read"], ["source_summary"]),
@@ -1316,8 +1654,8 @@ for (const useDomainWorkflow of [true, false]) {
     assert.equal(facts.requiredCapabilities.includes("artifact_acceptance"), false);
     assert.equal(facts.successCriteria.some((c) => c.id.startsWith("artifact_")), false);
     assert.deepEqual(facts.executionBinding.targetIds, []);
-    assert.equal(html.evidenceContract?.requiredKinds.includes("artifact_acceptance"), true);
-    assert.equal(html.evidenceContract?.requiredKinds.includes("artifact_openable"), true);
+    assert.deepEqual(html.evidenceContract?.requiredKinds, ["artifact_path", "artifact_non_empty"]);
+    assert.equal(html.executionBinding.resolvedToolNames.includes("verify_artifact_acceptance"), true);
     assert.deepEqual(html.executionBinding.targetIds, ["report"]);
   });
 }

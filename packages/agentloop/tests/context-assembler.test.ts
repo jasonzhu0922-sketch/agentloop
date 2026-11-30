@@ -74,6 +74,87 @@ test("ContextAssembler projects structured Tool evidence instead of raw read con
   assert.equal(events.some((event) => event.type === "context.tool_outputs_projected" && event.data.reason === "structured_evidence"), true);
 });
 
+test("ContextAssembler retains bounded JSON and Result reads across complementary tool calls", async () => {
+  for (const toolName of ["computer_read_file", "computer_read_json", "read_result"]) {
+    const ref = { schema: "agentloop.resultRef/v1", resultId: "rr_11111111-1111-4111-8111-111111111111" };
+    const rows = [{ label: "observed-empty", rows: [] }, { label: "observed-zero", amount: 0 }];
+    const content = JSON.stringify(toolName !== "read_result"
+      ? { schema: "agentloop.jsonRead/v1", resultRef: ref, queries: [{ sourcePointer: "/records", resultPointer: "/queries/0/value", value: rows }] }
+      : { schema: "agentloop.resultRead/v1", sourceResultRef: ref, pointer: "/records", value: rows });
+    const assembler = new ContextAssembler({
+      runId: "recent-bounded-reads", systemPrompt: "system", runtimeContext: { phase: "execution", content: "state" },
+      model: { limits: { contextWindowTokens: 64_000, maxOutputTokens: 4_096 },
+        complete: async () => { throw new Error("no compaction needed"); } },
+    });
+    assembler.setPromptProjectionPolicy({ schema: "agentloop.promptProjectionPolicy/v1", policyId: "bounded-reads",
+      mode: "custom", instruction: "Bound older outputs.", adaptive: false,
+      largeToolResultProjectionCharacters: 128, largeToolResultPreviewCharacters: 32 });
+    const messages: ModelMessage[] = [
+      { role: "assistant", content: "", toolCalls: [{ id: "values", name: toolName, arguments: {} }] },
+      { role: "tool", name: toolName, toolCallId: "values", isError: false, content },
+    ];
+    await assembler.assemble(messages, []);
+    messages.push(
+      { role: "assistant", content: "Check the definition before answering.", toolCalls: [{ id: "definition", name: "inspect_definition", arguments: {} }] },
+      { role: "tool", name: "inspect_definition", toolCallId: "definition", isError: false, content: "Definition verified." },
+    );
+    const assembly = await assembler.assemble(messages, []);
+    assert.equal(assembly.messages.find(message => message.role === "tool" && message.toolCallId === "values")?.content, content);
+    assert.equal(messages[1]?.content, content, "the canonical Result exchange stays unchanged");
+  }
+});
+
+test("large JSON projections retain complete small query values within one shared budget", async () => {
+  for (const { values, expectOmitted, expectedRetained } of [
+    { values: ["large-source ".repeat(2_000), { unit: "元", project: { field: "item", value: "cash_flow" } }, 0, false, null, []],
+      expectOmitted: true, expectedRetained: 5 },
+    { values: ["a".repeat(6_500), "b".repeat(6_500), { total: 0 }], expectOmitted: true, expectedRetained: 2 },
+    { values: ["a".repeat(4_500), "b".repeat(4_500), { total: 0 }], expectOmitted: false, expectedRetained: 3 },
+  ]) {
+    const resultRef = { schema: "agentloop.resultRef/v1", resultId: "rr_11111111-1111-4111-8111-111111111111" };
+    const queries = values.map((value, index) => ({ sourcePointer: `/sections/${index}`,
+      resultPointer: `/queries/${index}/value`, value,
+      offset: 0, returned: 1, totalItems: 1, nextOffset: null }));
+    const content = JSON.stringify({ schema: "agentloop.jsonRead/v1", resultRef, queries,
+      root: { summary: "field metadata ".repeat(300) } });
+    const messages: ModelMessage[] = [
+      { role: "assistant", content: "", toolCalls: [{ id: "sections", name: "computer_read_file", arguments: {} }] },
+      { role: "tool", name: "computer_read_file", toolCallId: "sections", isError: false, content },
+      { role: "assistant", content: "Check a complementary definition.", toolCalls: [{ id: "definition", name: "inspect_definition", arguments: {} }] },
+      { role: "tool", name: "inspect_definition", toolCallId: "definition", isError: false, content: "Verified." },
+    ];
+    const assembler = new ContextAssembler({ runId: "large-json", systemPrompt: "system",
+      runtimeContext: { phase: "execution", content: "state" },
+      model: { limits: { contextWindowTokens: 64_000, maxOutputTokens: 4_096 },
+        complete: async () => { throw new Error("no compaction needed"); } } });
+    const assembly = await assembler.assemble(messages, []);
+    const projected = assembly.messages.find(message => message.role === "tool" && message.toolCallId === "sections")!;
+    const projection = JSON.parse(projected.content.split("\n\n")[0]);
+    assert.equal(projection.schema, "agentloop.contextJsonRead/v1");
+    assert.deepEqual(projection.resultRef, resultRef);
+    assert.equal(projection.valuesOmitted, expectOmitted);
+    let retainedCharacters = 0;
+    for (const [index, query] of projection.queries.entries()) {
+      const { value, ...navigation } = queries[index]!;
+      assert.deepEqual({ ...query, value: undefined, valueOmitted: undefined },
+        { ...navigation, value: undefined, valueOmitted: undefined });
+      if (query.valueOmitted) assert.equal(Object.hasOwn(query, "value"), false, "no partial values masquerade as complete");
+      else {
+        assert.deepEqual(query.value, value);
+        retainedCharacters += JSON.stringify({ value: query.value }).length;
+      }
+    }
+    assert.ok(retainedCharacters <= 12_000);
+    assert.equal(projection.queries.at(-1).valueOmitted, false, "a large earlier query cannot evict a small later fact");
+    if (values.length === 6) {
+      assert.equal(projection.queries[0].valueOmitted, true);
+      assert.ok(projection.queries.slice(1).every((query: { valueOmitted: boolean }) => !query.valueOmitted));
+    }
+    assert.equal(projection.queries.filter((query: { valueOmitted: boolean }) => !query.valueOmitted).length, expectedRetained);
+    assert.equal(messages[1]?.content, content, "canonical Tool Result remains complete and unchanged");
+  }
+});
+
 test("ContextAssembler keeps the latest bounded read_result window exact for completion preparation", async () => {
   const exactContent = "distribution-row ".repeat(650);
   const toolResult = JSON.stringify({
@@ -232,8 +313,8 @@ test("ContextAssembler carries existing Result selectors for file continuation w
     readProtocol: string;
   };
   assert.equal(context.schema, "agentloop.resultContext/v1");
-  assert.match(context.readProtocol, /existing Result identity/);
-  assert.match(context.readProtocol, /nextCharacterOffset/);
+  assert.match(context.readProtocol, /original Result identity/);
+  assert.match(context.readProtocol, /nextRead/);
   const readEntry = context.results.find((entry) => entry.result.resultId === readResultId);
   assert.deepEqual(readEntry?.selectors, [{
     path: "scripts/build.py",
@@ -521,8 +602,8 @@ for (const length of [2_000, 15_000]) {
       },
     });
     assert.equal(projected.length, 2);
-    for (const value of projected) {
-      const projection = JSON.parse(value.split("\n\n")[0]);
+    {
+      const projection = JSON.parse(projected[0]!.split("\n\n")[0]);
       assert.match(projection.sourceContent.text, /董事长为甲，总裁为乙/);
       assert.equal(projection.sourceContent.text, text.slice(0, 12_000));
       assert.equal(projection.sourceContent.complete, length <= 12_000);
@@ -530,6 +611,13 @@ for (const length of [2_000, 15_000]) {
       assert.deepEqual(projection.sourceContent.decoding, decoding);
       assert.deepEqual(projection.evidenceReceipt.sourceRefs[0].decoding, decoding);
     }
+    // Assessment selection is independent of execution pruning. Known source
+    // content is supplied directly and exactly, avoiding a needless read turn.
+    const assessed = JSON.parse(projected[1]!);
+    assert.equal(assessed.content, text);
+    assert.equal(assessed.truncated, false);
+    assert.deepEqual(assessed.decoding, decoding);
+
   });
 }
 
@@ -843,19 +931,17 @@ test("ContextAssembler projects generic written artifact receipts before raw ins
     { role: "assistant", content: "", toolCalls: [{ id: "write", name: "computer_write_file", arguments: { path: "dcmm4-training.html" } }] },
     { role: "tool", toolCallId: "write", name: "computer_write_file", content: toolResult, isError: false },
   ], []);
-  const projected = assembly.messages.find((message) => message.role === "assistant")?.content ?? "";
-  const serializedRecord = projected.match(/<runtime_evidence_record[^>]*>\n([\s\S]+)\n<\/runtime_evidence_record>/)?.[1];
-  assert.ok(serializedRecord);
-  const projection = JSON.parse(serializedRecord) as {
+  const projected = assembly.messages.find(message => message.role === "tool")?.content ?? "";
+  const projection = JSON.parse(projected.split("\n\n")[0]) as {
     schema: string;
-    toolName: string;
-    artifact: { path: string; sha256: string };
+    artifactReceipt: { sourceTool: string; artifact: { path: string; sha256: string } };
   };
 
-  assert.equal(projection.schema, "agentloop.committedToolHistory/v1");
-  assert.equal(projection.toolName, "computer_write_file");
-  assert.equal(projection.artifact.path, "dcmm4-training.html");
-  assert.equal(projection.artifact.sha256, "artifact-hash");
+  assert.equal(projection.schema, "agentloop.contextArtifactProjection/v1");
+  assert.equal(projection.artifactReceipt.sourceTool, "computer_write_file");
+  assert.equal(projection.artifactReceipt.artifact.path, "dcmm4-training.html");
+  assert.equal(projection.artifactReceipt.artifact.sha256, "artifact-hash");
+  assert.equal(assembly.messages[0]?.role, "assistant");
   assert.doesNotMatch(projected, /raw generated html sample/);
   assert.equal(events.some((event) => event.type === "context.tool_outputs_projected" && event.data.reason === "structured_tool_result"), true);
 });
@@ -915,28 +1001,24 @@ test("ContextAssembler projects generic written artifact receipts before file sa
     { role: "assistant", content: "", toolCalls: [{ id: "write", name: "computer_write_file", arguments: { path: "deliverables/report.md" } }] },
     { role: "tool", toolCallId: "write", name: "computer_write_file", content: toolResult, isError: false },
   ], []);
-  const projected = assembly.messages.find((message) => message.role === "assistant")?.content ?? "";
-  const serializedRecord = projected.match(/<runtime_evidence_record[^>]*>\n([\s\S]+)\n<\/runtime_evidence_record>/)?.[1];
-  assert.ok(serializedRecord);
-  const projection = JSON.parse(serializedRecord) as {
+  const projected = assembly.messages.find(message => message.role === "tool")?.content ?? "";
+  const projection = JSON.parse(projected.split("\n\n")[0]) as {
     schema: string;
-    toolName: string;
-    state: string;
-    artifact: { path: string; sha256: string };
-    instruction: string;
+    artifactReceipt: { sourceTool: string; artifact: { path: string; sha256: string } };
+    actionContinuity: { state: string; contentState: string };
   };
 
-  assert.equal(projection.schema, "agentloop.committedToolHistory/v1");
-  assert.equal(projection.toolName, "computer_write_file");
-  assert.equal(projection.state, "completed");
-  assert.equal(projection.artifact.path, "deliverables/report.md");
-  assert.equal(projection.artifact.sha256, "written-artifact-hash");
-  assert.match(projection.instruction, /not an executable tool call/);
-  assert.equal(assembly.messages.some((message) => message.role === "tool" && message.toolCallId === "write"), false);
+  assert.equal(projection.schema, "agentloop.contextArtifactProjection/v1");
+  assert.equal(projection.artifactReceipt.sourceTool, "computer_write_file");
+  assert.equal(projection.actionContinuity.state, "committed");
+  assert.equal(projection.actionContinuity.contentState, "retained_in_matching_tool_call");
+  assert.equal(projection.artifactReceipt.artifact.path, "deliverables/report.md");
+  assert.equal(projection.artifactReceipt.artifact.sha256, "written-artifact-hash");
+  assert.equal(assembly.messages.some((message) => message.role === "tool" && message.toolCallId === "write"), true);
   assert.doesNotMatch(projected, /raw written file sample/);
 });
 
-test("ContextAssembler preserves current-Run write ownership without projecting an executable write payload", async () => {
+test("ContextAssembler preserves the exact completed write and its native result for the next action", async () => {
   const generatedMarkdown = "# Report\n\n" + "analysis paragraph ".repeat(2_500);
   const toolResult = JSON.stringify({
     path: "deliverables/report.md",
@@ -991,20 +1073,47 @@ test("ContextAssembler preserves current-Run write ownership without projecting 
   ];
 
   const assembly = await assembler.assemble(canonical, []);
-  const projectedAssistant = assembly.messages.find(
-    (message): message is Extract<ModelMessage, { role: "assistant" }> => message.role === "assistant",
-  );
-  if (projectedAssistant === undefined) assert.fail("Projected assistant message is missing");
-  assert.equal(projectedAssistant.toolCalls, undefined);
-  assert.match(projectedAssistant.content, /runtime_evidence_record source="server" kind="committed_tool_history"/);
-  assert.match(projectedAssistant.content, /agentloop\.committedToolHistory\/v1/);
-  assert.match(projectedAssistant.content, /deliverables\/report\.md/);
-  assert.match(projectedAssistant.content, /completed historical tool result/);
-  assert.match(projectedAssistant.content, /never use an omission marker as file content/);
-  assert.equal(assembly.messages.some((message) => message.role === "tool" && message.toolCallId === "write"), false);
-  assert.doesNotMatch(JSON.stringify(assembly.messages), /analysis paragraph analysis paragraph analysis paragraph/);
-  assert.doesNotMatch(projectedAssistant.content, /# Report/);
+  assert.deepEqual(assembly.messages[0], canonical[0]);
+  const receipt = assembly.messages[1];
+  assert.equal(receipt?.role, "tool");
+  if (receipt?.role !== "tool") throw new Error("Missing native write result");
+  assert.equal(receipt.toolCallId, "write");
+  assert.equal(receipt.name, "computer_write_file");
+  assert.match(receipt.content, /written-artifact-hash/);
+  assert.match(receipt.content, /"state":"committed"/);
+  assert.doesNotMatch(assembly.runtimeContext.content, /committed_tool_history|# Report/);
   assert.equal((canonical[0] as unknown as { toolCalls: [{ arguments: { content: string } }] }).toolCalls[0].arguments.content, generatedMarkdown);
+});
+
+test("native write exchanges compact as complete exchanges and preserve the latest write", async () => {
+  let summaries = 0;
+  const canonical: ModelMessage[] = [{ role: "user", content: "Write the staged results, then continue the task." }];
+  for (let index = 0; index < 24; index += 1) {
+    const id = `write-${index}`;
+    const path = `stage-${index}.json`;
+    canonical.push({ role: "assistant", content: "", toolCalls: [{ id, name: "computer_write_file", arguments: { path, content: '{"total":42}' } }] },
+      { role: "tool", toolCallId: id, name: "computer_write_file", isError: false, content: JSON.stringify({
+        path, artifactReceipt: { schema: "agentloop.artifactReceipt/v1", receiptId: `receipt-${index}`, sourceTool: "computer_write_file",
+          artifact: { path, bytes: 12, sha256: `hash-${index}` }, evidenceKinds: { satisfied: ["artifact_path", "artifact_non_empty"], caveated: [], failed: [] } },
+      }) });
+  }
+  const before = JSON.stringify(canonical);
+  const assembler = new ContextAssembler({ runId: "receipt-compaction", systemPrompt: "system",
+    runtimeContext: { phase: "execution", content: "server state" },
+    model: { limits: { contextWindowTokens: 4096, maxOutputTokens: 512 }, complete: async () => {
+      summaries += 1;
+      return { content: structuredSummary("24 stage files were written. Keep their committed hashes and continue the requested work."), finishReason: "stop", toolCalls: [] };
+    } }, policy: { outputReserveTokens: 512, safetyMarginTokens: 128, preserveRecentTokens: 512, summaryTargetTokens: 128, summaryMaxOutputTokens: 512 },
+  });
+  const assembly = await assembler.assemble(canonical, []);
+  assert.ok(summaries > 0);
+  assert.ok(assembly.estimatedInputTokens <= assembly.usableInputTokens);
+  assert.ok(assembler.contextSummary);
+  assert.equal(assembly.messages.some(message => message.role === "assistant" && message.content.includes("runtime_evidence_record")), false);
+  const lastWrite = assembly.messages.find(message => message.role === "assistant" && message.toolCalls?.some(call => call.id === "write-23"));
+  assert.deepEqual(lastWrite, canonical.at(-2));
+  assert.equal(assembly.messages.at(-1)?.role, "tool");
+  assert.equal(JSON.stringify(canonical), before);
 });
 
 test("ContextAssembler defers proactive compaction after artifact evidence while context fits", async () => {
@@ -1054,7 +1163,7 @@ test("ContextAssembler defers proactive compaction after artifact evidence while
   });
 
   const canonical = [
-    { role: "user" as const, content: "historical source ".repeat(2_500) },
+    { role: "assistant" as const, content: "historical source ".repeat(2_500) },
     {
       role: "assistant" as const,
       content: "",
@@ -1327,7 +1436,7 @@ test("ContextAssembler reduces an overlong persisted summary before treating com
     model,
   });
   const assembly = await assembler.assemble([
-    { role: "user", content: "source ".repeat(7_000) },
+    { role: "assistant", content: "source ".repeat(7_000) },
     { role: "assistant", content: "latest action" },
   ], []);
 
@@ -1360,7 +1469,7 @@ test("completion repair keeps the best valid summary above the target when the p
     },
     emit: (event) => { events.push(event); },
   });
-  const messages: ModelMessage[] = [{ role: "user", content: "canonical evidence ".repeat(6_000) }, { role: "assistant", content: "Continue." }];
+  const messages: ModelMessage[] = [{ role: "assistant", content: "canonical evidence ".repeat(6_000) }, { role: "assistant", content: "Continue." }];
   assert.equal(await assembler.forceCompactForCompletionRepair(messages, []), true);
   const assembly = await assembler.assemble(messages, []);
   assert.equal(assembler.contextSummary, original);
@@ -1390,7 +1499,7 @@ test("a malformed reduction is retried against the last valid summary", async ()
       },
     },
   });
-  assert.equal(await assembler.forceCompactForCompletionRepair([{ role: "user", content: "source ".repeat(20_000) }], []), true);
+  assert.equal(await assembler.forceCompactForCompletionRepair([{ role: "assistant", content: "source ".repeat(20_000) }], []), true);
   assert.equal(calls, 3);
   assert.doesNotMatch(assembler.contextSummary!, /invalid reduction/);
 });
@@ -1408,7 +1517,7 @@ test("failed compaction preserves the accepted summary, epoch, and newly acquire
     },
     emit: (event) => { events.push(event); },
   });
-  const messages: ModelMessage[] = [{ role: "user", content: "historical evidence ".repeat(3_000) }];
+  const messages: ModelMessage[] = [{ role: "assistant", content: "historical evidence ".repeat(3_000) }];
   await assembler.forceCompactForCompletionRepair(messages, []);
   const prior = assembler.contextSummary;
   fail = true;
@@ -1424,6 +1533,41 @@ test("failed compaction preserves the accepted summary, epoch, and newly acquire
   assert.equal(new Set(requestIds).size, requestIds.length);
 });
 
+test("replacement compaction budgets the new summary without double counting the old summary", async () => {
+  const events: RuntimeEvent[] = [];
+  let calls = 0;
+  const assembler = new ContextAssembler({
+    runId: "replacement-summary-budget",
+    systemPrompt: "system",
+    runtimeContext: { phase: "execution", content: "authority" },
+    policy: { outputReserveTokens: 2_000, safetyMarginTokens: 1_000 },
+    model: {
+      limits: { contextWindowTokens: 20_000, maxOutputTokens: 4_000 },
+      estimateInputTokens: (request) => {
+        const context = request.runtimeContext?.content ?? "";
+        const base = context.includes("PRESSURE") ? 14_500 : 100;
+        const summary = context.includes("OLD_SUMMARY") ? 2_500 : context.includes("NEW_SUMMARY") ? 300 : 0;
+        return base + summary + request.messages.length * 3_000;
+      },
+      complete: async (request) => {
+        calls += 1;
+        if (calls === 2) assert.match(request.messages[0].content, /OLD_SUMMARY/);
+        return { content: structuredSummary(calls === 1 ? "OLD_SUMMARY" : "NEW_SUMMARY"), toolCalls: [], finishReason: "stop" };
+      },
+    },
+    emit: (event) => { events.push(event); },
+  });
+  const messages: ModelMessage[] = [{ role: "assistant", content: "original evidence" }];
+  assert.equal(await assembler.forceCompactForCompletionRepair(messages, []), true);
+  assembler.setRuntimeDirective("PRESSURE");
+  messages.push({ role: "assistant", content: "new evidence" });
+  assert.equal(await assembler.forceCompactForCompletionRepair(messages, []), true);
+  assert.match(assembler.contextSummary!, /NEW_SUMMARY/);
+  const started = events.filter((event) => event.type === "context.compaction.started");
+  assert.equal(started[1].data.retainedTokens, 14_500);
+  assert.equal((await assembler.assemble(messages, [])).contextEpoch, 2);
+});
+
 test("compaction rejects a summary whose actual projected invocation exceeds the budget without committing it", async () => {
   const events: RuntimeEvent[] = [];
   const assembler = new ContextAssembler({
@@ -1432,13 +1576,13 @@ test("compaction rejects a summary whose actual projected invocation exceeds the
     runtimeContext: { phase: "execution", content: "authority" },
     model: {
       limits: { contextWindowTokens: 128_000, maxOutputTokens: 16_384 },
-      estimateInputTokens: (request) => request.runtimeContext?.content.includes("<structured_summary>")
+      estimateInputTokens: (request) => request.runtimeContext?.content.includes("complete summary")
         ? 120_000 : 100 + request.messages.reduce((total, message) => total + estimateTextTokens(message.content), 0),
       complete: async () => ({ content: structuredSummary("complete summary"), toolCalls: [], finishReason: "stop" }),
     },
     emit: (event) => { events.push(event); },
   });
-  await assert.rejects(() => assembler.forceCompactForCompletionRepair([{ role: "user", content: "source ".repeat(3_000) }], []), /smaller usable projection/);
+  await assert.rejects(() => assembler.forceCompactForCompletionRepair([{ role: "assistant", content: "source ".repeat(3_000) }], []), /smaller usable projection/);
   assert.equal(assembler.contextSummary, undefined);
   assert.equal(events.some((event) => event.type === "context.compacted"), false);
   assert.equal(events.some((event) => event.type === "context.compaction.rejected"), true);
@@ -1517,7 +1661,7 @@ test("ContextAssembler retries a length-truncated summary without accepting part
     model,
   });
   const assembly = await assembler.assemble([
-    { role: "user", content: "source ".repeat(7_000) },
+    { role: "assistant", content: "source ".repeat(7_000) },
     { role: "assistant", content: "latest action" },
   ], []);
 
@@ -1544,7 +1688,8 @@ test("ContextAssembler rejects an unstructured refusal without synthesizing a re
     model,
   });
   await assert.rejects(() => assembler.assemble([
-    { role: "user", content: "统计绩效分布并返回前三名\n" + "source ".repeat(7_000) },
+    { role: "user", content: "统计绩效分布并返回前三名" },
+    { role: "assistant", content: "source ".repeat(7_000) },
     { role: "assistant", content: "已读取表格，等待聚合" },
   ], []), /did not return a complete structured summary/);
 
@@ -1576,7 +1721,7 @@ test("ContextAssembler skips failed proactive compaction when context still fits
     emit: (event) => { events.push(event); },
   });
   const canonical = [
-    { role: "user" as const, content: "historical source ".repeat(2_500) },
+    { role: "assistant" as const, content: "historical source ".repeat(2_500) },
     { role: "assistant" as const, content: "continue with current step" },
   ];
 
@@ -1614,7 +1759,7 @@ test("ContextAssembler summarizes an oversized terminal candidate instead of ret
     { role: "assistant", content: oversizedCandidate },
   ], []);
 
-  assert.deepEqual(assembly.messages, []);
+  assert.deepEqual(assembly.messages, [{ role: "user", content: "Produce a verifiable result." }]);
   assert.match(assembly.runtimeContext.content, /<structured_summary>/);
   assert.match(assembly.runtimeContext.content, /original candidate remains canonical evidence/);
   assert.ok(assembly.runtimeContext.supersedesId !== undefined);
@@ -1687,7 +1832,7 @@ test("ContextAssembler preserves requested workspace line bodies through executi
   }
 });
 
-test("ContextAssembler retains an opaque workspace revision when a large file read is projected", async () => {
+test("ContextAssembler delivers a large explicit file read before aging it into a revision receipt", async () => {
   const model: ModelAdapter = {
     limits: { contextWindowTokens: 80_000, maxOutputTokens: 4_096 },
     complete: async () => ({ content: "unused", toolCalls: [], finishReason: "stop" }),
@@ -1709,10 +1854,17 @@ test("ContextAssembler retains an opaque workspace revision when a large file re
     revisionId: "rev_0123456789abcdef0123456789abcdef",
   });
   assert.ok(toolResult.length > 16_000);
-  const assembly = await assembler.assemble([
+  const messages: ModelMessage[] = [
     { role: "assistant", content: "", toolCalls: [{ id: "read-workspace", name: "computer_read_file", arguments: { path: "report.html" } }] },
     { role: "tool", toolCallId: "read-workspace", name: "computer_read_file", content: toolResult, isError: false },
-  ], []);
+  ];
+  const first = await assembler.assemble(messages, []);
+  assert.equal(first.messages[1].content, toolResult, "requested body must reach a decision before projection");
+  messages.push(
+    { role: "assistant", content: "The source has been consumed.", toolCalls: [{ id: "next", name: "inspect", arguments: {} }] },
+    { role: "tool", toolCallId: "next", name: "inspect", content: "done", isError: false },
+  );
+  const assembly = await assembler.assemble(messages, []);
   const projected = assembly.messages.find((message) => message.role === "tool")?.content ?? "";
   const value = JSON.parse(projected.split("\n\n")[0]) as { schema?: string; revisionId?: string; instruction?: string; content?: string };
 
@@ -1721,6 +1873,38 @@ test("ContextAssembler retains an opaque workspace revision when a large file re
   assert.match(value.instruction ?? "", /baseRevisionId/);
   assert.equal(value.content, undefined);
   assert.doesNotMatch(projected, /source detail source detail source detail/);
+});
+
+test("explicit selected JSON values survive an oversized envelope before first consumption and after restart", async () => {
+  const values = [{ format: "confirmed", scope: "revision r1" }, "contract ".repeat(400), "fields ".repeat(1400)];
+  const content = JSON.stringify({ schema: "agentloop.jsonRead/v1",
+    root: { properties: "unrequested navigation ".repeat(500) },
+    queries: values.map((value, index) => ({ pointer: `/sections/${index}`, value, found: true })) });
+  assert.ok(content.length > 16000);
+  assert.ok(JSON.stringify(values).length > 12000);
+  const messages: ModelMessage[] = [
+    { role: "assistant", content: "", toolCalls: [{ id: "selected", name: "computer_read_file", arguments: {} }] },
+    { role: "tool", toolCallId: "selected", name: "computer_read_file", content, isError: false },
+  ];
+  const make = () => new ContextAssembler({ runId: "selected-values", systemPrompt: "system",
+    runtimeContext: { phase: "execution", content: "state" },
+    model: { limits: { contextWindowTokens: 100000, maxOutputTokens: 4096 }, complete: async () => { throw Error("No maintenance model call"); } } });
+  for (const instance of [make(), make()]) {
+    const assembly = await instance.assemble(structuredClone(messages), []);
+    assert.equal(assembly.messages[1].content, content);
+    assert.equal(assembly.contextEpoch, 0);
+  }
+});
+
+test("an explicit next-decision read that exceeds capacity fails visibly rather than silently omitting values", async () => {
+  const content = JSON.stringify({ schema: "agentloop.jsonRead/v1", queries: [{ pointer: "/selected", value: "evidence ".repeat(10000) }] });
+  const instance = new ContextAssembler({ runId: "oversize-selected", systemPrompt: "system",
+    runtimeContext: { phase: "execution", content: "state" },
+    model: { limits: { contextWindowTokens: 8000, maxOutputTokens: 1024 }, complete: async () => { throw Error("No maintenance model call"); } } });
+  await assert.rejects(() => instance.assemble([
+    { role: "assistant", content: "", toolCalls: [{ id: "selected", name: "computer_read_file", arguments: {} }] },
+    { role: "tool", toolCallId: "selected", name: "computer_read_file", content, isError: false },
+  ], []), /Context remains over budget/);
 });
 
 test("ContextAssembler applies step prompt projection thresholds to large ToolResult previews", async () => {
@@ -1802,20 +1986,23 @@ test("ContextAssembler expands the default projection when the model has input h
   assert.ok((projectionEvent.data.previewCharacters as number) > 800);
 });
 
-test("the Loop prunes old Tool output, compacts complete exchanges, and reloads a Skill whose body left the tail", async () => {
+test("the Loop prunes old Tool output and compacts complete exchanges while protecting the selected Skill body", async () => {
   const model = new CompactingSkillModel();
   const events: RuntimeEvent[] = [];
   const largeEvidence = "renderer-source-line\n".repeat(450);
   const registry = new ToolRegistry([
-    stringTool("load_skill", () => [
+    { ...stringTool("load_skill", () => [
       '<skill_content id="skill-1" name="presentation-skill" version="1" sha256="skill-hash">',
       "EXACT THIRD PARTY SKILL BODY",
       "</skill_content>",
-    ].join("\n")),
+    ].join("\n")), loadedSkillIdentity: () => ({ id: "skill-1", name: "presentation-skill", contentHash: "skill-hash" }) },
     stringTool("inspect_renderer", () => largeEvidence),
   ]);
   const result = await runAgentLoop({
     runId: "run-compaction",
+    // This regression exercises the explicit native capacity-compaction path.
+    // Current-state decision/release behavior has separate lifecycle coverage.
+    contextPolicy: { executionHistoryProjection: "canonical" },
     systemPrompt: [
       "Follow the current Plan step.",
       "The exact Skill body is authoritative.",
@@ -1837,11 +2024,12 @@ test("the Loop prunes old Tool output, compacts complete exchanges, and reloads 
 
   assert.equal(result.output, "artifact candidate complete");
   assert.ok(model.summaryCalls >= 1);
-  assert.ok(model.skillLoadCalls >= 2, "Skill must be loaded again after its exact body is compacted out");
+  assert.equal(model.skillLoadCalls, 1, "history compaction must not force a reload of protected current instructions");
   assert.ok(events.some((event) => event.type === "context.tool_outputs_pruned"));
   assert.ok(events.some((event) => event.type === "context.compacted"));
-  assert.ok(events.some((event) => event.type === "skill.activation.expired"));
-  assert.ok(events.filter((event) => event.type === "skill.activated").length >= 2);
+  assert.equal(events.some((event) => event.type === "skill.activation.expired"), false);
+  assert.equal(events.filter((event) => event.type === "skill.activated").length, 1);
+  assert.ok(events.some(event => event.type === "context.compacted" && (event.data.protectedSkillInstructions as unknown[])?.length === 1));
   const pruneIndex = events.findIndex((event) => event.type === "context.tool_outputs_pruned");
   const compactionIndex = events.findIndex((event) => event.type === "context.compaction.started");
   assert.ok(pruneIndex >= 0 && compactionIndex > pruneIndex, "Tool output pruning must precede summarization");
@@ -1895,9 +2083,7 @@ class CompactingSkillModel implements ModelAdapter {
     }
 
     const toolNames = request.tools.map((tool) => tool.name);
-    const hasLoadedSkill = request.messages.some((message) =>
-      message.role === "tool" && message.name === "load_skill" && !message.isError
-    );
+    const hasLoadedSkill = request.runtimeContext?.content.includes("EXACT THIRD PARTY SKILL BODY");
     if (!hasLoadedSkill && toolNames.includes("load_skill")) {
       this.skillLoadCalls += 1;
       this.serial += 1;

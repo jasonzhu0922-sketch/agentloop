@@ -16,6 +16,8 @@ async function fixture(settings: string) {
   await writeFile(envFile, `MULTI_RUNTIME_IMAGE=agentloop-multi-runtime:test
 PUBLIC_WEB_ORIGIN=http://example:3001
 PUBLIC_ROUTER_URL=http://example:5001
+IDENTITY_SERVICE_URL=http://accounts.example:8795
+ACCOUNT_SERVICE_DATABASE_URL=postgresql://fixture:fixture@host.docker.internal:5432/agentloop_accounts
 RUNTIME_DISPATCH_TOKEN=fixture-dispatch-secret
 RUNTIME_ATTACHMENT_TOKEN=fixture-attachment-secret
 DEPLOY_ROOT=${root}
@@ -38,7 +40,13 @@ for (const [settings, count, capacity] of [["",2,20], ["RUNTIME_COUNT=1",1,20], 
     assert.equal(compose.status,0,compose.stderr);
     const services = JSON.parse(compose.stdout).services;
     const catalog = JSON.parse(await readFile(join(dirname(path),"runtimes.json"),"utf8"));
-    assert.equal(Object.keys(services).length,count+2);
+    assert.equal(Object.keys(services).length,count+3);
+    assert.ok(services["account-service"]);
+    assert.equal(services["account-service"].environment.ACCOUNT_SERVICE_PORT,"8795");
+    assert.equal(services["account-service"].environment.ACCOUNT_SERVICE_DATABASE_DRIVER,"postgres");
+    assert.equal(services["account-service"].environment.ACCOUNT_SERVICE_DATABASE_URL,"postgresql://fixture:fixture@host.docker.internal:5432/agentloop_accounts");
+    assert.equal(services["account-service"].volumes,undefined, "production accounts do not use a SQLite volume");
+    assert.equal(services.router.depends_on["account-service"].condition,"service_healthy");
     assert.equal(catalog.runtimes.length,count);
     const ids = new Set();
     const volumes = new Set();
@@ -61,6 +69,7 @@ for (const [settings, count, capacity] of [["",2,20], ["RUNTIME_COUNT=1",1,20], 
     assert.equal(ids.size,count);
     assert.equal(volumes.size,count);
     assert.equal(services.router.environment.RUNTIME_CONFIG_PATH,"/run/topology/runtimes.json");
+    assert.equal(services.router.environment.IDENTITY_SERVICE_URL,"http://accounts.example:8795");
     assert.equal(services.router.environment.MODEL_KEY,undefined);
     assert.equal(services.web.environment.MODEL_KEY,undefined);
     for (const file of await readdir(dirname(path))) {

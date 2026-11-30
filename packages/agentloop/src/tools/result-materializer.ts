@@ -25,8 +25,9 @@ export function createResultJsonMaterializer(
 ): RuntimeTool<MaterializeResultJsonInput> {
   return {
     name: RESULT_JSON_MATERIALIZER_NAME,
+    effect: "write",
     description: [
-      "Materialize authorized JSON Runtime Results as one valid, Runtime-written workspace JSON evidence bundle.",
+      "Materialize authorized Runtime Results as one valid, Runtime-written workspace JSON evidence bundle. Text Results are preserved as exact string values with contentFormat=text; this does not convert prose into structured facts.",
       "Pass opaque resultIds and a new workspace-relative .json path. Runtime preserves every result identity, producer metadata, and payload hash; never recreate or aggregate tool output through computer_write_file.",
     ].join(" "),
     inputSchema: {
@@ -131,6 +132,5 @@ async function readAuthorizedJsonResult(
     ...(context.grant.conversationId === undefined ? {} : { conversationId: context.grant.conversationId }),
   });
   if (record === undefined) throw notFound("Runtime result");
-  if (record.payload.contentFormat !== "json") throw badRequest("Only JSON Runtime Results can be materialized as JSON artifacts");
   return record;
 }

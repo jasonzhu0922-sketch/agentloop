@@ -1,3 +1,4 @@
+import { assertCloudTask } from "../service/cloud-task-policy.ts";
 import { randomUUID } from "node:crypto";
 import { sqlForDialect, upsertSql, type SqlConnection, type SqlValue } from "@zhujun/agentloop";
 import { TIDB_CONTROL_PLANE_SCHEMA_SQL } from "./tidb-schema.ts";
@@ -75,8 +76,45 @@ export class ControlPlaneStore implements ControlPlaneRepository {
 
   async ready(): Promise<void> {
     await migrateRouterState(this.database);
+    // Local Runtime registration/control was retired in favor of Desktop. A
+    // legacy accepted assignment has no Router-reachable endpoint and the
+    // reconciler deliberately skips it, so it can never become terminal on
+    // its own. Close only those orphaned local assignments; completed local
+    // history remains readable and cloud work is never touched.
+    await this.retireUnsettledDeviceAssignments();
     const runtimes = await this.database.prepare("SELECT id FROM mr_runtime_nodes").all() as Array<{ id: string }>;
     for (const runtime of runtimes) this.registeredRuntimeIds.add(runtime.id);
+  }
+
+  private async retireUnsettledDeviceAssignments(now = Date.now()): Promise<void> {
+    await this.database.transaction(async () => {
+      await this.database.prepare(`
+        UPDATE mr_assignments
+        SET status = 'failed', reservation_expires_at = NULL,
+            error_code = 'retired_device_runtime',
+            error_message = 'Device Runtime registration has retired; use Desktop for device execution',
+            updated_at = ?
+        WHERE status IN ('reserved', 'accepted', 'unknown')
+          AND runtime_id IN (SELECT id FROM mr_runtime_nodes WHERE kind = 'local')
+      `).run(now);
+      await this.database.prepare(`
+        UPDATE mr_tasks SET status = 'failed', updated_at = ?
+        WHERE status = 'running'
+          AND NOT EXISTS (
+            SELECT 1 FROM mr_assignments active
+            WHERE active.task_id = mr_tasks.id
+              AND active.status IN ('reserved', 'accepted', 'unknown')
+          )
+          AND EXISTS (
+            SELECT 1 FROM mr_assignments retired
+            JOIN mr_runtime_nodes runtime ON runtime.id = retired.runtime_id
+            WHERE retired.task_id = mr_tasks.id
+              AND retired.status = 'failed'
+              AND retired.error_code = 'retired_device_runtime'
+              AND runtime.kind = 'local'
+          )
+      `).run(now);
+    });
   }
 
   /** Invoked only by the versioned schema migration registry. */
@@ -260,104 +298,6 @@ export class ControlPlaneStore implements ControlPlaneRepository {
     });
   }
 
-  /** Registers a Runtime advertised by an authenticated device connection. */
-  async registerLocalRuntime(input: {
-    readonly runtimeId: string;
-    readonly displayName?: string;
-    readonly deviceId: string;
-    readonly tenantId: string;
-    readonly ownerUserId: string;
-    readonly connectionId: string;
-    readonly connectionEpoch: number;
-    readonly profile: RuntimeProfile;
-    readonly capabilities: readonly string[];
-    readonly maxConcurrentRuns: number;
-    readonly status: "ready" | "draining";
-    readonly catalogVersion: string;
-    readonly leaseExpiresAt: number;
-    readonly now?: number;
-  }): Promise<void> {
-    const now = input.now ?? Date.now();
-    const params = [
-      input.runtimeId,
-      input.displayName ?? null,
-      `local-runtime://${input.runtimeId}`,
-      input.deviceId,
-      input.tenantId,
-      input.ownerUserId,
-      input.connectionId,
-      input.connectionEpoch,
-      input.leaseExpiresAt,
-      input.catalogVersion,
-      input.profile,
-      JSON.stringify(input.capabilities),
-      input.maxConcurrentRuns,
-      input.status,
-      now,
-      now,
-    ] as const;
-    await this.database.transaction(async () => {
-      // This identity invariant is a compare-and-write operation, not an
-      // upsert. SQLite's BEGIN IMMEDIATE serializes it; PostgreSQL and TiDB
-      // lock the existing row explicitly.
-      const existing = await this.database.prepare(sqlForDialect(this.database.dialect, {
-        sqlite: "SELECT kind, device_id FROM mr_runtime_nodes WHERE id = ?",
-        postgres: "SELECT kind, device_id FROM mr_runtime_nodes WHERE id = ? FOR UPDATE",
-        tidb: "SELECT kind, device_id FROM mr_runtime_nodes WHERE id = ? FOR UPDATE",
-      })).get(input.runtimeId) as { kind: string; device_id: string | null } | undefined;
-      if (existing !== undefined && (existing.kind !== "local" || existing.device_id !== input.deviceId)) {
-        throw new TypeError("runtime_id_conflict");
-      }
-      if (existing === undefined) {
-        await this.database.prepare(`
-          INSERT INTO mr_runtime_nodes(
-            id, display_name, endpoint, kind, device_id, tenant_id, owner_user_id, connection_id, connection_epoch, lease_expires_at, catalog_version,
-            profile, capabilities_json, max_concurrent_runs, status, active_run_count, queued_run_count,
-            last_heartbeat_at, updated_at
-          ) VALUES (?, ?, ?, 'local', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
-        `).run(...params);
-        return;
-      }
-      await this.database.prepare(`
-        UPDATE mr_runtime_nodes SET
-          display_name = COALESCE(?, display_name), endpoint = ?, tenant_id = ?, owner_user_id = ?, connection_id = ?, connection_epoch = ?, lease_expires_at = ?,
-          catalog_version = ?, profile = ?, capabilities_json = ?, max_concurrent_runs = ?, status = ?,
-          last_heartbeat_at = ?, updated_at = ?
-        WHERE id = ? AND kind = 'local' AND device_id = ?
-      `).run(
-        params[1], params[2], params[4], params[5], params[6], params[7], params[8], params[9], params[10], params[11], params[12],
-        params[13], params[14], params[15], input.runtimeId, input.deviceId,
-      );
-    });
-    this.registeredRuntimeIds.add(input.runtimeId);
-    this.runtimeHeartbeats.set(input.runtimeId, {
-      runtimeId: input.runtimeId,
-      status: input.status,
-      activeRunCount: 0,
-      queuedRunCount: 0,
-      maxConcurrentRuns: input.maxConcurrentRuns,
-      observedAt: now,
-    });
-  }
-
-  async disconnectLocalRuntimes(connectionId: string, now = Date.now()): Promise<void> {
-    await this.database.prepare(`
-      UPDATE mr_runtime_nodes SET status = 'offline', lease_expires_at = ?, updated_at = ?
-      WHERE kind = 'local' AND connection_id = ?
-    `).run(now, now, connectionId);
-    const runtimes = await this.database.prepare("SELECT id FROM mr_runtime_nodes WHERE kind = 'local' AND connection_id = ?").all(connectionId) as Array<{ id: string }>;
-    for (const runtime of runtimes) this.runtimeHeartbeats.delete(runtime.id);
-  }
-
-  async unregisterLocalRuntime(runtimeId: string, connectionId: string, now = Date.now()): Promise<void> {
-    await this.database.prepare(`
-      UPDATE mr_runtime_nodes SET status = 'offline', lease_expires_at = ?, updated_at = ?
-      WHERE id = ? AND kind = 'local' AND connection_id = ?
-    `).run(now, now, runtimeId, connectionId);
-    this.runtimeHeartbeats.delete(runtimeId);
-    this.registeredRuntimeIds.delete(runtimeId);
-  }
-
   async heartbeat(heartbeat: RuntimeHeartbeat): Promise<void> {
     if (!Number.isSafeInteger(heartbeat.activeRunCount) || heartbeat.activeRunCount < 0) throw new TypeError("activeRunCount must be a non-negative integer");
     if (!Number.isSafeInteger(heartbeat.queuedRunCount) || heartbeat.queuedRunCount < 0) throw new TypeError("queuedRunCount must be a non-negative integer");
@@ -369,40 +309,13 @@ export class ControlPlaneStore implements ControlPlaneRepository {
   }
 
   async runtimeEndpoints(tenantId?: string, ownerUserId?: string): Promise<readonly StoredRuntimeEndpoint[]> {
-    if (tenantId === undefined || ownerUserId === undefined) {
-      return await this.database.prepare("SELECT id, endpoint FROM mr_runtime_nodes WHERE kind = 'cloud' ORDER BY id").all() as StoredRuntimeEndpoint[];
-    }
-    return await this.database.prepare(`
-      SELECT id, endpoint FROM mr_runtime_nodes
-      WHERE kind = 'cloud' OR (kind = 'local' AND tenant_id = ? AND owner_user_id = ?)
-      ORDER BY id
-    `).all(tenantId, ownerUserId) as StoredRuntimeEndpoint[];
+    return await this.database.prepare("SELECT id, endpoint FROM mr_runtime_nodes WHERE kind = 'cloud' ORDER BY id").all() as StoredRuntimeEndpoint[];
   }
 
-  /** Static Hosts registered with this Router; availability remains heartbeat-driven. */
-  async runtimeCatalog(tenantId?: string, ownerUserId?: string): Promise<readonly RuntimeCatalogEntry[]> {
-    const rows = await (tenantId === undefined || ownerUserId === undefined
-      ? this.database.prepare("SELECT id, display_name, profile, kind, device_id, status FROM mr_runtime_nodes WHERE kind = 'cloud' ORDER BY id").all()
-      : this.database.prepare(`
-          SELECT id, display_name, profile, kind, device_id, status FROM mr_runtime_nodes
-          WHERE kind = 'cloud' OR (kind = 'local' AND tenant_id = ? AND owner_user_id = ?)
-          ORDER BY id
-    `).all(tenantId, ownerUserId)) as Array<{
-      id: string;
-      display_name: string | null;
-      profile: RuntimeProfile;
-      kind: RuntimeKind;
-      device_id: string | null;
-      status: "ready" | "draining" | "offline";
-    }>;
-    return rows.map((row) => ({
-      id: row.id,
-      ...(row.display_name === null ? {} : { displayName: row.display_name }),
-      profile: row.profile,
-      kind: row.kind,
-      status: this.runtimeHeartbeats.get(row.id)?.status ?? row.status,
-      ...(row.device_id === null ? {} : { deviceId: row.device_id }),
-    }));
+  /** Cloud Hosts only; old device registrations are retained as historical records. */
+  async runtimeCatalog(_tenantId?: string, _ownerUserId?: string): Promise<readonly RuntimeCatalogEntry[]> {
+    const rows = await this.database.prepare("SELECT id, display_name, profile, status FROM mr_runtime_nodes WHERE kind = 'cloud' ORDER BY id").all() as Array<{ id: string; display_name: string | null; profile: RuntimeProfile; status: "ready" | "draining" | "offline" }>;
+    return rows.map(row => ({ id: row.id, ...(row.display_name === null ? {} : { displayName: row.display_name }), profile: row.profile, kind: "cloud", status: this.runtimeHeartbeats.get(row.id)?.status ?? row.status }));
   }
 
   /** Router-owned conversation index, ordered by the latest task activity. */
@@ -633,23 +546,19 @@ export class ControlPlaneStore implements ControlPlaneRepository {
   }
 
   async reserve(task: SubmitConversationTask, input: { readonly heartbeatTtlMs: number; readonly reservationTtlMs: number; readonly now?: number }): Promise<StoredAssignment> {
+    assertCloudTask(task);
     const now = input.now ?? Date.now();
     return await this.database.transaction(async () => {
       await this.expireReservations(now);
       const existing = await this.findTask(task);
       if (existing !== undefined) {
+        assertCloudTask({ executionTarget: JSON.parse(existing.execution_target_json), dataPolicy: JSON.parse(existing.data_policy_json) });
         const current = await this.latestAssignment(existing.id);
         if (current !== undefined && current.status !== "expired" && current.status !== "failed") {
           const assignment = toStoredAssignment(current);
           if (current.status === "reserved" && current.remote_run_id === null) {
             await this.acquireDispatchLock(existing, assignment, current.reservation_expires_at ?? now + input.reservationTtlMs);
           }
-          return assignment;
-        }
-        const executionTarget = JSON.parse(existing.execution_target_json) as { kind: string };
-        if (current !== undefined && executionTarget.kind === "local_device") {
-          const assignment = await this.rearmLocalAssignment(current, existing, now, input.heartbeatTtlMs, input.reservationTtlMs);
-          await this.acquireDispatchLock(existing, assignment, now + input.reservationTtlMs);
           return assignment;
         }
         const assignment = await this.reserveForTask(existing, now, input.heartbeatTtlMs, input.reservationTtlMs);
@@ -662,7 +571,7 @@ export class ControlPlaneStore implements ControlPlaneRepository {
         owner_user_id: task.ownerUserId,
         conversation_id: task.conversationId,
         client_message_id: task.clientMessageId,
-        input: task.dataPolicy?.mode === "strict_local" ? "" : task.input,
+        input: task.input,
         requested_runtime_id: task.requestedRuntimeId ?? null,
         requested_profile: task.requestedProfile ?? null,
         execution_target_json: JSON.stringify(task.executionTarget ?? { kind: "cloud_pool", ...(task.requestedProfile === undefined ? {} : { profile: task.requestedProfile }) }),
@@ -671,8 +580,8 @@ export class ControlPlaneStore implements ControlPlaneRepository {
         requested_model_key: task.requestedModelKey ?? null,
         allow_dangerous_tools: task.allowDangerousTools !== false ? 1 : 0,
         resource_refs_json: JSON.stringify(task.resourceRefs ?? []),
-        message_attachments_json: JSON.stringify(task.messageAttachments ?? browserAttachmentsFromResourceRefs(task.resourceRefs ?? [])),
-        local_directory_scope_ids_json: JSON.stringify(task.localDirectoryScopeIds ?? []),
+        message_attachments_json: JSON.stringify(browserAttachmentsFromResourceRefs(task.resourceRefs ?? [])),
+        local_directory_scope_ids_json: "[]",
         status: "dispatching",
       };
       await this.database.prepare(`
@@ -814,15 +723,15 @@ export class ControlPlaneStore implements ControlPlaneRepository {
   }
 
   private async reserveForTask(task: TaskRow, now: number, heartbeatTtlMs: number, reservationTtlMs: number): Promise<StoredAssignment> {
-    const executionTarget = JSON.parse(task.execution_target_json) as { kind: "cloud_pool"; profile?: RuntimeProfile } | { kind: "local_device"; deviceId: string; runtimeId: string };
-    const selectedRuntimeId = executionTarget.kind === "local_device" ? executionTarget.runtimeId : task.requested_runtime_id;
+    assertCloudTask({ executionTarget: JSON.parse(task.execution_target_json), dataPolicy: JSON.parse(task.data_policy_json) });
+    const selectedRuntimeId = task.requested_runtime_id;
     if (selectedRuntimeId !== null) {
       const configured = await this.database.prepare("SELECT id FROM mr_runtime_nodes WHERE id = ?").get(selectedRuntimeId) as { id: string } | undefined;
       if (configured === undefined) throw new TypeError(`Runtime \"${selectedRuntimeId}\" is not registered`);
     }
     const candidates = await this.database.prepare(`
       SELECT n.id, n.endpoint, n.kind, n.device_id, n.tenant_id, n.owner_user_id, n.profile, n.capabilities_json, n.max_concurrent_runs
-      FROM mr_runtime_nodes n
+      FROM mr_runtime_nodes n WHERE n.kind = 'cloud'
     `).all() as Array<{
       id: string; endpoint: string; kind: RuntimeKind; device_id: string | null; tenant_id: string | null; owner_user_id: string | null; profile: RuntimeProfile; capabilities_json: string; max_concurrent_runs: number;
     }>;
@@ -856,35 +765,13 @@ export class ControlPlaneStore implements ControlPlaneRepository {
         pending_admissions: await this.pendingAdmissionCount(node.id, heartbeat.observedAt),
       });
     }
-    if (affinity !== undefined) {
-      const targetMatches = affinityLocation === "cloud"
-        ? executionTarget.kind === "cloud_pool"
-        : executionTarget.kind === "local_device" && executionTarget.runtimeId === affinity.runtime_id;
-      if (!targetMatches) throw new ConversationRuntimeBindingError(affinity.runtime_id, "conflict");
-      if (affinityLocation !== "cloud") {
-        if (executionTarget.kind !== "local_device") {
-          throw new ConversationRuntimeBindingError(affinity.runtime_id, "conflict");
-        }
-        const boundNode = candidates.find((node) => node.id === affinity.runtime_id);
-        if (boundNode === undefined) throw new ConversationRuntimeBindingError(affinity.runtime_id, "unavailable");
-        if (boundNode.kind !== "local" || boundNode.device_id !== executionTarget.deviceId) {
-          throw new ConversationRuntimeBindingError(affinity.runtime_id, "conflict");
-        }
-      }
+    if (affinity !== undefined && affinityLocation !== "cloud") {
+      throw new ConversationRuntimeBindingError(affinity.runtime_id, "conflict");
     }
     const eligible = eligibleCandidates
-      .filter((node) => (executionTarget.kind === "local_device"
-        ? node.kind === "local" && node.device_id === executionTarget.deviceId && node.id === executionTarget.runtimeId
-          && node.tenant_id === task.tenant_id && node.owner_user_id === task.owner_user_id
-        : node.kind === "cloud" && (selectedRuntimeId === null || node.id === selectedRuntimeId))
-        && (affinity === undefined || affinityLocation === "cloud" || node.id === affinity.runtime_id)
+      .filter(node => (selectedRuntimeId === null || node.id === selectedRuntimeId)
         && (task.requested_profile === null || node.profile === task.requested_profile)
-        // A Local Runtime owns its live MCP/Skill admission. Its Router
-        // registration is intentionally only an identity/readiness/capacity
-        // record, so a stale or deliberately opaque capability advertisement
-        // must not reject a local dispatch before the local Planner runs.
-        && (executionTarget.kind === "local_device"
-          || required.every((capability) => (JSON.parse(node.capabilities_json) as string[]).includes(capability))))
+        && required.every(capability => (JSON.parse(node.capabilities_json) as string[]).includes(capability)))
       .filter((node) => node.active_run_count + Number(node.pending_admissions) < node.max_concurrent_runs)
       .sort((left, right) => score(left) - score(right) || left.id.localeCompare(right.id));
     const selected = eligible[0];
@@ -903,32 +790,6 @@ export class ControlPlaneStore implements ControlPlaneRepository {
       VALUES (?, ?, ?, ?, 'reserved', ?, ?, ?)
     `).run(id, task.id, selected.id, dispatchKey, expires, now, now);
     const row = await this.database.prepare(assignmentSelect("WHERE a.id = ?")).get(id) as AssignmentRow;
-    return toStoredAssignment(row);
-  }
-
-  /**
-   * A Local Agent may create a Run immediately before its ACK is lost. Reuse
-   * the same Assignment and dispatch key so the Agent ledger returns that Run
-   * instead of starting a duplicate after reconnect.
-   */
-  private async rearmLocalAssignment(
-    current: AssignmentRow,
-    task: TaskRow,
-    now: number,
-    heartbeatTtlMs: number,
-    reservationTtlMs: number,
-  ): Promise<StoredAssignment> {
-    const heartbeat = this.runtimeHeartbeats.get(current.runtime_id);
-    if (heartbeat === undefined || heartbeat.status !== "ready" || heartbeat.observedAt < now - heartbeatTtlMs) {
-      throw new RuntimeCapacityError(`Runtime \"${current.runtime_id}\" is not ready or has no reservable capacity slot`);
-    }
-    await this.database.prepare(`
-      UPDATE mr_assignments
-      SET status = 'reserved', reservation_expires_at = ?, error_code = NULL, error_message = NULL, updated_at = ?
-      WHERE id = ? AND remote_run_id IS NULL
-    `).run(now + reservationTtlMs, now, current.id);
-    await this.database.prepare("UPDATE mr_tasks SET status = 'dispatching', updated_at = ? WHERE id = ?").run(now, task.id);
-    const row = await this.database.prepare(assignmentSelect("WHERE a.id = ?")).get(current.id) as AssignmentRow;
     return toStoredAssignment(row);
   }
 

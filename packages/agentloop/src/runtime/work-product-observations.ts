@@ -11,6 +11,7 @@ export interface WorkProductToolEvent {
   readonly seq: number;
   readonly sequenceKind?: "persisted_event" | "loop_observation";
   readonly sequenceScope?: string;
+  readonly origin?: { readonly stepId: string; readonly eventSeq: number; readonly sequence?: unknown };
   readonly evidence: AgentLoopToolEvidence;
 }
 
@@ -25,6 +26,7 @@ export interface WorkProductSource {
   /** Digest of the supplied raw result, never a digest of the artifact. */
   readonly resultSha256: string;
   readonly pointer: string;
+  readonly origin?: WorkProductToolEvent["origin"];
 }
 
 export interface WorkProductObservation {
@@ -38,6 +40,8 @@ export interface WorkProductObservation {
   readonly operationStatus: "succeeded" | "failed" | "unknown";
   /** Optional model selection of an already-admitted delivery target, echoed by the producing Tool receipt. */
   readonly deliveryTargetId?: string;
+  /** Runtime classification of the producer's output-binding declaration. */
+  readonly deliveryBindingStatus?: "omitted" | "support_only" | "partial" | "explicit" | "unknown_target";
   readonly source: WorkProductSource;
   /** Only explicit, structured, version-scoped checks; stdout prose is not a check. */
   readonly checks: readonly { readonly id: string; readonly status: string }[];
@@ -53,6 +57,10 @@ export interface WorkProductOperation {
   readonly source: WorkProductSource;
   readonly status: WorkProductObservation["operationStatus"];
   readonly contentRefs: readonly { readonly path: string; readonly sha256: string; readonly bytes?: number }[];
+  /** Structured producer selection, retained even if a declared member was not observed. */
+  readonly outputBindings?: readonly { readonly targetId: string; readonly path: string }[];
+  readonly formalOutputPaths?: readonly string[];
+  readonly formalOutputSets?: readonly (readonly string[])[];
 }
 
 export interface WorkProductVersion {
@@ -102,6 +110,7 @@ export function normalizeWorkProductObservations(event: WorkProductToolEvent): {
   const source: WorkProductSource = {
     runId: event.runId, workspaceId: event.workspaceId, seq: event.seq, toolCallId: evidence.toolCallId,
     toolName: evidence.toolName, resultSha256: digest(evidence.result), pointer: "",
+    ...(event.origin === undefined ? {} : { origin: event.origin }),
     ...(event.sequenceKind === undefined ? {} : { sequenceKind: event.sequenceKind }),
     ...(event.sequenceScope === undefined ? {} : { sequenceScope: event.sequenceScope }),
   };
@@ -118,7 +127,20 @@ export function normalizeWorkProductObservations(event: WorkProductToolEvent): {
       contentRefs.push({ path: ref.path, sha256: hash(ref.sha256)!, ...size(ref.bytes) });
     }
   }
-  const operation: WorkProductOperation = { source, status, contentRefs };
+  const outputBindings = ["computer_run_command", "bind_delivery_target"].includes(evidence.toolName) && Array.isArray(root?.outputBindings)
+    ? root.outputBindings.flatMap((entry) => {
+      const value = record(entry);
+      return typeof value?.targetId === "string" && typeof value?.path === "string"
+        ? [{ targetId: value.targetId, path: value.path }] : [];
+    }) : undefined;
+  const slots = record(root?.skillAction)?.deliveryOutputs;
+  const formalOutputSets = evidence.toolName === "computer_run_command" && Array.isArray(slots) ? slots.flatMap(value => {
+    const paths = record(value)?.paths;
+    return Array.isArray(paths) && paths.length > 0 && paths.every(path => typeof path === "string") ? [paths as string[]] : [];
+  }) : [];
+  const operation: WorkProductOperation = { source, status, contentRefs,
+    ...(formalOutputSets.length === 0 ? {} : { formalOutputSets, formalOutputPaths: formalOutputSets.flat() }),
+    ...(outputBindings === undefined ? {} : { outputBindings }) };
   if (root === undefined) {
     // Plain-text tools are valid, but they do not declare file observations.
     if (/^\s*[{[]/.test(evidence.result)) {
@@ -141,13 +163,14 @@ export function normalizeWorkProductObservations(event: WorkProductToolEvent): {
       ...(kind === "deleted" ? {} : size(value.bytes)),
       ...(kind === "deleted" || hash(value.sha256) === undefined ? {} : { sha256: hash(value.sha256) }),
       ...(deliveryTargetId(value) === undefined ? {} : { deliveryTargetId: deliveryTargetId(value) }),
+      ...(deliveryBindingStatus(root) === undefined ? {} : { deliveryBindingStatus: deliveryBindingStatus(root) }),
       operationStatus: status, source: location, checks,
     });
   };
 
   // This list is a transport-format adapter, not a business/extension classifier.
   // fileChanges are Runtime-observed side effects even when the operation failed.
-  if (evidence.toolName === "computer_run_command") {
+  if (["computer_run_command", "bind_delivery_target"].includes(evidence.toolName)) {
     if (root.fileChangesTruncated === true) issue("incomplete_file_changes", "/fileChanges");
     const outputBindings = Array.isArray(root.outputBindings) ? root.outputBindings
       .map((value) => record(value))
@@ -160,13 +183,38 @@ export function normalizeWorkProductObservations(event: WorkProductToolEvent): {
         add(binding === undefined ? change : { ...change, deliveryTargetId: binding.targetId }, `/fileChanges/${index}`, change.changeType as WorkProductObservation["kind"], "file_change");
       } else issue("invalid_metadata", `/fileChanges/${index}`);
     });
+    if (status === "succeeded" && Array.isArray(root.outputArtifacts)) root.outputArtifacts.forEach((value, index) => {
+      const artifact = record(value);
+      const binding = artifact === undefined ? undefined : outputBindings.find(binding => binding.path === artifact.path && binding.targetId === artifact.targetId);
+      if (artifact !== undefined && binding !== undefined) add({ ...artifact, deliveryTargetId: binding.targetId }, `/outputArtifacts/${index}`, "observed", "receipt");
+    });
+  }
+  // Computation inputs were physically captured by the command executor.
+  const computation = record(root.computationReceipt);
+  if (status === "succeeded" && evidence.toolName === "computer_run_command"
+    && computation?.schema === "agentloop.commandComputationReceipt/v1" && Array.isArray(computation.sourceRefs)) {
+    computation.sourceRefs.forEach((value, index) => {
+      const ref = record(value);
+      if (ref !== undefined) add(ref, `/computationReceipt/sourceRefs/${index}`, "observed", "receipt");
+    });
   }
   if (status === "succeeded" && evidence.toolName === "computer_write_file") {
     add(root, "", root.mode === "create" ? "created" : "modified", "file_metadata");
   } else if (status === "succeeded" && evidence.toolName === "computer_patch_file") {
     add({ ...record(root.after), path: root.path }, "/after", "modified", "file_metadata");
   } else if (status === "succeeded" && FILE_METADATA_TOOLS.has(evidence.toolName) && root.path !== undefined) {
-    add(root, "", "observed", "file_metadata");
+    // Legacy character adapters hashed decoded text, not physical bytes.
+    // Keep their transport contentRef for audit but never replace a known file incarnation.
+    if (!(root.schema === "agentloop.contentReferenceRead/v1" && root.bytes === undefined)) {
+      add(root, "", root.presence === "deleted" ? "deleted" : "observed", "file_metadata");
+    }
+  }
+
+  if (status === "succeeded" && ["computer_inspect_table", "computer_compute_table"].includes(evidence.toolName)) {
+    const source = record(root.source);
+    if (source !== undefined) add(source, "/source", "observed", "file_metadata");
+    const resultArtifact = record(root.resultArtifact);
+    if (resultArtifact !== undefined && evidence.toolName === "computer_compute_table") add(resultArtifact, "/resultArtifact", "observed", "file_metadata");
   }
 
   // A receipt remains a reference unless its originating Runtime tool actually
@@ -300,12 +348,19 @@ export function deriveWorkProductObservations(input: {
   };
 }
 
-const FILE_METADATA_TOOLS = new Set(["computer_read_json", "materialize_source_file"]);
+const FILE_METADATA_TOOLS = new Set(["computer_read_file", "computer_read_json", "materialize_source_file", "kernel_recovery_observe_file"]);
 const RECEIPT_TOOLS = new Set(["computer_write_file", "computer_patch_file", "convert_artifact"]);
 
 function deliveryTargetId(value: Record<string, unknown> | undefined): string | undefined {
   const targetId = value?.deliveryTargetId;
   return typeof targetId === "string" && targetId.trim().length > 0 && targetId.length <= 128 ? targetId : undefined;
+}
+
+function deliveryBindingStatus(value: Record<string, unknown> | undefined): WorkProductObservation["deliveryBindingStatus"] {
+  const status = record(value?.deliveryBinding)?.status;
+  return status === "omitted" || status === "support_only" || status === "partial" || status === "explicit" || status === "unknown_target"
+    ? status
+    : undefined;
 }
 
 function operationStatus(evidence: AgentLoopToolEvidence, result: Record<string, unknown> | undefined): WorkProductObservation["operationStatus"] {

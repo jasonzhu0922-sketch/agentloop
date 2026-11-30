@@ -80,7 +80,7 @@ CREATE TABLE IF NOT EXISTS canonical_run_state_revisions (
       );
 CREATE TABLE IF NOT EXISTS plans (
         id VARCHAR(191) PRIMARY KEY,
-        run_id VARCHAR(191) NOT NULL UNIQUE REFERENCES runs(id) ON DELETE CASCADE,
+        run_id VARCHAR(191) NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
         version BIGINT NOT NULL,
         goal LONGTEXT NOT NULL,
         selected_skill_ids_json LONGTEXT NOT NULL,
@@ -253,8 +253,7 @@ CREATE TABLE IF NOT EXISTS plan_step_retirements (
         action_id VARCHAR(191) REFERENCES runtime_actions(id) ON DELETE SET NULL,
         reason LONGTEXT NOT NULL,
         retired_at BIGINT NOT NULL,
-        PRIMARY KEY(plan_id, step_id),
-        FOREIGN KEY(plan_id, step_id) REFERENCES plan_steps(plan_id, step_id) ON DELETE CASCADE
+        PRIMARY KEY(plan_id, step_id)
       );
 CREATE TABLE IF NOT EXISTS plan_revision_assessments (
         id VARCHAR(191) PRIMARY KEY,
@@ -279,6 +278,7 @@ CREATE TABLE IF NOT EXISTS skill_compliance_assessments (
         approved BIGINT NOT NULL CHECK(approved IN (0, 1)),
         criteria_json LONGTEXT NOT NULL,
         skills_json LONGTEXT NOT NULL,
+        claim_dependencies_json LONGTEXT NOT NULL,
         evidence_digest LONGTEXT NOT NULL,
         feedback LONGTEXT NOT NULL,
         failed_boundary_json LONGTEXT,
@@ -286,8 +286,7 @@ CREATE TABLE IF NOT EXISTS skill_compliance_assessments (
         binding_json LONGTEXT,
         inspection_json LONGTEXT,
         created_at BIGINT NOT NULL,
-        UNIQUE(plan_id, step_id, attempt),
-        FOREIGN KEY(plan_id, step_id) REFERENCES plan_steps(plan_id, step_id) ON DELETE CASCADE
+        UNIQUE(plan_id, step_id, attempt)
       );
 CREATE INDEX IF NOT EXISTS skill_assessment_step_idx
         ON skill_compliance_assessments(plan_id, step_id, attempt DESC);

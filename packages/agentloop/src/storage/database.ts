@@ -2,6 +2,13 @@ import type { SqlConnection, SqlDialect, SqlStatement } from "./connection.ts";
 import { SqliteConnection } from "./sqlite-connection.ts";
 import { installAssessmentProfileSchema } from "./assessment-profile-schema.ts";
 import { TIDB_KERNEL_SCHEMA_SQL } from "./tidb-schema-definitions.ts";
+import { installRunRoundSchema } from "./run-round-schema.ts";
+import { installIntentBudgetSchema, installPlanningBudgetSchema } from "./planning-budget-schema.ts";
+import { installPlanningRecoverySchema } from "./planning-recovery-schema.ts";
+import { installRoundResultSchema } from "./round-result-schema.ts";
+import { installMultiPlanSchema } from "./multi-plan-schema.ts";
+import { installRunInputSchema } from "./run-input-schema.ts";
+import { installRoundScopeSchema } from "./round-scope-schema.ts";
 
 /**
  * Schema owner and connection facade. Wraps any `SqlConnection`; the default
@@ -16,6 +23,8 @@ import { TIDB_KERNEL_SCHEMA_SQL } from "./tidb-schema-definitions.ts";
  */
 export class AppDatabase implements SqlConnection {
   readonly dialect: SqlDialect;
+  readonly supportsRunEventTransactions = true;
+  runEventStore?: import("./run-event-store.ts").RunEventStore;
 
   private readonly connection: SqlConnection;
   private readonly migrated: Promise<void>;
@@ -55,6 +64,10 @@ export class AppDatabase implements SqlConnection {
     return this.migrated;
   }
 
+  diagnosticEnvironment(): Readonly<Record<string, unknown>> {
+    return this.connection.diagnosticEnvironment?.() ?? {};
+  }
+
   /**
    * Installs the AgentLoop kernel schema for an externally orchestrated
    * migration. Multi Runtime calls this only from its versioned migration
@@ -71,35 +84,155 @@ export class AppDatabase implements SqlConnection {
     await installAssessmentProfileSchema(this.connection);
   }
 
+  async installRunRoundSchema(): Promise<void> {
+    await this.migrated;
+    await installRunRoundSchema(this.connection);
+  }
+
+  async installPlanningBudgetSchema(): Promise<void> {
+    await this.migrated;
+    await installPlanningBudgetSchema(this.connection);
+  }
+
+  async installIntentBudgetSchema(): Promise<void> {
+    await this.migrated;
+    await installIntentBudgetSchema(this.connection);
+  }
+
+  async installPlanningRecoverySchema(): Promise<void> {
+    await this.migrated;
+    await installPlanningRecoverySchema(this.connection);
+  }
+
+  async installRoundResultSchema(): Promise<void> {
+    await this.migrated;
+    await installRoundResultSchema(this.connection);
+  }
+
+  async installMultiPlanSchema(): Promise<void> {
+    await this.migrated;
+    await installMultiPlanSchema(this.connection);
+  }
+
+  async installRoundScopeSchema(): Promise<void> {
+    await this.migrated;
+    await installRoundScopeSchema(this.connection);
+  }
+
+  async installRunInputSchema(): Promise<void> {
+    await this.migrated;
+    await installRunInputSchema(this.connection);
+    await this.connection.exec(`
+      CREATE TABLE IF NOT EXISTS local_run_admissions (
+        owner_user_id VARCHAR(191) NOT NULL, request_id VARCHAR(256) NOT NULL, fingerprint VARCHAR(64) NOT NULL,
+        reservation_id VARCHAR(191) NOT NULL, run_id VARCHAR(191) UNIQUE, created_at BIGINT NOT NULL,
+        run_deleted INTEGER NOT NULL DEFAULT 0 CHECK(run_deleted IN (0, 1)), PRIMARY KEY(owner_user_id, request_id)
+      );
+      CREATE TABLE IF NOT EXISTS local_runtime_dispatches (
+        dispatch_key VARCHAR(191) PRIMARY KEY, assignment_id VARCHAR(191) NOT NULL, owner_user_id VARCHAR(191) NOT NULL,
+        remote_run_id VARCHAR(191) NOT NULL, created_at BIGINT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS runtime_deletions (
+        run_id VARCHAR(191) PRIMARY KEY, last_seq BIGINT NOT NULL, deleted_at BIGINT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS runtime_requests (
+        scope VARCHAR(191) NOT NULL, request_id VARCHAR(191) NOT NULL,
+        fingerprint VARCHAR(64) NOT NULL, run_id VARCHAR(191) NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+        PRIMARY KEY(scope, request_id), UNIQUE(scope, run_id)
+      );
+      CREATE TABLE IF NOT EXISTS runtime_dispatches (
+        dispatch_key VARCHAR(191) PRIMARY KEY, assignment_id VARCHAR(191) NOT NULL,
+        owner_user_id VARCHAR(191) NOT NULL, remote_run_id VARCHAR(191) UNIQUE,
+        state VARCHAR(32) NOT NULL, lease_expires_at BIGINT, created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS runtime_executors (
+        remote_run_id VARCHAR(191) PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+        runtime_id VARCHAR(191) NOT NULL, dispatch_key VARCHAR(191) NOT NULL UNIQUE,
+        owner_user_id VARCHAR(191) NOT NULL, accepted_at BIGINT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS runtime_observations (
+        scope VARCHAR(191) NOT NULL, id VARCHAR(191) NOT NULL, category VARCHAR(191) NOT NULL,
+        created_at BIGINT NOT NULL, payload_json ${this.dialect === "tidb" ? "LONGTEXT" : "TEXT"} NOT NULL,
+        PRIMARY KEY(scope, id)
+      );
+    `);
+  }
+
   exec(sql: string): Promise<void> {
     return this.migrated.then(() => this.connection.exec(sql));
   }
 
   prepare(sql: string): SqlStatement {
-    const statement = this.connection.prepare(sql);
+    // `migrate()` is promise-based even for the synchronous SQLite adapter.
+    // Constructing the engine statement here races that migration: SQLite
+    // validates referenced tables during prepare(), so callers that create a
+    // database and immediately prepare a statement can observe `no such
+    // table` before the schema has been installed. Defer statement creation
+    // until the same readiness barrier used by run/get/all.
+    let statement: SqlStatement | undefined;
+    const readyStatement = async (): Promise<SqlStatement> => {
+      await this.migrated;
+      return statement ??= this.connection.prepare(sql);
+    };
     return {
       run: async (...params) => {
-        await this.migrated;
-        return await statement.run(...params);
+        return await (await readyStatement()).run(...params);
       },
       get: async (...params) => {
-        await this.migrated;
-        return await statement.get(...params);
+        return await (await readyStatement()).get(...params);
       },
       all: async (...params) => {
-        await this.migrated;
-        return await statement.all(...params);
+        return await (await readyStatement()).all(...params);
       },
     };
   }
 
   transaction<T>(operation: () => T | Promise<T>): Promise<T> {
-    return this.migrated.then(() => this.connection.transaction(operation));
+    return this.migrated.then(() => this.runEventStore
+      ? this.runEventStore.transaction(operation, callback => this.connection.transaction(callback))
+      : this.connection.transaction(operation));
   }
 
   async close(): Promise<void> {
     await this.migrated;
     await this.connection.close();
+  }
+
+  private async dropUnsupportedTiDbCompositeForeignKeys(): Promise<void> {
+    if (this.dialect !== "tidb") return;
+    type ForeignKeyColumn = {
+      table_name: string; constraint_name: string; column_name: string;
+      referenced_table_name: string; referenced_column_name: string; ordinal_position: number;
+    };
+    const expected: Record<string, { referencedTable: string; pairs: readonly (readonly [string, string])[] }> = {
+      plan_step_retirements: { referencedTable: "plan_steps", pairs: [["plan_id", "plan_id"], ["step_id", "step_id"]] },
+      skill_compliance_assessments: { referencedTable: "plan_steps", pairs: [["plan_id", "plan_id"], ["step_id", "step_id"]] },
+      run_round_results: { referencedTable: "run_rounds", pairs: [["run_id", "run_id"], ["round_number", "round_number"]] },
+    };
+    const rows = await this.connection.prepare(`
+      SELECT table_name, constraint_name, column_name, referenced_table_name, referenced_column_name, ordinal_position
+      FROM information_schema.key_column_usage
+      WHERE table_schema = DATABASE() AND referenced_table_name IS NOT NULL
+      ORDER BY table_name, constraint_name, ordinal_position
+    `).all<ForeignKeyColumn>();
+    const groups = new Map<string, ForeignKeyColumn[]>();
+    for (const row of rows) {
+      if (!(row.table_name in expected)) continue;
+      const key = `${row.table_name}\0${row.constraint_name}`;
+      groups.set(key, [...(groups.get(key) ?? []), row]);
+    }
+    for (const group of groups.values()) {
+      const table = group[0].table_name;
+      const definition = expected[table];
+      const pairs = [...group].sort((a, b) => a.ordinal_position - b.ordinal_position)
+        .map(row => [row.column_name, row.referenced_column_name] as const);
+      if (group[0].referenced_table_name !== definition.referencedTable
+        || pairs.length !== definition.pairs.length
+        || pairs.some((pair, index) => pair[0] !== definition.pairs[index][0] || pair[1] !== definition.pairs[index][1])) continue;
+      const constraint = group[0].constraint_name;
+      if (!/^[A-Za-z0-9_]+$/.test(constraint)) continue;
+      await this.connection.exec(`ALTER TABLE \`${table}\` DROP FOREIGN KEY \`${constraint}\``);
+    }
   }
 
   private async migrate(): Promise<void> {
@@ -188,7 +321,7 @@ export class AppDatabase implements SqlConnection {
 
       CREATE TABLE IF NOT EXISTS plans (
         id TEXT PRIMARY KEY,
-        run_id TEXT NOT NULL UNIQUE REFERENCES runs(id) ON DELETE CASCADE,
+        run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
         version INTEGER NOT NULL,
         goal TEXT NOT NULL,
         selected_skill_ids_json TEXT NOT NULL,
@@ -400,6 +533,7 @@ export class AppDatabase implements SqlConnection {
         approved INTEGER NOT NULL CHECK(approved IN (0, 1)),
         criteria_json TEXT NOT NULL,
         skills_json TEXT NOT NULL,
+        claim_dependencies_json TEXT NOT NULL DEFAULT '[]',
         evidence_digest TEXT NOT NULL,
         feedback TEXT NOT NULL,
         failed_boundary_json TEXT,
@@ -531,7 +665,49 @@ export class AppDatabase implements SqlConnection {
       );
       CREATE INDEX IF NOT EXISTS audit_actor_idx ON audit_events(actor_user_id, created_at DESC);
     `;
+    await this.dropUnsupportedTiDbCompositeForeignKeys();
     await this.connection.exec(this.dialect === "tidb" ? TIDB_KERNEL_SCHEMA_SQL : canonicalSchema);
+    await installRunRoundSchema(this.connection);
+    await installPlanningBudgetSchema(this.connection);
+    await installPlanningRecoverySchema(this.connection);
+    await installRoundResultSchema(this.connection);
+    await installMultiPlanSchema(this.connection);
+    await installRoundScopeSchema(this.connection);
+    await installRunInputSchema(this.connection);
+    await this.connection.exec(`
+      CREATE TABLE IF NOT EXISTS local_run_admissions (
+        owner_user_id VARCHAR(191) NOT NULL, request_id VARCHAR(256) NOT NULL, fingerprint VARCHAR(64) NOT NULL,
+        reservation_id VARCHAR(191) NOT NULL, run_id VARCHAR(191) UNIQUE, created_at BIGINT NOT NULL,
+        run_deleted INTEGER NOT NULL DEFAULT 0 CHECK(run_deleted IN (0, 1)), PRIMARY KEY(owner_user_id, request_id)
+      );
+      CREATE TABLE IF NOT EXISTS local_runtime_dispatches (
+        dispatch_key VARCHAR(191) PRIMARY KEY, assignment_id VARCHAR(191) NOT NULL, owner_user_id VARCHAR(191) NOT NULL,
+        remote_run_id VARCHAR(191) NOT NULL, created_at BIGINT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS runtime_deletions (
+        run_id VARCHAR(191) PRIMARY KEY, last_seq BIGINT NOT NULL, deleted_at BIGINT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS runtime_requests (
+        scope VARCHAR(191) NOT NULL, request_id VARCHAR(191) NOT NULL,
+        fingerprint VARCHAR(64) NOT NULL, run_id VARCHAR(191) NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+        PRIMARY KEY(scope, request_id), UNIQUE(scope, run_id)
+      );
+      CREATE TABLE IF NOT EXISTS runtime_dispatches (
+        dispatch_key VARCHAR(191) PRIMARY KEY, assignment_id VARCHAR(191) NOT NULL,
+        owner_user_id VARCHAR(191) NOT NULL, remote_run_id VARCHAR(191) UNIQUE,
+        state VARCHAR(32) NOT NULL, lease_expires_at BIGINT, created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS runtime_executors (
+        remote_run_id VARCHAR(191) PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+        runtime_id VARCHAR(191) NOT NULL, dispatch_key VARCHAR(191) NOT NULL UNIQUE,
+        owner_user_id VARCHAR(191) NOT NULL, accepted_at BIGINT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS runtime_observations (
+        scope VARCHAR(191) NOT NULL, id VARCHAR(191) NOT NULL, category VARCHAR(191) NOT NULL,
+        created_at BIGINT NOT NULL, payload_json ${this.dialect === "tidb" ? "LONGTEXT" : "TEXT"} NOT NULL,
+        PRIMARY KEY(scope, id)
+      );
+    `);
 
     // Kernel boundary: business rows are owned by opaque host-provided user
     // ids, so business tables must not enforce foreign keys into any
@@ -574,6 +750,7 @@ export class AppDatabase implements SqlConnection {
       await this.ensureColumn("skill_compliance_assessments", "assessment_method", "TEXT NOT NULL DEFAULT 'model'");
       await this.ensureColumn("skill_compliance_assessments", "failed_boundary_json", "TEXT");
       await this.ensureColumn("skill_compliance_assessments", "decision_bindings_json", "TEXT NOT NULL DEFAULT '[]'");
+      await this.ensureColumn("skill_compliance_assessments", "claim_dependencies_json", "TEXT NOT NULL DEFAULT '[]'");
       await this.ensureColumn("skill_compliance_assessments", "binding_json", "TEXT");
       await this.ensureColumn("skill_compliance_assessments", "inspection_json", "TEXT");
       await this.ensureColumn("runtime_actions", "effect_state", "TEXT NOT NULL DEFAULT 'unknown'");

@@ -19,7 +19,15 @@ COPY packages/agentloop/package.json ./packages/agentloop/package.json
 COPY packages/agentloop-artifact-preview/package.json ./packages/agentloop-artifact-preview/package.json
 COPY packages/agentloop-plan-template/package.json ./packages/agentloop-plan-template/package.json
 COPY packages/agentloop-skills/package.json ./packages/agentloop-skills/package.json
+COPY packages/agentloop-memory/package.json ./packages/agentloop-memory/package.json
+COPY packages/agentloop-local-runtime/package.json ./packages/agentloop-local-runtime/package.json
+COPY packages/agentloop-identity/package.json ./packages/agentloop-identity/package.json
+COPY packages/connector-sdk/package.json ./packages/connector-sdk/package.json
+COPY packages/connector-feishu/package.json ./packages/connector-feishu/package.json
+COPY packages/connector-126-mail/package.json ./packages/connector-126-mail/package.json
+COPY packages/connector-wps/package.json ./packages/connector-wps/package.json
 COPY apps/agentloop-app/package.json ./apps/agentloop-app/package.json
+COPY apps/agentloop-account-service/package.json ./apps/agentloop-account-service/package.json
 COPY apps/agentloop-multi-runtime/package.json ./apps/agentloop-multi-runtime/package.json
 RUN npm config set registry "${NPM_REGISTRY}" \
   # Preserve third-party/private tarball origins recorded in package-lock.json.
@@ -33,11 +41,17 @@ RUN npm config set registry "${NPM_REGISTRY}" \
 FROM dependencies AS application
 WORKDIR /app
 COPY packages ./packages
+COPY apps/agentloop-account-service ./apps/agentloop-account-service
 COPY apps/agentloop-multi-runtime ./apps/agentloop-multi-runtime
 RUN npm run build --workspace @zhujun/agentloop \
   && npm run build --workspace @zhujun/agentloop-artifact-preview \
   && npm run build --workspace @zhujun/agentloop-plan-template \
   && npm run build --workspace @zhujun/agentloop-skills \
+  && npm run build --workspace @zhujun/agentloop-memory \
+  && npm run build --workspace @zhujun/agentloop-identity \
+  && npm run build --workspace @zhujun/agentloop-connector-sdk \
+  && npm run build --workspace @zhujun/agentloop-local-runtime \
+  && npm run build --workspace agentloop-account-service \
   && npm rebuild sharp --workspace agentloop-multi-runtime --foreground-scripts
 
 WORKDIR /app/apps/agentloop-multi-runtime
@@ -47,9 +61,6 @@ WORKDIR /app/apps/agentloop-multi-runtime
 # shared process or local state contract.
 FROM application AS router
 CMD ["npm", "run", "start:router"]
-
-FROM application AS web
-CMD ["npm", "run", "start:web"]
 
 # Runtime execution dependencies belong only to the Host image. They are
 # installed while the image is built, never after a Host has accepted work.
@@ -82,6 +93,13 @@ ENV RUNTIME_REQUIRED_COMMANDS=markitdown,pandoc,pdftoppm,pdftotext,pdfinfo,qpdf,
 ENV RUNTIME_REQUIRED_PYTHON_MODULES=anthropic,defusedxml,imageio,lxml,mcp,numpy,openpyxl,pandas,pdf2image,pdfplumber,PIL,pymysql,pypdf,pytesseract,reportlab
 ENV RUNTIME_REQUIRED_NODE_MODULES=docx,pptxgenjs,react,react-dom,react-icons,sharp,@zhujun/agentloop-plan-template
 CMD ["npm", "run", "start:runtime-host"]
+
+FROM application AS web
+CMD ["npm", "run", "start:web"]
+
+FROM application AS account-service
+WORKDIR /app/apps/agentloop-account-service
+CMD ["npm", "run", "start"]
 
 # Compose runs Router, Web, and Runtime Host from one local image.  Keep the
 # default target Host-capable so `docker compose up --build` cannot publish a

@@ -1,3 +1,4 @@
+import { ToolArgumentsReferenceStore } from "../runtime/tool-arguments-reference-store.ts";
 import type { ArtifactAcceptanceService } from "../acceptance/artifact-acceptance.ts";
 import type { ComputerDriver } from "../computer/computer-driver.ts";
 import { ComputerExecutor } from "../computer/computer-executor.ts";
@@ -11,6 +12,9 @@ import { createSkillLoader } from "./skill-loader.ts";
 import { createSourceTools } from "./source-tools.ts";
 import { createHumanLoopTool } from "./human-loop-tool.ts";
 import { createResultTool } from "./result-tool.ts";
+import { createExecutionInsightTool } from "./execution-insight-tool.ts";
+import { createMemoryRecallTool } from "./memory-recall-tool.ts";
+import type { AgentLoopMemoryPlugin } from "../runtime/memory-plugin.ts";
 import { createResultJsonMaterializer } from "./result-materializer.ts";
 import type { RuntimeTool } from "./tool-registry.ts";
 import { createVisibleDirectoryTools } from "./visible-directory-tools.ts";
@@ -20,13 +24,18 @@ export interface CoreToolsOptions {
   driver?: ComputerDriver;
   acceptanceService?: ArtifactAcceptanceService;
   results?: RuntimeResultRepository;
+  /** Opt-in host support for public execution findings, e.g. local Memory. */
+  executionInsights?: boolean;
+  memoryRecall?: { readonly memory: AgentLoopMemoryPlugin; readonly authorizeRun: (actorUserId: string, runId: string) => Promise<void> };
   pluginTools?: readonly RuntimeTool<unknown>[];
 }
 
 export function createCoreTools(options: CoreToolsOptions): readonly RuntimeTool<unknown>[] {
   return [
     createHumanLoopTool(),
-    ...(options.results === undefined ? [] : [createResultTool(options.results), createResultJsonMaterializer(options.results, options.executor)]),
+    ...(options.memoryRecall ? [createMemoryRecallTool(options.memoryRecall.memory, options.memoryRecall.authorizeRun)] : []),
+    ...(options.results === undefined ? [] : [createResultTool(options.results, { resolveEventData: data => new ToolArgumentsReferenceStore(options.executor.workspaceRoot).resolveEventData(data) }), createResultJsonMaterializer(options.results, options.executor),
+      ...(options.executionInsights ? [createExecutionInsightTool(options.results)] : [])]),
     ...createComputerTools(options.executor, options.driver, options.acceptanceService),
     ...createArtifactConverterTools(options.executor),
     ...(options.pluginTools ?? []),
@@ -39,10 +48,12 @@ export interface ComposeRunToolsOptions {
   privateSkills?: readonly PrivateSkill[];
   visibleDirectories?: readonly VisibleDirectoryGrant[];
   uploadedSources?: readonly UploadedSourceSummary[];
+  /** Run-scoped tools supplied by a Connector or other host integration. */
+  additionalTools?: readonly RuntimeTool<unknown>[];
 }
 
 export function composeRunTools(options: ComposeRunToolsOptions): RuntimeTool<unknown>[] {
-  const tools: RuntimeTool<unknown>[] = [...options.coreTools];
+  const tools: RuntimeTool<unknown>[] = [...options.coreTools, ...(options.additionalTools ?? [])];
   const visibleDirectories = options.visibleDirectories ?? [];
   const uploadedSources = options.uploadedSources ?? [];
   const privateSkills = options.privateSkills ?? [];

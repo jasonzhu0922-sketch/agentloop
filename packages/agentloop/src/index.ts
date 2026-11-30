@@ -5,7 +5,8 @@
 // reference implementation).
 export { BatchService } from "./batch/batch-service.ts";
 export type { BatchItemRecord, BatchRecord } from "./batch/batch-service.ts";
-export { ComputerExecutor } from "./computer/computer-executor.ts";
+export { ComputerExecutor, buildCommandEnvironment } from "./computer/computer-executor.ts";
+export type { HostCommandRunner, HostCommandRequest, HostCommandResult } from "./computer/computer-executor.ts";
 export type { ComputerDriver, ComputerSnapshot } from "./computer/computer-driver.ts";
 export { ArtifactAcceptanceService } from "./acceptance/artifact-acceptance.ts";
 export { assertPracticeProfileCatalog, practiceGuidanceForPrompt, practiceInputFamiliesForSourceKinds, resolvePracticeProfileResolution, resolvePracticeProfiles } from "./runtime/practice-profiles.ts";
@@ -22,8 +23,8 @@ export type {
   ArtifactAcceptanceProviderRequest,
   ArtifactAcceptanceProviderResult,
 } from "./acceptance/artifact-acceptance-provider.ts";
-export { createPlaywrightArtifactAcceptanceProvider } from "./acceptance/playwright-artifact-acceptance-provider.ts";
-export type { PlaywrightArtifactAcceptanceProviderOptions } from "./acceptance/playwright-artifact-acceptance-provider.ts";
+export type { ArtifactVerificationCapability } from "./acceptance/verification-capabilities.ts";
+export type { GoalEvaluationContract } from "./planning/evaluation-contract.ts";
 export { collectRenderEnvironmentEvidence } from "./acceptance/render-environment.ts";
 export type {
   BinaryProbe,
@@ -39,6 +40,8 @@ export {
   createComputerTools,
   createCoreTools,
   createHumanLoopTool,
+  createExecutionInsightTool,
+  createMemoryRecallTool,
   createSkillLoader,
   createSourceTools,
   createVisibleDirectoryTools,
@@ -86,6 +89,27 @@ export type {
   WebToolsOptions,
 } from "./tools/index.ts";
 export { runAgentLoop } from "./runtime/agent-loop.ts";
+export {
+  createRuntimeCapabilitySnapshot,
+  createRuntimeCapabilitySnapshotFromSources,
+  freezeRuntimeCapabilitySnapshot,
+  requestedRuntimeCapabilityScope,
+  requestsCurrentCapabilityInventory,
+} from "./runtime/capability-snapshot.ts";
+export type {
+  RuntimeCapabilitySnapshot,
+  RuntimeCapabilitySnapshotCapability,
+  RuntimeCapabilitySnapshotOperation,
+  RuntimeCapabilitySnapshotScope,
+  RuntimeCapabilitySnapshotSource,
+  RuntimeCapabilitySnapshotSourceInput,
+  RuntimeCapabilitySourceState,
+} from "./runtime/capability-snapshot.ts";
+export { deriveDecisionWorkingSet } from "./runtime/decision-working-set.ts";
+export { committedDecisionRecords } from "./runtime/committed-decision-records.ts";
+export type { CommittedDecisionRecords } from "./runtime/committed-decision-records.ts";
+export type { DecisionContextItem, DecisionWorkingSet } from "./runtime/decision-working-set.ts";
+export { projectCanonicalDecisionBasis } from "./runtime/canonical-decision-basis.ts";
 export { deriveCurrentDecisionView, projectCurrentDecisionView } from "./runtime/current-decision-view.ts";
 export type {
   CurrentDecisionContext,
@@ -125,9 +149,47 @@ export { OpenAICompatibleModel } from "./runtime/models.ts";
 export { LlmProviderRegistry } from "./runtime/provider-registry.ts";
 export type { LlmModelSummary, LlmProviderRegistryOptions, LlmProviderSummary } from "./runtime/provider-registry.ts";
 export { RunEventHub } from "./runtime/run-event-hub.ts";
-export type { LiveRunEvent } from "./runtime/run-event-hub.ts";
+export type { RunEventOutbox, RunEventOutboxEntry, RunEventOutboxBatch } from "./runtime/run-event-outbox.ts";
+export type { RunEventBatchOptions } from "./runtime/run-event-batch-queue.ts";
+export type { LiveRunEvent, LiveRunProgress } from "./runtime/run-event-hub.ts";
+export {
+  JsonlRuntimePerformanceSink,
+  RuntimePerformanceDiagnostics,
+  createRuntimePerformanceDiagnosticsFromEnvironment,
+  currentRuntimePerformanceContext,
+  currentRuntimePerformanceDiagnostics,
+  runtimePerformanceInstant,
+  runtimePerformanceSpan,
+  withRuntimePerformanceContext,
+} from "./diagnostics/runtime-performance.ts";
+export type {
+  RuntimePerformanceContext,
+  RuntimePerformanceDiagnosticsOptions,
+  RuntimePerformanceRecord,
+  RuntimePerformanceSink,
+} from "./diagnostics/runtime-performance.ts";
 export { colorizeTerminalLogLabel, colorizeTerminalLogLine, shouldUseTerminalLogColor } from "./runtime/terminal-log.ts";
 export type { TerminalLogColorMode, TerminalLogColorOptions } from "./runtime/terminal-log.ts";
+export type {
+  AgentLoopMemoryPlugin,
+  ExplicitMemoryCommitRequest,
+  ExplicitMemoryCommitResult,
+  InteractionMemoryProjection,
+  MemoryApplicationTarget,
+  MemoryApplicability,
+  MemoryAuthority,
+  MemoryCommitReceipt,
+  MemoryProjection,
+  MemoryProjectionBase,
+  MemoryProjectionBudget,
+  MemoryKnowledgeCard,
+  MemorySensitivity,
+  MemoryIntentCandidate,
+  MemorySettlementEnqueueReceipt,
+  PlanningMemoryProjection,
+  RuntimeGuidanceMemoryProjection,
+} from "./runtime/memory-plugin.ts";
+export { isMemoryApplicability } from "./runtime/memory-plugin.ts";
 export { collectProcessArtifacts, artifactId, previewProcessArtifact } from "./runtime/process-artifacts.ts";
 export type {
   ProcessArtifact,
@@ -141,6 +203,10 @@ export type {
   PptxPreviewElement,
   PptxPreviewTextRun,
 } from "./runtime/process-artifacts.ts";
+export { RuntimeArtifactQueryService } from "./runtime/runtime-artifact-query-service.ts";
+export type { ArtifactQueryEvent, ArtifactQueryRun } from "./runtime/runtime-artifact-query-service.ts";
+export { RuntimeWorkspaceService } from "./runtime/runtime-workspace-service.ts";
+export { RuntimeEventQueryService } from "./runtime/runtime-event-query-service.ts";
 export { RuntimeActionRepository } from "./runtime/runtime-action-repository.ts";
 export { RuntimeResultRepository } from "./runtime/runtime-result-repository.ts";
 export { requestedArtifactTargets, understandTask } from "./runtime/task-intent.ts";
@@ -206,12 +272,15 @@ export {
   decisionSatisfied,
   assessDecisionBindings,
 } from "./runtime/decision-ledger.ts";
+export { buildUserAuthorityContext } from "./runtime/user-authority.ts";
+export type { RuntimeUserAuthorityContext, RuntimeHumanLoopAnswer } from "./runtime/user-authority.ts";
 export type {
   RuntimeDecisionClaim,
   RuntimeDecisionCommit,
   RuntimeDecisionOption,
 } from "./runtime/decision-ledger.ts";
 export { RunService } from "./runtime/run-service.ts";
+export type { RunToolProvider, RuntimeCapabilitySnapshotProvider, RunStartPersistence } from "./runtime/run-service.ts";
 export { assertUploadedSourceContent } from "./runtime/source-intake-service.ts";
 export { RunCheckpointRepository } from "./runtime/run-checkpoint-repository.ts";
 export type { RunCheckpointRecord } from "./runtime/run-checkpoint-repository.ts";
@@ -246,20 +315,25 @@ export type {
   SkillSummary,
   SkillVisibilityContext,
 } from "./skills/skill-service.ts";
-export { discoverSkillDirectory, discoverSkillPackageRoot } from "./skills/skill-directory.ts";
-export type { SkillDirectoryEntry } from "./skills/skill-directory.ts";
+export { discoverSkillDirectory, discoverSkillPackageRoot, scanSkillDirectory } from "./skills/skill-directory.ts";
+export type { SkillDirectoryEntry, SkillDirectoryScanResult, SkillLoadDiagnostic } from "./skills/skill-directory.ts";
 export { copySkillPackage, inspectSkillPackage, makeSkillPackageReadOnly, removeSkillPackage } from "./skills/skill-package.ts";
 export type { SkillPackageInspection } from "./skills/skill-package.ts";
+export { readSkillExecutionManifest } from "./skills/skill-execution-manifest.ts";
+export type { SkillExecutionAction, SkillExecutionEntrypoint, SkillExecutionInput } from "./skills/skill-execution-manifest.ts";
+export { createSkillActionTools, skillActionToolName } from "./tools/skill-action-tools.ts";
 export {
   SKILL_DECLARATION_SCHEMA,
+  SKILL_DECLARATION_EDITOR_SCHEMA,
   declarationFromLegacyMetadata,
   detectSkillDeclaration,
   parseSkillDeclaration,
   parseSkillDeclarationJson,
+  parseSkillRequirements,
   projectSkillAgentLoopMetadata,
   serializeSkillDeclaration,
 } from "./skills/skill-declaration.ts";
-export type { SkillDeclaration, SkillDeclarationSource } from "./skills/skill-declaration.ts";
+export type { SkillDeclaration, SkillDeclarationSource, SkillRequirements } from "./skills/skill-declaration.ts";
 export {
   SKILL_AGENT_LOOP_ARTIFACT_KIND_VALUES,
   SKILL_AGENT_LOOP_EXECUTION_PROFILE_VALUES,
@@ -308,6 +382,7 @@ export { admitPlan } from "./planning/admission.ts";
 export { DEFAULT_MAX_PLANNING_TURNS, MAX_SUPPORTED_PLANNING_TURNS, ModelPlanner } from "./planning/planner.ts";
 export type { ModelPlannerOptions } from "./planning/planner.ts";
 export { ModelStepAssessor, ProfiledRuleStepAssessor, RuleBasedStepAssessor } from "./planning/assessor.ts";
+export type { AssessmentReadSource, AssessmentEvidenceReferenceAudit } from "./planning/assessment-evidence-references.ts";
 export { DependencyScheduler } from "./planning/scheduler.ts";
 export { PlanRepository } from "./planning/plan-repository.ts";
 export type * from "./planning/contracts.ts";
@@ -329,3 +404,48 @@ export {
   requireString,
   requireStringArray,
 } from "./shared/validation.ts";
+
+export { RunInputRepository } from "./runtime/run-input-repository.ts";
+export type { RunInputMessage, RunInputStatus } from "./runtime/run-input-repository.ts";
+
+export { MODEL_CONFIGURATION_EDITOR_SCHEMA, MODEL_PROVIDER_DEFINITIONS, MODEL_SERVICE_PRESETS, modelProviderDefinition, modelServicePreset } from "./runtime/model-configuration-schema.ts";
+export type { ModelProviderKind, ModelReasoning, ModelServicePresetId } from "./runtime/model-configuration-schema.ts";
+
+export { RuntimeStateConnection } from "./storage/runtime-state-connection.ts";
+export { RedisRuntimeStateStore } from "./storage/redis-runtime-state-store.ts";
+export type { RuntimeRedisPort } from "./storage/redis-runtime-state-store.ts";
+export type { RuntimeStateCommit, RuntimeStateStore } from "./storage/runtime-state-store.ts";
+
+export { RuntimeStateMaintenance } from "./storage/runtime-state-maintenance.ts";
+export { RedisRunEventJournal } from "./runtime/redis-run-event-journal.ts";
+
+// Repository adapter API. This is separate from the legacy changeset connection;
+// Execution repositories share this boundary; control-plane SQL remains separate.
+export { runtimePersistence, ascending } from "./storage/runtime-records.ts";
+export type { RuntimePersistence, RuntimePersistenceInput, RuntimeRecords, RuntimeWhere } from "./storage/runtime-records.ts";
+export type { RuntimeRows, RuntimeTable } from "./storage/runtime-record-schema.ts";
+export { RedisRuntimeRecords, RuntimeStateConflict, RuntimeCommitUncertain } from "./storage/redis-runtime-records.ts";
+export { RuntimeRedisClient } from "./storage/runtime-redis-client.ts";
+export { openRuntimeRecordBackend } from "./storage/runtime-record-backend.ts";
+export type { RuntimeRecordBackendConfig } from "./storage/runtime-record-backend.ts";
+
+export { RuntimeHostStateRepository } from "./storage/repositories/runtime-host-state-repository.ts";
+
+export { openRuntimeState, type RuntimeStateConfig } from "./storage/runtime-record-backend.ts";
+
+export { RuntimeRecordMaintenance, FileRuntimeArchiveStore, SqlRuntimeSummarySink, restoreRuntimeArchives, type RuntimeArchiveStore, type RuntimeSummarySink, type RuntimeRunSummary } from "./storage/runtime-record-maintenance.ts";
+
+export { exportRuntimeRecords, importRuntimeRecords, validateRuntimeTransfer, writeRuntimeTransfer, readRuntimeTransfer, type RuntimeTransferManifest } from "./storage/runtime-record-transfer.ts";
+
+export { streamRuntimeRun } from "./runtime/runtime-run-stream.ts";
+
+export * from "./storage/runtime-history.ts";
+export * from "./storage/runtime-history-factory.ts";
+export * from "./storage/runtime-history-view.ts";
+
+export type { TableSourceRef, TableSelection, TableDataDocument } from "./tools/table-tools.ts";
+
+export { DELIVERY_BINDING_CAPABILITY } from "./tools/delivery-binding-tool.ts";
+export type { RuntimeToolCapability } from "./runtime/run-service.ts";
+
+export type { BoundResultPreparation } from "./runtime/bound-result-preparation.ts";

@@ -36,8 +36,7 @@ test("save payload sends the edited catalog and explicit credentials, preserving
   assert.equal(updated.environment, undefined);
   const imported = configurationForApply(JSON.stringify(config), ["MCP_KEY=retained"], []);
   assert.equal(imported.environment, "MCP_KEY=retained");
-  const withoutLegacyDefault = { ...config };
-  delete withoutLegacyDefault.defaultProvider;
+  const { defaultProvider: _legacyDefault, ...withoutLegacyDefault } = config;
   assert.deepEqual(
     configurationForApply(JSON.stringify(withoutLegacyDefault), undefined, []).configuration,
     withoutLegacyDefault,

@@ -14,17 +14,41 @@ x-runtime-environment: &runtime_environment
   RUNTIME_DISPATCH_TOKEN: ${RUNTIME_DISPATCH_TOKEN:?set in deployment .env}
   RUNTIME_ATTACHMENT_TOKEN: ${RUNTIME_ATTACHMENT_TOKEN:?set in deployment .env}
   LLM_PROVIDER_CONFIG_PATH: /run/config/llm-providers.json
+  MCP_SERVERS_CONFIG_PATH: /run/config/mcp-servers.json
   STEP_EXECUTION_STRATEGY_CONFIG_PATH: ./config/step-execution-strategy.json
   WORKSPACE_ROOT: /app/apps/agentloop-multi-runtime/workspace
   MAX_CONCURRENT_RUNS: ${MAX_CONCURRENT_RUNS:-20}
   PLANNING_MAX_TURNS: ${PLANNING_MAX_TURNS:-4}
   STEP_MAX_TURNS: ${STEP_MAX_TURNS:-32}
+  AGENTLOOP_GOAL_EVALUATION_CONTRACT_ENABLED: ${AGENTLOOP_GOAL_EVALUATION_CONTRACT_ENABLED:-false}
+  AGENTLOOP_BROWSER_EXECUTABLE_PATH: ${AGENTLOOP_BROWSER_EXECUTABLE_PATH:-}
   HEARTBEAT_INTERVAL_MS: ${HEARTBEAT_INTERVAL_MS:-1000}
   AGENTLOOP_LOG_COLOR: ${AGENTLOOP_LOG_COLOR:-never}
 
 x-app-image: &app_image ${MULTI_RUNTIME_IMAGE:?set in deployment .env}
 
 services:
+  account-service:
+    image: ${ACCOUNT_SERVICE_IMAGE:-${MULTI_RUNTIME_IMAGE:?set in deployment .env}}
+    command: npm run start --workspace agentloop-account-service
+    restart: unless-stopped
+    environment:
+      ACCOUNT_SERVICE_HOST: 0.0.0.0
+      ACCOUNT_SERVICE_PORT: 8795
+      # Shared production readiness probe reads PORT for HTTP services.
+      PORT: 8795
+      ACCOUNT_SERVICE_DATABASE_DRIVER: postgres
+      ACCOUNT_SERVICE_DATABASE_URL: ${ACCOUNT_SERVICE_DATABASE_URL:?set the independent account PostgreSQL URL}
+      ACCOUNT_SERVICE_DATABASE_POOL_SIZE: ${ACCOUNT_SERVICE_DATABASE_POOL_SIZE:-5}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8795/healthz').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
   router:
     image: *app_image
     command: npm run start:router
@@ -35,10 +59,12 @@ services:
       RUNTIME_CONFIG_PATH: /run/topology/runtimes.json
       WORKSPACE_ROOT: /app/apps/agentloop-multi-runtime/workspace
       ATTACHMENT_BASE_URL: http://router:8788
+      # Account authority is an independent service. Router must never fall
+      # back to a local identity database in the production topology.
+      IDENTITY_SERVICE_URL: ${IDENTITY_SERVICE_URL:?set the independent account-service URL}
       # The Web service proxies browser traffic to Router, but this stays
       # explicit for any direct Router API client.
       WEB_ORIGIN: ${PUBLIC_WEB_ORIGIN:?set the externally visible Web URL}
-      LOCAL_AGENT_RELEASES_FILE: /run/local-agent-catalog/releases.json
       RUNTIME_DISPATCH_TOKEN: ${RUNTIME_DISPATCH_TOKEN:?set in deployment .env}
       RUNTIME_ATTACHMENT_TOKEN: ${RUNTIME_ATTACHMENT_TOKEN:?set in deployment .env}
       AGENTLOOP_ROUTER_STATE_DRIVER: ${AGENTLOOP_ROUTER_STATE_DRIVER:-${AGENTLOOP_STATE_DRIVER:-sqlite}}
@@ -57,7 +83,6 @@ services:
     volumes:
       - __TOPOLOGY_DIRECTORY__/runtimes.json:/run/topology/runtimes.json:ro
       - router-data:/app/apps/agentloop-multi-runtime/data
-      - ${DEPLOY_ROOT:-/opt/agentloop}/downloads/catalog:/run/local-agent-catalog:ro
       - runtime-state:/app/apps/agentloop-multi-runtime/data/state
       - ${RUNTIME_WORKSPACE_HOST_PATH:?set in deployment .env}:/app/apps/agentloop-multi-runtime/workspace:ro
     healthcheck:
@@ -66,6 +91,9 @@ services:
       timeout: 3s
       retries: 12
       start_period: 10s
+    depends_on:
+      account-service:
+        condition: service_healthy
 
   # RUNTIME_SERVICES
 
@@ -81,11 +109,10 @@ services:
       # This is copied into runtime-config.js for Local Runtime Agent pairing.
       ROUTER_PUBLIC_URL: ${PUBLIC_ROUTER_URL:?set the externally routable Router URL}
       # This is a browser-device loopback URL, not a cloud/container endpoint.
-      LOCAL_AGENT_URL: ${LOCAL_AGENT_URL:-http://127.0.0.1:18790}
-      LOCAL_AGENT_DOWNLOADS_DIR: /run/local-agent-installers
+      DESKTOP_UPDATE_DIR: /run/desktop-updates
       RUNTIME_CONTROL_SOCKET: /run/agentloop-control/control.sock
     volumes:
-      - ${DEPLOY_ROOT:-/opt/agentloop}/downloads/installers:/run/local-agent-installers:ro
+      - ${DEPLOY_ROOT:-/opt/agentloop}/downloads/desktop:/run/desktop-updates:ro
       - /run/agentloop-control:/run/agentloop-control:ro
     ports:
       - "${WEB_BIND_ADDRESS:-0.0.0.0}:${WEB_PORT:-3001}:5174"

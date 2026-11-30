@@ -1,13 +1,17 @@
+import { projectCanonicalDecisionBasis } from "../runtime/canonical-decision-basis.ts";
 import { AppError, badRequest } from "../shared/errors.ts";
+import { nullableJsonSchema } from "../shared/json-schema.ts";
 import { canonicalArtifactFormatFamily } from "../shared/artifact-format.ts";
 import { requireRecord, requireString, requireStringArray } from "../shared/validation.ts";
 import type { ModelAdapter, ModelInvocation, ModelToolCall, RuntimeContextSnapshot, RuntimeEventSink } from "../runtime/contracts.ts";
 import { completeWithStreaming } from "../runtime/model-streaming.ts";
+import { buildUserAuthorityContext, USER_AUTHORITY_INSTRUCTION, USER_DELIVERY_SCOPE_INSTRUCTION } from "../runtime/user-authority.ts";
 import { operationProfileCatalogForPlanning, operationProfilesForTaskUnderstanding } from "../runtime/operation-profiles.ts";
 import { taskEvidencePolicyForTaskUnderstanding, uploadedSourcePlanningContext, type TaskEvidencePolicy, type TaskIntentClassification } from "../runtime/task-intent.ts";
-import { buildDynamicSystemPrompt, buildTaskProfile, formatDynamicPromptContext, type PlanTopologyRequirement, type TaskProfile } from "../runtime/dynamic-prompt.ts";
+import { buildDynamicSystemPrompt, buildTaskProfile, projectTaskProfileForPrompt, type PlanTopologyRequirement, type TaskProfile } from "../runtime/dynamic-prompt.ts";
 import { formatAvailableSkills } from "../skills/skill-context.ts";
 import type { PrivateSkill } from "../skills/skill-service.ts";
+import { hasSkillSourceContract } from "../skills/agentloop-metadata.ts";
 import type {
   CaveatPolicy,
   ConversationTurnResolution,
@@ -22,14 +26,17 @@ import type {
   Planner,
   SelectedSkillRole,
   TaskSpec,
+  SuccessCriterion,
 } from "./contracts.ts";
 import { admitPlan, bindRequiredSkillCompanions, reusableSourceEvidenceKindsForTurn } from "./admission.ts";
+import { WORKSPACE_ARTIFACT_DELIVERY_FACTS, withWorkspaceArtifactDeliveryFacts } from "./artifact-delivery-contract.ts";
 import { resolveCapabilityGaps, resolveSourceGroundingGap } from "./capability-resolution.ts";
-import { planningCapabilitiesFromToolNames, planningCapabilitiesFromTools, skillSourceProviderCapabilityId } from "./step-execution-binding.ts";
-import { runtimeResultBindingsForConversationTurn, type RuntimeResultBinding } from "../runtime/runtime-result.ts";
+import { planningCapabilitiesForSelectedSkills, planningCapabilitiesFromToolNames, planningCapabilitiesFromTools, skillSourceProviderCapabilityId } from "./step-execution-binding.ts";
+import { mergeRuntimeResultBindings, runtimeResultBindingsForConversationTurn, type RuntimeResultBinding } from "../runtime/runtime-result.ts";
 import { assertCanonicalDeliveryTargetInventory } from "../runtime/canonical-run-state.ts";
 import { MODEL_CRITERION_BASIS_SCHEMA, goalCriterionBasis, parseModelCriterionBasis } from "./criterion-basis.ts";
 import { EVIDENCE_KINDS } from "./contracts.ts";
+import { ROUND_SCOPE_SCHEMA, parseRoundScope, validateRoundScope } from "./round-scope.ts";
 
 const EVIDENCE_KIND_VALUES = [
   "source_summary",
@@ -89,7 +96,7 @@ const CAVEAT_POLICY_VALUES = [
 // authority that validates it before a model is invoked.
 export const DEFAULT_MAX_PLANNING_TURNS = 4;
 export const MAX_SUPPORTED_PLANNING_TURNS = 64;
-const TARGET_OWNERSHIP_GUIDANCE = "requestedTargets is Runtime-owned and immutable. Bind every canonical delivery target exactly once across leaves, on the leaf that produces or adopts it. Every leaf must include targetIds; use [] for a prerequisite that delivers no user-visible target. Do not invent IDs or rewrite purpose, surface, kind, or format.";
+const TARGET_OWNERSHIP_GUIDANCE = "requestedTargets is Runtime-owned and immutable. With roundScope=null, bind every target in the current allowed scope exactly once across leaves. An explicit delivery roundScope owns only its targetIds. An explicit prerequisite roundScope supports its targetIds without owning any delivery: use fact_acquisition leaves with targetIds: [], source evidence and a concrete completion boundary. Preserve all other global targets as open. Do not invent IDs or rewrite target contracts.";
 const REQUIRED_FACT_TARGET_GUIDANCE = "requiredFacts[].basis.targetIds records which canonical targets a fact supports, not delivery ownership. It may reference targets owned by this leaf or by downstream leaves that depend on it, directly or transitively. A prerequisite with targetIds: [] can reference downstream targets in its facts' basis; do not copy those references into the prerequisite's targetIds.";
 const OUTCOME_LEAF_SCHEMA = {
   type: "object",
@@ -105,10 +112,20 @@ const OUTCOME_LEAF_SCHEMA = {
     "sourceConstraint",
     "evidenceContract",
     "targetIds",
+    "resultRequirements",
   ],
   properties: {
     id: { type: "string" },
     objective: { type: "string" },
+    resultRequirements: {
+      type: "array", maxItems: 32,
+      description: "Requested result properties guide production and lightweight request matching. Use [] when canonical targets and the original request already express them. Checks describe optional observable subproperties, not proof of the whole description. Do not add quality certificates or independent audits. Set blocking only for an actual unmet user result or explicitly required pre-delivery verification, never merely because a check is unavailable.",
+      items: { type: "object", additionalProperties: false, required: ["id", "description", "targetIds", "checks", "basis", "blocking"],
+        properties: { id: { type: "string" }, description: { type: "string" },
+          targetIds: { type: "array", minItems: 1, items: { type: "string" } },
+          checks: { type: "array", maxItems: 32, items: { type: "string" } },
+          basis: MODEL_CRITERION_BASIS_SCHEMA, blocking: { type: "boolean" } } },
+    },
     requiredFacts: {
       type: "array",
       description: "Source-backed factual answers requested by the user. Use [] for artifact edits that request no factual lookup; the original requested artifact properties remain covered by requested_goal acceptance.",
@@ -133,8 +150,8 @@ const OUTCOME_LEAF_SCHEMA = {
     role: { type: "string", enum: ["fact_acquisition", "produce", "deliver", "repair"] },
     skillIds: { type: "array", items: { type: "string" } },
     requiredCapabilities: { type: "array", items: { type: "string" } },
-    sourceConstraint: {
-      type: ["object", "null"],
+    sourceConstraint: nullableJsonSchema({
+      type: "object",
       additionalProperties: false,
       required: ["bindings"],
       properties: {
@@ -152,9 +169,9 @@ const OUTCOME_LEAF_SCHEMA = {
           },
         },
       },
-    },
-    evidenceContract: {
-      type: ["object", "null"],
+    }),
+    evidenceContract: nullableJsonSchema({
+      type: "object",
       additionalProperties: false,
       required: ["requiredKinds", "caveatPolicy"],
       properties: {
@@ -166,7 +183,7 @@ const OUTCOME_LEAF_SCHEMA = {
         },
         caveatPolicy: { type: "string", enum: CAVEAT_POLICY_VALUES },
       },
-    },
+    }),
     targetIds: {
       type: "array",
       description: TARGET_OWNERSHIP_GUIDANCE,
@@ -183,10 +200,11 @@ const SUBMIT_OUTCOME_PLAN_TOOL = {
   inputSchema: {
     type: "object",
     additionalProperties: false,
-    required: ["schema", "goal", "shape", "selectedSkillRoles", "leaves"],
+    required: ["schema", "goal", "shape", "selectedSkillRoles", "leaves", "roundScope"],
     properties: {
       schema: { type: "string", enum: ["agentloop.outcomePlan/v2"] },
       goal: { type: "string" },
+      roundScope: ROUND_SCOPE_SCHEMA,
       shape: { type: "string", enum: ["single_leaf", "fact_then_produce", "multi_deliverable", "pipeline", "recovery_patch"] },
       selectedSkillRoles: {
         type: "array",
@@ -281,7 +299,7 @@ export class ModelPlanner implements Planner {
         maxPlanningTurns: this.maxPlanningTurns,
       },
     });
-    if (task.responseOnly && taskProfile.planShape === "single_leaf") {
+    if (task.responseOnly) {
       await emit?.({
         type: "planning.turn.started",
         data: {
@@ -289,7 +307,7 @@ export class ModelPlanner implements Planner {
           loadedSkillCount: 0,
           pendingSkillCount: 0,
           hasRuntimeDirective: false,
-          toolCount: 0,
+          toolCount: task.availableToolNames.length,
           messageCount: 1,
           deterministic: true,
         },
@@ -335,23 +353,30 @@ export class ModelPlanner implements Planner {
         "You are the Planner for a Plan-first Runtime.",
         "Return exactly one submit_outcome_plan tool call; do not execute work, call other tools, or declare completion.",
         "Use only supplied context facts, capability catalog entries, and Skill catalog entries.",
-        "The original canonicalRunState.intent.userInput owns the requested facts, concepts and scope. Use intent.understanding for resolved operation, evidence, deliverable and workflow boundaries, but never let resolver paraphrases, source-provider scope or Skill templates narrow or substitute the original request. Do not infer new boundaries from attachment filenames or generic report wording.",
+        "Keep the original goal and requested properties in the producing leaf. resultRequirements may be [] when the goal and canonical targets already cover them. checks names only registered observable subproperties; it never proves the entire natural-language requirement. Ordinary delivery uses lightweight request matching; optional inspection failures are limitations, not new prerequisites. Do not request independent QA or a separate certificate unless the user explicitly requires it before delivery. Keep acquisition, authoring and local checks in one producer leaf when no real dependency requires a split.",
+        "The original canonicalRunState.intent.userInput together with accepted amendments and HIL answers in userAuthority owns the requested facts, concepts and scope. Use intent.understanding for resolved operation, evidence, deliverable and workflow boundaries, but never let resolver paraphrases, source-provider scope or Skill templates narrow or substitute the user-confirmed request. Do not infer new boundaries from attachment filenames or generic report wording.",
       ],
       contractLines: [
+        USER_AUTHORITY_INSTRUCTION,
+        USER_DELIVERY_SCOPE_INSTRUCTION,
         "Fill the smallest Outcome Plan using agentloop.outcomePlan/v2 so Runtime can start useful work.",
-        "Use the supplied TaskProfile shape as the default shape; only choose a narrower valid shape when the user request is simpler.",
+        "Use the supplied TaskProfile shape as the default. When further planning depends on source facts not yet available, explicitly scope a prerequisite Round with purpose, supported canonical targetIds, completionBoundary and continuation. Plan only assessable source work for this Round; later Rounds will plan from its committed results. Otherwise use roundScope=null or an explicit delivery scope. A required planTopology applies within delivery Rounds.",
         "Use one leaf for ordinary answers/artifacts; split only for reusable source facts.",
-        "When a conversation TaskProfile has shape single_leaf, submit exactly one deliver leaf that owns every conversation target. Gather source evidence inside that leaf; do not create a fact_acquisition-to-deliver pair merely to rewrite the same findings.",
-        "Plan source work by coverage of each requested fact, not by the first available Tool or Skill. Before selecting capabilities, identify what must be answered and compare it with each source's declared scope and freshness. For lookups, identification, explanations and comparisons alike, bind complementary acquisition when the provider does not establish a requested fact; include that acquisition and the final synthesis in the leaf objective. Do not replace a missing requested fact with a related provider field or a caveat. Keep complementary acquisition in the same conversation deliver leaf, and omit redundant sources when one source covers the request.",
+        "When a conversation TaskProfile has shape single_leaf and no prerequisite Round is necessary, submit exactly one deliver leaf for its owned targets. Gather source evidence inside that leaf; do not split merely to rewrite the same findings.",
+        "Plan source work by coverage of each requested fact, not by the first available Tool or Skill. Before selecting capabilities, identify what must be answered and compare it with each source's declared scope and freshness. For multi-fact web research, decompose the goal into claim units such as identity, relationship, date/status, and disputed-claim correction; each unit must have exact entities/aliases and a complete query direction, never a placeholder like 'keywords' or a single token. For lookups, identification, explanations and comparisons alike, bind complementary acquisition when the provider does not establish a requested fact; include that acquisition and the final synthesis in the leaf objective. Do not replace a missing requested fact with a related provider field or a caveat. Keep complementary acquisition in the same conversation deliver leaf, and omit redundant sources when one source covers the request.",
         "In requiredFacts, enumerate the concrete factual answers explicitly required by the user, with their exact concepts, scope and time, before selecting source capabilities. These are answer obligations, not acquisition actions or receipt labels. Use [] when no concrete source-backed facts are requested. Artifact edit instructions and requested output properties are covered by requested_goal acceptance, not new source-backed facts. Every requiredFacts item must include all four fields: id, description, evidenceKinds (a non-empty array of allowed evidence kinds), and basis. A source with narrower scope can provide leads, but cannot redefine a required fact. Choose capabilities that can obtain every required fact; do not plan to satisfy an answer obligation merely by reporting that the first provider lacks its field.",
-        "Every requiredFact must carry basis metadata referencing canonicalRunState.intent.id, related canonical targetIds, and a rationale. requirement is Runtime-owned: do not submit it; Runtime binds the complete canonicalRunState.intent.userInput after parsing. Resolver userConstraints, Plan paraphrases, and Skill instructions cannot provide provenance.",
+        "For an open-ended analysis, distinguish the requested analysis from possible research leads. Do not promote inferred background fields, examples, complete inventories, dates, legal identity or corroboration into explicitly requested facts merely because they might enrich the answer. Base a bounded conclusion on relevant available materials; pursue further sources only for a material gap, contradiction, source constraint, freshness, or an explicit verification request.",
+        "An unavailable relevant capability does not make an unrelated source relevant. Check runtime capability availability and Skill descriptions before acquisition. Do not plan database enumeration or exhaustive catalog/keyword probes merely to prove that an out-of-domain provider lacks the requested facts. When declared coverage is clearly unsuitable and no relevant authorized source exists, preserve the user's original goal, explain the concrete capability blocker and request the missing source or configuration through Human Loop. Do not redefine the goal as proving source absence.",
+        "Every requiredFact must carry basis metadata with related canonical targetIds and a rationale. intentId and requirement are Runtime-owned: do not submit them; Runtime binds them from canonicalRunState.intent after parsing. Resolver userConstraints, Plan paraphrases, and Skill instructions cannot provide provenance.",
         "Use user_requirement for explicitly requested answers; necessary_condition must explain why the requested result would be invalid without it. Research references, implementation preferences, Skill workflow steps, and receipt labels are execution methods, not new factual answer obligations. They must not expand the user's acceptance conditions.",
+        "For a factual lookup, keep only the requested fact and genuinely indispensable qualifications as answer obligations. Internal checks of object identity, record dates, units and source traceability belong inside acquisition; they do not each require a separate user-facing section or source-metadata inventory. Do not label resolver-added methodology or disclosure wording as explicitly requested by the user.",
+        "Distinguish a fact that must be true for the answer from a particular record, example, field, or verification method that might establish it. Do not label an inferred evidence format or example as a user_requirement merely because it could support a requested conclusion; retain it only if explicitly requested or demonstrably indispensable.",
         REQUIRED_FACT_TARGET_GUIDANCE,
         "Preserve every fact, role, measure, scope and time requested by the user. Source-provider fields and related concepts are not substitutes for the requested concepts. If a provider does not cover one requested fact, plan the complementary acquisition needed for that fact instead of redefining the deliverable to fit the provider; mark genuinely unavailable facts as gaps without claiming they were answered.",
         "Leaves are durable evidence boundaries, not workflow scripts or internal tool checklists.",
         "selectedSkillRoles is an execution-selection list, not a candidate list: every listed Skill, regardless of role, must also appear in at least one concrete leaf.skillIds; otherwise omit it.",
         "Keep local receipt, export, and readback evidence inside the producing leaf.",
-        "For requested file or media formats, the minimum usability of that format is core delivery evidence: readable/openable output, requested format/type, workspace path, and non-empty receipt.",
+        "For requested files, require observed workspace paths and non-empty current files. Preserve requested format/content in canonical targets and requested_goal assessment. Tool availability never adds an acceptance or openability obligation; declare professional checks only when justified by the user request or a loaded Skill workflow. Runtime retains its unified current-version evidence entrypoint independently of these criteria.",
         TARGET_OWNERSHIP_GUIDANCE,
         "Delivery evidence is scoped by each leaf's targetIds. A leaf that owns only conversation targets must not require artifact_path, artifact_non_empty, format_matches_request, artifact_acceptance, artifact_openable, or workspace_artifact_write merely because another leaf owns a workspace target.",
         "Artifact receipts belong only to leaves that own workspace_artifact targets; conversation summary leaves use conversation_delivery unless they are also producing a workspace target.",
@@ -415,6 +440,7 @@ export class ModelPlanner implements Planner {
         },
       });
 
+      let failureStage: "response" | "proposal" | "shape" | "admission" = "response";
       try {
         if (response.finishReason === "length") {
           throw planningResponseError("Planner response was truncated", turn, response);
@@ -422,10 +448,12 @@ export class ModelPlanner implements Planner {
         if (response.toolCalls.length !== 1 || outcomePlanCalls.length !== 1) {
           throw planningResponseError("Planner must submit exactly one structured submit_outcome_plan call", turn, response);
         }
+        failureStage = "proposal";
         const proposal = normalizeOutcomePlanProposal(
           bindRequiredSkillCompanions(parseOutcomePlanProposal(outcomePlanCalls[0], planningTask), planningTask.availableSkills),
           planningTask,
         );
+        failureStage = "shape";
         assertInitialOutcomePlanShape(proposal, planningTask);
         await emit?.({
           type: "planning.outcome_plan.submitted",
@@ -436,20 +464,31 @@ export class ModelPlanner implements Planner {
             leafCount: proposal.steps.length,
           },
         });
+        failureStage = "admission";
         admitPlan({
           runId: task.runId,
           proposal,
           availableSkills: planningTask.availableSkills,
           availableToolNames: new Set(planningTask.availableToolNames),
           ...(planningTask.availableTools === undefined ? {} : { availableTools: planningTask.availableTools }),
-          availableCapabilities: planningCapabilitiesForTask(planningTask),
+          availableCapabilities: planningCapabilitiesForSelectedSkills({
+            selectedSkillIds: proposal.selectedSkillIds,
+            availableSkills: planningTask.availableSkills,
+            availableToolNames: planningTask.availableToolNames,
+            ...(planningTask.availableTools === undefined ? {} : { availableTools: planningTask.availableTools }),
+            ...(planningTask.sources === undefined ? {} : { sources: planningTask.sources }),
+          }),
           ...(planningTask.sources === undefined ? {} : { availableUploadedSourceIds: planningTask.sources.map((source) => source.id) }),
           ...(planningTask.visibleDirectories === undefined ? {} : { availableVisibleDirectoryIds: planningTask.visibleDirectories.map((directory) => directory.id) }),
-          reusableEvidenceKinds: reusableSourceEvidenceKindsForTurn(
+          reusableEvidenceKinds: [...(planningTask.reusableRoundEvidence?.kinds ?? []), ...reusableSourceEvidenceKindsForTurn(
             planningTask.conversationWorkingSet,
             canonicalTurnResolution(planningTask),
-          ),
+          )],
+          reusableToolSourceIds: planningTask.reusableRoundEvidence?.toolSourceIds,
           resultBindings: runtimeResultBindingsForPlanningTask(planningTask),
+          ...(planningTask.targetScopeIds !== undefined
+            ? { targetScopeIds: planningTask.targetScopeIds }
+            : {}),
           canonicalState: planningTask.canonicalState,
         });
         await emit?.({
@@ -470,6 +509,9 @@ export class ModelPlanner implements Planner {
           data: {
             validationError: summarizePlanningError(planningError.message),
             planningTurn: turn,
+            maxPlanningTurns: this.maxPlanningTurns,
+            stage: failureStage,
+            errorCode: error instanceof AppError ? error.code : "INTERNAL_ERROR",
           },
         });
         const sourceProviderViolations = boundSourceProviderContractViolations(planningTask, outcomePlanCalls);
@@ -495,6 +537,15 @@ export class ModelPlanner implements Planner {
               candidateSkillIds: resolution.candidateSkillIds,
             },
           });
+          await emit?.({
+            type: "planning.repair.decided",
+            data: {
+              planningTurn: turn,
+              maxPlanningTurns: this.maxPlanningTurns,
+              decision: turn < this.maxPlanningTurns ? "retry" : "budget_exhausted",
+              strategy: "capability_recovery",
+            },
+          });
           continue;
         }
         const contractRetry = sourceProviderViolations.length > 0
@@ -507,6 +558,15 @@ export class ModelPlanner implements Planner {
         if (contractRetry !== undefined && repairKey !== undefined && !attemptedContractRepairs.has(repairKey)) {
           attemptedContractRepairs.add(repairKey);
           runtimeDirective = contractRetry.directive;
+          await emit?.({
+            type: "planning.repair.decided",
+            data: {
+              planningTurn: turn,
+              maxPlanningTurns: this.maxPlanningTurns,
+              decision: turn < this.maxPlanningTurns ? "retry" : "budget_exhausted",
+              strategy: contractRetry.kind,
+            },
+          });
           if (contractRetry.kind === "native_skill_binding") {
             await emit?.({
               type: "planning.skill_binding.repair_offered",
@@ -518,6 +578,15 @@ export class ModelPlanner implements Planner {
           }
           continue;
         }
+        await emit?.({
+          type: "planning.repair.decided",
+          data: {
+            planningTurn: turn,
+            maxPlanningTurns: this.maxPlanningTurns,
+            decision: contractRetry === undefined ? "no_strategy" : "repeated_failure",
+            ...(contractRetry === undefined ? {} : { strategy: contractRetry.kind }),
+          },
+        });
         throw planningError;
       }
     }
@@ -543,6 +612,7 @@ function withoutReasoningContent(response: import("../runtime/contracts.ts").Mod
 function responseOnlyPlan(task: TaskSpec): PlanProposal {
   const input = planningIntentObjective(task);
   const targetIds = Object.keys(task.canonicalState.targets);
+  const hasTools = task.availableToolNames.length > 0;
   return {
     goal: input.trim().slice(0, 20_000) || "Answer the latest user message",
     schema: "agentloop.outcomePlan/v2",
@@ -551,20 +621,28 @@ function responseOnlyPlan(task: TaskSpec): PlanProposal {
     selectedSkillIds: [],
     steps: [{
       id: "response",
-      objective: "Answer the latest user message directly without using Skills or Tools.",
+      objective: hasTools
+        ? "Answer the latest user message. Use Run-authorized Tools as needed to fulfill the requested outcome, preserving input identities and caveats. A Result reference or truncated summary is not its full content. Stay within the user's requested actions, resource grants and operation policies; conversation mode does not grant additional authority."
+        : "Answer the latest user message directly from the supplied context.",
       dependencies: [],
       role: "deliver",
       skillIds: [],
-      requiredCapabilities: ["conversation_delivery"],
+      requiredCapabilities: hasTools ? ["conversation_delivery", "authorized_tool_use"] : ["conversation_delivery"],
       targetIds,
-      // A response-only turn has no unresolved execution or source contract.
-      // Its only completion condition is that Runtime received user-visible
-      // text, so Assessment must not ask a second model to reinterpret it.
+      // Resource access remains the Run grant; do not turn every offered
+      // directory or upload into a mandatory primary input.
+      ...(task.canonicalState.intent.requiredToolSourceIds.length > 0 ? {
+        sourceConstraint: { requiredToolSourceIds: task.canonicalState.intent.requiredToolSourceIds },
+      } : {}),
+      ...(canonicalTurnResolution(task)?.evidenceDemand !== "none" && hasTools ? {
+        evidenceContract: { requiredKinds: ["source_summary" as const], caveatPolicy: "mark_unverified_facts" as const },
+      } : {}),
       successCriteria: [{
         id: "answered",
-        description: "A non-empty direct answer is returned.",
+        description: hasTools ? "The answer addresses the latest user request using the supplied context and any needed Tool evidence, preserving material uncertainty."
+          : "A non-empty direct answer is returned.",
         source: "planner",
-        verification: "deterministic",
+        verification: hasTools ? "model_judged" : "deterministic",
       }],
     }],
   };
@@ -644,6 +722,7 @@ function plannerContractRetryDirective(
   }
   return undefined;
 }
+
 
 function priorResultMaterializationRepair(
   planningError: AppError,
@@ -731,7 +810,7 @@ function nativeTransformationSkillBindingRepair(
   planningError: AppError,
   task: TaskSpec,
 ): PlannerContractRetry | undefined {
-  if (!/uploaded artifact transformation must use one primary-builder leaf/i.test(planningError.message)) return undefined;
+  if (planningError.details?.planningContract !== "native_transformation_skill_binding") return undefined;
   const candidateSkillIds = nativePrimaryBuilderSkillIds(task, planningTaskProfile(task).artifactKind ?? "none");
   if (candidateSkillIds.length === 0) return undefined;
   return {
@@ -740,7 +819,7 @@ function nativeTransformationSkillBindingRepair(
     directive: [
       "Your previous submit_outcome_plan call was rejected by Runtime Admission.",
       `Validation error: ${summarizePlanningError(planningError.message)}.`,
-      "The prior OutcomePlan attempted a native uploaded-file transformation without binding its primary format Skill.",
+      "The prior OutcomePlan attempted a native artifact transformation without binding its primary format Skill.",
       `Eligible primary-builder Skill IDs: ${JSON.stringify(candidateSkillIds)}.`,
       "Select exactly the Skill that owns the native input format, include it in selectedSkillRoles as primary_builder, and bind that same ID to the single producer leaf.",
       "Do not create a source-summary/fact-acquisition leaf, and do not copy an eligible Skill into the Plan unless that leaf executes it.",
@@ -782,7 +861,7 @@ function boundSourceProviderContractViolations(
     if (requiredKinds.length === 0) return [];
     const providerKindSets = step.skillIds.flatMap((skillId) => {
       const metadata = skillById.get(skillId)?.agentLoop;
-      return metadata?.roles.includes("source_provider")
+      return hasSkillSourceContract(metadata)
         ? [new Set<EvidenceKind>(metadata.producesEvidenceKinds ?? [])]
         : [];
     });
@@ -793,7 +872,7 @@ function boundSourceProviderContractViolations(
     const invalidKinds = requiredKinds.filter((kind) => runtimeProducedEvidenceKind(kind) && !providerKinds.has(kind));
     return invalidKinds.length === 0 ? [] : [{
       stepId: step.id,
-      skillIds: step.skillIds.filter((skillId) => skillById.get(skillId)?.agentLoop?.roles.includes("source_provider") === true),
+      skillIds: step.skillIds.filter((skillId) => hasSkillSourceContract(skillById.get(skillId)?.agentLoop)),
       allowedKinds: [...providerKinds].sort() as EvidenceKind[],
       invalidKinds,
     }];
@@ -850,6 +929,9 @@ function resolveCapabilityRecovery(
     ? resolveSourceGroundingGap({
       catalog: task.capabilityRecovery,
       evidenceDemand: turnResolution.evidenceDemand,
+      proposal,
+      currentSkills: task.availableSkills,
+      currentCapabilities,
     })
     : undefined;
   const gaps = [...evidenceGaps, ...(sourceGroundingGap === undefined ? [] : [sourceGroundingGap])];
@@ -1003,7 +1085,7 @@ function plannerOutcomePlanAdmissionDirective(
     "Every dependsOn entry must name a leaf id present in the current submit_outcome_plan.leaves array. Do not reference leaf ids from earlier rejected attempts.",
     TARGET_OWNERSHIP_GUIDANCE,
     REQUIRED_FACT_TARGET_GUIDANCE,
-    "Every requiredFact must retain id, description, evidenceKinds, and basis when correcting the plan. Do not submit basis.requirement: Runtime binds it to the complete canonicalRunState.intent.userInput. Resolver userConstraints, Plan paraphrases, and Skill instructions are not provenance. Explain any necessary preservation condition in basis.rationale using kind necessary_condition.",
+    "Every requiredFact must retain id, description, evidenceKinds, and basis when correcting the plan. Do not submit basis.intentId or basis.requirement: Runtime binds them from canonicalRunState.intent. Resolver userConstraints, Plan paraphrases, and Skill instructions are not provenance. Explain any necessary preservation condition in basis.rationale using kind necessary_condition.",
     "A terminal leaf that only proposes options or waits for Human-in-the-Loop cannot satisfy a requested artifact. Keep the artifact-producing obligation in the same resumed leaf or add a dependent production leaf with observable artifact evidence.",
     "If a Skill is only a style/reference fallback and is not needed for execution, omit it from selectedSkillRoles instead of selecting it as support.",
     "Keep QA, verification, readback, and local acceptance inside the producing leaf unless TaskProfile.planShape is recovery_patch.",
@@ -1016,7 +1098,7 @@ function plannerOutcomePlanArgumentsDirective(call: ModelToolCall, planningError
       "Your previous submit_outcome_plan call violated the tool's argument schema before Runtime Admission.",
       `Validation error: ${summarizePlanningError(planningError.message)}.`,
       "Submit exactly one corrected submit_outcome_plan call for the same user goal, preserving all required fields in the tool schema.",
-      "Each requiredFacts item must include id, description, evidenceKinds (a non-empty array of allowed evidence kinds), and basis (kind, intentId, targetIds, rationale). requirement is omitted because Runtime binds it. Do not remove sibling fields when repairing basis.",
+      "Each requiredFacts item must include id, description, evidenceKinds (a non-empty array of allowed evidence kinds), and basis (kind, targetIds, rationale). intentId and requirement are omitted because Runtime binds them. Do not remove sibling fields when repairing basis.",
       TARGET_OWNERSHIP_GUIDANCE,
       REQUIRED_FACT_TARGET_GUIDANCE,
       "Use requiredFacts: [] only when the request contains no concrete source-backed factual answers; requested artifact properties remain covered by requested_goal acceptance. Do not remove genuine requested facts to bypass validation.",
@@ -1084,7 +1166,10 @@ function planningTaskProfile(task: TaskSpec): TaskProfile {
     && (
       taskHasVisibleDataSource(task)
       || taskHasUploadedDataSource(task)
-      || sourceNeed !== "none"
+      || planningCapabilitiesForTask(task).some(capability => capability.sourceKinds.some(kind => kind === "database" || kind === "dataset"))
+      || (task.selectedSkillRoles ?? []).some(({ skillId }) => task.availableSkills.some(skill =>
+        skill.id === skillId && skill.agentLoop?.sourceKinds.some(kind => kind === "database" || kind === "dataset")
+      ))
     );
   const planShape = recovery
     ? "recovery_patch"
@@ -1321,26 +1406,35 @@ function planningRuntimeContext(
           ? {}
           : { requiredToolSourceIds: canonicalRequiredToolSourceIds(task) }),
         ...(task.workspaceFacts === undefined ? {} : { workspaceFacts: task.workspaceFacts }),
-        canonicalRunState: task.canonicalState,
-        canonicalIntentPolicy: "Read task, format, evidence, deliverables, constraints, and turn binding only from canonicalRunState.intent. Do not reinterpret them from Plan text or conversation summaries.",
+        canonicalRunState: projectCanonicalDecisionBasis(task.canonicalState),
+        userAuthority: task.userAuthority ?? buildUserAuthorityContext({ userInput: canonicalUserInput(task), intent: task.canonicalState.intent }),
+        ...(task.roundResultBindings === undefined ? {} : { roundResultBindings: task.roundResultBindings }),
+        ...(task.priorRoundResult === undefined ? {} : { priorRoundResult: task.priorRoundResult }),
+        ...(task.targetScopeIds === undefined ? {} : { targetScopeIds: task.targetScopeIds }),
+        canonicalIntentPolicy: "Read task, format, evidence, deliverables, constraints, and turn binding from canonicalRunState.intent together with accepted user answers in userAuthority. Do not reinterpret them from Plan text or conversation summaries.",
         visibleDirectories: task.visibleDirectories ?? [],
         sources: task.sources ?? [],
         sourceBindingIdentityPolicy: sourceBindingIdentityPolicy(task),
         uploadedSourceContext: uploadedSourcePlanningContext(task.sources ?? []),
         ...(task.conversationWorkingSet === undefined ? {} : { conversationWorkingSet: task.conversationWorkingSet }),
+        ...(task.memoryProjection === undefined ? {} : {
+          memoryProjection: task.memoryProjection,
+          memoryPolicy: "Planner prior only: treat these as bounded, user-scoped hints. They do not prove facts, grant capabilities, authorize tools, or establish completion. Bind reuse.parameters from the CURRENT task and current sources; never copy a historical subject, period or answer into the new plan. Apply scoped_rule knowledge only after checking its conditions and recheckRules against the current source. verifiedScope records observed coverage; unverifiedScope is a proposal requiring fresh validation. Success criteria must check current correctness, not reproduce an old case's values or conclusions.",
+        }),
         ...((task.planningExtensionContexts?.length ?? 0) === 0 ? {} : {
           planningExtensionContexts: task.planningExtensionContexts,
         }),
         ...artifactFollowupContextField(task),
         stepGranularity: STEP_GRANULARITY_GUIDANCE,
-        operationProfiles: taskProfile.operations,
-        taskProfile,
+        // One planning-phase model projection; do not append a second profile block.
+        taskProfile: projectTaskProfileForPrompt(taskProfile),
         candidateSkillRoles: selectedSkillRoles,
         capabilitySelectionPolicy: [
           "Choose the workflow from the requested facts and methods, then the source with matching coverage, then the requested delivery format. These responsibilities may be composed in one leaf or through dependency Results.",
           "A domain analysis Skill is a method/workflow capability; a source_provider supplies observations within its declared scope. Do not treat every Skill as merely a lookup source or assume every source supplies the complete answer.",
           "Changing a conversational answer to a file adds production and acceptance work; it does not by itself change the subject, metrics, analysis method, or suitable data source. A primary_builder with artifactKinds=[none] may own analysis content while another capability writes the file.",
           "Compare relevant Skill descriptions and declared source coverage with generic tools. Use web_research when it fits the required evidence, not merely because tools or a search budget are available. Capability availability alone does not prove source access or fact coverage.",
+          "Candidate lexical matches are recall hints, never evidence of domain or freshness coverage. A current-events analysis needs current external observations; a generic analysis operation does not imply a database workflow. Preserve the requested facts when choosing sources, and report unavailableReason from runtime capability metadata when relevant.",
         ],
         candidateSkillRolePolicy: "These are relevance candidates, not selected Plan dependencies. Include a Skill in submit_outcome_plan.selectedSkillRoles only when a concrete leaf binds and executes that Skill; otherwise omit it.",
         ...(task.continuationSkillIds === undefined || task.continuationSkillIds.length === 0
@@ -1389,13 +1483,13 @@ function planningRuntimeContext(
             "do not submit plan patches",
             "do not create QA or repair leaves unless TaskProfile.planShape is recovery_patch",
             "candidateSkillRoles are suggestions only; do not copy them into selectedSkillRoles unless a concrete leaf binds and executes that Skill",
+            "A Skill explicitly required by the user's canonical turn must be selected and bound to a concrete leaf, even if it has no optional role metadata; do not substitute another Skill for it.",
             "initial selectedSkillRoles may use any declared role when the Skill is bound to and executed by a concrete leaf",
             "every initially selected Skill, regardless of role, must be bound to a concrete leaf that uses it",
           ],
         },
       }),
       "</planning_context>",
-      formatDynamicPromptContext(taskProfile),
       formatAvailableSkills(task.availableSkills, { phase: "planning" }),
       ...(runtimeDirective === undefined ? [] : [
         "<runtime_directive>",
@@ -1409,7 +1503,7 @@ function planningRuntimeContext(
 function submitOutcomePlanToolForTask(task: TaskSpec): ModelInvocation["tools"][number] {
   const taskProfile = planningTaskProfile(task);
   const singleConversationDelivery = taskProfile.planShape === "single_leaf"
-    && planningTaskIntent(task).deliverySurface === "conversation";
+    && planningTaskIntent(task).deliverySurface === "conversation" && task.responseOnly === true;
   const allowedCapabilityIds = planningCapabilitiesForTask(task).map((capability) => capability.id).sort();
   const allowedArtifactTargetIds = Object.keys(task.canonicalState.targets).sort();
   const leafSchema = {
@@ -1427,6 +1521,18 @@ function submitOutcomePlanToolForTask(task: TaskSpec): ModelInvocation["tools"][
           : { type: "string", enum: allowedCapabilityIds },
       },
       sourceConstraint: sourceConstraintSchemaForTask(task),
+      resultRequirements: {
+        ...OUTCOME_LEAF_SCHEMA.properties.resultRequirements,
+        items: {
+          ...OUTCOME_LEAF_SCHEMA.properties.resultRequirements.items,
+          properties: {
+            ...OUTCOME_LEAF_SCHEMA.properties.resultRequirements.items.properties,
+            targetIds: { type: "array", minItems: 1, maxItems: Math.max(1, allowedArtifactTargetIds.length),
+              description: "Copy only IDs from this leaf's own targetIds, not related dependency targets. A prerequisite leaf with targetIds: [] must use resultRequirements: []; describe source obligations in requiredFacts.",
+              items: allowedArtifactTargetIds.length === 0 ? { type: "string" } : { type: "string", enum: allowedArtifactTargetIds } },
+          },
+        },
+      },
       targetIds: {
         type: "array",
         description: TARGET_OWNERSHIP_GUIDANCE,
@@ -1488,8 +1594,8 @@ function sourceConstraintSchemaForTask(task: TaskSpec): Record<string, unknown> 
     });
   }
   if (variants.length === 0) return { type: "null" };
-  return {
-    type: ["object", "null"],
+  return nullableJsonSchema({
+    type: "object",
     additionalProperties: false,
     required: ["bindings"],
     properties: {
@@ -1500,7 +1606,7 @@ function sourceConstraintSchemaForTask(task: TaskSpec): Record<string, unknown> 
         items: variants.length === 1 ? variants[0] : { oneOf: variants },
       },
     },
-  };
+  });
 }
 
 function planningCapabilitiesForTask(task: TaskSpec): readonly PlanningCapability[] {
@@ -1568,9 +1674,8 @@ function evidenceContractPolicyForTask(
         note: "A provider's available receipt kinds are not all completion gates. The acquisition leaf requires only task-justified evidence from its bound source-provider interface. A Markdown/document output belongs to the dependent produce leaf and does not upgrade source evidence requirements.",
       },
       finalProduceOrDeliverLeaf: {
-        requiredKinds: ["artifact_path", "artifact_non_empty", "format_matches_request", "delivery_receipt"],
-        requiredWhenAvailable: ["artifact_acceptance", "artifact_openable"],
-        note: "For requested file/media artifacts, final delivery must be backed by observable artifact evidence. When the Runtime exposes artifact acceptance, its receipt is required before final prose can be delivered.",
+        requiredKinds: WORKSPACE_ARTIFACT_DELIVERY_FACTS,
+        note: "Require real, non-empty files bound to the owned canonical targets. Requested format/content remain part of the original goal. Preserve explicitly declared task/Skill checks, but do not add acceptance, format-check or openability criteria merely because a verifier exists. The unified current-version evidence entrypoint remains a Runtime delivery mechanism, not an extra user requirement.",
       },
     };
   }
@@ -1596,10 +1701,9 @@ function capabilitiesForSelectedSourceProviders(
   selectedSkillRoles: readonly SelectedSkillRole[],
 ): readonly PlanningCapability[] {
   const selectedSourceSkillIds = new Set(selectedSkillRoles
-    .filter((role) => role.role === "source_provider")
     .map((role) => role.skillId));
   const selectedSourceCapabilities = task.availableSkills
-    .filter((skill) => selectedSourceSkillIds.has(skill.id) && skill.agentLoop?.roles.includes("source_provider"))
+    .filter((skill) => selectedSourceSkillIds.has(skill.id) && hasSkillSourceContract(skill.agentLoop))
     .flatMap((skill) => skill.agentLoop!.sourceKinds.map((sourceKind) => skillSourceProviderCapabilityId(skill.id, sourceKind)));
   if (selectedSourceCapabilities.length > 0) {
     const selectedIds = new Set(selectedSourceCapabilities);
@@ -1705,10 +1809,10 @@ function conversationResultInput(task: TaskSpec): NonNullable<NonNullable<TaskSp
 }
 
 function runtimeResultBindingsForPlanningTask(task: TaskSpec): readonly RuntimeResultBinding[] {
-  return runtimeResultBindingsForConversationTurn({
+  return mergeRuntimeResultBindings(task.roundResultBindings ?? [], runtimeResultBindingsForConversationTurn({
     resolution: canonicalTurnResolution(task),
     resultCards: task.conversationWorkingSet?.resultCards,
-  });
+  }));
 }
 
 function artifactFollowupReason(
@@ -1771,9 +1875,22 @@ function summarizePlanningError(message: string): string {
   return message.replace(/\s+/g, " ").trim().slice(0, 220);
 }
 
+function roundScopeProposal(value: unknown): Pick<PlanProposal, "roundScope"> {
+  const roundScope = parseRoundScope(value);
+  return roundScope === undefined ? {} : { roundScope };
+}
+
 function assertInitialOutcomePlanShape(proposal: PlanProposal, task: TaskSpec): void {
   const taskIntent = planningTaskIntent(task);
-  assertRequiredPlanTopology(proposal, planningTaskProfile(task).planTopology);
+  const scope = validateRoundScope(proposal, task.canonicalState, task.targetScopeIds);
+  if (scope?.kind === "prerequisite") {
+    if (task.responseOnly === true || conversationResultInput(task) !== undefined
+      || isUploadedArtifactTransformationTask(task, taskIntent) || conversationArtifactTransformationTarget(task) !== undefined) {
+      throw new AppError("PLANNING_ERROR", "This task consumes a bound result or edits an existing artifact; a research-only Round cannot replace that work", 422);
+    }
+    return;
+  }
+  if (scope === undefined) assertRequiredPlanTopology(proposal, planningTaskProfile(task).planTopology);
   const priorResultMaterialization = conversationResultInput(task) !== undefined
     && taskIntent.deliverySurface === "workspace_artifact";
   if (priorResultMaterialization && proposal.steps.some((step) => step.role === "fact_acquisition")) {
@@ -1785,6 +1902,7 @@ function assertInitialOutcomePlanShape(proposal: PlanProposal, task: TaskSpec): 
   }
   if (
     taskIntent.deliverySurface === "workspace_artifact"
+    && (scope === undefined || scope.targetIds.some(id => task.canonicalState.targets[id]?.surface === "workspace_artifact"))
     && proposal.steps.every((step) => !stepCanProduceObservableArtifact(step))
   ) {
     throw new AppError(
@@ -1810,11 +1928,19 @@ function assertInitialOutcomePlanShape(proposal: PlanProposal, task: TaskSpec): 
           selection.skillId === skillId && selection.role === "primary_builder"
         ) === true
       );
+    if (!ownsNativeTransformation) {
+      throw new AppError(
+        "PLANNING_ERROR",
+        `An artifact transformation must bind its native primary-builder Skill in both selectedSkillRoles and the producer leaf's skillIds; eligible primary-builder Skills: ${primaryBuilderSkillIds.join(", ")}`,
+        422,
+        { planningContract: "native_transformation_skill_binding", eligibleSkillIds: primaryBuilderSkillIds,
+          artifactKind: taskIntent.artifactKind, deliverySurface: taskIntent.deliverySurface },
+      );
+    }
     if (
       !hasSingleNativeTransformationBoundary
       || proposal.steps.length !== 1
       || onlyStep?.role === "fact_acquisition"
-      || !ownsNativeTransformation
     ) {
       throw new AppError(
         "PLANNING_ERROR",
@@ -1846,6 +1972,7 @@ function assertInitialOutcomePlanShape(proposal: PlanProposal, task: TaskSpec): 
   }
 }
 
+
 /** Validates server-owned role/dependency shape without inspecting domain content. */
 function assertRequiredPlanTopology(
   proposal: PlanProposal,
@@ -1864,10 +1991,10 @@ function assertRequiredPlanTopology(
   throw new AppError(
     "PLANNING_ERROR",
     `OutcomePlan violates required plan topology: ${JSON.stringify({
-      required: topology,
       receivedShape: proposal.shape,
       missingRoles,
       missingDependencies,
+      required: topology,
     })}`,
     422,
   );
@@ -1926,8 +2053,11 @@ function normalizeOutcomePlanProposal(proposal: PlanProposal, task: TaskSpec): P
     );
     const semanticEvidenceNormalized = normalizeModelEvidenceGates(sourceMaterializationNormalized, task);
     const sourcePolicyNormalized = normalizeProgressiveSourceContract(semanticEvidenceNormalized, taskProfile, task);
+    if (proposal.roundScope?.kind === "prerequisite") {
+      return normalizeResultSuccessCriteria(sourcePolicyNormalized, task, taskProfile);
+    }
     const deliveryNormalized = normalizeConversationOnlyTerminalStep(sourcePolicyNormalized, terminalStepIds, taskProfile, task);
-    const artifactNormalized = normalizeWorkspaceArtifactTerminalStep(deliveryNormalized, terminalStepIds, taskProfile, task);
+    const artifactNormalized = normalizeWorkspaceArtifactTerminalStep(deliveryNormalized, terminalStepIds, taskProfile);
     return normalizeResultSuccessCriteria(artifactNormalized, task, taskProfile);
   });
   return {
@@ -1952,7 +2082,7 @@ function normalizeResultSuccessCriteria(
   const coreCriteria = step.successCriteria
     .filter((criterion) => !isExecutionEvidenceKind(criterion.id))
     .filter((criterion) => criterion.id !== "requested_goal" && !criterion.id.startsWith("required_fact:"))
-    .filter((criterion) => !isUnrequestedOptionalEnhancementCriterion(criterion.description, canonicalUserInput(task)));
+    .filter((criterion) => criterion.id.startsWith("result_requirement:") || !isUnrequestedOptionalEnhancementCriterion(criterion.description, canonicalUserInput(task)));
   const successCriteria = coreCriteria.length > 0
     ? coreCriteria
     : [{
@@ -1961,12 +2091,15 @@ function normalizeResultSuccessCriteria(
       source: "planner" as const,
     }];
   for (const fact of step.requiredFacts ?? []) {
+    const acquisitionOnly = step.role === "fact_acquisition" && (step.targetIds ?? []).length === 0;
     successCriteria.push({
       id: `required_fact:${fact.id}`,
-      description: `Establish and deliver this requested fact using observations appropriate to the requirement: ${fact.description}. A related field, a missing provider field, or a caveat that it remains unverified does not satisfy this fact.`,
+      description: acquisitionOnly
+        ? `Record whether available observations establish this fact and preserve its sources and any unresolved gap for downstream assessment: ${fact.description}. Do not represent an unverified fact as established.`
+        : `Establish and deliver this requested fact using observations appropriate to the requirement: ${fact.description}. A related field, a missing provider field, or a caveat that it remains unverified does not satisfy this fact.`,
       source: "planner" as const,
       verification: "model_judged" as const,
-      blocking: true,
+      blocking: !acquisitionOnly,
       basis: fact.basis,
     });
   }
@@ -1976,16 +2109,6 @@ function normalizeResultSuccessCriteria(
       id: "requested_goal",
       description: `For this leaf's owned delivery targets, fulfill the original user request: ${JSON.stringify(canonicalUserInput(task))}. Preserve its requested properties, facts, concepts, scope and time. Resolver/Plan paraphrases, source fields and Skill output templates cannot authorize substitution or narrowing. A caveat about an unfulfilled requirement records a remaining gap and does not satisfy that requirement.`,
       source: "task" as const,
-    });
-  }
-  // List-style requests have a result contract beyond mere source grounding:
-  // representative samples, counts, and broad summaries cannot substitute for
-  // the requested members. This is intentionally domain-neutral.
-  if (requiresExplicitEnumeration(task) && step.role !== "fact_acquisition" && !successCriteria.some((criterion) => criterion.id === "requested_enumeration")) {
-    successCriteria.push({
-      id: "requested_enumeration",
-      description: "Explicitly enumerate the requested items with the requested identifying attributes. A count, a summary, or representative examples does not fulfill this requirement.",
-      source: "planner" as const,
     });
   }
   return {
@@ -2000,14 +2123,6 @@ function normalizeResultSuccessCriteria(
         ? "deterministic" as const : "model_judged" as const),
     })),
   };
-}
-
-function requiresExplicitEnumeration(task: TaskSpec): boolean {
-  const request = canonicalUserInput(task).trim();
-  // These are user-intent forms, not domain keywords: the same completion
-  // contract applies to people, records, risks, fields, files, or any other
-  // requested collection.
-  return /(?:\b(?:which|who|what)\b[\s\S]{0,80}\b(?:are|is)\b|\b(?:list|enumerate|name|roster|directory)\b|谁|哪些|哪几|名单|列表|清单|列出|逐一|分别|全部)/iu.test(request);
 }
 
 function isExecutionEvidenceKind(kind: string): boolean {
@@ -2136,7 +2251,7 @@ function criterionBlockingByGoal(
   taskProfile: TaskProfile,
 ): boolean {
   if (kind === "explicit_caveats") return false;
-  if (kind === "artifact_acceptance" || kind === "artifact_openable") {
+  if (kind === "artifact_acceptance" || kind === "artifact_openable" || kind === "format_matches_request") {
     return explicitStrictQualityRequested(canonicalUserInput(task));
   }
   return true;
@@ -2240,16 +2355,14 @@ function normalizeUploadedSourceTransformationStep(
 }
 
 /**
- * A user-requested file cannot converge through prose. Runtime-owned artifact
- * evidence is mandatory at the terminal producer. The Planner may add
- * task-specific requirements, but cannot weaken the Runtime-owned minimum
- * delivery receipt for a requested workspace artifact.
+ * A user-requested file cannot converge through prose. Apply only the shared
+ * physical delivery floor, independent of verifier availability. Explicit
+ * task/Skill checks are preserved; format/content remain in canonical targets.
  */
 function normalizeWorkspaceArtifactTerminalStep(
   step: PlanStepProposal,
   terminalStepIds: ReadonlySet<string>,
   taskProfile: TaskProfile,
-  task: TaskSpec,
 ): PlanStepProposal {
   if (
     taskProfile.deliverySurface !== "workspace_artifact"
@@ -2258,21 +2371,9 @@ function normalizeWorkspaceArtifactTerminalStep(
     || !terminalStepIds.has(step.id)
     || step.role === "fact_acquisition"
   ) return step;
-  const runtimeRequiredKinds: EvidenceKind[] = [
-    "artifact_path",
-    "artifact_non_empty",
-    "format_matches_request",
-    "delivery_receipt",
-    ...(task.availableToolNames.includes("verify_artifact_acceptance")
-      ? ["artifact_acceptance" as const, "artifact_openable" as const]
-      : []),
-  ];
-  const requiredKinds = uniqueEvidenceKinds([
-    ...(step.evidenceContract?.requiredKinds ?? []),
-    ...runtimeRequiredKinds,
-  ]);
+  const evidenceContract = withWorkspaceArtifactDeliveryFacts(step.evidenceContract);
   const existingCriteria = new Map(step.successCriteria.map((criterion) => [criterion.id, criterion]));
-  for (const kind of runtimeRequiredKinds) {
+  for (const kind of WORKSPACE_ARTIFACT_DELIVERY_FACTS) {
     if (!existingCriteria.has(kind)) {
       existingCriteria.set(kind, {
         id: kind,
@@ -2283,10 +2384,7 @@ function normalizeWorkspaceArtifactTerminalStep(
   }
   return {
     ...step,
-    evidenceContract: {
-      requiredKinds,
-      caveatPolicy: step.evidenceContract?.caveatPolicy ?? "none",
-    },
+    evidenceContract,
     successCriteria: [...existingCriteria.values()],
   };
 }
@@ -2305,7 +2403,7 @@ function normalizeProgressiveSourceContract(
   const contract = step.evidenceContract;
   if (contract === undefined || taskProfile.sourceNeed === "strict_user_source") return step;
   const providerEvidence: ReadonlySet<EvidenceKind> = new Set<EvidenceKind>(task.availableSkills
-    .filter((skill) => step.skillIds.includes(skill.id) && skill.agentLoop?.roles.includes("source_provider"))
+    .filter((skill) => step.skillIds.includes(skill.id) && hasSkillSourceContract(skill.agentLoop))
     .flatMap((skill) => skill.agentLoop?.producesEvidenceKinds ?? []));
   const discoveryCanSupportBoundedDelivery = taskProfile.sourceNeed === "lookup_lite"
     && taskProfile.deliverySurface === "conversation"
@@ -2570,7 +2668,8 @@ function isUnrequestedOptionalEnhancementCriterion(description: string, userInpu
 }
 
 function explicitStrictQualityRequested(input: string): boolean {
-  return /(?:strict quality|must pass acceptance|pixel-perfect|release validation|严格质量|必须验收|终检|发布验收|上线验收)/iu.test(input);
+  return /(?:strict quality|must pass acceptance|pixel-perfect|release validation|严格质量|必须验收|终检|发布验收|上线验收)/iu.test(input)
+    || /(?:verify|check|test|validate).{0,60}before\s+(?:deliver|delivery|handing|sending)|(?:检查|验证|测试|验收).{0,30}(?:通过|完成).{0,12}再(?:交付|给我|发送)|(?:交付|发送)前.{0,20}(?:必须|务必).{0,20}(?:检查|验证|测试|验收)/iu.test(input);
 }
 
 function explicitSourceStrictnessRequested(input: string): boolean {
@@ -2624,6 +2723,7 @@ function parseOutcomePlanProposal(call: ModelToolCall, task: TaskSpec): PlanProp
       goal: requireString(value.goal, "goal", { max: 20_000 }),
       shape,
       selectedSkillRoles,
+      ...roundScopeProposal(value.roundScope),
       selectedSkillIds: [...new Set(selectedSkillRoles.map((selection) => selection.skillId))],
       steps: value.leaves.map((item, index) => parseOutcomeLeaf(item, index, task)),
     };
@@ -2701,6 +2801,8 @@ function parseOutcomeLeaf(value: unknown, index: number, task: TaskSpec): PlanSt
     ? undefined
     : parseSourceConstraint(record.sourceConstraint, index, task);
   const targetIds = parseTargetIds(record.targetIds, index);
+  const resultRequirements: SuccessCriterion[] = record.resultRequirements === undefined ? []
+    : parseResultRequirements(record.resultRequirements, targetIds, task, index);
   const requiredFacts = record.requiredFacts === undefined ? [] : parseRequiredFacts(record.requiredFacts, index, task);
   return {
     id: requireString(record.id, `leaves[${index}].id`, { max: 128, pattern: /^[A-Za-z0-9][A-Za-z0-9._-]*$/ }),
@@ -2714,20 +2816,42 @@ function parseOutcomeLeaf(value: unknown, index: number, task: TaskSpec): PlanSt
     ...(sourceConstraint === undefined ? {} : { sourceConstraint }),
     ...(targetIds.length === 0 ? {} : { targetIds }),
     ...(evidenceContract === undefined ? {
-      successCriteria: [{
+      successCriteria: [...resultRequirements, {
         id: "delivered",
         description: "The requested outcome is delivered to the user.",
         source: "planner" as const,
       }],
     } : {
       evidenceContract,
-      successCriteria: evidenceContract.requiredKinds.map((kind) => ({
+      successCriteria: [...resultRequirements, ...evidenceContract.requiredKinds.map((kind) => ({
         id: kind,
         description: evidenceCriterionDescription(kind, evidenceContract.caveatPolicy),
         source: "planner" as const,
-      })),
+      }))],
     }),
   };
+}
+
+function parseResultRequirements(value: unknown, ownedTargetIds: readonly string[], task: TaskSpec, index: number): SuccessCriterion[] {
+  if (!Array.isArray(value) || value.length > 32) throw badRequest(`leaves[${index}].resultRequirements must contain at most 32 properties`);
+  return value.flatMap((entry, position) => {
+    const row = requireRecord(entry, `resultRequirements[${position}]`);
+    const id = requireString(row.id, "requirement id", { max: 100, pattern: /^[A-Za-z0-9][A-Za-z0-9._-]*$/ });
+    const targets = requireStringArray(row.targetIds, "requirement targets", 8);
+    const checks = requireStringArray(row.checks, "requirement checks", 32);
+    if (targets.length === 0 || targets.some(target => !ownedTargetIds.includes(target))) throw badRequest(
+      `leaves[${index}].resultRequirements[${position}].targetIds ${JSON.stringify(targets)} must reference this leaf's owning targetIds ${JSON.stringify(ownedTargetIds)}. Copy exact owned IDs. Prerequisite leaves with targetIds: [] must use resultRequirements: [] and preserve source obligations in requiredFacts.`);
+    const basis = parseModelCriterionBasis(row.basis, "result requirement basis", task.canonicalState);
+    if (typeof row.blocking !== "boolean") throw badRequest("Result requirement blocking must be boolean");
+    return [...new Set(targets)].map(targetId => ({ id: `result_requirement:${targetId}:${id}`, targetId,
+      description: requireString(row.description, "requirement description", { max: 2_000 }), source: "planner" as const,
+      basis: { ...basis, targetIds: [targetId] }, blocking: row.blocking as boolean,
+      verification: "model_judged" as const,
+      ...(checks.length > 0 && basis.kind === "user_requirement" && explicitStrictQualityRequested(canonicalUserInput(task))
+        ? { checksRequired: true } : {}),
+      ...(checks.length ? { checks } : {}),
+    }));
+  });
 }
 
 function parseRequiredFacts(value: unknown, leafIndex: number, task: TaskSpec): NonNullable<PlanStepProposal["requiredFacts"]> {

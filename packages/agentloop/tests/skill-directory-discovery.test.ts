@@ -10,7 +10,50 @@ import { RunService } from "../src/runtime/run-service.ts";
 import { copySkillPackage, inspectSkillPackage, removeSkillPackage } from "../src/skills/skill-package.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import { AppDatabase } from "../src/storage/database.ts";
+import { planningCapabilitiesFromSkills } from "../src/planning/step-execution-binding.ts";
+import type { SkillDeclaration } from "../src/skills/skill-declaration.ts";
 import { TEST_MODEL_LIMITS, testOwner } from "./runtime-test-helpers.ts";
+
+test("Host declarations drive planner capabilities only for the exact bound package", async () => {
+  const fixture = await createDirectoryFixture();
+  const database = new AppDatabase(":memory:");
+  try {
+    const inspection = await inspectSkillPackage(fixture.sourcePackage);
+    const declaration: SkillDeclaration = {
+      schema: "agentloop.skillDeclaration/v1",
+      identity: { name: inspection.name, description: inspection.description },
+      activation: { semanticTags: ["records"], intentExamples: [] },
+      workflow: { roles: ["primary_builder", "source_provider"], artifactKinds: ["none"], sourceKinds: ["database"], qaKinds: [], requiredSkills: [] },
+      compatibility: { producesEvidenceKinds: ["source_summary"] },
+    };
+    for (const mismatch of ["none", "hash", "identity"] as const) {
+      const skills = new SkillService(database, {
+        packageStoreRoot: fixture.packageStore,
+        skillPackageRoots: [fixture.sourcePackage],
+        skillPackageDeclarations: [{ packageRoot: fixture.sourcePackage,
+          packageHash: mismatch === "hash" ? "0".repeat(64) : fixture.packageHash,
+          declaration: mismatch === "identity" ? { ...declaration, identity: { ...declaration.identity, name: "other-skill" } } : declaration }],
+      });
+      await skills.syncSkillDirectories();
+      const available = await skills.resolveForConversation("owner");
+      if (mismatch !== "none") {
+        assert.deepEqual(available, []);
+        assert.equal(skills.loadDiagnostics()[0]?.code, "SKILL_PACKAGE_INVALID");
+        continue;
+      }
+      assert.deepEqual(available[0]?.agentLoop?.roles, ["primary_builder", "source_provider"]);
+      assert.deepEqual(planningCapabilitiesFromSkills(available).map(capability => capability.id),
+        ["skill_source_provider.database.discovered:directory-demo"]);
+      assert.equal(available[0]?.package?.packageHash, fixture.packageHash);
+      assert.equal((await inspectSkillPackage(available[0]!.package!.root)).packageHash, fixture.packageHash);
+      assert.deepEqual((await inspectSkillPackage(fixture.sourcePackage)).agentLoop?.roles, ["primary_builder"]);
+    }
+  } finally {
+    await database.close();
+    await removeSkillPackage(fixture.packageStore);
+    await fs.rm(fixture.root, { recursive: true, force: true });
+  }
+});
 
 test("Agent Loop discovers from an unlocked directory but executes an immutable Runtime-owned package copy", async () => {
   const fixture = await createDirectoryFixture();
@@ -163,6 +206,51 @@ test("explicitly requested discovered Skills keep conversation turns executable 
     assert.equal(events.some((event) =>
       event.type === "tool.completed" && event.data.toolName === "load_skill"
     ), true);
+  } finally {
+    await database.close();
+    await removeSkillPackage(fixture.packageStore).catch(() => undefined);
+    await fs.rm(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test("a question about an available Skill remains a tool-free reply with catalog evidence", async () => {
+  const fixture = await createDirectoryFixture();
+  const database = new AppDatabase(":memory:");
+  try {
+    const skills = new SkillService(database, { packageStoreRoot: fixture.packageStore, skillDirectory: fixture.skillDirectory });
+    let responseOnly = false;
+    const runs = new RunService({
+      database, skills, workspaceRoot: fixture.root,
+      plannerFactory: () => ({ async plan(task) {
+        responseOnly = task.responseOnly === true;
+        return { goal: "Answer the capability question", selectedSkillIds: [], steps: [{
+          id: "answer", objective: "Answer the question", dependencies: [], skillIds: [], role: "deliver",
+          targetIds: ["answer"], requiredCapabilities: [],
+          successCriteria: [{ id: "answered", description: "Answer the question", source: "planner" }],
+        }] };
+      } }),
+      assessorFactory: () => approvingAssessor(),
+      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, async complete(request) {
+        if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{
+          id: "intent", name: "resolve_conversation_turn", arguments: {
+            mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: "Answer whether directory-demo is available.",
+            taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: false,
+              deliverables: [{ targetId: "answer", purpose: "Answer the capability question", expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
+            evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+          },
+        }] };
+        assert.equal(request.tools.length, 0);
+        assert.match(request.runtimeContext?.content ?? "", /available_skill_catalog/);
+        assert.match(request.runtimeContext?.content ?? "", /directory-demo/);
+        return { content: "有 directory-demo 技能。", finishReason: "stop", toolCalls: [] };
+      } }),
+    });
+    const run = await runs.executeConversation(testOwner().user.id, "你有 directory-demo 这个技能吗？");
+    assert.equal(run.status, "completed");
+    assert.equal(responseOnly, true);
+    const events = await runs.events(run.ownerUserId, run.id);
+    assert.equal(events.find((event) => event.type === "conversation.turn.resolved")?.data.mode, "reply");
+    assert.equal(events.some((event) => event.type === "tool.completed"), false);
   } finally {
     await database.close();
     await removeSkillPackage(fixture.packageStore).catch(() => undefined);
@@ -565,7 +653,7 @@ test("Skill packages from multiple directories merge into one global catalog", a
   }
 });
 
-test("duplicate Skill names across directories fail discovery closed", async () => {
+test("duplicate Skill names across directories are all excluded and diagnosed", async () => {
   const fixture = await createDirectoryFixture();
   const conflictRoot = await fs.mkdtemp(resolve(tmpdir(), "agentloop-skill-directory-dup-"));
   const database = new AppDatabase(":memory:");
@@ -582,11 +670,17 @@ test("duplicate Skill names across directories fail discovery closed", async () 
       "CONFLICTING-BODY",
       "",
     ].join("\n"));
+    const unrelated = resolve(conflictDirectory, "unrelated");
+    await fs.mkdir(unrelated);
+    await fs.writeFile(resolve(unrelated, "SKILL.md"), "---\nname: unrelated\ndescription: Valid unrelated Skill\n---\n\nInstructions.\n");
     const skills = new SkillService(database, {
       packageStoreRoot: fixture.packageStore,
       skillDirectories: [fixture.skillDirectory, conflictDirectory],
     });
-    await assert.rejects(() => skills.refreshSkillDirectory(), /multiple configured directories/);
+    assert.deepEqual((await skills.refreshSkillDirectory()).map(skill => skill.name), ["unrelated"]);
+    assert.equal(skills.loadDiagnostics().length, 2);
+    assert.ok(skills.loadDiagnostics().every(issue => issue.message.includes("multiple configured directories")));
+    assert.deepEqual((await skills.listAvailable("owner")).map(skill => skill.name), ["unrelated"]);
   } finally {
     await database.close();
     await removeSkillPackage(fixture.packageStore).catch(() => undefined);
@@ -865,7 +959,7 @@ class ClarifyThenLoadDirectorySkillModel implements ModelAdapter {
             },
             evidenceStrategy: "none",
             sourceBinding: { mode: "none", visibleDirectoryIds: [] },
-            userConstraints: ["Use directory-demo."],
+            userConstraints: ["Use directory-demo."], memoryAction: "none", memoryIntents: [],
           },
         }],
       };

@@ -1,0 +1,323 @@
+ M README.md
+ M apps/agentloop-desktop/README.md
+ M apps/agentloop-desktop/package.json
+ M apps/agentloop-desktop/scripts/accept-skill-upload.ts
+ M apps/agentloop-desktop/scripts/package-desktop.mjs
+ M apps/agentloop-desktop/scripts/package-python.mjs
+ M apps/agentloop-desktop/tests/python-requirements.test.mjs
+ M apps/agentloop-desktop/web/capability-settings.js
+ M apps/agentloop-multi-runtime/.env.example
+ M apps/agentloop-multi-runtime/README.md
+ M apps/agentloop-multi-runtime/RUNTIME_HOST_BASELINE.md
+ M apps/agentloop-multi-runtime/compose.yaml
+ D apps/agentloop-multi-runtime/config/local-agent-releases.example.json
+ M apps/agentloop-multi-runtime/deploy/centos7/.env.example
+ M apps/agentloop-multi-runtime/deploy/centos7/README.md
+ M apps/agentloop-multi-runtime/deploy/centos7/build-image.sh
+ M apps/agentloop-multi-runtime/deploy/centos7/compose.yaml
+ M apps/agentloop-multi-runtime/deploy/centos7/deploy.sh
+ M apps/agentloop-multi-runtime/deploy/production/OPERATIONS.md
+ M apps/agentloop-multi-runtime/deploy/production/README.md
+ D apps/agentloop-multi-runtime/deploy/production/package-local-agent.sh
+ D apps/agentloop-multi-runtime/distribution/macos/AgentLoopLocalRuntimeTray.swift
+ D apps/agentloop-multi-runtime/distribution/macos/Info.plist
+ D apps/agentloop-multi-runtime/distribution/macos/LocalRuntimeInstallation.swift
+ D apps/agentloop-multi-runtime/distribution/macos/com.agentloop.local-runtime-agent.plist
+ D apps/agentloop-multi-runtime/distribution/macos/components.plist
+ D apps/agentloop-multi-runtime/distribution/macos/environments.example.env
+ D apps/agentloop-multi-runtime/distribution/macos/scripts/postinstall
+ D apps/agentloop-multi-runtime/distribution/macos/scripts/preinstall
+ D apps/agentloop-multi-runtime/distribution/macos/xuanwu-mascot-icon.icns
+ D apps/agentloop-multi-runtime/distribution/rotating-log-launcher.d.mts
+ D apps/agentloop-multi-runtime/distribution/rotating-log-launcher.mjs
+ D apps/agentloop-multi-runtime/distribution/windows/AgentLoopLocalRuntime.wxs
+ D apps/agentloop-multi-runtime/distribution/windows/AgentLoopLocalRuntimeTray.csproj
+ D apps/agentloop-multi-runtime/distribution/windows/InstallerLifecycle.cs
+ D apps/agentloop-multi-runtime/distribution/windows/Program.cs
+ D apps/agentloop-multi-runtime/distribution/windows/environments.example.env
+ D apps/agentloop-multi-runtime/distribution/windows/xuanwu-mascot-icon.ico
+ M apps/agentloop-multi-runtime/docs/ROUTER-RUNTIME-LAYERING.md
+ M apps/agentloop-multi-runtime/docs/SHUTU-DATA-ASSET-ROLLOUT.md
+ D apps/agentloop-multi-runtime/local-agent-runtime/.env.example
+ D apps/agentloop-multi-runtime/local-agent-runtime/config/llm-providers.example.json
+ D apps/agentloop-multi-runtime/local-agent-runtime/config/llm-providers.json
+ D apps/agentloop-multi-runtime/local-agent-runtime/config/mcp-servers.json
+ D apps/agentloop-multi-runtime/local-agent-runtime/config/runtimes.compose.json
+ D apps/agentloop-multi-runtime/local-agent-runtime/config/runtimes.example.json
+ D apps/agentloop-multi-runtime/local-agent-runtime/config/runtimes.json
+ D apps/agentloop-multi-runtime/local-agent-runtime/config/skill-directories.json
+ D apps/agentloop-multi-runtime/local-agent-runtime/config/step-execution-strategy.json
+ D apps/agentloop-multi-runtime/local-agent-runtime/src/api/local-agent-api.ts
+ D apps/agentloop-multi-runtime/local-agent-runtime/src/config/bootstrap-config.ts
+ D apps/agentloop-multi-runtime/local-agent-runtime/src/config/local-agent-options.ts
+ D apps/agentloop-multi-runtime/local-agent-runtime/src/config/local-agent-version.ts
+ D apps/agentloop-multi-runtime/local-agent-runtime/src/config/runtime-configuration.ts
+ D apps/agentloop-multi-runtime/local-agent-runtime/src/config/turn-limits.ts
+ D apps/agentloop-multi-runtime/local-agent-runtime/src/connection/router-runtime-control-client.ts
+ D apps/agentloop-multi-runtime/local-agent-runtime/src/infrastructure/native-directory-picker.ts
+ D apps/agentloop-multi-runtime/local-agent-runtime/src/main.ts
+ D apps/agentloop-multi-runtime/local-agent-runtime/src/observability/runtime-terminal-log.ts
+ D apps/agentloop-multi-runtime/local-agent-runtime/src/persistence/directory-scope-store.ts
+ D apps/agentloop-multi-runtime/local-agent-runtime/src/persistence/encrypted-local-runtime-secret-store.ts
+ D apps/agentloop-multi-runtime/local-agent-runtime/src/persistence/local-agent-state-store.ts
+ D apps/agentloop-multi-runtime/local-agent-runtime/src/persistence/local-connector-configuration-store.ts
+ D apps/agentloop-multi-runtime/local-agent-runtime/src/persistence/local-memory-settlement-reader.ts
+ D apps/agentloop-multi-runtime/local-agent-runtime/src/persistence/local-model-configuration-store.ts
+ D apps/agentloop-multi-runtime/local-agent-runtime/src/persistence/local-runtime-artifact-read-plane.ts
+ D apps/agentloop-multi-runtime/local-agent-runtime/src/persistence/local-runtime-configuration-store.ts
+ D apps/agentloop-multi-runtime/local-agent-runtime/src/persistence/model-stream-capture-store.ts
+ D apps/agentloop-multi-runtime/local-agent-runtime/src/service/feishu-oauth-service.ts
+ D apps/agentloop-multi-runtime/local-agent-runtime/src/service/local-agent-service.ts
+ D apps/agentloop-multi-runtime/local-agent-runtime/src/service/local-connector-catalog.ts
+ D apps/agentloop-multi-runtime/local-agent-runtime/src/service/local-runtime-factory.ts
+ D apps/agentloop-multi-runtime/local-agent-runtime/src/service/local-skill-package-installer.ts
+ D apps/agentloop-multi-runtime/local-agent-runtime/src/service/runtime-supervisor.ts
+ D apps/agentloop-multi-runtime/local-agent-runtime/src/service/wps-oauth-service.ts
+ M apps/agentloop-multi-runtime/package.json
+ D apps/agentloop-multi-runtime/requirements.local-agent.txt
+ D apps/agentloop-multi-runtime/scripts/assert-windows-local-agent-build.mjs
+ D apps/agentloop-multi-runtime/scripts/backfill-local-memory-settlements.py
+ D apps/agentloop-multi-runtime/scripts/package-local-agent-macos.mjs
+ D apps/agentloop-multi-runtime/scripts/package-local-agent-runtime.d.mts
+ D apps/agentloop-multi-runtime/scripts/package-local-agent-runtime.mjs
+ D apps/agentloop-multi-runtime/scripts/package-local-agent-windows.mjs
+ D apps/agentloop-multi-runtime/scripts/publish-local-agent.mjs
+ D apps/agentloop-multi-runtime/scripts/query-local-memory.py
+ M apps/agentloop-multi-runtime/scripts/start-local.mjs
+ D apps/agentloop-multi-runtime/scripts/windows-msi-payload.d.mts
+ D apps/agentloop-multi-runtime/scripts/windows-msi-payload.mjs
+ M apps/agentloop-multi-runtime/src/router/api/router-api.ts
+ M apps/agentloop-multi-runtime/src/router/api/task-submission.ts
+ D apps/agentloop-multi-runtime/src/router/devices/device-service.ts
+ M apps/agentloop-multi-runtime/src/router/main.ts
+ M apps/agentloop-multi-runtime/src/router/persistence/control-plane-store.ts
+ M apps/agentloop-multi-runtime/src/router/persistence/state-migrations.ts
+ M apps/agentloop-multi-runtime/src/router/ports/control-plane-contracts.ts
+ D apps/agentloop-multi-runtime/src/router/releases/local-agent-releases.ts
+ D apps/agentloop-multi-runtime/src/router/runtime-control/local-agent-runtime-control.ts
+ M apps/agentloop-multi-runtime/src/router/service/in-memory-router.ts
+ M apps/agentloop-multi-runtime/src/router/service/router-service.ts
+ M apps/agentloop-multi-runtime/src/runtime-host/main.ts
+ M apps/agentloop-multi-runtime/src/runtime-host/service/runtime-host-service.ts
+ M apps/agentloop-multi-runtime/src/shared/contracts.ts
+ D apps/agentloop-multi-runtime/src/shared/local-agent-endpoint.d.mts
+ D apps/agentloop-multi-runtime/src/shared/local-agent-endpoint.mjs
+ M apps/agentloop-multi-runtime/tests/aihot-skill.test.ts
+ M apps/agentloop-multi-runtime/tests/assignment-stream.test.ts
+ M apps/agentloop-multi-runtime/tests/cloud-model-config.test.ts
+ D apps/agentloop-multi-runtime/tests/feishu-oauth-service.test.ts
+ M apps/agentloop-multi-runtime/tests/identity-http.test.ts
+ D apps/agentloop-multi-runtime/tests/local-agent-downloads.test.ts
+ D apps/agentloop-multi-runtime/tests/local-agent-endpoint.test.ts
+ D apps/agentloop-multi-runtime/tests/local-agent-log-rotation.test.ts
+ D apps/agentloop-multi-runtime/tests/local-agent-runtime-configuration.test.ts
+ D apps/agentloop-multi-runtime/tests/local-agent-turn-limits.test.ts
+ D apps/agentloop-multi-runtime/tests/local-agent-upload.test.ts
+ D apps/agentloop-multi-runtime/tests/local-agent-version.test.ts
+ D apps/agentloop-multi-runtime/tests/local-connector-catalog.test.ts
+ D apps/agentloop-multi-runtime/tests/local-connector-native-typescript.test.ts
+ D apps/agentloop-multi-runtime/tests/local-connector-run-admission.test.ts
+ D apps/agentloop-multi-runtime/tests/local-connector-secret-lifecycle.test.ts
+ D apps/agentloop-multi-runtime/tests/local-memory-configuration.test.ts
+ D apps/agentloop-multi-runtime/tests/local-memory-settlement-reader.test.ts
+ D apps/agentloop-multi-runtime/tests/local-model-configuration.test.ts
+ D apps/agentloop-multi-runtime/tests/local-model-save.test.ts
+ D apps/agentloop-multi-runtime/tests/local-model-stream-capture-store.test.ts
+ D apps/agentloop-multi-runtime/tests/local-runtime-artifacts.test.ts
+ D apps/agentloop-multi-runtime/tests/local-runtime-configuration-api.test.ts
+ D apps/agentloop-multi-runtime/tests/local-runtime-connection.test.ts
+ D apps/agentloop-multi-runtime/tests/local-runtime-mcp-json-config.test.mjs
+ D apps/agentloop-multi-runtime/tests/local-runtime-mcp-observability.test.ts
+ D apps/agentloop-multi-runtime/tests/local-runtime-supervisor.test.ts
+ D apps/agentloop-multi-runtime/tests/local-runtime-terminal-log.test.ts
+ D apps/agentloop-multi-runtime/tests/local-skill-package-installer.test.ts
+ D apps/agentloop-multi-runtime/tests/macos-local-agent.test.ts
+ D apps/agentloop-multi-runtime/tests/model-selection-contract.test.ts
+ M apps/agentloop-multi-runtime/tests/multi-runtime.test.ts
+ M apps/agentloop-multi-runtime/tests/production-operations.test.ts
+ D apps/agentloop-multi-runtime/tests/strict-local-human-loop.test.mjs
+ M apps/agentloop-multi-runtime/tests/web-api-clients.test.ts
+ D apps/agentloop-multi-runtime/tests/web-local-connector-settings.test.ts
+ D apps/agentloop-multi-runtime/tests/web-local-model-settings.test.ts
+ D apps/agentloop-multi-runtime/tests/web-local-runtime-lifecycle.test.ts
+ D apps/agentloop-multi-runtime/tests/web-local-runtime-state.test.ts
+ D apps/agentloop-multi-runtime/tests/web-local-runtime-view-model.test.ts
+ M apps/agentloop-multi-runtime/tests/web-model-catalog.test.ts
+ M apps/agentloop-multi-runtime/tests/web-model-selection.test.ts
+ M apps/agentloop-multi-runtime/tests/web-session-state.test.ts
+ D apps/agentloop-multi-runtime/tests/web-skill-upload.test.ts
+ D apps/agentloop-multi-runtime/tests/windows-installer/InstallerLifecycleTests.csproj
+ D apps/agentloop-multi-runtime/tests/windows-installer/Program.cs
+ D apps/agentloop-multi-runtime/tests/windows-msi-payload.test.ts
+ D apps/agentloop-multi-runtime/tests/wps-oauth-service.test.ts
+ M apps/agentloop-multi-runtime/web/client/app.js
+ D apps/agentloop-multi-runtime/web/client/local-runtime/conversation-runtime-binding.d.ts
+ D apps/agentloop-multi-runtime/web/client/local-runtime/conversation-runtime-binding.js
+ D apps/agentloop-multi-runtime/web/client/local-runtime/local-agent-client.d.ts
+ D apps/agentloop-multi-runtime/web/client/local-runtime/local-agent-client.js
+ D apps/agentloop-multi-runtime/web/client/local-runtime/local-connector-settings.d.ts
+ D apps/agentloop-multi-runtime/web/client/local-runtime/local-connector-settings.js
+ D apps/agentloop-multi-runtime/web/client/local-runtime/local-memory-settings.js
+ D apps/agentloop-multi-runtime/web/client/local-runtime/local-model-settings.d.ts
+ D apps/agentloop-multi-runtime/web/client/local-runtime/local-model-settings.js
+ D apps/agentloop-multi-runtime/web/client/local-runtime/local-runtime-preference.d.ts
+ D apps/agentloop-multi-runtime/web/client/local-runtime/local-runtime-preference.js
+ D apps/agentloop-multi-runtime/web/client/local-runtime/local-runtime-state.d.ts
+ D apps/agentloop-multi-runtime/web/client/local-runtime/local-runtime-state.js
+ D apps/agentloop-multi-runtime/web/client/local-runtime/local-runtime-view-model.d.ts
+ D apps/agentloop-multi-runtime/web/client/local-runtime/local-runtime-view-model.js
+ D apps/agentloop-multi-runtime/web/client/local-runtime/mcp-json-config.js
+ D apps/agentloop-multi-runtime/web/client/local-runtime/release-selection.d.ts
+ D apps/agentloop-multi-runtime/web/client/local-runtime/release-selection.js
+ M apps/agentloop-multi-runtime/web/client/presentation/submission-failure-message.js
+ M apps/agentloop-multi-runtime/web/client/projections/conversation-history.d.ts
+ M apps/agentloop-multi-runtime/web/client/state/session-state.d.ts
+ M apps/agentloop-multi-runtime/web/client/state/session-state.js
+ M apps/agentloop-multi-runtime/web/installer-downloads.mjs
+ M apps/agentloop-multi-runtime/web/pages/app.html
+ D apps/agentloop-multi-runtime/web/pages/downloads.html
+ D apps/agentloop-multi-runtime/web/pages/downloads.js
+ M apps/agentloop-multi-runtime/web/pages/login.html
+ M apps/agentloop-multi-runtime/web/server.d.mts
+ M apps/agentloop-multi-runtime/web/server.mjs
+ M docs/LOCAL-AGENT-SKILL-UPLOAD-METADATA-DESIGN.md
+ M docs/LOCAL-RUNTIME-AND-DESKTOP-APP-DESIGN.md
+ M docs/LOCAL-RUNTIME-SKILL-MCP-CONFIGURATION-DESIGN.md
+ M docs/MULTI-RUNTIME-STATE-PERSISTENCE-PORTABILITY-PLAN.md
+ M docs/MULTI-RUNTIME-UNIFIED-LOCAL-CLOUD-DESIGN.md
+ M docs/RUNTIME-NATIVE-RECORDS-STATUS.md
+ M package-lock.json
+ M package.json
+ M packages/agentloop-local-runtime/README.md
+ M packages/agentloop-local-runtime/src/configuration/skill-import.ts
+ M packages/agentloop-local-runtime/src/service/local-runtime-factory.ts
+ M packages/agentloop-local-runtime/tests/skill-import-macos.test.ts
+ M packages/agentloop/README.md
+ M packages/agentloop/scripts/run-test-suite.mjs
+ M packages/agentloop/src/acceptance/artifact-acceptance-provider.ts
+ M packages/agentloop/src/acceptance/artifact-acceptance.ts
+ D packages/agentloop/src/acceptance/playwright-artifact-acceptance-provider.ts
+ M packages/agentloop/src/computer/computer-executor.ts
+ M packages/agentloop/src/index.ts
+ M packages/agentloop/src/planning/admission.ts
+ M packages/agentloop/src/planning/assessor.ts
+ M packages/agentloop/src/planning/contracts.ts
+ M packages/agentloop/src/planning/plan-repository.ts
+ M packages/agentloop/src/planning/planner.ts
+ M packages/agentloop/src/planning/step-execution-binding.ts
+ M packages/agentloop/src/runtime/agent-loop.ts
+ M packages/agentloop/src/runtime/artifact-receipt.ts
+ M packages/agentloop/src/runtime/canonical-run-state-repository.ts
+ M packages/agentloop/src/runtime/canonical-run-state.ts
+ M packages/agentloop/src/runtime/capability-grant.ts
+ M packages/agentloop/src/runtime/content-reference.ts
+ M packages/agentloop/src/runtime/context-assembler.ts
+ M packages/agentloop/src/runtime/contracts.ts
+ M packages/agentloop/src/runtime/current-evidence.ts
+ M packages/agentloop/src/runtime/decision-working-set.ts
+ M packages/agentloop/src/runtime/dynamic-prompt.ts
+ M packages/agentloop/src/runtime/execution-context-policy.ts
+ M packages/agentloop/src/runtime/model-streaming.ts
+ M packages/agentloop/src/runtime/operation-profiles.ts
+ M packages/agentloop/src/runtime/recovery-planning.ts
+ M packages/agentloop/src/runtime/recovery-transcript.ts
+ M packages/agentloop/src/runtime/run-service.ts
+ M packages/agentloop/src/runtime/skill-activation.ts
+ M packages/agentloop/src/runtime/step-execution-strategy.ts
+ M packages/agentloop/src/runtime/step-result-committer.ts
+ M packages/agentloop/src/runtime/terminal-committer.ts
+ M packages/agentloop/src/runtime/tool-progress-policy.ts
+ M packages/agentloop/src/runtime/work-product-context.ts
+ M packages/agentloop/src/runtime/work-product-observations.ts
+ M packages/agentloop/src/skills/skill-execution-manifest.ts
+ M packages/agentloop/src/skills/skill-package.ts
+ M packages/agentloop/src/storage/runtime-history-view.ts
+ M packages/agentloop/src/storage/runtime-history.ts
+ M packages/agentloop/src/storage/runtime-record-maintenance.ts
+ M packages/agentloop/src/tools/computer-tools.ts
+ M packages/agentloop/src/tools/index.ts
+ M packages/agentloop/src/tools/result-tool.ts
+ M packages/agentloop/src/tools/tool-registry.ts
+ M packages/agentloop/tests/agent-loop.test.ts
+ M packages/agentloop/tests/artifact-candidate-authoring.test.ts
+ M packages/agentloop/tests/artifact-version-binding.test.ts
+ M packages/agentloop/tests/completion-preparation.test.ts
+ M packages/agentloop/tests/computer-tools.test.ts
+ M packages/agentloop/tests/content-reference-flow.test.ts
+ M packages/agentloop/tests/context-assembler.test.ts
+ M packages/agentloop/tests/current-evidence.test.ts
+ M packages/agentloop/tests/evidence-gate-causality.test.ts
+ M packages/agentloop/tests/execution-context-policy.test.ts
+ M packages/agentloop/tests/multi-agent.test.ts
+ M packages/agentloop/tests/planner-capability-recovery.test.ts
+ M packages/agentloop/tests/planner-enumeration-contract.test.ts
+ M packages/agentloop/tests/planner-source-constraints.test.ts
+ M packages/agentloop/tests/runtime-history.test.ts
+ M packages/agentloop/tests/runtime-test-helpers.ts
+ M packages/agentloop/tests/skill-action-tools.test.ts
+ M packages/agentloop/tests/skill-tool-disclosure.test.ts
+ M packages/agentloop/tests/step-execution-binding.test.ts
+ M packages/agentloop/tests/work-product-context.test.ts
+ M packages/agentloop/tests/work-product-replay.test.ts
+?? :memory:.ses
+?? AgentLoop
+?? Local
+?? apps/agentloop-desktop/requirements.txt
+?? apps/agentloop-desktop/scripts/accept-migrated-skills-v2.ts
+?? apps/agentloop-desktop/scripts/install-migrated-user-skills-v2.ts
+?? apps/agentloop-desktop/scripts/local-runtime-tools.d.mts
+?? apps/agentloop-desktop/scripts/local-runtime-tools.mjs
+?? apps/agentloop-desktop/scripts/package-runtime.d.mts
+?? apps/agentloop-desktop/scripts/package-runtime.mjs
+?? apps/agentloop-desktop/scripts/packaged-python-requirements.mjs
+?? apps/agentloop-desktop/scripts/verify-installed-manifest-v2.ts
+?? apps/agentloop-desktop/tests/runtime-packaging.test.mjs
+?? apps/agentloop-multi-runtime/:memory:.ses
+?? "apps/agentloop-multi-runtime/config/llm-providers_\345\211\257\346\234\254.json"
+?? "apps/agentloop-multi-runtime/custom-skills 2.zip"
+?? "apps/agentloop-multi-runtime/custom-skills 3.zip"
+?? apps/agentloop-multi-runtime/scripts/local-deployment-paths.mjs
+?? apps/agentloop-multi-runtime/src/router/devices/legacy-device-schema.ts
+?? apps/agentloop-multi-runtime/src/router/service/cloud-task-policy.ts
+?? apps/agentloop-multi-runtime/tests/cloud-only-boundary.test.ts
+?? apps/agentloop-multi-runtime/tests/cloud-web-smoke.test.mjs
+?? apps/agentloop-multi-runtime/tests/local-deployment-paths.test.mjs
+?? apps/agentloop-multi-runtime/web/client/state/conversation-runtime-binding.d.ts
+?? apps/agentloop-multi-runtime/web/client/state/conversation-runtime-binding.js
+?? docs/ARTIFACT-ADMISSION-BOUNDARY-20261128.md
+?? docs/ARTIFACT-LIGHT-DELIVERY-IMPLEMENTATION-20261128.md
+?? docs/ARTIFACT-LIGHT-DELIVERY-REVIEW-20261128.md
+?? docs/ARTIFACT-POLICY-TEST-RETIREMENT-20261128.md
+?? docs/CONSUMER-JSON-READ-MIGRATION-20261128.md
+?? docs/DESKTOP-0.1.10-RELEASE-20261127.md
+?? docs/DESKTOP-MANIFEST-V2-ACCEPTANCE-20261127.md
+?? docs/GOAL-EVALUATION-CONTRACT-FAILURE-ANALYSIS-20261128.md
+?? docs/GOAL-EVALUATION-CONTRACT-IMPLEMENTATION-20261128.md
+?? docs/GOAL-EVALUATION-CONTRACT-OPTIMIZATION-20261128.md
+?? docs/HISTORY-ARTIFACT-REFRESH-FIX-20261128.md
+?? docs/KERNEL-CONSUMER-UPDATE-VERIFICATION-20261128.md
+?? docs/KERNEL-READ-TOOLS-OPTIMIZATION-20261128.md
+?? docs/KERNEL-SKILL-INSTRUCTION-LIFECYCLE-20261128.md
+?? docs/KERNEL-TABLE-TOOLS-OPTIMIZATION-20261128.md
+?? docs/MULTI-RUNTIME-DESKTOP-BOUNDARY.md
+?? docs/MULTI-RUNTIME-LIVE-ACCEPTANCE-20261128.md
+?? packages/agentloop-local-runtime/tests/evaluation-contract.test.ts
+?? packages/agentloop/scripts/replay-skill-instruction-lifecycle.mjs
+?? packages/agentloop/src/acceptance/verification-capabilities.ts
+?? packages/agentloop/src/planning/artifact-delivery-contract.ts
+?? packages/agentloop/src/planning/evaluation-contract.ts
+?? packages/agentloop/src/storage/history-artifacts.ts
+?? packages/agentloop/src/tools/table-tools.ts
+?? packages/agentloop/tests/artifact-admission-boundary.test.ts
+?? packages/agentloop/tests/file-read-protocol.test.ts
+?? packages/agentloop/tests/goal-evaluation-contract.test.ts
+?? packages/agentloop/tests/history-artifacts.test.ts
+?? packages/agentloop/tests/light-artifact-delivery.test.ts
+?? packages/agentloop/tests/planning-profile-projection.test.ts
+?? packages/agentloop/tests/skill-instruction-lifecycle.test.ts
+?? packages/agentloop/tests/table-tools.test.ts
+?? packages/agentloop/verification/run-9f15bb4f-fix/
+?? scripts/benchmark-deepseek-thinking.py
+?? scripts/migrate-skill-executors-v2.mjs
+?? scripts/migrate-skill-executors-v2.test.mjs
+?? scripts/stage-desktop-skills-v2.mjs

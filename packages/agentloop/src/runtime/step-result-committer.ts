@@ -1,13 +1,20 @@
+import { createHash } from "node:crypto";
+import { boundResultBindingDigest, boundResultsAvailable } from "./bound-result-preparation.ts";
+import type { RuntimeResultRepository } from "./runtime-result-repository.ts";
 import { AppError } from "../shared/errors.ts";
+import { assertGoalEvaluationContract } from "../planning/evaluation-contract.ts";
 import type { ExecutionPlan, PlanStep, SkillComplianceAssessment, StepEvidence } from "../planning/contracts.ts";
 import type { PlanRepository } from "../planning/plan-repository.ts";
-import { createRuntimeResult, type RuntimeResultRecord, type RuntimeResultRef } from "./runtime-result.ts";
+import { createRuntimeResult, parseRuntimeResultRef, runtimeResultBindingsForStep, type RuntimeResultRecord, type RuntimeResultRef } from "./runtime-result.ts";
 
 /** The only boundary allowed to publish a formal Step result. */
 export class StepResultCommitter {
   private readonly plans: PlanRepository;
 
-  constructor(plans: PlanRepository) {
+  private readonly results?: RuntimeResultRepository;
+
+  constructor(plans: PlanRepository, results?: RuntimeResultRepository) {
+    this.results = results;
     this.plans = plans;
   }
 
@@ -30,6 +37,13 @@ export class StepResultCommitter {
     }
     const assessments = await this.plans.assessments(persistedPlan.id);
     const assessment = assessments.filter((item) => item.stepId === step.id).at(-1);
+    const contract = step.executionBinding.evaluationContract;
+    if (contract !== undefined) {
+      assertGoalEvaluationContract(contract, step.successCriteria, step.executionBinding.artifactTargets ?? []);
+      if (assessment?.evaluationContractDigest !== contract.digest || assessment.criteria.some(criterion => criterion.blocking !== false && !criterion.satisfied)) {
+        throw new AppError("ASSESSMENT_ERROR", "Publication requires satisfied requirements for the current evaluation contract", 409);
+      }
+    }
     const caveated = isCaveatedStepResult(assessment, input.evidence);
     if (assessment === undefined || (!assessment.approved && !caveated)) {
       throw new AppError(
@@ -38,7 +52,28 @@ export class StepResultCommitter {
         409,
       );
     }
-    assertDependencyResultsWereRead(persistedPlan, step, input.evidence.toolCalls);
+    const resultBindings = runtimeResultBindingsForStep(persistedPlan, step);
+    if (resultBindings.length > 0) {
+      const receipt = assessment.boundResultAssessment;
+      const digest = boundResultBindingDigest(persistedPlan, step);
+      const validScope = (scope: import("./bound-result-preparation.ts").BoundResultPreparation["scope"]) =>
+        scope.runId === input.runId && scope.planId === persistedPlan.id && scope.planVersion === persistedPlan.version && scope.stepId === step.id;
+      if (!assessment.approved || !this.results || !receipt || receipt.execution.origin !== "runtime_input"
+        || receipt.evidence.origin !== "assessment_evidence" || !validScope(receipt.execution.scope) || !validScope(receipt.evidence.scope)
+        || receipt.execution.bindingDigest !== digest || receipt.evidence.bindingDigest !== digest
+        || receipt.candidateDigest !== createHash("sha256").update(input.evidence.candidateOutput).digest("hex")
+        || !boundResultsAvailable(receipt.execution) || !boundResultsAvailable(receipt.evidence)) {
+        throw new AppError("ASSESSMENT_ERROR", "Bound Result publication requires a current approved semantic assessment with trusted Runtime input and evidence preparation", 409);
+      }
+      for (const binding of resultBindings) {
+        const entry = receipt.evidence.entries.find(entry => entry.result.resultId === binding.result.resultId);
+        const execution = receipt.execution.entries.find(entry => entry.result.resultId === binding.result.resultId);
+        const current = await this.results.readAuthorized({ ...receipt.evidence.scope, resultId: binding.result.resultId });
+        if (!current || !entry || !execution || execution.integrity !== "verified" || !validPreparedWindows(entry, current)
+          || !validPreparedWindows(execution, current) || current.payload.sha256 !== entry.version
+          || execution.version !== entry.version) throw new AppError("ASSESSMENT_ERROR", "Bound Result authorization, integrity or version changed before publication", 409);
+      }
+    }
     const result = createRuntimeResult({
       kind: "step",
       producer: {
@@ -48,8 +83,15 @@ export class StepResultCommitter {
       },
       value: input.evidence.candidateOutput,
       inputs: uniqueResultRefs([
-        ...dependencyResultRefs(persistedPlan, step),
+        ...resultBindings.map(binding => binding.result),
         ...input.evidence.toolCalls.flatMap((toolCall) => toolCall.resultRef === undefined ? [] : [toolCall.resultRef]),
+        // A Result observation does not publish another Result, but its
+        // original identity remains an input of the answer it supports.
+        ...input.evidence.toolCalls.flatMap((toolCall) => {
+          if (toolCall.isError || toolCall.toolName !== "read_result") return [];
+          const ref = parseRuntimeResultRef(parseRecord(toolCall.result)?.sourceResultRef);
+          return ref === undefined ? [] : [ref];
+        }),
       ]),
       publication: {
         status: "published",
@@ -76,6 +118,7 @@ export function isCaveatedStepResult(
   evidence: Pick<StepEvidence, "completionCaveat">,
 ): boolean {
   if (assessment === undefined) return false;
+  if (assessment.evaluationContractDigest !== undefined && assessment.criteria.some(criterion => criterion.blocking !== false && !criterion.satisfied)) return false;
   const runtimeBoundary = evidence.completionCaveat?.reason === "repair_limit"
     || evidence.completionCaveat?.reason === "evidence_boundary";
   if (runtimeBoundary) return true;
@@ -118,37 +161,6 @@ export function isCaveatedStepResult(
     );
 }
 
-function dependencyResultRefs(plan: ExecutionPlan, step: PlanStep): RuntimeResultRef[] {
-  return step.dependencies.flatMap((dependencyId) => {
-    const result = plan.steps.find((candidate) => candidate.id === dependencyId)?.evidence?.publishedResult;
-    return result === undefined ? [] : [result.ref];
-  });
-}
-
-/** Final publication fence: a dependency Result can contribute only after the current Step read that same opaque identity. */
-function assertDependencyResultsWereRead(
-  plan: ExecutionPlan,
-  step: PlanStep,
-  toolCalls: StepEvidence["toolCalls"],
-): void {
-  const required = dependencyResultRefs(plan, step);
-  if (required.length === 0) return;
-  const consumed = new Set(toolCalls.flatMap((toolCall) => {
-    if (toolCall.isError || toolCall.toolName !== "read_result") return [];
-    const value = parseRecord(toolCall.result);
-    const sourceResultRef = parseRecord(value?.sourceResultRef);
-    const resultId = typeof sourceResultRef?.resultId === "string" ? sourceResultRef.resultId : undefined;
-    return resultId === undefined ? [] : [resultId];
-  }));
-  const unread = required.filter((ref) => !consumed.has(ref.resultId));
-  if (unread.length === 0) return;
-  throw new AppError(
-    "ASSESSMENT_ERROR",
-    `Step result publication requires read_result consumption of dependency Results: ${unread.map((ref) => ref.resultId).join(", ")}`,
-    409,
-  );
-}
-
 function parseRecord(value: unknown): Record<string, unknown> | undefined {
   if (typeof value === "string") {
     try {
@@ -165,4 +177,15 @@ function parseRecord(value: unknown): Record<string, unknown> | undefined {
 function uniqueResultRefs(refs: readonly RuntimeResultRef[]): RuntimeResultRef[] {
   const unique = new Map(refs.map((ref) => [ref.resultId, ref]));
   return [...unique.values()];
+}
+
+function validPreparedWindows(entry: import("./bound-result-preparation.ts").BoundResultPreparation["entries"][number], result: RuntimeResultRecord): boolean {
+  if (entry.version !== result.payload.sha256 || entry.characters !== result.payload.characters || entry.integrity !== "verified") return false;
+  let end = 0;
+  for (const window of [...entry.windows].sort((a, b) => a.offset - b.offset)) {
+    if (!Number.isInteger(window.offset) || window.offset < 0 || window.end !== window.offset + window.content.length
+      || window.content !== result.payload.content.slice(window.offset, window.end)) return false;
+    if (window.offset <= end) end = Math.max(end, window.end);
+  }
+  return !entry.complete || end === result.payload.characters;
 }

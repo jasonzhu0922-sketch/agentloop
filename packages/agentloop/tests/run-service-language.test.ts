@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ModelAdapter } from "../src/runtime/contracts.ts";
-import { DEFAULT_MAX_STEPS, DEFAULT_RUNNER_SYSTEM_PROMPT, MAX_SUPPORTED_STEP_TURNS, recoveryTargetBinding, repairLeafForFailedBoundary, RunService, selectPlanningSkillRoles } from "../src/runtime/run-service.ts";
+import { DEFAULT_MAX_STEPS, DEFAULT_RUNNER_SYSTEM_PROMPT, MAX_SUPPORTED_STEP_TURNS, memorySettlementCommitRef, recoveryTargetBinding, repairLeafForFailedBoundary, RunService, selectPlanningSkillRoles } from "../src/runtime/run-service.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import type { PrivateSkill } from "../src/skills/skill-service.ts";
 import { AppDatabase } from "../src/storage/database.ts";
 import { classifyTaskIntent, understandTask } from "../src/runtime/task-intent.ts";
+import type { AgentLoopMemoryPlugin, ExplicitMemoryCommitRequest, PlanningMemoryProjection } from "../src/runtime/memory-plugin.ts";
 import {
   approvingTestAssessor,
   singleStepTestPlanner,
@@ -33,41 +34,272 @@ test("Evidence strength, output format and available web tools do not select the
   assert.ok(mixed.researchPolicy);
 });
 
-for (const explicitlyNamed of [false, true]) {
-  test(`intent resolution does not inherit source scope while Planner retains the catalog (explicit=${explicitlyNamed})`, async () => {
-    const database = new AppDatabase(":memory:");
-    let planned = false;
-    try {
-      const skills = new SkillService(database);
-      const source = await skills.create("owner", { name: "records-source", description: "REGISTRY-SCOPE-ONLY",
-        instructions: "SOURCE-WORKFLOW-TEMPLATE" });
-      const goal = `${explicitlyNamed ? "使用 records-source 作为来源之一，" : ""}查询示例公司的董事长和总裁是谁。`;
-      const runs = new RunService({ database, skills,
-        modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
-          assert.ok(request.runId.startsWith("conversation-turn:"));
-          const context = request.runtimeContext?.content ?? "";
-          const data = JSON.parse(context.split("\n")[1]);
-          assert.deepEqual(data.availableSkills, explicitlyNamed ? [{ id: source.id, name: source.name }] : []);
-          assert.doesNotMatch(context, /REGISTRY-SCOPE-ONLY|SOURCE-WORKFLOW-TEMPLATE/);
-          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
-            mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-            taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "lookup", requiresExecution: true,
-              deliverables: [{ targetId: "answer", purpose: goal, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
-            evidenceStrategy: "source_grounded", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
+test("Run resolves a structured preference before committing Local Memory", async () => {
+  const database = new AppDatabase(":memory:");
+  const skills = new SkillService(database);
+  let resolverFinished = false;
+  let commitRequest: ExplicitMemoryCommitRequest | undefined;
+  let responseProjectionApplied = false;
+  const memory: AgentLoopMemoryPlugin = {
+    name: "test-memory",
+    commitExplicit: async (input) => {
+      assert.equal(resolverFinished, true);
+      commitRequest = input;
+      return { kind: "not_applicable" };
+    },
+    recall: async () => ({
+      schema: "agentloop.memoryProjection/v1",
+      id: "projection-test",
+      runId: "run-test",
+      target: "response",
+      memoryEpoch: 1,
+      memoryRevisionIds: ["revision-test"],
+      retrievalReasons: ["preference:interaction.address"],
+      contentHash: "hash-test",
+      createdAt: 1,
+      expiresAt: 2,
+      guidance: { preferredAddress: "俊爷" },
+      promptMarkdown: "称呼偏好：俊爷",
+    }),
+    enqueueSettlement: async () => ({ kind: "enqueued", settlementJobId: "settlement-test", enqueuedAt: 1 }),
+  };
+  const input = "你以后回复我都称呼我为俊爷";
+  try {
+    const runs = new RunService({
+      database,
+      skills,
+      memory,
+      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
+        assert.ok(request.runId.startsWith("conversation-turn:"));
+        resolverFinished = true;
+        return {
+          content: "",
+          finishReason: "tool_calls",
+          toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
+            mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: input,
+            taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: false,
+              deliverables: [{ targetId: "answer", purpose: input, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
+            evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
+            memoryAction: "commit",
+            memoryIntents: [{ schema: "agentloop.memoryIntentCandidate/v1", kind: "preference", subtype: "interaction.address", canonicalKey: "interaction.address",
+              value: { preferredAddress: "俊爷" }, sourceQuote: input, persistenceIntent: "explicit", sensitivity: "normal", applicationTargets: ["response", "human_loop"], confidence: 0.99 }],
+            requiredCapabilityReferences: [],
+          } }],
+        };
+      } }),
+      plannerFactory: () => ({ plan: async (task) => {
+        responseProjectionApplied = task.memoryProjection?.target === "response"
+          && task.memoryProjection.promptMarkdown.includes("俊爷");
+        throw new Error("planner-boundary-observed");
+      } }),
+    });
+    await assert.rejects(runs.executeConversation("owner", input), /Run failed/);
+    assert.equal(commitRequest?.memoryIntents?.[0]?.value.preferredAddress, "俊爷");
+    assert.equal(responseProjectionApplied, true);
+  } finally {
+    await database.close();
+  }
+});
+
+test("a response cannot pass assessment with a false Memory receipt when the commit was not saved", async () => {
+  const database = new AppDatabase(":memory:");
+  const input = "以后我会称呼你为玄武，玄武是你的名字，知道吗？";
+  let executionAttempts = 0;
+  let assessedNotSaved = false;
+  const memory: AgentLoopMemoryPlugin = {
+    name: "rejecting-memory",
+    commitExplicit: async () => ({ kind: "not_applicable" }),
+    recall: async () => undefined,
+    enqueueSettlement: async () => ({ kind: "enqueued", settlementJobId: "settlement", enqueuedAt: 1 }),
+  };
+  try {
+    const runs = new RunService({
+      database,
+      skills: new SkillService(database),
+      memory,
+      plannerFactory: singleStepTestPlanner,
+      assessorFactory: () => ({ assess: async (assessmentInput) => {
+        assert.equal(assessmentInput.currentTurnMemoryCommit?.status, "not_saved");
+        assessedNotSaved = true;
+        const falseReceipt = assessmentInput.evidence.candidateOutput.includes("已经记住");
+        return {
+          id: `assessment-${assessmentInput.attempt}`,
+          planId: assessmentInput.planId,
+          stepId: assessmentInput.step.id,
+          attempt: assessmentInput.attempt,
+          approved: !falseReceipt,
+          criteria: assessmentInput.step.successCriteria.map((criterion) => ({
+            criterionId: criterion.id,
+            blocking: criterion.blocking ?? true,
+            satisfied: !falseReceipt,
+            rationale: falseReceipt ? "The Runtime did not persist the requested Memory." : "The response accurately reports that persistence did not succeed.",
+            evidenceRefs: ["candidateOutput"],
+          })),
+          skills: [],
+          evidenceDigest: `memory-outcome-${assessmentInput.attempt}`,
+          feedback: falseReceipt ? "Do not claim that the Memory was saved; report the Runtime persistence outcome accurately." : "",
+          createdAt: Date.now(),
+        };
+      } }),
+      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
+        if (request.runId.startsWith("conversation-turn:")) {
+          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
+            mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: input,
+            taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: false,
+              deliverables: [{ targetId: "answer", purpose: input, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
+            evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
+            memoryAction: "commit", memoryIntents: [{
+              schema: "agentloop.memoryIntentCandidate/v1", kind: "preference", subtype: "interaction.assistant_name", canonicalKey: "interaction.assistant_name",
+              value: { subject: "assistant", name: "玄武" }, sourceQuote: input, persistenceIntent: "future_oriented",
+              sensitivity: "normal", applicationTargets: ["response", "human_loop"], confidence: 1,
+            }], requiredCapabilityReferences: [],
           } }] };
-        } }),
-        plannerFactory: () => ({ plan: async (task) => {
-          assert.equal(task.canonicalState.intent.userInput, goal);
-          assert.ok(task.capabilityRecovery?.availableSkills.some((skill) => skill.id === source.id && skill.description === "REGISTRY-SCOPE-ONLY"));
-          planned = true;
-          throw new Error("planner-boundary-observed");
-        } }),
-      });
-      await assert.rejects(runs.executeConversation("owner", goal));
-      assert.equal(planned, true);
-    } finally { database.close(); }
-  });
-}
+        }
+        assert.match(request.runtimeContext?.content ?? "", /status: not_saved/u);
+        executionAttempts += 1;
+        return {
+          content: executionAttempts === 1 ? "好的，我已经记住了，我叫玄武。" : "我理解你希望称呼我为玄武，但这次没有保存成功。",
+          finishReason: "stop",
+          toolCalls: [],
+        };
+      } }),
+    });
+    const run = await runs.executeConversation("owner", input);
+    assert.equal(run.status, "completed");
+    assert.equal(run.output, "我理解你希望称呼我为玄武，但这次没有保存成功。");
+    assert.equal(executionAttempts, 2);
+    assert.equal(assessedNotSaved, true);
+    assert.ok((await runs.events("owner", run.id)).some((event) => event.type === "memory.explicit_commit_outcome"
+      && event.data.status === "not_saved"));
+  } finally {
+    await database.close();
+  }
+});
+
+test("response assessment receives confirmed local Memory facts used by the reply", async () => {
+  const database = new AppDatabase(":memory:");
+  const input = "我的邮箱是什么";
+  let assessed = false;
+  const memory: AgentLoopMemoryPlugin = {
+    name: "test-memory",
+    commitExplicit: async () => ({ kind: "not_applicable" }),
+    recall: async () => ({
+      schema: "agentloop.memoryProjection/v1",
+      id: "email-projection",
+      runId: "run-test",
+      target: "response",
+      memoryEpoch: 1,
+      memoryRevisionIds: ["email-revision"],
+      retrievalReasons: ["fact:contact.email"],
+      contentHash: "email-hash",
+      createdAt: 1,
+      expiresAt: 2,
+      guidance: {},
+      facts: [{
+        memoryRevisionId: "email-revision",
+        subtype: "contact.email",
+        value: { email: "12875549@qq.com" },
+        stale: false,
+      }],
+      promptMarkdown: "已确认事实（contact.email）：{\"email\":\"12875549@qq.com\"}",
+    }),
+    enqueueSettlement: async () => ({ kind: "enqueued", settlementJobId: "settlement-test", enqueuedAt: 1 }),
+  };
+  try {
+    const runs = new RunService({
+      database,
+      skills: new SkillService(database),
+      memory,
+      modelFactory: () => ({
+        limits: TEST_MODEL_LIMITS,
+        complete: async (request) => {
+          if (request.phase === "planning") {
+            return {
+              content: "",
+              finishReason: "tool_calls",
+              toolCalls: [{
+                id: "intent",
+                name: "resolve_conversation_turn",
+                arguments: {
+                  mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: input,
+                  taskIntent: {
+                    schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: false,
+                    deliverables: [{ targetId: "email", purpose: input, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }],
+                  },
+                  evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
+                  memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+                },
+              }],
+            };
+          }
+          if (request.phase === "assessment") {
+            assessed = true;
+            assert.match(request.runtimeContext?.content ?? "", /confirmedResponseMemory/);
+            assert.match(request.runtimeContext?.content ?? "", /12875549@qq\.com/);
+            return {
+              content: "",
+              finishReason: "tool_calls",
+              toolCalls: [{
+                id: "assessment",
+                name: "submit_assessment",
+                arguments: {
+                  criteria: [
+                    { criterionId: "answered", satisfied: true, rationale: "The reply is non-empty.", evidenceRefs: ["candidateOutput"], contractCheck: { status: "valid", rationale: "The user asked for an answer." } },
+                    { criterionId: "delivery_target:email", satisfied: true, rationale: "The reply matches the confirmed contact.email fact.", evidenceRefs: ["email-revision"], contractCheck: { status: "valid", rationale: "The target matches the user request." } },
+                  ],
+                  skills: [], feedback: "", failedBoundary: null,
+                },
+              }],
+            };
+          }
+          return { content: "你的邮箱是 12875549@qq.com。", finishReason: "stop", toolCalls: [] };
+        },
+      }),
+    });
+    const run = await runs.executeConversation(testOwner().user.id, input);
+    assert.equal(run.status, "completed");
+    assert.equal(run.output, "你的邮箱是 12875549@qq.com。");
+    assert.equal(assessed, true);
+  } finally {
+    await database.close();
+  }
+});
+
+test("Memory settlement uses the committed Runtime result reference", () => {
+  assert.equal(memorySettlementCommitRef("run-1", {
+    status: "completed",
+    reasonCode: "plan_assessed_and_completed",
+    committedAt: 100,
+    result: {
+      schema: "agentloop.runtimeResult/v1",
+      ref: { schema: "agentloop.resultRef/v1", resultId: "rr_00000000-0000-4000-8000-000000000001" },
+      kind: "run",
+      producer: { runId: "run-1", planId: "plan-1" },
+      inputs: [],
+      publication: { status: "published" },
+      payload: { content: "ok", contentFormat: "text", characters: 2, bytes: 2, sha256: "hash" },
+      createdAt: 100,
+    },
+  }), "rr_00000000-0000-4000-8000-000000000001");
+  assert.equal(memorySettlementCommitRef("run-2", {
+    status: "failed",
+    reasonCode: "MODEL_ERROR",
+    committedAt: 200,
+  }), "run-2:200");
+});
+
+test("explicit Skill selection survives support, QA, source and absent role metadata", () => {
+  for (const role of ["support", "qa", "source_provider", "primary_builder", undefined] as const) {
+    const skill = { id: "discovered:requested-analysis", name: "requested-analysis", description: "Execute the requested package workflow.",
+      ...(role ? { agentLoop: { roles: [role], artifactKinds: ["none"], sourceKinds: [], qaKinds: [] } } : {}),
+    } as PrivateSkill;
+    const understanding = understandTask({ objective: "请使用 requested-analysis 完成本次查询并报告结果。", evidenceDemand: "source_grounded" });
+    const selected = selectPlanningSkillRoles([skill], understanding, []);
+    assert.equal(selected.length, 1, `explicit selection lost for ${role}`);
+    assert.equal(selected[0]!.skill.id, skill.id);
+    assert.equal(selected[0]!.selection.role, role ?? "support");
+  }
+});
 
 test("source-grounded lookup does not nominate every no-artifact primary builder", () => {
   const registry = {
@@ -134,6 +366,50 @@ test("source-grounded lookup does not nominate every no-artifact primary builder
     id: registry.id,
     role: "source_provider",
   }]);
+});
+
+test("planning Memory suggestions are applied before Skill selection but only for eligible catalog Skills", () => {
+  const currentSkill = {
+    id: "discovered:current-analysis",
+    name: "current-analysis",
+    description: "Analyze sales data and summarize the current business result.",
+    agentLoop: {
+      roles: ["primary_builder"], artifactKinds: ["none"], sourceKinds: [], qaKinds: [],
+      semanticTags: ["sales-analysis"],
+    },
+  } as PrivateSkill;
+  const historicalSkill = {
+    id: "discovered:historical-analysis",
+    name: "historical-analysis",
+    description: "Analyze business data and summarize reusable historical patterns.",
+    agentLoop: {
+      roles: ["primary_builder"], artifactKinds: ["none"], sourceKinds: [], qaKinds: [],
+      semanticTags: ["business-analysis"],
+    },
+  } as PrivateSkill;
+  const understanding = understandTask({ objective: "分析销售数据并输出结论", evidenceDemand: "none" });
+  const projection = {
+    schema: "agentloop.memoryProjection/v1",
+    target: "planner",
+    planningPriors: [{
+      schema: "agentloop.planningPrior/v1",
+      source: "experience_procedure",
+      applicability: "同类销售数据分析任务",
+      strategy: "优先复用历史分析 Skill",
+      suggestedSteps: [],
+      skillSuggestions: [historicalSkill.id],
+      evidenceExpectations: [],
+      warnings: [],
+      confidence: 0.9,
+      sourceRefs: ["memory-revision-1"],
+    }],
+  } as unknown as PlanningMemoryProjection;
+
+  const withoutMemory = selectPlanningSkillRoles([currentSkill, historicalSkill], understanding, []);
+  const withMemory = selectPlanningSkillRoles([currentSkill, historicalSkill], understanding, [], [], projection);
+
+  assert.equal(withoutMemory[0]?.skill.id, currentSkill.id);
+  assert.equal(withMemory[0]?.skill.id, historicalSkill.id);
 });
 
 test("recovery plan projection retains canonical delivery target ownership", () => {

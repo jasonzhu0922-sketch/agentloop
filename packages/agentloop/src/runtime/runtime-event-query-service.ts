@@ -12,11 +12,11 @@ export interface StoredRunEvent {
  * recovery, while externally reachable reads are authorized and sanitized.
  */
 export class RuntimeEventQueryService {
-  private readonly runs: Pick<RunRepository, "eventsByRun"> & Partial<Pick<RunRepository, "latestEventByRun">>;
+  private readonly runs: Pick<RunRepository, "eventsByRun"> & Partial<Pick<RunRepository, "eventsByRunAfter" | "latestEventByRun">>;
   private readonly authorizeRun: (actorUserId: string, runId: string) => Promise<void>;
 
   constructor(input: {
-    readonly runs: Pick<RunRepository, "eventsByRun"> & Partial<Pick<RunRepository, "latestEventByRun">>;
+    readonly runs: Pick<RunRepository, "eventsByRun"> & Partial<Pick<RunRepository, "eventsByRunAfter" | "latestEventByRun">>;
     readonly authorizeRun: (actorUserId: string, runId: string) => Promise<void>;
   }) {
     this.runs = input.runs;
@@ -26,6 +26,15 @@ export class RuntimeEventQueryService {
   async list(actorUserId: string, runId: string): Promise<StoredRunEvent[]> {
     await this.authorizeRun(actorUserId, runId);
     return (await this.storedForRun(runId)).map(publicRunEvent);
+  }
+
+  async listAfter(actorUserId: string, runId: string, afterSeq: number): Promise<StoredRunEvent[]> {
+    await this.authorizeRun(actorUserId, runId);
+    if (!Number.isSafeInteger(afterSeq) || afterSeq < 0) throw new TypeError("Run event cursor is invalid");
+    const rows = this.runs.eventsByRunAfter === undefined
+      ? (await this.runs.eventsByRun(runId)).filter((row) => row.seq > afterSeq)
+      : await this.runs.eventsByRunAfter(runId, afterSeq);
+    return eventsFromRows(rows).map(publicRunEvent);
   }
 
   async latest(actorUserId: string, runId: string): Promise<StoredRunEvent | undefined> {
@@ -46,9 +55,38 @@ export class RuntimeEventQueryService {
 }
 
 export function publicRunEvent(event: StoredRunEvent): StoredRunEvent {
-  if (!("privateReasoningContent" in event.data)) return event;
   const { privateReasoningContent: _privateReasoningContent, ...data } = event.data;
+  if ((event.type === "assistant.streaming" || event.type === "assistant.committed") && typeof data.content === "string") {
+    return { ...event, data: { ...data, content: publicAssistantContent(data.content) } };
+  }
   return { ...event, data };
+}
+
+// Model output can echo server-owned evidence or provider framing. These are
+// not assistant prose. Streaming events are cumulative snapshots, so withhold
+// an incomplete opening marker and an unfinished record until the next one.
+function publicAssistantContent(content: string): string {
+  const open = "<runtime_evidence_record";
+  const close = "</runtime_evidence_record>";
+  let result = content;
+  for (;;) {
+    const start = result.toLowerCase().indexOf(open);
+    if (start < 0) break;
+    const end = result.toLowerCase().indexOf(close, start + open.length);
+    result = result.slice(0, start) + (end < 0 ? "" : result.slice(end + close.length));
+    if (end < 0) break;
+  }
+  const controls = ["<|begin_of_sentence|>", "<｜begin▁of▁sentence｜>"];
+  for (const control of controls) result = result.split(control).join("");
+  for (const marker of [open, ...controls]) {
+    for (let length = Math.min(marker.length - 1, result.length); length > 0; length--) {
+      if (result.slice(-length).toLowerCase() === marker.slice(0, length).toLowerCase()) {
+        result = result.slice(0, -length);
+        break;
+      }
+    }
+  }
+  return result;
 }
 
 function eventsFromRows(rows: readonly RunEventRow[]): StoredRunEvent[] {

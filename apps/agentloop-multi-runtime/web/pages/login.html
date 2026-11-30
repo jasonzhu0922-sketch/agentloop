@@ -3,17 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/png" href="/assets/xuanwu-mascot-icon.png" />
     <title>登录 AgentLoop</title>
-    <link rel="stylesheet" href="./pages/login.css" />
+    <link rel="stylesheet" href="/pages/login.css" />
+    <link rel="stylesheet" href="/styles/xuanwu.css" />
   </head>
   <body>
     <main class="auth-page">
       <section class="auth-intro" aria-label="AgentLoop 产品说明">
-        <div class="brand"><span class="logo">A</span><strong>AgentLoop</strong></div>
+        <div class="brand"><img class="logo logo-image" src="/assets/xuanwu-mascot-icon.png" alt="玄武" /><strong>AgentLoop</strong></div>
         <div class="intro-copy">
-          <p class="eyebrow">UNIFIED RUNTIME</p>
-          <h1>云边一体<br />安全自主把控</h1>
-          <p>自主切换运行时，严控本机数据上云。</p>
+          <p class="eyebrow">CLOUD RUNTIME</p>
+          <h1>云端协作<br />多 Runtime 执行</h1>
+          <p>统一管理云端会话、任务进度与交付产物。</p>
         </div>
       </section>
       <section class="auth-card-wrap">
@@ -23,11 +25,11 @@
           <label>密码<input id="auth-password" type="password" autocomplete="current-password" placeholder="至少 12 位" minlength="12" required /></label>
           <p id="auth-error" class="auth-error" role="alert" hidden></p>
           <button id="auth-submit" class="auth-submit" type="submit">登录</button>
-          <p class="auth-switch"><span id="auth-switch-copy">还没有账号？</span> <a id="auth-mode-toggle" href="./register">创建账号</a></p>
+          <p class="auth-switch"><span id="auth-switch-copy">还没有账号？</span> <a id="auth-mode-toggle" href="/register">创建账号</a></p>
         </form>
       </section>
     </main>
-    <script src="./runtime-config.js"></script>
-    <script type="module" src="./pages/login.js"></script>
+    <script src="/runtime-config.js"></script>
+    <script type="module" src="/pages/login.js"></script>
   </body>
 </html>

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
@@ -17,6 +17,7 @@ import {
   parseBaiduResults,
   parseRssItems,
 } from "../src/tools/web-tools.ts";
+import { renderWebPage } from "../src/tools/web-render.ts";
 
 const workspaceRoot = mkdtempSync(join(tmpdir(), "web-tools-refs-"));
 after(() => rmSync(workspaceRoot, { recursive: true, force: true }));
@@ -64,6 +65,66 @@ test("webfetch accepts http(s) targets and validates format", () => {
   const allowed = registry.materialize(grant(["webfetch"]));
   const text = allowed.prepare({ id: "fetch-text", name: "webfetch", arguments: { url: "http://127.0.0.1:8787/x", format: "text" } });
   assert.deepEqual(text.input, { url: "http://127.0.0.1:8787/x", format: "text" });
+});
+
+test("webfetch rejects HTTP redirects to private targets before requesting them", async () => {
+  const originalFetch = globalThis.fetch;
+  const requested: string[] = [];
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    requested.push(String(input));
+    return new Response(null, { status: 302, headers: { location: "http://127.0.0.1/private" } });
+  }) as typeof fetch;
+  try {
+    const allowed = new ToolRegistry(createWebTools()).materialize(grant(["webfetch"]));
+    const prepared = allowed.prepare({ id: "redirect-private", name: "webfetch", arguments: { url: "https://example.com/" } });
+    await assert.rejects(() => prepared.tool.execute(grantContext(["webfetch"]), prepared.input), /private/);
+    assert.deepEqual(requested, ["https://example.com/"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+const chromeAvailable = process.platform === "darwin"
+  ? existsSync("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+  : process.platform === "win32"
+    ? [process.env.PROGRAMFILES, process.env["PROGRAMFILES(X86)"], process.env.LOCALAPPDATA].some(root => root !== undefined && existsSync(join(root, "Google", "Chrome", "Application", "chrome.exe")))
+    : ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable"].some(existsSync);
+
+test("browser rendering executes scripts and reads dynamically fetched content", { skip: !chromeAvailable }, async () => {
+  const server = createServer((req, res) => {
+    if (req.url === "/data") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ message: "dynamic article content" }));
+    } else {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end('<html><body><main id="article"></main><script>fetch("/data").then(r => r.json()).then(x => document.querySelector("#article").textContent = x.message)</script></body></html>');
+    }
+  });
+  await listen(server);
+  try {
+    const port = (server.address() as AddressInfo).port;
+    const allowed = new ToolRegistry(createWebTools({ allowPrivateTargets: true })).materialize(grant(["webfetch"]));
+    const prepared = allowed.prepare({ id: "render-dynamic", name: "webfetch", arguments: { url: `http://127.0.0.1:${port}/`, render: "browser" } });
+    const result = await prepared.tool.execute(grantContext(["webfetch"]), prepared.input) as { content: string; renderMode: string; renderIncomplete: boolean };
+    assert.match(result.content, /dynamic article content/);
+    assert.equal(result.renderMode, "browser");
+    assert.equal(result.renderIncomplete, false);
+  } finally {
+    await close(server);
+  }
+});
+
+test("browser rendering blocks private destinations before connecting", { skip: !chromeAvailable }, async () => {
+  let hits = 0;
+  const server = createServer((_req, res) => { hits++; res.end("private"); });
+  await listen(server);
+  try {
+    const port = (server.address() as AddressInfo).port;
+    await assert.rejects(() => renderWebPage(`http://127.0.0.1:${port}/`, { timeoutMs: 5000, allowPrivateTargets: false }));
+    assert.equal(hits, 0);
+  } finally {
+    await close(server);
+  }
 });
 
 test("websearch parse bounds the result count", () => {
@@ -152,6 +213,58 @@ test("search API responses share charset decoding and reject corrupt text instea
     assert.equal(result.results[0]?.title, "中文公告");
     assert.equal(hits, 2);
   } finally { await close(server); }
+});
+
+test("Bocha search uses its request contract and preserves backend provenance", async () => {
+  let body: Record<string, unknown> | undefined;
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(Buffer.from(chunk));
+    body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+    res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify({
+      code: 200,
+      data: { webPages: { value: [{ name: "冯国璋人物资料", url: "https://wenwen.sogou.com/z/q1", snippet: "代理大总统与直系首领" }] } },
+    }));
+  });
+  await listen(server);
+  try {
+    const port = (server.address() as AddressInfo).port;
+    const allowed = new ToolRegistry(createWebTools({ searchEndpoint: `http://127.0.0.1:${port}/v1/web-search`, searchProvider: "bocha", searchApiKey: "bocha-test-key" })).materialize(grant(["websearch"]));
+    const prepared = allowed.prepare({ id: "bocha-search", name: "websearch", arguments: { query: "冯国璋 代理大总统 直系", numResults: 8 } });
+    const result = await prepared.tool.execute(grantContext(["websearch"]), prepared.input) as {
+      backend: string;
+      returned: number;
+      results: Array<{ discoveryOnly?: boolean; qualitySignals?: string[] }>;
+      evidenceReceipt: { backend?: string };
+    };
+    assert.deepEqual(body, { query: "冯国璋 代理大总统 直系", count: 8, freshness: "noLimit", summary: true });
+    assert.equal(result.backend, "bocha");
+    assert.equal(result.returned, 1);
+    assert.equal(result.results[0]?.discoveryOnly, true);
+    assert.deepEqual(result.results[0]?.qualitySignals, ["qa_or_aggregator"]);
+    assert.equal(result.evidenceReceipt.backend, "bocha");
+  } finally { await close(server); }
+});
+
+test("search endpoint errors retain the provider reason without exposing credentials", async () => {
+  const originalFetch = globalThis.fetch;
+  const responses = [
+    new Response(JSON.stringify({ code: "403", message: "You do not have enough money or package quota" }), { status: 403 }),
+    new Response(JSON.stringify({ error: { message: "Invalid key bocha-test-key; Bearer another-secret at https://example.test/?token=secret" } }), { status: 401 }),
+    new Response("<html>private diagnostic page</html>", { status: 502 }),
+  ];
+  globalThis.fetch = (async () => responses.shift() as Response) as typeof fetch;
+  try {
+    const allowed = new ToolRegistry(createWebTools({ searchEndpoint: "https://example.test/search", searchProvider: "bocha", searchApiKey: "bocha-test-key" })).materialize(grant(["websearch"]));
+    const prepared = allowed.prepare({ id: "provider-error", name: "websearch", arguments: { query: "provider error regression" } });
+    const execute = () => prepared.tool.execute(grantContext(["websearch"]), prepared.input);
+    await assert.rejects(execute(), /HTTP 403: You do not have enough money or package quota/);
+    await assert.rejects(execute(), (error: unknown) => error instanceof Error
+      && /HTTP 401: Invalid key \[REDACTED\]/.test(error.message)
+      && !/bocha-test-key|another-secret|token=secret/.test(error.message));
+    await assert.rejects(execute(), (error: unknown) => error instanceof Error && error.message === "Search endpoint returned HTTP 502");
+  } finally { globalThis.fetch = originalFetch; }
 });
 
 test("extractRedirectTarget detects JavaScript and meta-refresh redirects", () => {

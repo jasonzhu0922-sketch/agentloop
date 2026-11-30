@@ -1,8 +1,92 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { InMemoryResponsesReasoningContinuationStore, OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";
-import { completeWithRequestTelemetry, completeWithStreaming } from "../src/runtime/model-streaming.ts";
+import { completeWithRequestTelemetry, completeWithStreaming, modelInvocationComposition } from "../src/runtime/model-streaming.ts";
 import type { ModelStreamRawCaptureInput } from "../src/runtime/contracts.ts";
+
+test("model request composition measures neutral context categories without copying their contents", () => {
+  const runtimeContent = JSON.stringify({ deliveryFacts: [{ targetId: "target-a", accepted: true }], state: "ready" });
+  const skillContent = JSON.stringify({ schema: "example.skill/v1", instructions: "Use persisted facts." });
+  const resultContent = JSON.stringify({
+    resultRef: { schema: "agentloop.resultRef/v1", resultId: "rr-example" },
+    deliveryFacts: [{ targetId: "target-a", sourceRef: "rr-example" }],
+  });
+  const assistantToolCalls = [{ id: "skill-1", name: "load_skill", arguments: { id: "example" } }];
+  const toolDefinitions = [{ name: "read_result", description: "Read persisted Result", inputSchema: { type: "object" } }];
+  const composition = modelInvocationComposition({
+    runId: "composition-run",
+    phase: "assessment",
+    systemPrompt: "Assess the evidence.",
+    runtimeContext: { id: "context-1", phase: "assessment", content: runtimeContent },
+    messages: [
+      { role: "user", content: "Assess this delivery." },
+      { role: "assistant", content: "I will inspect it.", toolCalls: assistantToolCalls },
+      { role: "tool", toolCallId: "skill-1", name: "load_skill", content: skillContent, isError: false },
+      { role: "tool", toolCallId: "result-1", name: "read_result", content: resultContent, isError: false },
+    ],
+    tools: toolDefinitions,
+  });
+
+  assert.equal(composition.phase, "assessment");
+  assert.deepEqual(composition.componentCharacters, {
+    systemPrompt: 20,
+    toolSchemas: JSON.stringify(toolDefinitions).length,
+    runtimeContext: runtimeContent.length,
+    userMessages: 21,
+    assistantText: "I will inspect it.".length,
+    assistantReasoning: 0,
+    assistantToolArguments: JSON.stringify({ id: "example" }).length,
+    skillResults: skillContent.length,
+    otherToolResults: resultContent.length,
+  });
+  assert.deepEqual(composition.componentReferences, {
+    systemPrompt: 1, toolSchemas: 1, runtimeContext: 1, userMessages: 1, assistantText: 1,
+    assistantReasoning: 0, assistantToolArguments: 1, skillResults: 1, otherToolResults: 1,
+  });
+  assert.equal(composition.totalCharacters, Object.values(composition.componentCharacters as Record<string, number>).reduce((sum, value) => sum + value, 0));
+  assert.equal(composition.totalEstimatedTokens, Object.values(composition.componentEstimatedTokens as Record<string, number>).reduce((sum, value) => sum + value, 0));
+  assert.deepEqual(composition.runtimeContextDiagnostics, {
+    deliveryFacts: { characters: JSON.stringify([{ targetId: "target-a", accepted: true }]).length, references: 1 },
+  });
+  assert.equal(JSON.stringify(composition).includes("Use persisted facts."), false);
+  assert.equal(JSON.stringify(composition).includes("rr-example"), false);
+});
+
+for (const Model of [OpenAICompatibleModel, ResponsesModel]) {
+  test(`${Model.name} forwards external tool schemas without rewriting references, unions or literal values`, async () => {
+    const schema = {
+      $id: "https://schemas.example.test/lookup",
+      $defs: { filter: { type: ["object", "null"], additionalProperties: false,
+        required: ["value"], properties: { value: { type: "string" } } } },
+      type: "object",
+      properties: {
+        filter: { $ref: "#/$defs/filter" },
+        type: { type: "string", default: "object" },
+        data: { const: { type: ["array", "null"], items: { type: "string" } } },
+      },
+    };
+    const original = structuredClone(schema);
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      const tool = Model === ResponsesModel ? body.tools[0] : body.tools[0].function;
+      assert.deepEqual(tool.parameters, original);
+      assert.equal(tool.strict, undefined);
+      return new Response(JSON.stringify(Model === ResponsesModel
+        ? { status: "completed", output_text: "done" }
+        : { choices: [{ finish_reason: "stop", message: { content: "done" } }] }),
+      { headers: { "content-type": "application/json" } });
+    };
+    try {
+      const model = new Model({ baseUrl: "https://models.example.test/v1", apiKey: "test-secret", model: "test-model",
+        contextWindowTokens: 128_000, maxOutputTokens: 8_192, maxAttempts: 1 });
+      const result = await model.complete({ runId: "external-schema", phase: "execution", systemPrompt: "Use the supplied tool if needed.",
+        messages: [{ role: "user", content: "Check status" }], tools: [{ name: "lookup", description: "Lookup", inputSchema: schema }] });
+      assert.equal(result.content, "done");
+      assert.deepEqual(schema, original);
+    } finally { globalThis.fetch = originalFetch; }
+  });
+}
 
 for (const Model of [OpenAICompatibleModel, ResponsesModel]) {
   for (const scenario of ["json", "stream", "http-error", "invalid-json", "stream-error", "no-request-id", "gateway-only-json", "gateway-only-stream"] as const) {
@@ -140,6 +224,21 @@ test("OpenAI-compatible adapter maps server-configured requests and tool calls",
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("OpenAI-compatible adapter preserves provider cache token details separately from totals", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    choices: [{ finish_reason: "stop", message: { content: "cached" } }],
+    usage: { prompt_tokens: 10, completion_tokens: 2, prompt_tokens_details: { cached_tokens: 6 } },
+  }), { headers: { "content-type": "application/json" } });
+  try {
+    const model = new OpenAICompatibleModel({ baseUrl: "https://models.example.test/v1", apiKey: "test-secret",
+      model: "test-model", contextWindowTokens: 128_000, maxOutputTokens: 8_192, maxAttempts: 1 });
+    const result = await model.complete({ runId: "cache-usage", phase: "execution", systemPrompt: "System",
+      messages: [{ role: "user", content: "Check cache usage" }], tools: [] });
+    assert.deepEqual(result.usage, { inputTokens: 10, outputTokens: 2, inputTokensNoCache: 4, cacheReadInputTokens: 6 });
+  } finally { globalThis.fetch = originalFetch; }
 });
 
 test("OpenAI-compatible streaming persists an anomalous finish-only SSE capture and receipt", async () => {
@@ -695,7 +794,10 @@ test("OpenAI-compatible adapter renders prior tool execution as non-replayable s
     });
 
     const messages = capturedBody?.messages as Array<Record<string, unknown>>;
-    assert.deepEqual(messages, [
+    const history = JSON.parse(String(messages[2].content));
+    assert.equal(history.schema, "agentloop.historicalToolExchange/v1");
+    assert.deepEqual(history.toolCalls, [{ id: "call-1", name: "inspect", arguments: { path: "weather.json" } }]);
+    assert.deepEqual(messages.filter((_, index) => index !== 2), [
       {
         role: "system",
         content: [
@@ -707,12 +809,6 @@ test("OpenAI-compatible adapter renders prior tool execution as non-replayable s
         ].join("\n"),
       },
       { role: "user", content: "Build a weather dashboard." },
-      {
-        role: "assistant",
-        content: [
-          "The Runtime completed the prior operation. Its result follows as evidence; do not describe or reproduce the operation itself.",
-        ].join("\n"),
-      },
       {
         role: "user",
         content: [
@@ -773,10 +869,12 @@ test("OpenAI-compatible adapter does not replay native tool or reasoning protoco
       ],
     });
     const messages = requests[1].messages as Array<Record<string, unknown>>;
-    assert.equal(messages[2].reasoning_content, undefined);
-    assert.match(String(messages[2].content), /completed the prior operation/);
-    assert.doesNotMatch(String(messages[2].content), /toolCallId|toolName|arguments|runtimeEvidenceRecord/);
+    assert.equal(messages.length, 4);
+    assert.ok(messages.every((message) => message.role !== "assistant"));
+    assert.doesNotMatch(JSON.stringify(messages), /opaque-thinking|runtimeEvidenceRecord/);
+    assert.deepEqual(JSON.parse(String(messages[2].content)).toolCalls, first.toolCalls);
     assert.equal(messages[3].role, "user");
+    assert.match(String(messages[3].content), /ok/);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -2714,16 +2812,11 @@ test("Responses adapter renders prior tool execution as neutral evidence when to
       tools: [],
     });
 
-    assert.deepEqual(capturedBody?.input, [
+    const input = capturedBody?.input as Array<{ content: Array<{ text: string }> }>;
+    assert.deepEqual(JSON.parse(input[1].content[0].text).toolCalls,
+      [{ id: "call-1", name: "lookup", arguments: { query: "status" } }]);
+    assert.deepEqual(input.filter((_, index) => index !== 1), [
       { type: "message", role: "user", content: [{ type: "input_text", text: "Check" }] },
-      {
-        type: "message",
-        role: "assistant",
-        content: [{
-          type: "output_text",
-          text: "The Runtime completed the prior operation. Its result follows as evidence; do not describe or reproduce the operation itself.",
-        }],
-      },
       {
         type: "message",
         role: "user",

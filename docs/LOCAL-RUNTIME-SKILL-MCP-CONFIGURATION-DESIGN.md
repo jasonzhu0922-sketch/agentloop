@@ -1,5 +1,7 @@
 # Local Runtime Skill 与 MCP 配置设计方案
 
+> 2026-11-28 边界更新：本文涉及旧 Local Agent 的部分属于历史设计或部署记录。当前 Multi Runtime 仅执行云端任务，Desktop 是唯一设备端宿主；未来远程控制目标为 Desktop，尚未实现。现行边界见 [应用边界与退役说明](MULTI-RUNTIME-DESKTOP-BOUNDARY.md)。
+
 > 状态：第一期实现中
 >
 > 范围：`agentloop-multi-runtime` 的用户侧 Local Runtime Agent 及 Web 配置界面

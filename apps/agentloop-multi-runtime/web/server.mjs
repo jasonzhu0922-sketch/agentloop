@@ -1,5 +1,5 @@
 import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { resolve, sep } from "node:path";
@@ -7,7 +7,6 @@ import { fileURLToPath } from "node:url";
 import { serveInstaller } from "./installer-downloads.mjs";
 import { proxyRuntimeControl } from "./runtime-control-proxy.mjs";
 import { createDevRuntimeControl } from "./dev-runtime-control.mjs";
-import { localAgentUrl as resolveLocalAgentUrl } from "../src/shared/local-agent-endpoint.mjs";
 
 const root = resolve(fileURLToPath(new URL(".", import.meta.url)));
 const sharedPreview = fileURLToPath(new URL("../../../packages/agentloop-artifact-preview/dist/index.js", import.meta.url));
@@ -20,47 +19,41 @@ const routerUrl = process.env.ROUTER_URL ?? "http://127.0.0.1:8788";
 // upstream: a container reaches `router` over its Compose network, whereas a
 // paired Local Runtime Agent must receive the externally routable URL.
 const routerPublicUrl = process.env.ROUTER_PUBLIC_URL ?? routerUrl;
-const localAgentUrl = resolveLocalAgentUrl();
-const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
+const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".png": "image/png" };
 
-export function runtimeConfigScript(apiUrl, agentUrl = localAgentUrl, runtimeControl = {}) {
-  const basePath = normalizeWebBasePath(runtimeControl.basePath ?? "");
+export function runtimeConfigScript(apiUrl, runtimeControl = {}) {
   // Browser traffic stays same-origin even when Web and Router are separate
   // processes. The configured Router URL is consumed by this server's proxy,
   // not copied into browser state where port/CORS drift can break live Runs.
-  return `globalThis.AGENTLOOP_BASE_PATH = ${JSON.stringify(basePath)};\nglobalThis.AGENTLOOP_ROUTER_URL = ${JSON.stringify(`${basePath}/api`)};\nglobalThis.AGENTLOOP_ROUTER_PUBLIC_URL = ${JSON.stringify(String(apiUrl).trim())};\nglobalThis.AGENTLOOP_LOCAL_AGENT_URL = ${JSON.stringify(String(agentUrl).trim())};\nglobalThis.AGENTLOOP_RUNTIME_CONTROL_DEV_MODE = ${runtimeControl.devMode === true ? "true" : "false"};\nglobalThis.AGENTLOOP_RUNTIME_CONTROL_DEV_TOKEN = ${JSON.stringify(runtimeControl.devToken ?? "")};\n`;
-}
-
-function normalizeWebBasePath(value) {
-  const basePath = String(value).replace(/\/+$/, "");
-  if (basePath && !/^\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(basePath)) throw new Error("WEB_BASE_PATH must be an absolute path prefix");
-  return basePath;
+  return `globalThis.AGENTLOOP_ROUTER_URL = "/api";\nglobalThis.AGENTLOOP_ROUTER_PUBLIC_URL = ${JSON.stringify(String(apiUrl).trim())};\nglobalThis.AGENTLOOP_RUNTIME_CONTROL_DEV_MODE = ${runtimeControl.devMode === true ? "true" : "false"};\nglobalThis.AGENTLOOP_RUNTIME_CONTROL_DEV_TOKEN = ${JSON.stringify(runtimeControl.devToken ?? "")};\n`;
 }
 
 export function staticFilePath(pathname) {
   const decodedPathname = decodeURIComponent(pathname);
-  const requested = decodedPathname === "/" || decodedPathname === "/index.html" || decodedPathname === "/app"
+  const requested = decodedPathname === "/favicon.ico"
+    ? "assets/xuanwu-mascot-icon.png"
+    : decodedPathname === "/" || decodedPathname === "/index.html" || decodedPathname === "/app"
     ? "pages/app.html"
     : (decodedPathname === "/login" || decodedPathname === "/register" || decodedPathname === "/login.html"
       ? "pages/login.html"
-      : decodedPathname === "/downloads" || decodedPathname === "/downloads/" ? "pages/downloads.html"
         : decodedPathname === "/cloud-models" || decodedPathname === "/cloud-models/" ? "pages/cloud-models.html"
-          : decodedPathname === "/cloud-skills" || decodedPathname === "/cloud-skills/" ? "pages/cloud-skills.html" : decodedPathname.slice(1));
+        : decodedPathname === "/cloud-skills" || decodedPathname === "/cloud-skills/" ? "pages/cloud-skills.html"
+          : decodedPathname === "/cloud-mcp" || decodedPathname === "/cloud-mcp/" ? "pages/cloud-mcp.html" : decodedPathname.slice(1));
   const file = resolve(root, requested);
   return file === root || file.startsWith(`${root}${sep}`) ? file : undefined;
 }
 
-export function createWebServer({ installerDirectory = process.env.LOCAL_AGENT_DOWNLOADS_DIR,
+export function createWebServer({ desktopUpdateDirectory = process.env.DESKTOP_UPDATE_DIR,
   runtimeControlSocket = process.env.RUNTIME_CONTROL_SOCKET,
   runtimeControlDevMode = process.env.RUNTIME_CONTROL_DEV_MODE === "1",
   runtimeControlDevRoot = process.env.RUNTIME_CONTROL_DEV_ROOT ?? "./data/local/cloud-skills",
   runtimeControlDevSkillsRoot = process.env.RUNTIME_CONTROL_DEV_SKILLS_ROOT ?? resolve(root, "..", "custom-skills"),
   runtimeControlDevToken = process.env.RUNTIME_CONTROL_DEV_TOKEN ?? "development-operator-token",
   runtimeControlDevConfiguration = process.env.LLM_PROVIDER_CONFIG_PATH,
-  webBasePath = process.env.WEB_BASE_PATH ?? "" } = {}) {
-  const basePath = normalizeWebBasePath(webBasePath);
+  runtimeControlDevEnvironment = resolve(root, "..", process.env.RUNTIME_CONTROL_DEV_ENVIRONMENT ?? process.env.LLM_PROVIDER_ENV_FILE ?? ".env"),
+  runtimeControlDevMcpConfiguration = process.env.MCP_SERVERS_CONFIG_PATH } = {}) {
   const devRuntimeControl = runtimeControlDevMode && !runtimeControlSocket
-    ? createDevRuntimeControl({ root: runtimeControlDevRoot, skillsRoot: runtimeControlDevSkillsRoot, token: runtimeControlDevToken, configurationPath: runtimeControlDevConfiguration })
+    ? createDevRuntimeControl({ root: runtimeControlDevRoot, skillsRoot: runtimeControlDevSkillsRoot, token: runtimeControlDevToken, configurationPath: runtimeControlDevConfiguration, environmentPath: runtimeControlDevEnvironment, mcpConfigurationPath: runtimeControlDevMcpConfiguration })
     : undefined;
   return createServer(async (request, response) => {
     // This is the local control-plane UI.  Its browser state and Router
@@ -68,14 +61,32 @@ export function createWebServer({ installerDirectory = process.env.LOCAL_AGENT_D
     // SSE/recovery implementation alive after the Router has been restarted.
     response.setHeader("cache-control", "no-store");
     const pathname = new URL(request.url ?? "/", "http://web.local").pathname;
-    if (pathname === "/api/operations/runtime-reload" || pathname === "/api/operations/model-configuration" || pathname === "/api/operations/skill-configuration") {
+    if (pathname === "/api/operations/runtime-reload" || pathname === "/api/operations/model-configuration" || pathname === "/api/operations/mcp-configuration" || pathname === "/api/operations/skill-configuration") {
       const operationPath = pathname.slice("/api/operations".length);
       if (devRuntimeControl) await devRuntimeControl.handle(request, response, operationPath);
       else await proxyRuntimeControl(request, response, runtimeControlSocket, operationPath);
       return;
     }
-    if (pathname.startsWith("/downloads/local-agent/")) {
-      await serveInstaller(request, response, pathname, installerDirectory);
+    if (pathname.startsWith('/downloads/desktop/')) {
+      await serveInstaller(request, response, pathname, desktopUpdateDirectory, '/downloads/desktop/');
+      return;
+    }
+    if (pathname.startsWith('/desktop-updates/objects/')) {
+      await serveInstaller(request, response, pathname, desktopUpdateDirectory && resolve(desktopUpdateDirectory, 'objects'), '/desktop-updates/objects/', /^[a-f0-9]{64}$/);
+      return;
+    }
+    if (pathname.startsWith('/desktop-updates/') && /^\/desktop-updates\/(local|production)-(arm64|x64)\.json$/.test(pathname)) {
+      if (request.method !== 'GET' && request.method !== 'HEAD') { response.writeHead(405, { allow: 'GET, HEAD' }); response.end(); return; }
+      try {
+        if (!desktopUpdateDirectory) throw new Error('not configured');
+        const directory = await realpath(desktopUpdateDirectory);
+        const file = await realpath(resolve(directory, pathname.slice('/desktop-updates/'.length)));
+        if (!file.startsWith(directory + sep)) throw new Error('feed outside update directory');
+        const content = await readFile(file);
+        if (content.length > 8 * 1024 * 1024) throw new Error('feed too large');
+        response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+        response.end(request.method === 'HEAD' ? undefined : content);
+      } catch { response.writeHead(404); response.end(); }
       return;
     }
     if (pathname === "/api" || pathname.startsWith("/api/")) {
@@ -85,7 +96,7 @@ export function createWebServer({ installerDirectory = process.env.LOCAL_AGENT_D
     if (pathname === "/runtime-config.js") {
       response.statusCode = 200;
       response.setHeader("content-type", types[".js"]);
-      response.end(runtimeConfigScript(routerPublicUrl, localAgentUrl, { basePath, devMode: Boolean(devRuntimeControl), devToken: devRuntimeControl ? runtimeControlDevToken : "" }));
+      response.end(runtimeConfigScript(routerPublicUrl, { devMode: Boolean(devRuntimeControl), devToken: devRuntimeControl ? runtimeControlDevToken : "" }));
       return;
     }
     if (pathname === "/artifact-preview.js") {
@@ -98,6 +109,15 @@ export function createWebServer({ installerDirectory = process.env.LOCAL_AGENT_D
         response.statusCode = 503;
         response.end("Shared artifact preview has not been built. Run npm run build:artifact-preview first.");
       }
+      return;
+    }
+    if (/^\/packages\/agentloop-conversation-ui\/(process\.js|human-loop\.js|conversation\.css)$/.test(pathname)) {
+      const file = fileURLToPath(new URL(`../../../${pathname.slice(1)}`, import.meta.url));
+      try {
+        const content = await readFile(file);
+        response.writeHead(200, { "content-type": pathname.endsWith(".css") ? types[".css"] : types[".js"] });
+        response.end(content);
+      } catch { response.writeHead(404); response.end(); }
       return;
     }
     if (pathname === "/marked.js") {

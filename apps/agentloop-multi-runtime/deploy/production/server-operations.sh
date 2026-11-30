@@ -19,18 +19,42 @@ test -f "$compose_file" || { echo 'Expected exactly one current Compose file.' >
 previous_compose=$compose_file
 image=$(docker inspect agentloop-router-1 --format '{{.Config.Image}}')
 dc() { docker compose --project-directory "$root" --env-file "$root/.env" -f "$compose_file" "$@"; }
+# Since account authority was extracted from Multi Runtime, every production
+# release must point Router at the separately managed account-service before
+# any image build or database backup is attempted.
+identity_service_url=$(python3 - "$root/.env" <<'PY'
+from pathlib import Path
+import sys
+for line in Path(sys.argv[1]).read_text().splitlines():
+    if line.startswith('IDENTITY_SERVICE_URL='):
+        value=line.split('=',1)[1].strip().strip("\"'")
+        if value:
+            print(value)
+            break
+else:
+    raise SystemExit('IDENTITY_SERVICE_URL is required in /opt/agentloop/.env for the independent account-service')
+PY
+)
+case "$identity_service_url" in
+  http://*|https://*) ;;
+  *) echo 'IDENTITY_SERVICE_URL must be an http(s) URL for the independent account-service.' >&2; exit 1 ;;
+esac
 load_services() {
   local service services
   services=$(dc config --services)
-  runtime_services=(); runtime_names=()
+  runtime_services=(); runtime_names=(); account_service_present=false; account_name=agentloop-account-service-1
   while IFS= read -r service; do
-    if [[ "$service" =~ ^runtime-general-[0-9]{2,3}$ ]]; then
-      runtime_services+=("$service")
-      runtime_names+=("agentloop-$service-1")
-    fi
+    case "$service" in
+      account-service) account_service_present=true ;;
+      runtime-general-[0-9][0-9]|runtime-general-[0-9][0-9][0-9])
+        runtime_services+=("$service")
+        runtime_names+=("agentloop-$service-1") ;;
+    esac
   done <<< "$services"
   [ "${#runtime_services[@]}" -gt 0 ] || { echo 'No Runtime services in current deployment.' >&2; return 1; }
-  all_names=(agentloop-router-1 agentloop-web-1 "${runtime_names[@]}")
+  all_names=(agentloop-router-1 agentloop-web-1)
+  if [ "$account_service_present" = true ]; then all_names+=("$account_name"); fi
+  all_names+=("${runtime_names[@]}")
 }
 load_services
 previous_services=("${runtime_services[@]}")
@@ -49,7 +73,12 @@ render_topology() {
 }
 
 idle() {
-  local driver count
+  local driver count backend
+  backend=$(docker exec "${runtime_names[0]}" sh -c 'printf "%s" "${AGENTLOOP_RUNTIME_STATE_BACKEND:-legacy}"')
+  if [ "$backend" != legacy ]; then
+    echo 'This legacy PostgreSQL release procedure cannot back up native Runtime state. Stop writers, export/verify Runtime state and shared files, then deploy the current templates using the native-state migration runbook.' >&2
+    return 1
+  fi
   driver=$(docker exec "${runtime_names[0]}" printenv AGENTLOOP_RUNTIME_STATE_DRIVER)
   test "$driver" = postgres || { echo 'This production procedure requires PostgreSQL.' >&2; return 1; }
   # Current production database; the pg_dump names below use the same contract.
@@ -83,6 +112,42 @@ print(values[0])
 PY
 )
 test -f "$environment_path"
+# MCP configuration is deployment-owned state. New topologies bind this file
+# into every Runtime; the fallback container path lets the first upgrade
+# migrate an older image-owned configuration without losing its contents.
+mcp_config_path=${MCP_SERVERS_CONFIG_FILE:-}
+if [ -z "$mcp_config_path" ] && [ -f "$root/.env" ]; then
+  mcp_config_path=$(python3 - "$root/.env" <<'PY'
+from pathlib import Path
+import sys
+for line in Path(sys.argv[1]).read_text().splitlines():
+    if line.startswith('MCP_SERVERS_CONFIG_FILE='):
+        print(line.split('=', 1)[1].strip().strip('"\x27'))
+        break
+PY
+)
+fi
+mcp_config_path=${mcp_config_path:-$root/config/mcp-servers.json}
+mcp_container_config_path=/app/apps/agentloop-multi-runtime/config/mcp-servers.json
+read_mcp_configuration() {
+  if [ -f "$mcp_config_path" ]; then
+    cat "$mcp_config_path"
+  else
+    docker exec "${runtime_names[0]}" cat "$mcp_container_config_path"
+  fi
+}
+ensure_mcp_configuration_file() {
+  if [ -f "$mcp_config_path" ]; then return; fi
+  install -d -m 700 "$(dirname "$mcp_config_path")"
+  local staging
+  staging=$(mktemp "${mcp_config_path}.XXXXXX")
+  if ! read_mcp_configuration > "$staging"; then
+    rm -f "$staging"
+    return 1
+  fi
+  chmod 600 "$staging"
+  mv "$staging" "$mcp_config_path"
+}
 skills_path=$(docker inspect "${runtime_names[0]}" --format '{{range .Mounts}}{{if eq .Destination "/app/apps/agentloop-multi-runtime/custom-skills"}}{{.Source}}{{end}}{{end}}')
 test -n "$skills_path" && test -d "$skills_path"
 verify_models() {
@@ -127,6 +192,9 @@ TOPOLOGY_PY
   fi
   cp -p "$config_path" "$backup/llm-providers.json"
   cp -p "$environment_path" "$backup/runtime.env"
+  if [ "$operation" = mcp ]; then
+    cp -p "$mcp_config_path" "$backup/mcp-servers.json"
+  fi
   if [ "$operation" = cloud ] || [ "$operation" = skills ] || [ "$operation" = skills-remove ]; then
     cp -a "$skills_path" "$backup/custom-skills"
   fi
@@ -134,7 +202,9 @@ TOPOLOGY_PY
     echo '#!/usr/bin/env bash'
     echo 'set -euo pipefail'
     printf 'exec 9>%q\nflock -n 9\n' "$root/.production-release.lock"
-    if [ "$operation" != llm ]; then
+    if [ "$operation" = mcp ]; then
+      printf 'cp -p %q %q\n' "$backup/mcp-servers.json" "$mcp_config_path"
+    elif [ "$operation" != llm ]; then
       printf 'cp -p %q %q\n' "$backup/deployment.env" "$root/.env"
     else
       printf 'cp -p %q %q\n' "$backup/llm-providers.json" "$config_path"
@@ -168,6 +238,18 @@ rollback() {
   fi
   if ! ready "${previous_names[@]}"; then echo 'ROLLBACK READINESS FAILED' >&2; fi
   exit "$status"
+}
+verify_account_storage() {
+  # Storage cutover is an explicit operation. A code release must never import
+  # the retired SQLite copy or create a second, empty account authority.
+  dc run --rm --no-deps --entrypoint node account-service --input-type=module -e '
+    import {openAccountDatabase,accountDatabaseConfiguration} from "/app/apps/agentloop-account-service/src/database.ts";
+    const configuration=accountDatabaseConfiguration();
+    if(configuration.driver!=="postgres") throw Error("Production accounts require PostgreSQL");
+    const db=await openAccountDatabase(configuration);
+    try {await db.prepare("SELECT id FROM mr_identity_users LIMIT 0").all();}
+    finally {await db.close();}
+  '
 }
 if [ "$operation" = cloud ]; then
   sha=${3:?commit SHA required}
@@ -249,15 +331,27 @@ if old.is_dir():
         if destination.parent.is_dir() and not destination.exists(): shutil.copy2(env,destination)
 PY
   template_dir=$source_dir/apps/agentloop-multi-runtime/deploy/centos7
+  ensure_mcp_configuration_file
+  # The Web bind mount must exist before Compose starts, including upgrades
+  # from deployments created before Desktop update hosting existed.
+  install -d -m 755 "$root/downloads/desktop"
   compose_file=$(render_topology "$template_dir" "$root/.env")
   idle
   umask 077
   make_backup
   sudo -u postgres pg_dump -Fc agentloop_router > "$backup/agentloop_router.dump"
   sudo -u postgres pg_dump -Fc agentloop_runtime > "$backup/agentloop_runtime.dump"
+  sudo -u postgres pg_dump -Fc agentloop_accounts > "$backup/agentloop_accounts.dump"
+  sudo -u postgres pg_restore --list < "$backup/agentloop_accounts.dump" >/dev/null
   sudo -u postgres pg_restore --list < "$backup/agentloop_router.dump" >/dev/null
   sudo -u postgres pg_restore --list < "$backup/agentloop_runtime.dump" >/dev/null
   trap rollback ERR
+  new_services=$(docker compose --project-directory "$root" --env-file "$root/.env" -f "$compose_file" config --services)
+  if grep -qx 'account-service' <<< "$new_services"; then
+    verify_account_storage
+  else
+    echo 'Account-service is absent from the candidate topology; identity migration skipped.'
+  fi
   python3 - "$root/.env" "$image" <<'PY'
 from pathlib import Path
 import os,sys
@@ -275,7 +369,21 @@ PY
   dc up -d --no-build --remove-orphans
   load_services
   ready "${all_names[@]}"
-  for name in "${all_names[@]}"; do test "$(docker inspect "$name" --format '{{.Config.Image}}')" = "$image"; done
+  for name in "${all_names[@]}"; do
+    expected_image=$image
+    if [ "$name" = "$account_name" ]; then
+      account_image=$(python3 - "$root/.env" <<'ACCOUNT_IMAGE_PY'
+from pathlib import Path
+import sys
+values=[line.split('=',1)[1].strip().strip("\"'") for line in Path(sys.argv[1]).read_text().splitlines() if line.startswith('ACCOUNT_SERVICE_IMAGE=')]
+if len(values)>1: raise SystemExit('Duplicate ACCOUNT_SERVICE_IMAGE')
+print(values[0] if values else '')
+ACCOUNT_IMAGE_PY
+)
+      if [ -n "$account_image" ]; then expected_image=$account_image; fi
+    fi
+    test "$(docker inspect "$name" --format '{{.Config.Image}}')" = "$expected_image"
+  done
   AGENTLOOP_DEPLOY_ROOT="$root" bash "$template_dir/deploy.sh" health
   printf '%s\n' "$backup" > "$release/backup-path.txt"
   touch "$release/DEPLOY_SUCCEEDED"
@@ -296,6 +404,7 @@ for name,value,maximum in [('RUNTIME_COUNT',sys.argv[2],256),('MAX_CONCURRENT_RU
 p.write_text('\n'.join(lines)+'\n')
 TOPOLOGY_PY
   template_dir=${5:-$template_dir}
+  ensure_mcp_configuration_file
   compose_file=$(render_topology "$template_dir" "$candidate")
   # Validate desired config without changing the live deployment env.
   docker compose --project-directory "$root" --env-file "$candidate" -f "$compose_file" config -q
@@ -342,6 +451,38 @@ PY
   verify_models
   echo "Reloaded ${#runtime_services[@]} Runtime(s); readiness and effective model configuration checks passed."
   echo 'A fresh model-backed Run is a separate acceptance check.'
+  exit 0
+elif [ "$operation" = mcp-configuration ]; then
+  read_mcp_configuration
+  exit 0
+elif [ "$operation" = mcp ]; then
+  candidate=$job/mcp-servers.json
+  test -f "$candidate"
+  # Validate the neutral configuration contract in the serving image before
+  # touching the persisted file. This checks schema and credential references,
+  # but does not connect to an MCP server or expose its values in output.
+  docker exec -i "${runtime_names[0]}" node --input-type=module -e "
+    import fs from 'node:fs';
+    import {parseMcpServersConfig} from '@zhujun/agentloop';
+    try { parseMcpServersConfig(JSON.parse(fs.readFileSync(0, \"utf8\"))); }
+    catch { console.error(\"Invalid MCP configuration; production unchanged.\"); process.exit(1); }
+  " < "$candidate"
+  ensure_mcp_configuration_file
+  idle
+  umask 077
+  make_backup
+  trap rollback ERR
+  install -m 600 "$candidate" "$mcp_config_path"
+  dc config -q
+  dc up -d --no-deps --no-build --force-recreate "${runtime_services[@]}"
+  ready "${runtime_names[@]}"
+  python3 - "$mcp_config_path" "$job/applied-mcp.json" <<'PY'
+import json,sys
+config=json.load(open(sys.argv[1]))
+json.dump([dict(key=s['key'],displayName=s.get('displayName',s['key'])) for s in config.get('servers',[])],open(sys.argv[2],'w'),ensure_ascii=False)
+PY
+  echo "Reloaded ${#runtime_services[@]} Runtime(s); MCP configuration and readiness checks passed."
+  echo 'MCP server reachability and a fresh model-backed Run are separate acceptance checks.'
   exit 0
 elif [ "$operation" = skills-configuration ]; then
   python3 - "$skills_path" <<'PY'

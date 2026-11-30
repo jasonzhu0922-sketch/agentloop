@@ -1,0 +1,15 @@
+✔ TiDB diagnostics attribute pool, SQL and commit waits without double-counting nested transactions (64.584708ms)
+✔ diagnostic contexts isolate concurrent Runs (13.87325ms)
+✔ TiDB rollback is independently attributed and preserves the operation error (16.569458ms)
+✔ Action diagnostics separate dispatch, tool body, prepare and commit without changing event order (31.128375ms)
+✔ model timings record transport receive boundaries and Runtime sink backpressure (60.88ms)
+✔ event callback diagnostics attribute durable delivery and log waits after commit (329.923ms)
+✔ bounded diagnostics observe overflow and swallow sink failures (0.183375ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 873.314375

@@ -4,29 +4,29 @@
 
 本目录交付的是一台 CentOS 7 Docker 主机上的完整单机服务端拓扑：一个 Router、可配置数量的 Runtime Host（默认两个）和一个 Web。浏览器经 Web 的同源 `/api` 访问 Router；已安装在用户电脑上的 Local Runtime Agent 则直接连接 `PUBLIC_ROUTER_URL`，所以 Router 也必须有一个可从用户设备访问的公网入口。模型和 Skill 密钥只注入 Runtime Host。
 
-它不是多机高可用方案：默认 SQLite 只能用于这台机器的本地 Docker 卷。要增加第二台 Router/Runtime 主机，先切换为独立的 Router/Runtime PostgreSQL 或 TiDB 数据库，并提供共享的附件、工作区和 Skill 存储；不能把 SQLite 放到 NFS/RWX。
+它不是多机高可用方案：默认 SQLite 只能用于这台机器的本地 Docker 卷。要增加第二台 Router/Runtime 主机，Router 使用独立控制面 PostgreSQL 或 TiDB，Runtime 使用共享持久 Redis，并提供共享的附件、工作区和 Skill 存储；不能把 SQLite 放到 NFS/RWX。
 
 CentOS 7 已停止维护，建议把它作为过渡宿主机。部署前确认 Docker Engine 与 Compose v2 能运行、CPU 架构为 `x86_64`、可用磁盘至少 30 GB、内存至少 8 GB（文档/PDF/浏览器类 Runtime 工作负载建议更多）。本包不会安装 Docker，也不会修改 firewalld；默认需允许 TCP 3001（Web）和 TCP 5001（Router）。Router 容器监听 `8788`，但宿主机将其发布为 `0.0.0.0:5001`，为浏览器无关的 API 客户端和 Local Runtime Agent 的 HTTP/WebSocket 控制通道提供独立入口。正式公网部署应由 Nginx/TLS 反代，并把 `PUBLIC_WEB_ORIGIN` 与 `PUBLIC_ROUTER_URL` 设为各自精确的 HTTPS 地址。
 
 ## 使用服务器本机 PostgreSQL
 
-已有 PostgreSQL 适合替换默认 SQLite，但 Docker 容器不能使用 `127.0.0.1` 连接它；那会连接到容器自身。部署 Compose 已把 `host.docker.internal` 映射到 Docker host gateway。先由服务器管理员创建两个独立数据库（不要使用 `postgres` 管理库）：
+已有 PostgreSQL 适合替换默认 SQLite，但 Docker 容器不能使用 `127.0.0.1` 连接它；那会连接到容器自身。部署 Compose 已把 `host.docker.internal` 映射到 Docker host gateway。先由服务器管理员创建 Router 控制面数据库（不要使用 `postgres` 管理库）：
 
 ```sql
 CREATE DATABASE agentloop_router;
-CREATE DATABASE agentloop_runtime;
 ```
 
-建议另建最小权限服务账号后授予这两个库所有权。密码若包含 `@`、`:`、`/`、`?`、`#` 或 `%`，必须 URL 编码。然后在服务器的 `/opt/agentloop/.env` 中设置，文件权限保持 `600`：
+建议另建最小权限服务账号后授予 Router 库所有权。密码若包含 `@`、`:`、`/`、`?`、`#` 或 `%`，必须 URL 编码。然后在服务器的 `/opt/agentloop/.env` 中设置，文件权限保持 `600`：
 
 ```dotenv
 AGENTLOOP_ROUTER_STATE_DRIVER=postgres
 AGENTLOOP_ROUTER_STATE_DATABASE_URL=postgresql://agentloop:URL_ENCODED_PASSWORD@host.docker.internal:5432/agentloop_router
-AGENTLOOP_RUNTIME_STATE_DRIVER=postgres
-AGENTLOOP_RUNTIME_STATE_DATABASE_URL=postgresql://agentloop:URL_ENCODED_PASSWORD@host.docker.internal:5432/agentloop_runtime
+AGENTLOOP_RUNTIME_STATE_BACKEND=redis
+AGENTLOOP_RUNTIME_REDIS_URL=redis://host.docker.internal:6379
+AGENTLOOP_RUNTIME_REDIS_NAMESPACE=agentloop-runtime-state
 ```
 
-`psql -h 127.0.0.1` 成功只证明宿主机回环连接有效，不能证明容器可连。PostgreSQL 必须监听 Docker gateway 可达的接口（通常设 `listen_addresses = '*'`，但防火墙不开放 5432 到公网），且 `pg_hba.conf` 必须只允许该 Docker 网络的 CIDR 使用该服务账号访问两库。修改后重载 PostgreSQL，并在 `deploy.sh up` 后以实际容器连接为准验证。Docker Engine 必须支持 `host-gateway`（20.10+）；旧版 CentOS Docker 要先升级 Engine，不能退回使用容器内 `127.0.0.1`。
+`psql -h 127.0.0.1` 成功只证明宿主机回环连接有效，不能证明容器可连。PostgreSQL 必须监听 Docker gateway 可达的接口（通常设 `listen_addresses = '*'`，但防火墙不开放 5432 到公网），且 `pg_hba.conf` 必须只允许该 Docker 网络的 CIDR 使用该服务账号访问 Router 库。修改后重载 PostgreSQL，并在 `deploy.sh up` 后以实际容器连接为准验证。Docker Engine 必须支持 `host-gateway`（20.10+）；旧版 CentOS Docker 要先升级 Engine，不能退回使用容器内 `127.0.0.1`。
 
 ## 方式 A：服务器拉取 Git 并构建
 
@@ -109,40 +109,9 @@ deploy/centos7/deploy.sh up
 
 镜像标签必须和 `/opt/agentloop/.env` 的 `MULTI_RUNTIME_IMAGE` 相同。`init` 的初始占位标签是 `agentloop-multi-runtime:centos7`，而 `build-image.sh` 默认生成提交 SHA 标签；推荐用 `deploy.sh release IMAGE_ARCHIVE RELEASE_MANIFEST` 从 manifest 选择正确标签，或在 `up` 前显式修改 `.env`。
 
-## Local Runtime Agent 下载页
+## Desktop 下载与更新托管
 
-Web `/downloads` 公开展示安装包，设备识别仅标记推荐项，用户可以选择其他系统、架构或历史版本。公开接口 `GET /v1/local-agent/releases` 只返回发布元数据；设备配对及业务 API 保持认证。旧的 `/v1/local-agent/releases/latest` 仍需认证。
-
-安装包独立于镜像，目录如下：
-
-```text
-/opt/agentloop/downloads/catalog/releases.json
-/opt/agentloop/downloads/installers/<release-id>/<installer.pkg 或 installer.msi>
-```
-
-`deploy.sh init` 创建空清单及目录，已有清单不会被覆盖。升级旧部署时先运行新版 `init`，再更新 Web/Router；Compose 将 catalog **目录**挂载给 Router，将 installers 目录只读挂载给 Web。Router 使用 `LOCAL_AGENT_RELEASES_FILE=/run/local-agent-catalog/releases.json`，Web 使用 `LOCAL_AGENT_DOWNLOADS_DIR=/run/local-agent-installers`。目录挂载允许清单原子替换后立即生效，无需重建镜像或重启服务。
-
-每次完成安装包构建后，在服务器上的源码目录执行（一次仅由一个发布进程更新清单）：
-
-```bash
-node scripts/publish-local-agent.mjs \
-  --root /opt/agentloop/downloads \
-  --installer /tmp/AgentLoop-Local-Runtime-0.1.0-macos-arm64.pkg \
-  --platform darwin --arch arm64 --version 0.1.0 \
-  --release-id 0_1_0-2638cf3 \
-  --signature '应用为 ad-hoc 签名；安装包未签名、未公证' \
-  --notes '首次提供 macOS Apple Silicon 安装包'
-```
-
-脚本验证 PKG/MSI 文件头、计算 SHA-256 和文件大小，将安装包复制到不可覆盖的版本路径，复核复制后的哈希，最后原子更新清单。已有同版本的不同内容不能覆盖，重新构建须发布新版本。Windows 使用 `--platform windows --arch x64` 及真实 `.msi` 文件；源码 ZIP 不可登记为安装包。
-
-清单字段为 `version`、`protocolVersion`、`platform`、`arch`、`fileName`、`size`（字节）、`publishedAt`（带时区的 ISO 日期）、`downloadUrl`、`sha256`、`signature`（真实签名状态）、可选 `releaseNotes`。每个平台/架构/协议组合按发布时间确定当前版本，其余进入历史版本。缺少兼容版本的卡片显示“暂未发布”。清单内禁止真实密钥、设备信息和内部服务器路径。
-
-`downloadUrl` 支持本站 `/downloads/local-agent/...` 路径或外部 HTTPS 地址。本站路径自然使用当前 Web 地址，例如 `http://47.101.178.145:3001/downloads/local-agent/...`，不影响 Router 的独立 `5001` 入口。外部 HTTPS 托管需正确配置文件下载响应头。Web 本站下载支持 GET、HEAD、单段 Range 和不可变缓存，只提供挂载目录内的 PKG/MSI 文件。
-
-本地验证可把上述 `--root` 换成临时目录，并分别设置 Router 的 `LOCAL_AGENT_RELEASES_FILE` 和 Web 的 `LOCAL_AGENT_DOWNLOADS_DIR`。小规模部署也可继续使用 `LOCAL_AGENT_RELEASES_JSON`（相同字段），但不能与文件配置同时设置。
-
-回滚时将 catalog 恢复为之前备份的有效 JSON，即可撤回当前推荐版本；版本文件保持原样，现有历史链接仍可用。上传后的 PKG/MSI 应保留并在登记后验证 HTTP 下载哈希和原生安装、启动、配对；登记清单本身不代表完成原生验收。
+旧 Local Agent 下载页、发布清单和安装目录挂载已移除。Desktop 的 `/downloads/desktop/` 与 `/desktop-updates/` 继续使用现有独立目录；发布操作遵循 Desktop 的版本与完整性校验流程。本次代码调整不会删除服务器上已有下载文件。
 
 ## 运维边界
 
@@ -154,3 +123,8 @@ node scripts/publish-local-agent.mjs \
 ### 配置 Runtime 数量
 
 修改服务器 `.env` 的 `RUNTIME_COUNT`（1–256，默认 2），再执行本版本 `deploy.sh validate` / `deploy.sh up`。部署会从 `compose.yaml` 和 `runtime-host.yaml` 生成不可变的 Compose 与 Router 节点清单；源 Compose 是模板，不可直接启动。`health` / `logs` 自动读取实际运行的 Compose。生产 PostgreSQL 部署的无构建扩缩容也可使用 `deploy/production/configure-cloud.sh`，支持预览、备份、失败恢复和逐台就绪检查；先暂停新提交并等待现有任务完成。缩容保留数据卷。详见生产手册第 6 节。
+
+
+Runtime 状态后端更新：设备 Desktop/Local Runtime/Local Agent 默认磁盘 SQLite；服务端 Runtime Host 默认内核原生 Redis（`AGENTLOOP_RUNTIME_STATE_BACKEND=sqlite|redis`）。Router/身份/业务 SQL 配置保持独立。旧文中 Runtime SQL 部署参数只适用于历史数据迁移。共享工作目录和归档卷必须持久化，Redis 需要 AOF、appendfsync always、noeviction；无故障降级、无启动自动迁移、无自动清理历史。完整接入、迁移与验证见仓库 `docs/RUNTIME-NATIVE-RECORDS-STATUS.md`。
+
+Runtime Redis 要求 AOF、appendfsync always、noeviction。旧 PostgreSQL Runtime 迁移必须先导出并校验历史；生产旧 `server-operations.sh` 的 PostgreSQL 发布/备份流程不适用于新原生后端，应按离线迁移与备份流程后使用当前 Compose 模板部署。

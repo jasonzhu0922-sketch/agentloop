@@ -144,24 +144,20 @@ export function buildDynamicSystemPrompt(input: {
   return sections.join("\n\n");
 }
 
-export function formatDynamicPromptContext(taskProfile: TaskProfile): string {
-  const now = new Date();
-  const promptSafeProfile = {
+/** Shared model projection: practice guidance belongs in the system section. */
+export function projectTaskProfileForPrompt(taskProfile: TaskProfile) {
+  return {
     ...taskProfile,
     ...(taskProfile.practices === undefined ? {} : {
       practices: taskProfile.practices.map(({ id, version, contentHash, reason }) => ({ id, version, contentHash, reason })),
     }),
   };
+}
+
+export function formatDynamicPromptContext(taskProfile: TaskProfile): string {
   return [
     `<dynamic_prompt_context source="server" phase="${escapeXmlAttribute(taskProfile.phase)}">`,
-    JSON.stringify({
-      ...promptSafeProfile,
-      runtimeClock: {
-        currentDateTimeIso: now.toISOString(),
-        currentDateUtc: now.toISOString().slice(0, 10),
-        freshnessInstruction: "For latest, current, today, recent, price, quote, or market-data requests, anchor searches and answers to this runtime clock unless the user supplied a different date.",
-      },
-    }),
+    JSON.stringify(projectTaskProfileForPrompt(taskProfile)),
     "</dynamic_prompt_context>",
   ].join("\n");
 }

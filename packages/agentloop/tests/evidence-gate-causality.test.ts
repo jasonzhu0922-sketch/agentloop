@@ -21,6 +21,26 @@ function producerBindings(
   return kinds.map((evidenceKind) => ({ evidenceKind, capabilityId, resolvedToolNames: [toolName] }));
 }
 
+test("a semantic requirement without an admitted receipt producer cannot demand repeated acquisition", () => {
+  const required = ["source_summary", "record_counts", "explicit_caveats"];
+  const producers = producerBindings("computer_run_command", ["explicit_caveats"]);
+  const policy = runtimeStepToolProgressPolicy(required, { evidenceProducers: producers });
+  const state = deriveRuntimeStepEvidenceState({ policy, evidence: [{
+    toolCallId: "summarize", toolName: "computer_run_command", invokedToolName: "skill_fixture", isError: false,
+    result: JSON.stringify({ exitCode: 0, stdout: '{"rows":3,"total":2794}',
+      skillAction: { schema: "agentloop.skillActionInvocation/v1", actionId: "summarize" } }),
+  }] })!;
+  assert.deepEqual(required, ["source_summary", "record_counts", "explicit_caveats"], "the Plan contract remains intact");
+  assert.deepEqual(state.satisfiedEvidenceKinds, [], "stdout is never promoted to an authenticated receipt");
+  assert.deepEqual(state.missingToolEvidenceKinds, []);
+  assert.equal(state.nextAction, "submit_completion_candidate", "Assessment judges facts in the original Result");
+
+  const bound = runtimeStepToolProgressPolicy(required, { evidenceProducers: producerBindings("computer_run_command", ["source_summary"]) });
+  const missing = deriveRuntimeStepEvidenceState({ policy: bound, evidence: [] })!;
+  assert.deepEqual(missing.missingToolEvidenceKinds, ["source_summary"], "a declared producer still owns its receipt contract");
+  assert.equal(missing.nextAction, "acquire_source_evidence");
+});
+
 test("a command-backed source requires the bound Skill's authenticated workflow receipt", () => {
   const policy = runtimeStepToolProgressPolicy(["source_summary"], {
     evidenceProducers: [{ evidenceKind: "source_summary", capabilityId: "skill_source_provider.api.records", skillId: "records",
@@ -34,6 +54,38 @@ test("a command-backed source requires the bound Skill's authenticated workflow 
           skill: { skillId, skillName: skillId, executorId: "query", actionId: "read" }, evidenceKinds: kinds } }) }),
     }] });
     assert.equal(state?.satisfiedEvidenceKinds.includes("source_summary"), skillId === "records");
+  }
+});
+
+test("typed Skill receipts preserve each admitted evidence status without trusting a different action", () => {
+  const policy = runtimeStepToolProgressPolicy(["source_summary", "record_counts", "explicit_caveats"], {
+    evidenceProducers: ["source_summary", "record_counts", "explicit_caveats"].map(evidenceKind => ({
+      evidenceKind: evidenceKind as EvidenceKind, capabilityId: "skill_source_provider.api.records", skillId: "records",
+      resolvedToolNames: ["computer_run_command"],
+    })),
+  });
+  const receipt = { schema: "agentloop.toolEvidenceReceipt/v1",
+    evidenceKinds: { satisfied: ["source_summary"], caveated: ["explicit_caveats"], failed: ["record_counts"] } };
+  const typed = { toolCallId: "typed", toolName: "computer_run_command", invokedToolName: "skill_records_query",
+    operationStatus: "succeeded" as const, invocationStatus: "completed" as const, exitCode: 0, isError: false,
+    result: JSON.stringify({ exitCode: 0, timedOut: false, truncated: false,
+      executionReceipt: { schema: "agentloop.commandExecutionReceipt/v1", startState: "started", completionState: "exited" },
+      skillAction: { schema: "agentloop.skillActionInvocation/v1", tool: "skill_records_query", skillId: "records",
+        packageHash: "immutable-package-hash", executorId: "records", actionId: "query" }, evidenceReceipt: receipt }) };
+  const state = deriveRuntimeStepEvidenceState({ policy, evidence: [typed] })!;
+  assert.ok(state.satisfiedEvidenceKinds.includes("source_summary"));
+  assert.ok(state.caveatedEvidenceKinds.includes("explicit_caveats"));
+  assert.ok(state.failedEvidenceKinds.includes("record_counts"));
+  assert.deepEqual(state.missingToolEvidenceKinds, ["record_counts"]);
+
+  for (const result of [
+    { ...typed, invokedToolName: "skill_unrelated_query" },
+    { ...typed, result: JSON.stringify({ ...JSON.parse(typed.result), skillAction: { ...JSON.parse(typed.result).skillAction, skillId: "other" } }) },
+    { ...typed, result: JSON.stringify({ ...JSON.parse(typed.result), executionReceipt: { schema: "agentloop.commandExecutionReceipt/v1", startState: "not_started", completionState: "not_started" } }) },
+  ]) {
+    const rejected = deriveRuntimeStepEvidenceState({ policy, evidence: [result] })!;
+    assert.ok(!rejected.satisfiedEvidenceKinds.includes("source_summary"));
+    assert.ok(!rejected.failedEvidenceKinds.includes("record_counts"));
   }
 });
 

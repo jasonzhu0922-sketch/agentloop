@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
+import { sandboxCommand, type CommandSandboxPolicy } from "./command-sandbox.ts";
 import { createReadStream, promises as fs, realpathSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
@@ -17,10 +18,9 @@ import {
 } from "./spreadsheet-inspector.ts";
 import { mapWithConcurrencyLimit } from "../shared/concurrency.ts";
 import { CONTENT_REFERENCE_WINDOW_CHARACTERS, type ContentReference } from "../runtime/content-reference.ts";
+import { runtimeEvidenceKindArrays } from "../runtime/tool-result-evidence.ts";
 
-const COMMAND_OUTPUT_REFERENCE_THRESHOLD = 8_000;
 const COMMAND_OUTPUT_REFERENCE_PREVIEW = 2_000;
-const STRUCTURED_STDOUT_PROJECTION_THRESHOLD = 8_000;
 const EXECUTABLE_NAME_PATTERN = /^[A-Za-z0-9._+-]+$/;
 const ENVIRONMENT_NAME_PATTERN = /^[A-Z_][A-Z0-9_]*$/;
 const SENSITIVE_ENVIRONMENT_NAME_PATTERN = /(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|COOKIE|AUTH|CREDENTIAL)/;
@@ -53,7 +53,7 @@ const PATCH_MAX_LINES = 2_000;
 const PATCH_REPLACEMENT_MAX_CHARACTERS = 50_000;
 const FILE_REVISION_ID_PATTERN = /^rev_[a-f0-9]{32}$/;
 const COMMAND_FILE_CHANGE_RESULT_LIMIT = 200;
-const COMMAND_FILE_CHANGE_IGNORED_DIRECTORIES = new Set([".git", "node_modules", ".agentloop"]);
+const COMMAND_FILE_CHANGE_IGNORED_DIRECTORIES = new Set([".git", "node_modules", ".agentloop", ".agentloop-sandbox"]);
 const MISSING_BASENAME_LOOKUP_SCAN_LIMIT = 5_000;
 const MISSING_BASENAME_LOOKUP_CANDIDATE_LIMIT = 25;
 const WRITTEN_FILE_OUTLINE_LIMIT = 120;
@@ -80,6 +80,23 @@ interface SearchMatch {
   readonly readRange?: ReadLineRange;
 }
 
+function boundedSearchInteger(value: number, field: string, minimum: number, maximum: number): number {
+  if (!Number.isSafeInteger(value) || value < minimum || value > maximum) {
+    throw badRequest(`${field} must be an integer between ${minimum} and ${maximum}`, {
+      code: "invalid_tool_argument",
+      path: `/${field}`,
+      received: value,
+      expected: {
+        type: "integer",
+        minimum,
+        maximum,
+        ...(field === "contextBefore" || field === "contextAfter" ? { unit: "lines" } : {}),
+      },
+    });
+  }
+  return value;
+}
+
 interface DirectoryFileEntry {
   readonly path: string;
   readonly bytes: number;
@@ -91,6 +108,11 @@ interface DirectoryFileEntry {
  */
 interface CommandComputationInput {
   readonly path: string;
+}
+
+interface CommandComputationFailure {
+  readonly kind: "missing_inputs" | "input_changed" | "command_failed" | "truncated_output" | "binding_mismatch" | "invalid_output";
+  readonly remedy: "repair_command_contract" | "repair_computation_binding" | "repair_computation";
 }
 
 interface CapturedCommandComputationInput {
@@ -198,6 +220,7 @@ interface WrittenFileInspection {
   readonly outline: readonly WrittenFileOutlineEntry[];
   readonly outlineTruncated: boolean;
   readonly sampleRanges: readonly WrittenFileSampleRange[];
+  readonly tail: { readonly characterOffset: number; readonly content: string };
 }
 
 interface WrittenFileOutlineEntry {
@@ -265,7 +288,28 @@ export interface CommandRootMount {
   readonly path: string;
 }
 
+export interface HostCommandRequest {
+  readonly command: string;
+  readonly executable: string;
+  readonly args: readonly string[];
+  readonly cwd: string;
+  readonly environment: Readonly<Record<string, string>>;
+  readonly timeoutMs: number;
+  readonly signal?: AbortSignal;
+}
+export interface HostCommandResult {
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly exitCode: number | null;
+  readonly signal: NodeJS.Signals | null;
+  readonly timedOut?: boolean;
+}
+/** Undefined selects native spawn. Accepted requests must honor cancellation/deadline and must never be replayed. */
+export type HostCommandRunner = (request: HostCommandRequest) => Promise<HostCommandResult> | undefined;
+
 export interface ComputerExecutorOptions {
+  readonly commandSandbox?: CommandSandboxPolicy;
+  readonly commandRunner?: HostCommandRunner;
   /**
    * Server-owned executable aliases. The model receives only the alias while
    * the executor resolves it to a canonical absolute binary path.
@@ -288,9 +332,13 @@ export class ComputerExecutor {
   private readonly readOnlyRoots: readonly string[];
   private readonly commandRoots: readonly CommandRootMount[];
   private readonly fileRevisionScope?: string;
+  private readonly commandSandbox?: CommandSandboxPolicy;
+  private readonly commandRunner?: HostCommandRunner;
 
   constructor(workspaceRoot: string, options: ComputerExecutorOptions = {}) {
     this.workspaceRoot = realpathSync(resolve(workspaceRoot));
+    this.commandSandbox = options.commandSandbox;
+    this.commandRunner = options.commandRunner;
     this.executableAliases = new Map(
       Object.entries(options.executableAliases ?? {}).map(([name, target]) => {
         if (!EXECUTABLE_NAME_PATTERN.test(name)) {
@@ -347,6 +395,8 @@ export class ComputerExecutor {
       readOnlyRoots: this.readOnlyRoots,
       commandRoots: options.commandRoots ?? this.commandRoots,
       fileRevisionScope: options.fileRevisionScope ?? this.fileRevisionScope,
+      commandSandbox: this.commandSandbox,
+      commandRunner: this.commandRunner,
     });
   }
 
@@ -365,6 +415,8 @@ export class ComputerExecutor {
     options: { offset?: number; limit?: number; ranges?: readonly ReadLineRange[] } = {},
   ): Promise<{
     content: string;
+    contentEncoding?: "utf8" | "binary";
+    diagnostic?: string;
     bytes: number;
     truncated: boolean;
     resolvedPath?: string;
@@ -375,19 +427,25 @@ export class ComputerExecutor {
     nextOffset?: number;
     ranges?: ReadFileRangeResult[];
     revisionId?: string;
+    sha256: string;
   }> {
     const resolvedFile = await this.resolveReadableFile(path);
     const target = resolvedFile.absolutePath;
     const bindWorkspaceRevision = this.fileRevisionScope !== undefined && isInsideRoot(target, this.workspaceRoot);
-    const readStable = async <T>(read: () => Promise<T>): Promise<{ value: T; revisionId?: string }> => {
-      if (!bindWorkspaceRevision) return { value: await read() };
+    const readStable = async <T>(read: () => Promise<T>): Promise<{ value: T; sha256: string; revisionId?: string }> => {
       for (let attempt = 0; attempt < 2; attempt += 1) {
-        const beforeSha256 = await sha256File(target);
-        const value = await read();
+        const identity = await physicalFileIdentity(target);
+        const beforeSha256 = identity.sha256;
+        const value = identity.textReadable ? await read() : {
+          content: "", contentEncoding: "binary", bytes: identity.bytes, truncated: false,
+          diagnostic: "File is not UTF-8 text; no character or line window was decoded. This response observes its physical bytes/sha256. Use select.kind=metadata for file observation and verify_artifact_acceptance for supported binary inspection.",
+        } as T;
         const afterSha256 = await sha256File(target);
-        if (beforeSha256 === afterSha256) {
-          const revision = await this.issueFileRevision(resolvedFile, afterSha256);
-          return { value, ...revision };
+        const readDigest = (value as { readSha256?: string }).readSha256;
+        if (beforeSha256 === afterSha256 && (readDigest === undefined || readDigest === afterSha256)) {
+          delete (value as { readSha256?: string }).readSha256;
+          const revision = bindWorkspaceRevision ? await this.issueFileRevision(resolvedFile, afterSha256) : {};
+          return { value, sha256: afterSha256, ...revision };
         }
       }
       throw conflict("File changed while it was being read; reread the file before patching");
@@ -396,42 +454,45 @@ export class ComputerExecutor {
       const requestedRanges = normalizeReadLineRanges(
         options.ranges ?? [{ offset: options.offset ?? 1, limit: options.limit }],
       );
-      const { value, revisionId } = await readStable(async () => {
+      const { value, revisionId, sha256 } = await readStable(async () => {
         const stat = await fs.stat(target);
         if (!stat.isFile()) throw badRequest("path must identify a regular file");
-        const { ranges, totalLines } = await readLineRanges(target, requestedRanges);
+        const { ranges, totalLines, readSha256, bytes } = await readLineRanges(target, requestedRanges);
         const nextOffset = ranges.length === 1 ? ranges[0].nextOffset : undefined;
         return {
           content: formatReadRangeContent(resolvedFile.workspacePath, ranges),
-          bytes: stat.size,
-          truncated: stat.size > maximumBytes || ranges.some((range) => range.truncated),
-          totalLines,
+          bytes,
+          truncated: bytes > maximumBytes || ranges.some((range) => range.truncated),
+          totalLines, readSha256,
           nextOffset,
           ranges,
         };
       });
       return {
-        ...value,
+        ...value, sha256,
         ...readFileResolutionMetadata(resolvedFile),
         ...(options.ranges === undefined ? { offset: requestedRanges[0].offset, limit: requestedRanges[0].limit } : {}),
         ...(revisionId === undefined ? {} : { revisionId }),
       };
     }
-    const { value, revisionId } = await readStable(async () => {
+    const { value, revisionId, sha256 } = await readStable(async () => {
       const stat = await fs.stat(target);
       if (!stat.isFile()) throw badRequest("path must identify a regular file");
-      const handle = await fs.open(target, "r");
-      try {
-        const length = Math.min(stat.size, maximumBytes);
-        const buffer = Buffer.alloc(length);
-        await handle.read(buffer, 0, length, 0);
-        return { content: buffer.toString("utf8"), bytes: stat.size, truncated: stat.size > maximumBytes };
-      } finally {
-        await handle.close();
+      const hash = createHash("sha256");
+      const chunks: Buffer[] = [];
+      let totalBytes = 0, collected = 0;
+      for await (const chunk of createReadStream(target)) {
+        hash.update(chunk); totalBytes += chunk.length;
+        if (collected < maximumBytes) {
+          const part = chunk.subarray(0, maximumBytes - collected);
+          chunks.push(part); collected += part.length;
+        }
       }
+      return { content: Buffer.concat(chunks).toString("utf8"), bytes: totalBytes,
+        truncated: totalBytes > maximumBytes, readSha256: hash.digest("hex") };
     });
     return {
-      ...value,
+      ...value, sha256,
       ...readFileResolutionMetadata(resolvedFile),
       ...(revisionId === undefined ? {} : { revisionId }),
     };
@@ -457,12 +518,18 @@ export class ComputerExecutor {
     }
     const file = await this.readFile(path, 8_000_000);
     if (file.truncated) throw badRequest("Content reference exceeds the 8000000 byte read limit");
-    const sha256 = createHash("sha256").update(file.content).digest("hex");
+    const sha256 = file.sha256;
+    if (file.contentEncoding === "binary") return { ...file, path: file.resolvedPath ?? path,
+      schema: "agentloop.fileObservation/v1" as const, nextCharacterOffset: null };
     if (characterOffset > file.content.length) throw badRequest("characterOffset exceeds content length");
     const content = file.content.slice(characterOffset, characterOffset + characterLimit);
     const end = characterOffset + content.length;
     return {
       schema: "agentloop.contentReferenceRead/v1" as const,
+      path: file.resolvedPath ?? path, bytes: file.bytes, sha256,
+      ...(file.revisionId === undefined ? {} : { revisionId: file.revisionId }),
+      ...(file.requestedPath === undefined ? {} : { requestedPath: file.requestedPath }),
+      windowSha256: createHash("sha256").update(content).digest("hex"),
       contentLocation: { kind: "content_addressed", path: file.resolvedPath ?? path, sha256, bytes: file.bytes, characters: file.content.length },
       characterOffset,
       returnedCharacters: content.length,
@@ -480,19 +547,18 @@ export class ComputerExecutor {
     requestedPath?: string;
   }> {
     const resolvedFile = await this.resolveReadableFile(path);
-    const stat = await fs.stat(resolvedFile.absolutePath);
-    if (!stat.isFile()) throw badRequest("path must identify a regular file");
-    return {
-      path: resolvedFile.workspacePath,
-      bytes: stat.size,
-      sha256: await sha256File(resolvedFile.absolutePath),
-      ...readFileResolutionMetadata(resolvedFile),
-    };
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const identity = await physicalFileIdentity(resolvedFile.absolutePath);
+      if (identity.sha256 !== await sha256File(resolvedFile.absolutePath)) continue;
+      return { path: resolvedFile.workspacePath, bytes: identity.bytes, sha256: identity.sha256,
+        ...readFileResolutionMetadata(resolvedFile) };
+    }
+    throw conflict("File changed while it was being observed; reread the file");
   }
 
   /**
-   * File content hashes remain server-only. Callers receive an opaque handle
-   * which is bound to this Run namespace and the resolved workspace path.
+   * Revision records remain server-only. Callers use an opaque handle bound
+   * to this Run namespace and path; a reported hash cannot replace the handle.
    */
   private async issueFileRevision(
     file: ResolvedReadableFile,
@@ -934,7 +1000,9 @@ export class ComputerExecutor {
       return {
         path: result.resolvedPath ?? entry.path,
         content: result.content,
-        sha256: createHash("sha256").update(result.content).digest("hex"),
+        sha256: result.sha256,
+        contentSha256: createHash("sha256").update(result.content).digest("hex"),
+        ...(result.contentEncoding === undefined ? {} : { contentEncoding: result.contentEncoding, diagnostic: result.diagnostic }),
         bytes: result.bytes,
         characters: result.content.length,
         truncated: result.truncated,
@@ -968,7 +1036,7 @@ export class ComputerExecutor {
       results.push({
         ...result,
         content,
-        sha256: createHash("sha256").update(content).digest("hex"),
+        contentSha256: createHash("sha256").update(content).digest("hex"),
         characters: content.length,
         truncated: entryTruncated,
       });
@@ -1023,9 +1091,9 @@ export class ComputerExecutor {
     const resolvedRoot = await this.resolveReadablePath(path);
     const root = resolvedRoot.absolutePath;
     const maxFiles = options.maxFiles ?? 5_000;
-    const maxMatches = options.maxMatches ?? 200;
-    const contextBefore = Math.min(options.contextBefore ?? 0, SEARCH_CONTEXT_MAX_LINES);
-    const contextAfter = Math.min(options.contextAfter ?? 0, SEARCH_CONTEXT_MAX_LINES);
+    const maxMatches = boundedSearchInteger(options.maxMatches ?? 200, "maxMatches", 1, 200);
+    const contextBefore = boundedSearchInteger(options.contextBefore ?? 0, "contextBefore", 0, SEARCH_CONTEXT_MAX_LINES);
+    const contextAfter = boundedSearchInteger(options.contextAfter ?? 0, "contextAfter", 0, SEARCH_CONTEXT_MAX_LINES);
     const rg = this.executableAliases.get("rg");
     const grep = this.executableAliases.get("grep");
     const binary = rg ?? grep;
@@ -1072,14 +1140,19 @@ export class ComputerExecutor {
         parseRgJsonLine(line, this.workspaceRoot, { root: root.rootPath, displayRoot: root.rootWorkspacePath })
       : (line: string): SearchMatch | undefined =>
         parseGrepLine(line, root.absolutePath, this.workspaceRoot, root.rootPath, root.rootWorkspacePath);
+    const launch = this.commandSandbox === undefined ? undefined : await sandboxCommand({
+      command: binary, args, workspaceRoot: this.workspaceRoot,
+      readOnlyRoots: [...this.readOnlyRoots, ...this.commandRoots.map(root => root.path)],
+      policy: this.commandSandbox,
+    });
     return new Promise<SearchMatch[]>((resolve, reject) => {
       let settled = false;
       let stdoutBuffer = "";
       const results: SearchMatch[] = [];
-      const child = spawn(binary, args, {
+      const child = spawn(launch?.command ?? binary, launch?.args ?? args, {
         shell: false,
         stdio: ["ignore", "pipe", "pipe"],
-        env: buildCommandEnvironment(this.commandEnvironment),
+        env: buildCommandEnvironment({ ...this.commandEnvironment, ...launch?.environment }),
       });
       const timer = setTimeout(() => child.kill("SIGTERM"), SEARCH_BINARY_TIMEOUT_MS);
       const finish = (): void => {
@@ -1359,10 +1432,55 @@ export class ComputerExecutor {
     const beforeContent = await fs.readFile(target, "utf8");
     if (beforeContent.includes("\0")) throw badRequest("Patch target must be a UTF-8 text file");
     const beforeInspection = inspectWrittenText(beforeContent);
-    await this.assertCurrentFileRevision(input.baseRevisionId, workspacePath, beforeInspection.sha256);
     const beforeLines = splitTextLines(beforeContent);
-    const resolvedHunks = input.hunks.map((hunk, index) => {
-      if (hunk.startLine !== undefined) return hunk as PatchFileHunkInput & { startLine: number };
+    const patchFailure = async (error: AppError): Promise<AppError> => {
+      // Bind the recovery read to the same bytes as its revision. Never turn a
+      // failed precondition into an automatic write or silently rebase a hunk.
+      if (await sha256File(target) !== beforeInspection.sha256) return error;
+      const revision = await this.issueFileRevision({ absolutePath: canonicalTarget, workspacePath }, beforeInspection.sha256);
+      let remainingCharacters = 12_000;
+      const failedHunkIndex = error.details?.hunkIndex;
+      const hunkIndices = [...new Set([
+        ...(typeof failedHunkIndex === "number" && input.hunks[failedHunkIndex] !== undefined ? [failedHunkIndex] : []),
+        ...input.hunks.map((_, index) => index),
+      ])].slice(0, 4);
+      const hunks = hunkIndices.map(hunkIndex => {
+        const hunk = input.hunks[hunkIndex]!;
+        const candidateStartLines: number[] = [];
+        if (hunk.expectedLines.length > 0) {
+          for (let index = 0; index <= beforeLines.length - hunk.expectedLines.length; index += 1) {
+            if (linesEqual(beforeLines.slice(index, index + hunk.expectedLines.length), hunk.expectedLines)) candidateStartLines.push(index + 1);
+            if (candidateStartLines.length === 21) break;
+          }
+        }
+        const locations = [...new Set([...(hunk.startLine === undefined ? [] : [hunk.startLine]), ...candidateStartLines.slice(0, 3)])];
+        const ranges = locations.map(line => {
+          const startLine = Math.max(1, Math.min(line - 2, beforeLines.length));
+          const endLine = Math.min(beforeLines.length, startLine + Math.min(hunk.expectedLines.length + 4, 20) - 1);
+          const text = beforeLines.slice(startLine - 1, endLine).join("\n");
+          const content = text.slice(0, Math.max(0, remainingCharacters));
+          remainingCharacters -= content.length;
+          return { startLine, endLine, content, truncated: content.length < text.length };
+        });
+        return { hunkIndex, candidateStartLines, matchCount: candidateStartLines.length,
+          matchesTruncated: candidateStartLines.length === 21, ranges };
+      });
+      return new AppError(error.code, error.message, error.status, { ...error.details,
+        patchRecovery: { schema: "agentloop.patchRecovery/v1", path: workspacePath,
+          current: { ...revision, sha256: beforeInspection.sha256, totalLines: beforeLines.length },
+          hunks, hunksTruncated: input.hunks.length > hunks.length,
+          instruction: "Review the current content and form new hunks using current.revisionId. Never replay old hunks just by replacing their revision. Use match=unique only for an exact block with one match; read the target when the supplied ranges are insufficient." },
+      });
+    };
+    try {
+      await this.assertCurrentFileRevision(input.baseRevisionId, workspacePath, beforeInspection.sha256);
+    } catch (error) {
+      if (error instanceof AppError && error.code === "CONFLICT" && this.fileRevisionScope !== undefined) throw await patchFailure(error);
+      throw error;
+    }
+    const resolvedHunks = [] as Array<PatchFileHunkInput & { startLine: number }>;
+    for (const [index, hunk] of input.hunks.entries()) {
+      if (hunk.startLine !== undefined) { resolvedHunks.push(hunk as PatchFileHunkInput & { startLine: number }); continue; }
       if (hunk.match !== "unique" || hunk.expectedLines.length === 0) {
         throw badRequest(`hunks[${index}] must provide startLine, or match="unique" with non-empty expectedLines`);
       }
@@ -1375,7 +1493,7 @@ export class ComputerExecutor {
       }
       if (candidateStartLines.length !== 1) {
         const count = candidateStartLines.length > 20 ? ">20" : String(candidateStartLines.length);
-        throw conflict(
+        throw await patchFailure(conflict(
           `Patch precondition failed: unique expectedLines match ${count} locations at hunks[${index}]; reread the target and provide a unique anchor`,
           {
             failureKind: "patch_anchor_not_unique",
@@ -1383,10 +1501,10 @@ export class ComputerExecutor {
             matchCount: candidateStartLines.length > 20 ? 21 : candidateStartLines.length,
             candidateStartLines,
           },
-        );
+        ));
       }
-      return { ...hunk, startLine: candidateStartLines[0] };
-    });
+      resolvedHunks.push({ ...hunk, startLine: candidateStartLines[0] });
+    }
     let previousStartLine = 0;
     let previousEndLineExclusive = 0;
     for (const [index, hunk] of resolvedHunks.entries()) {
@@ -1400,12 +1518,12 @@ export class ComputerExecutor {
       const firstLineIndex = hunk.startLine - 1;
       const actualLines = beforeLines.slice(firstLineIndex, firstLineIndex + hunk.expectedLines.length);
       if (!linesEqual(actualLines, hunk.expectedLines)) {
-        throw conflict(`Patch precondition failed: expectedLines do not match the current file at hunks[${index}]; reread the target before patching`, {
+        throw await patchFailure(conflict(`Patch precondition failed: expectedLines do not match the current file at hunks[${index}]; reread the target before patching`, {
           failureKind: "patch_expected_lines_mismatch",
           hunkIndex: index,
           startLine: hunk.startLine,
           expectedLineCount: hunk.expectedLines.length,
-        });
+        }));
       }
       previousStartLine = hunk.startLine;
       previousEndLineExclusive = endLineExclusive;
@@ -1469,16 +1587,20 @@ export class ComputerExecutor {
     stdout: string;
     stderr: string;
     stdoutRef?: CommandOutputReference;
+    controlSignals?: readonly HumanLoopControlSignal[];
     stderrRef?: CommandOutputReference;
     fileChanges: CommandFileChange[];
     outputBindings?: readonly { readonly targetId: string; readonly path: string }[];
+    outputArtifacts?: readonly { readonly targetId: string; readonly path: string; readonly bytes: number; readonly sha256: string }[];
     fileChangesTruncated: boolean;
     truncated: boolean;
     timedOut: boolean;
+    cancelled?: boolean;
     evidenceReceipt?: Record<string, unknown>;
     computationReceipt?: Record<string, unknown>;
     workflowEvidenceReceipt?: Record<string, unknown>;
     computationEvidenceError?: string;
+    computationEvidenceFailure?: CommandComputationFailure;
     /** Facts parsed from a computation envelope whose source binding was not accepted. */
     computationObservation?: Record<string, unknown>;
     executionReceipt: {
@@ -1486,11 +1608,12 @@ export class ComputerExecutor {
       startState: "started";
       completionState: "exited" | "signaled";
       /** Workspace observation cannot prove that an arbitrary command had no outside effect. */
-      effectScope: "unbounded";
+      effectScope: "unbounded" | "workspace";
       workspaceFileChanges: { coverage: "complete" | "truncated"; count: number };
     };
     }> {
     await this.preflightRunCommand(input);
+    assertCommandNotAborted(input.signal);
     return await this.runCommandAfterPreflight(input);
   }
 
@@ -1514,6 +1637,19 @@ export class ComputerExecutor {
     await this.assertCommandArgumentsDoNotEscape(args, cwdResolution);
     const cwd = cwdResolution.path;
     if (!(await fs.stat(cwd)).isDirectory()) throw badRequest("cwd must be a directory");
+    const executable = basename(this.executableAliases.get(input.command) ?? input.command).replace(/\.exe$/iu, "");
+    if (isSourceFileInterpreter(executable) && !args.some(arg => ["-e", "--eval", "-c", "-m", "-"].includes(arg))) {
+      const entrypoint = args.find(arg => !arg.startsWith("-") && isPotentialEntrypointPath(arg));
+      if (entrypoint !== undefined) {
+        const entrypointPath = await fs.realpath(resolve(cwd, entrypoint)).catch(() => undefined);
+        for (const source of input.computationInputs ?? []) {
+          const sourcePath = await this.resolveReadablePath(commandEvidencePath(source.path));
+          if (sourcePath.absolutePath === entrypointPath) {
+            throw badRequest("The executable entrypoint is not a computation data input; omit it from computationInputs. Generation and in-place transformation use execution/file-change receipts.");
+          }
+        }
+      }
+    }
     await this.captureCommandComputationInputs(input.computationInputs ?? []);
   }
 
@@ -1532,21 +1668,24 @@ export class ComputerExecutor {
     stdout: string;
     stderr: string;
     stdoutRef?: CommandOutputReference;
+    controlSignals?: readonly HumanLoopControlSignal[];
     stderrRef?: CommandOutputReference;
     fileChanges: CommandFileChange[];
     fileChangesTruncated: boolean;
     truncated: boolean;
     timedOut: boolean;
+    cancelled?: boolean;
     evidenceReceipt?: Record<string, unknown>;
     computationReceipt?: Record<string, unknown>;
     workflowEvidenceReceipt?: Record<string, unknown>;
     computationEvidenceError?: string;
+    computationEvidenceFailure?: CommandComputationFailure;
     computationObservation?: Record<string, unknown>;
     executionReceipt: {
       schema: "agentloop.commandExecutionReceipt/v1";
       startState: "started";
       completionState: "exited" | "signaled";
-      effectScope: "unbounded";
+      effectScope: "unbounded" | "workspace";
       workspaceFileChanges: { coverage: "complete" | "truncated"; count: number };
     };
   }> {
@@ -1554,14 +1693,110 @@ export class ComputerExecutor {
     const args = this.resolveCommandArgumentAliases(input.args);
     const computationInputs = await this.captureCommandComputationInputs(input.computationInputs ?? []);
     const cwd = cwdResolution.path;
+    const launch = this.commandSandbox === undefined ? undefined : await sandboxCommand({
+      command: this.executableAliases.get(input.command) ?? input.command, args,
+      workspaceRoot: this.workspaceRoot,
+      readOnlyRoots: [...this.readOnlyRoots, ...this.commandRoots.map(root => root.path)],
+      policy: this.commandSandbox,
+    });
     const beforeFiles = await this.snapshotWorkspaceFiles();
+    const complete = async ({ stdout, stderr, exitCode, signal, timedOut = false }: HostCommandResult & { timedOut?: boolean }) => {
+      const cancelled = input.signal?.aborted === true;
+      const afterFiles = await this.snapshotWorkspaceFiles();
+      const fileChangeSummary = await summarizeFileChanges(this.workspaceRoot, beforeFiles, afterFiles);
+      // Observe every explicitly selected member, including unchanged attachments.
+      // These are Runtime file identities, never paths or hashes parsed from stdout.
+      const outputArtifacts = await Promise.all((input.outputBindings ?? []).map(async (binding) => {
+        try {
+          const file = await this.inspectFile(binding.path);
+          if (file.path !== binding.path || file.path.startsWith("@")
+            || !isInsideRoot(resolve(this.workspaceRoot, file.path), this.workspaceRoot)) return undefined;
+          return { targetId: binding.targetId, path: binding.path, bytes: file.bytes, sha256: file.sha256 };
+        } catch { return undefined; } // Selection completeness is checked by the reducer.
+      }));
+      // Only an immutable, Runtime-registered Skill package may publish
+      // a control signal through command stdout. Workspace commands and
+      // later file reads remain ordinary content, never control-plane
+      // input.
+      const allowControlSignals = cwdResolution.readOnlyRoot?.id.startsWith("@skills/") === true;
+      const stdoutReference = await this.storeCommandOutput("stdout", stdout);
+      const stderrReference = await this.storeCommandOutput("stderr", stderr);
+      const controlSignals = commandControlSignals(stdout, allowControlSignals);
+      const evidenceReceipt = extractStdoutEvidenceReceipt(stdout);
+      const computationEvidence = await this.bindCommandComputationEvidence({
+        inputs: computationInputs,
+        command: input.command,
+        args: input.args,
+        exitCode: timedOut || cancelled ? null : exitCode,
+        signal,
+        truncated: false,
+        stdout,
+        stdoutRef: stdoutReference,
+      });
+      const workflowEvidence = await this.bindSkillWorkflowEvidence({
+        binding: input.workflowEvidenceBinding,
+        inputs: computationInputs,
+        command: input.command,
+        args: input.args,
+        exitCode: timedOut || cancelled ? null : exitCode,
+        signal,
+        truncated: false,
+        stdout,
+        stdoutRef: stdoutReference,
+      });
+      return {
+        exitCode,
+        signal,
+        stdout,
+        stderr,
+        ...(stdoutReference === undefined ? {} : { stdoutRef: stdoutReference }),
+        ...(stderrReference === undefined ? {} : { stderrRef: stderrReference }),
+        ...(controlSignals === undefined ? {} : { controlSignals }),
+        fileChanges: fileChangeSummary.changes,
+        ...(input.outputBindings === undefined ? {} : { outputBindings: input.outputBindings,
+          outputArtifacts: outputArtifacts.filter((artifact) => artifact !== undefined) }),
+        fileChangesTruncated: fileChangeSummary.truncated,
+        executionReceipt: {
+          schema: "agentloop.commandExecutionReceipt/v1",
+          startState: "started",
+          completionState: exitCode === null ? "signaled" : "exited",
+          // Network-capable commands can have effects outside the workspace.
+          effectScope: "unbounded",
+          workspaceFileChanges: {
+            coverage: fileChangeSummary.truncated ? "truncated" : "complete",
+            count: fileChangeSummary.changes.length,
+          },
+        },
+        truncated: false,
+        timedOut,
+        ...(cancelled ? { cancelled: true } : {}),
+        ...(evidenceReceipt === undefined ? {} : { evidenceReceipt }),
+        ...(computationEvidence.receipt === undefined ? {} : { computationReceipt: computationEvidence.receipt }),
+        ...(computationEvidence.error === undefined ? {} : { computationEvidenceError: computationEvidence.error }),
+        ...(computationEvidence.failure === undefined ? {} : { computationEvidenceFailure: computationEvidence.failure }),
+        ...(computationEvidence.observation === undefined ? {} : { computationObservation: computationEvidence.observation }),
+        ...(workflowEvidence === undefined ? {} : { workflowEvidenceReceipt: workflowEvidence }),
+      } as const;
+    };
+    // A host transport cannot bypass an explicitly configured OS sandbox.
+    // Preflight, snapshots and evidence normalization remain executor-owned.
+    assertCommandNotAborted(input.signal);
+    const hosted = this.commandSandbox === undefined ? this.commandRunner?.({
+      command: input.command, executable: this.executableAliases.get(input.command) ?? input.command,
+      args, cwd, environment: Object.fromEntries(Object.entries(buildCommandEnvironment({
+        ...commandRootEnvironment(this.commandRoots), ...this.commandEnvironment,
+        AGENTLOOP_WORKSPACE_ROOT: this.workspaceRoot,
+        ...(this.fileRevisionScope === undefined ? {} : { AGENTLOOP_RUN_ID: this.fileRevisionScope }),
+      })).filter((entry): entry is [string, string] => typeof entry[1] === "string")), timeoutMs: input.timeoutMs, signal: input.signal,
+    }) : undefined;
+    if (hosted !== undefined) return complete(await hosted);
     return new Promise((resolvePromise, rejectPromise) => {
       const stdoutChunks: Buffer[] = [];
       const stderrChunks: Buffer[] = [];
       let timedOut = false;
       let settled = false;
       let forceTimer: ReturnType<typeof setTimeout> | undefined;
-      const child = spawn(this.executableAliases.get(input.command) ?? input.command, args, {
+      const child = spawn(launch?.command ?? this.executableAliases.get(input.command) ?? input.command, launch?.args ?? args, {
         cwd,
         shell: false,
         env: buildCommandEnvironment({
@@ -1571,6 +1806,10 @@ export class ComputerExecutor {
           // input or a process-global workspace. Generated scripts use it to
           // compose their own task paths while a package Skill is their CWD.
           AGENTLOOP_WORKSPACE_ROOT: this.workspaceRoot,
+          // Trusted Run identity for Run-local Skill caches. This value comes
+          // from the Runtime grant, never from model-provided command args.
+          ...(this.fileRevisionScope === undefined ? {} : { AGENTLOOP_RUN_ID: this.fileRevisionScope }),
+          ...launch?.environment,
         }),
         stdio: ["ignore", "pipe", "pipe"],
       });
@@ -1619,77 +1858,11 @@ export class ComputerExecutor {
         if (settled) return;
         settled = true;
         cleanup();
-        if (input.signal?.aborted) {
-          rejectPromise(new AppError("CANCELLED", "Command execution was cancelled", 409));
-          return;
-        }
-        if (timedOut) {
-          rejectPromise(new AppError("TOOL_EXECUTION_ERROR", "Command execution timed out", 409));
-          return;
-        }
         void (async () => {
           try {
             const stdout = Buffer.concat(stdoutChunks).toString("utf8");
             const stderr = Buffer.concat(stderrChunks).toString("utf8");
-            const afterFiles = await this.snapshotWorkspaceFiles();
-            const fileChangeSummary = await summarizeFileChanges(this.workspaceRoot, beforeFiles, afterFiles);
-            // Only an immutable, Runtime-registered Skill package may publish
-            // a control signal through command stdout. Workspace commands and
-            // later file reads remain ordinary content, never control-plane
-            // input.
-            const allowControlSignals = cwdResolution.readOnlyRoot?.id.startsWith("@skills/") === true;
-            const stdoutProjection = await this.projectCommandOutput("stdout", stdout, { allowControlSignals });
-            const stderrProjection = await this.projectCommandOutput("stderr", stderr);
-            const evidenceReceipt = extractStdoutEvidenceReceipt(stdout);
-            const computationEvidence = await this.bindCommandComputationEvidence({
-              inputs: computationInputs,
-              command: input.command,
-              args: input.args,
-              exitCode,
-              signal,
-              truncated: false,
-              stdout,
-              stdoutRef: stdoutProjection.reference,
-            });
-            const workflowEvidence = await this.bindSkillWorkflowEvidence({
-              binding: input.workflowEvidenceBinding,
-              inputs: computationInputs,
-              command: input.command,
-              args: input.args,
-              exitCode,
-              signal,
-              truncated: false,
-              stdout,
-              stdoutRef: stdoutProjection.reference,
-            });
-            resolvePromise({
-              exitCode,
-              signal,
-              stdout: stdoutProjection.content,
-              stderr: stderrProjection.content,
-              ...(stdoutProjection.reference === undefined ? {} : { stdoutRef: stdoutProjection.reference }),
-              ...(stderrProjection.reference === undefined ? {} : { stderrRef: stderrProjection.reference }),
-              fileChanges: fileChangeSummary.changes,
-              ...(input.outputBindings === undefined ? {} : { outputBindings: input.outputBindings }),
-              fileChangesTruncated: fileChangeSummary.truncated,
-              executionReceipt: {
-                schema: "agentloop.commandExecutionReceipt/v1",
-                startState: "started",
-                completionState: exitCode === null ? "signaled" : "exited",
-                effectScope: "unbounded",
-                workspaceFileChanges: {
-                  coverage: fileChangeSummary.truncated ? "truncated" : "complete",
-                  count: fileChangeSummary.changes.length,
-                },
-              },
-              truncated: false,
-              timedOut,
-              ...(evidenceReceipt === undefined ? {} : { evidenceReceipt }),
-              ...(computationEvidence.receipt === undefined ? {} : { computationReceipt: computationEvidence.receipt }),
-              ...(computationEvidence.error === undefined ? {} : { computationEvidenceError: computationEvidence.error }),
-              ...(computationEvidence.observation === undefined ? {} : { computationObservation: computationEvidence.observation }),
-              ...(workflowEvidence === undefined ? {} : { workflowEvidenceReceipt: workflowEvidence }),
-            });
+            resolvePromise(await complete({ stdout, stderr, exitCode, signal, timedOut }));
           } catch (error) {
             rejectPromise(error);
           }
@@ -1703,7 +1876,7 @@ export class ComputerExecutor {
   ): Promise<readonly CapturedCommandComputationInput[]> {
     const captured: CapturedCommandComputationInput[] = [];
     for (const input of inputs) {
-      const resolved = await this.resolveReadablePath(input.path);
+      const resolved = await this.resolveReadablePath(commandEvidencePath(input.path));
       const stat = await fs.stat(resolved.absolutePath);
       if (!stat.isFile()) throw badRequest(`computation input must be a file: ${input.path}`);
       const sha256 = await sha256File(resolved.absolutePath);
@@ -1724,6 +1897,7 @@ export class ComputerExecutor {
   }): Promise<{
     readonly receipt?: Record<string, unknown>;
     readonly error?: string;
+    readonly failure?: CommandComputationFailure;
     readonly observation?: Record<string, unknown>;
   }> {
     const observed = parseCommandComputationObservation(input.stdout);
@@ -1750,29 +1924,31 @@ export class ComputerExecutor {
       // authorized, hashable source declaration.
       if (parseJsonRecord(input.stdout)?.schema === "agentloop.commandComputation/v1") {
         return {
-          error: "Command declared agentloop.commandComputation/v1 but did not pass computationInputs. Rerun with the exact source files in computationInputs, and emit inputRefs (not inputs) with those same paths in stdout; Runtime cannot verify computation input/output provenance without source identity.",
+          failure: { kind: "missing_inputs", remedy: "repair_command_contract" },
+          error: "Command declared agentloop.commandComputation/v1 but did not pass computationInputs. Inspect exitCode and fileChanges before deciding whether another execution is needed. Generation and in-place transformation use operation receipts; only immutable-input computation should declare exact data files in computationInputs and emit inputRefs (not inputs) with those same paths in stdout. Runtime cannot authenticate derived facts without source identity.",
           ...(observation === undefined ? {} : { observation }),
         };
       }
       return {};
     }
     if (input.exitCode !== 0 || input.signal !== null) {
-      return { error: "Command did not succeed, so computation provenance cannot be verified." };
+      return { error: "Command did not succeed, so computation provenance cannot be verified.", failure: { kind: "command_failed", remedy: "repair_computation" } };
     }
     if (input.truncated) {
-      return { error: "Command stdout was truncated, so its computation artifact cannot be bound." };
+      return { error: "Command stdout was truncated, so its computation artifact cannot be bound.", failure: { kind: "truncated_output", remedy: "repair_computation" } };
     }
     for (const source of input.inputs) {
-      const resolved = await this.resolveReadablePath(source.path);
-      const currentSha256 = await sha256File(resolved.absolutePath);
+      const currentSha256 = await this.resolveReadablePath(source.path).then(resolved => sha256File(resolved.absolutePath)).catch(() => undefined);
       if (currentSha256 !== source.sha256) {
-        return { error: `Computation input changed during command execution: ${source.path}` };
+        return { error: `Computation input changed during command execution: ${source.path}. The operation may have succeeded, but this is not an immutable-input computation. Inspect fileChanges; use a transformation receipt for in-place edits, or repair the computation to preserve its declared source.`,
+          failure: { kind: "input_changed", remedy: "repair_command_contract" } };
       }
     }
     const artifact = parseCommandComputationArtifact(input.stdout, input.inputs);
     if (artifact === undefined) {
       const mismatch = observed !== undefined && !samePaths(observed.inputRefs, declaredInputPaths);
       return {
+        failure: { kind: mismatch ? "binding_mismatch" : "invalid_output", remedy: mismatch ? "repair_computation_binding" : "repair_computation" },
         error: mismatch
           ? `Command computation facts were observed but source binding mismatched. declared computationInputs=${JSON.stringify(declaredInputPaths)}; stdout inputRefs=${JSON.stringify(observed?.inputRefs ?? [])}. Rerun with computationInputs set to the exact stdout inputRefs and emit those same paths in inputRefs; Runtime cannot verify computation input/output provenance until they match.`
           : "No valid agentloop.commandComputation/v1 artifact was found in stdout. Output one JSON document with matching input paths and a non-empty facts object.",
@@ -1833,12 +2009,15 @@ export class ComputerExecutor {
       if (await sha256File(resolved.absolutePath) !== source.sha256) return undefined;
     }
     const reported = extractStdoutEvidenceReceipt(input.stdout);
-    const reportedKinds = reported === undefined || !isPlainRecord(reported.evidenceKinds)
-      ? []
-      : Array.isArray(reported.evidenceKinds.satisfied)
-        ? reported.evidenceKinds.satisfied.filter((kind): kind is string => typeof kind === "string")
-        : [];
-    if (!input.binding.producesEvidenceKinds.every((kind) => reportedKinds.includes(kind))) return undefined;
+    if (reported === undefined) return undefined;
+    const reportedKinds = runtimeEvidenceKindArrays(reported);
+    const declared = new Set(input.binding.producesEvidenceKinds);
+    const evidenceKinds = {
+      satisfied: reportedKinds.satisfied.filter(kind => declared.has(kind)),
+      caveated: reportedKinds.caveated.filter(kind => declared.has(kind)),
+      failed: reportedKinds.failed.filter(kind => declared.has(kind)),
+    };
+    if (Object.values(evidenceKinds).every(kinds => kinds.length === 0)) return undefined;
     const output = {
       stream: "stdout",
       sha256: createHash("sha256").update(input.stdout).digest("hex"),
@@ -1858,25 +2037,17 @@ export class ComputerExecutor {
       },
       sourceRefs: input.inputs,
       output,
-      evidenceKinds: {
-        satisfied: input.binding.producesEvidenceKinds,
-        caveated: [],
-        failed: [],
-      },
+      evidenceKinds,
+      ...(Array.isArray(reported.caveats) ? { caveats: reported.caveats } : {}),
     };
   }
 
-  private async projectCommandOutput(
+  /** Store an audit copy without changing the canonical Tool Result's streams. */
+  private async storeCommandOutput(
     kind: "stdout" | "stderr",
     content: string,
-    options: { readonly allowControlSignals?: boolean } = {},
-  ): Promise<{
-    content: string;
-    reference?: CommandOutputReference;
-  }> {
-    if (content.length === 0) {
-      return { content };
-    }
+  ): Promise<CommandOutputReference | undefined> {
+    if (content.length === 0) return undefined;
     const sha256 = createHash("sha256").update(content).digest("hex");
     const directory = resolve(this.workspaceRoot, ".agentloop", "tool-results", sha256.slice(0, 2));
     this.assertContained(directory);
@@ -1890,23 +2061,7 @@ export class ComputerExecutor {
     });
     const path = relative(this.workspaceRoot, target);
     const bytes = Buffer.byteLength(content);
-    return {
-      content: content.length <= COMMAND_OUTPUT_REFERENCE_THRESHOLD && structuredCommandOutput(content, kind, options) === undefined
-        ? content : projectReferencedCommandOutput(kind, content, {
-        path,
-        sha256,
-        bytes,
-        characters: content.length,
-        previewCharacters: COMMAND_OUTPUT_REFERENCE_PREVIEW,
-      }, options),
-      reference: {
-        path,
-        sha256,
-        bytes,
-        characters: content.length,
-        previewCharacters: COMMAND_OUTPUT_REFERENCE_PREVIEW,
-      },
-    };
+    return { path, sha256, bytes, characters: content.length, previewCharacters: COMMAND_OUTPUT_REFERENCE_PREVIEW };
   }
 
   private async snapshotWorkspaceFiles(): Promise<{
@@ -2253,114 +2408,12 @@ export class ComputerExecutor {
   }
 }
 
-function projectReferencedCommandOutput(
-  kind: "stdout" | "stderr",
-  content: string,
-  reference: CommandOutputReference,
-  options: { readonly allowControlSignals?: boolean },
-): string {
-  const structured = structuredStdoutProjection(kind, content, reference, options);
-  if (structured !== undefined) return structured;
-  return [
-    content.slice(0, COMMAND_OUTPUT_REFERENCE_PREVIEW),
-    "",
-    commandOutputReferenceNotice(kind, reference),
-  ].join("\n");
-}
-
-function structuredStdoutProjection(
-  kind: "stdout" | "stderr",
-  content: string,
-  reference: CommandOutputReference,
-  options: { readonly allowControlSignals?: boolean },
-): string | undefined {
-  const structured = structuredCommandOutput(content, kind, options);
-  if (structured === undefined) return undefined;
-  const { parsed, deliveryCandidate, evidenceReceipt, controlSignals, decisionClaim } = structured;
-  const contentLocation = {
-    kind: "content_addressed",
-    stream: kind,
-    path: reference.path,
-    sha256: reference.sha256,
-    bytes: reference.bytes,
-    characters: reference.characters,
-    previewCharacters: reference.previewCharacters,
-    instruction: "Read this path only when exact raw command output is needed; use evidenceReceipt first for assessment facts.",
-  };
-  const projection = {
-    schema: "agentloop.commandOutputProjection/v1",
-    stream: kind,
-    ...(typeof parsed.schema === "string" ? { sourceSchema: parsed.schema } : {}),
-    ...(deliveryCandidate === undefined ? {} : { deliveryCandidate }),
-    ...(typeof parsed.delivery_markdown === "string" ? { delivery_markdown: parsed.delivery_markdown } : {}),
-    ...(evidenceReceipt === undefined ? {} : { evidenceReceipt }),
-    ...(controlSignals === undefined ? {} : { controlSignals }),
-    ...(decisionClaim === undefined ? {} : { decisionClaim }),
-    ...(parsed.assessmentProjection === undefined ? {} : { assessmentProjection: parsed.assessmentProjection }),
-    ...(parsed.assessment_summary === undefined ? {} : { assessment_summary: parsed.assessment_summary }),
-    contentLocation,
-    stdoutRef: reference,
-    stdoutReferenceNotice: commandOutputReferenceNotice(kind, reference),
-  };
-  const serialized = JSON.stringify(projection, null, 2);
-  if (serialized.length <= STRUCTURED_STDOUT_PROJECTION_THRESHOLD) return serialized;
-  // The delivery candidate is the Skill-authored semantic result, not raw rows.
-  // Preserve it even when unrelated structured payload fields force the command
-  // stdout through the content-addressed projection path.
-  return JSON.stringify({
-    schema: "agentloop.commandOutputProjection/v1",
-    stream: kind,
-    ...(typeof parsed.schema === "string" ? { sourceSchema: parsed.schema } : {}),
-    ...(deliveryCandidate === undefined ? {} : { deliveryCandidate }),
-    ...(parsed.assessmentProjection === undefined ? {} : { assessmentProjection: parsed.assessmentProjection }),
-    ...(parsed.assessment_summary === undefined ? {} : { assessment_summary: parsed.assessment_summary }),
-    ...(evidenceReceipt === undefined ? {} : { evidenceReceipt }),
-    ...(controlSignals === undefined ? {} : { controlSignals }),
-    ...(decisionClaim === undefined ? {} : { decisionClaim }),
-    contentLocation,
-    stdoutRef: reference,
-    stdoutReferenceNotice: commandOutputReferenceNotice(kind, reference),
-  }, null, 2);
-}
-
-function structuredCommandOutput(
-  content: string,
-  kind: "stdout" | "stderr",
-  options: { readonly allowControlSignals?: boolean } = {},
-): {
-  readonly parsed: Record<string, unknown>;
-  readonly deliveryCandidate?: Record<string, unknown>;
-  readonly evidenceReceipt?: Record<string, unknown>;
-  readonly controlSignals?: readonly HumanLoopControlSignal[];
-  readonly decisionClaim?: Record<string, unknown>;
-} | undefined {
-  if (kind !== "stdout") return undefined;
+/** Promote control only after the command root has supplied Skill provenance. */
+function commandControlSignals(content: string, allowControlSignals: boolean): readonly HumanLoopControlSignal[] | undefined {
+  if (!allowControlSignals) return undefined;
   const parsed = parseJsonRecord(content);
-  if (parsed === undefined) return undefined;
-  const deliveryCandidate = isPlainRecord(parsed.deliveryCandidate)
-    ? parsed.deliveryCandidate
-    : undefined;
-  const hasDeliveryOutput = typeof deliveryCandidate?.output === "string"
-    && deliveryCandidate.output.trim().length > 0;
-  const hasDeliveryMarkdown = typeof parsed.delivery_markdown === "string"
-    && parsed.delivery_markdown.trim().length > 0;
-  const evidenceReceipt = extractEvidenceReceipt(parsed);
-  const humanLoopSignal = options.allowControlSignals === true
-    ? createHumanLoopControlSignal(parsed.humanLoopRequirement)
-    : undefined;
-  const decisionClaim = isPlainRecord(parsed.decisionClaim) ? parsed.decisionClaim : undefined;
-  if (!hasDeliveryOutput && !hasDeliveryMarkdown && evidenceReceipt === undefined && humanLoopSignal === undefined && decisionClaim === undefined) return undefined;
-  return {
-    parsed,
-    ...(deliveryCandidate === undefined ? {} : { deliveryCandidate }),
-    ...(evidenceReceipt === undefined ? {} : { evidenceReceipt }),
-    ...(humanLoopSignal === undefined ? {} : { controlSignals: [humanLoopSignal] }),
-    ...(decisionClaim === undefined ? {} : { decisionClaim }),
-  };
-}
-
-function commandOutputReferenceNotice(kind: "stdout" | "stderr", reference: CommandOutputReference): string {
-  return `[${kind} stored as content-addressed evidence; path=${reference.path}; sha256=${reference.sha256}; originalCharacters=${reference.characters}; bytes=${reference.bytes}. Reuse this path/hash instead of rerunning the command solely to recover this output.]`;
+  const signal = createHumanLoopControlSignal(parsed?.humanLoopRequirement);
+  return signal === undefined ? undefined : [signal];
 }
 
 function parseJsonRecord(value: string): Record<string, unknown> | undefined {
@@ -2444,6 +2497,7 @@ function inspectWrittenText(content: string): WrittenFileInspection {
     outline,
     outlineTruncated: outlineCount > outline.length,
     sampleRanges: writtenFileSampleRanges(lines),
+    tail: { characterOffset: Math.max(0, content.length - 800), content: content.slice(-800) },
   };
 }
 
@@ -2599,13 +2653,16 @@ function normalizeReadLineRanges(ranges: readonly ReadLineRange[]): NormalizedRe
 async function readLineRanges(
   path: string,
   ranges: readonly NormalizedReadLineRange[],
-): Promise<{ ranges: ReadFileRangeResult[]; totalLines: number }> {
+): Promise<{ ranges: ReadFileRangeResult[]; totalLines: number; readSha256: string; bytes: number }> {
   const collected = ranges.map((range) => ({
     range,
     lines: [] as string[],
   }));
   let lineNumber = 0;
-  const stream = createReadStream(path, { encoding: "utf8" });
+  const hash = createHash("sha256");
+  const stream = createReadStream(path);
+  let bytes = 0;
+  stream.on("data", chunk => { hash.update(chunk); bytes += chunk.length; });
   const reader = createInterface({ input: stream, crlfDelay: Infinity });
   try {
     for await (const line of reader) {
@@ -2637,7 +2694,7 @@ async function readLineRanges(
       ...(nextOffset === undefined ? {} : { nextOffset }),
     };
   });
-  return { ranges: result, totalLines: lineNumber };
+  return { ranges: result, totalLines: lineNumber, readSha256: hash.digest("hex"), bytes };
 }
 
 function formatReadRangeContent(path: string, ranges: readonly ReadFileRangeResult[]): string {
@@ -2815,6 +2872,9 @@ function isInsideRoot(candidate: string, root: string): boolean {
 }
 
 function absolutePathCandidates(value: string): string[] {
+  // A complete argv element is one path even when it contains spaces. Scan
+  // embedded paths only for arguments that are not themselves absolute paths.
+  if (isAbsolute(value)) return [value];
   const candidates: string[] = [];
   const pattern = /(?:^|[\s"'=([<{,])((?:\/[^\s"'`<>|;&),\]}]+)+)/gu;
   for (const match of value.matchAll(pattern)) {
@@ -3043,4 +3103,33 @@ function buildFieldHierarchy(
         .slice(0, DIRECTORY_PROFILE_FIELD_HIERARCHY_LIMIT),
     },
   };
+}
+
+/** Command argv and declared evidence must resolve the same Run-relative file. */
+function commandEvidencePath(path: string): string {
+  return path.startsWith(`${WORKSPACE_ARGUMENT_ALIAS}/`) ? path.slice(WORKSPACE_ARGUMENT_ALIAS.length + 1) : path;
+}
+
+function assertCommandNotAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw new AppError("CANCELLED", "Command execution was cancelled before launch", 409, {
+    executionReceipt: { schema: "agentloop.commandExecutionReceipt/v1", startState: "not_started", completionState: "not_started", effectScope: "none" },
+  });
+}
+
+/** Hash raw bytes; decoding is only a separate text-readability diagnostic. */
+async function physicalFileIdentity(path: string): Promise<{ sha256: string; bytes: number; textReadable: boolean }> {
+  const stat = await fs.stat(path);
+  if (!stat.isFile()) throw badRequest("path must identify a regular file");
+  const hash = createHash("sha256");
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let bytes = 0, textReadable = true;
+  for await (const chunk of createReadStream(path)) {
+    hash.update(chunk); bytes += chunk.length;
+    if (textReadable) {
+      try { decoder.decode(chunk, { stream: true }); }
+      catch { textReadable = false; }
+    }
+  }
+  if (textReadable) { try { decoder.decode(); } catch { textReadable = false; } }
+  return { sha256: hash.digest("hex"), bytes, textReadable };
 }

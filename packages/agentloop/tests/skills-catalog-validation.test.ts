@@ -22,17 +22,15 @@ const EXPECTED_BUILTIN_SKILL_NAMES = [
   "frontend-design",
   "pdf",
   "pptx",
+  "research",
   "skill-creator",
   "theme-factory",
-  "webapp-testing",
   "xlsx",
 ] as const;
 const EXPECTED_CUSTOM_SKILL_NAMES = [
   "api-query",
   "city-carbon-ai-assessment",
-  "dq-platform",
-  "dq-report",
-  "html-skill-effectiveness-main",
+  "pdf-image-text-extractor",
   "review-contract",
   "statistical-analysis",
 ] as const;
@@ -127,6 +125,24 @@ test("every checked-in Skill package is discoverable, exact, and progressively d
   }
 });
 
+test("data-analysis belongs to the multi-runtime custom catalog rather than bundled Skills", async () => {
+  const builtin = await discoverSkillDirectory(SKILL_DIRECTORY);
+  assert.equal(builtin.some((entry) => entry.inspection.name === "data-analysis"), false);
+  await assert.rejects(fs.stat(resolve(SKILL_DIRECTORY, "data-analysis.zip")), { code: "ENOENT" });
+
+  const applicationRoot = resolve(import.meta.dirname, "../../../apps/agentloop-multi-runtime");
+  const config = JSON.parse(await fs.readFile(resolve(applicationRoot, "config/skill-directories.json"), "utf8"));
+  assert.ok(config.customSkillDirectories.includes("./custom-skills"));
+  const customRoot = resolve(applicationRoot, "custom-skills/data-analysis");
+  const skill = await inspectSkillPackage(customRoot);
+  assert.equal(skill.name, "data-analysis");
+  assert.ok(skill.agentLoop);
+  assert.ok(skill.files.includes("scripts/data_client.py"));
+  assert.ok(skill.files.includes("references/input-contract.md"));
+  const entrypoints = await readSkillExecutionManifest(customRoot);
+  assert.ok(entrypoints.length > 0);
+});
+
 test("theme-factory persists both packaged-theme selection and custom-theme approval as HIL", async () => {
   const themeFactory = await inspectSkillPackage(resolve(SKILL_DIRECTORY, "theme-factory"));
 
@@ -172,30 +188,38 @@ test("loaded package Skills show the Runtime path contract before Skill instruct
     loaded.indexOf("Runtime execution cwd for this Skill:") < loaded.indexOf(source.instructions),
     "Runtime package path contract must precede loaded Skill instructions",
   );
-  assert.match(loaded, /cannot be used as computer_run_command\.cwd/);
-  assert.match(loaded, /execution_context\.workspace\.root/);
+  assert.match(loaded, /set cwd to "@skills\/pdf"/);
+  assert.match(loaded, /AGENTLOOP_WORKSPACE_ROOT/);
 });
+
+async function inspectCompanyFixture(workspace: string) {
+  await fs.mkdir(join(workspace, "scripts"), { recursive: true });
+  await fs.writeFile(join(workspace, "scripts/company.py"), "# Fixture entrypoint; loading must not execute it.\n");
+  await fs.writeFile(join(workspace, "SKILL.md"), "---\nname: company-query\ndescription: Company registry lookup.\n---\nSearch candidates before showing registration details.\n");
+  return inspectSkillPackage(workspace);
+}
 
 test("a package execution manifest exposes an action interface without putting command details in Skill prose", async () => {
   const workspace = await fs.mkdtemp(join(tmpdir(), "agentloop-executor-manifest-"));
   try {
     await fs.writeFile(join(workspace, "agentloop.executors.json"), JSON.stringify({
-      schema: "agentloop.skillExecutors/v1",
+      schema: "agentloop.skillExecutors/v2",
       executors: [{
         id: "company-query",
         description: "Query a company registry.",
         command: "python3",
         script: "scripts/company.py",
         actions: [{
-          id: "search",
+          effect: "write", replayPolicy: "never", id: "search",
           description: "Find company candidates.",
-          inputs: [{ name: "name", description: "A company name or clue.", required: true }],
+          inputs: [{ name: "name", description: "A company name or clue.", required: true, schema: { type: "string" }, serialization: "text" }],
           args: ["--action", "search", "--name", "{{name}}"],
           result: "Candidate companies.",
           producesEvidenceKinds: ["source_summary"],
         }],
       }],
     }), "utf8");
+    const inspected = await inspectCompanyFixture(workspace);
     const entrypoints = await readSkillExecutionManifest(workspace);
     const loaded = formatLoadedSkill({
       id: "discovered:company-query",
@@ -205,20 +229,20 @@ test("a package execution manifest exposes an action interface without putting c
       instructions: "Use registry facts and ask for confirmation when identities are ambiguous.",
       version: 1,
       sourceKind: "package",
-      contentHash: "a".repeat(64),
+      contentHash: inspected.packageHash,
       updatedAt: 0,
       package: {
         root: workspace,
         entrypointPath: "SKILL.md",
-        packageHash: "a".repeat(64),
-        fileCount: 2,
-        totalBytes: 1,
+        packageHash: inspected.packageHash,
+        fileCount: inspected.fileCount,
+        totalBytes: inspected.totalBytes,
       },
     }, { executionEntrypoints: entrypoints });
 
     assert.match(loaded, /<skill_execution_entrypoints>/);
-    assert.match(loaded, /command="python3" script="scripts\/company\.py"/);
-    assert.match(loaded, /<args>--action search --name \{\{name\}\}<\/args>/);
+    assert.doesNotMatch(loaded, /command="python3"|script="scripts\/company\.py"/);
+    assert.doesNotMatch(loaded, /<args>|<input /);
     assert.match(loaded, /<produces_evidence_kinds>source_summary<\/produces_evidence_kinds>/);
     assert.doesNotMatch("Use registry facts and ask for confirmation when identities are ambiguous.", /--action|python3|scripts\//);
   } finally {
@@ -240,14 +264,14 @@ test("Skill discovery rejects a package whose execution manifest violates its in
       "SKILL-BODY",
     ].join("\n"));
     await fs.writeFile(join(skill, "agentloop.executors.json"), JSON.stringify({
-      schema: "agentloop.skillExecutors/v1",
+      schema: "agentloop.skillExecutors/v2",
       executors: [{
         id: "data-query",
         description: "Read simple data rows.",
         command: "python3",
         script: "scripts/query.py",
         actions: [{
-          id: "query",
+          effect: "write", replayPolicy: "never", id: "query",
           description: "Return a bounded row set.",
           inputs: [],
           args: ["--action", "query"],
@@ -259,7 +283,7 @@ test("Skill discovery rejects a package whose execution manifest violates its in
     await assert.rejects(
       () => discoverSkillDirectory(root),
       (error: unknown) => error instanceof Error
-        && error.message.includes("Invalid Skill execution manifest")
+        && error.message.includes("Invalid agentloop.executors.json")
         && error.message.includes("Skill executor action result must be a non-empty string of at most 500 characters"),
     );
   } finally {
@@ -271,21 +295,22 @@ test("load_skill reads a package execution manifest and tells the model to invok
   const workspace = await fs.mkdtemp(join(tmpdir(), "agentloop-loader-manifest-"));
   try {
     await fs.writeFile(join(workspace, "agentloop.executors.json"), JSON.stringify({
-      schema: "agentloop.skillExecutors/v1",
+      schema: "agentloop.skillExecutors/v2",
       executors: [{
         id: "company-query",
         description: "Query a company registry.",
         command: "python3",
         script: "scripts/company.py",
         actions: [{
-          id: "search",
+          effect: "write", replayPolicy: "never", id: "search",
           description: "Find company candidates.",
-          inputs: [{ name: "name", description: "A company name.", required: true }],
+          inputs: [{ name: "name", description: "A company name.", required: true, schema: { type: "string" }, serialization: "text" }],
           args: ["--action", "search", "--name", "{{name}}"],
           result: "Candidate companies.",
         }],
       }],
     }), "utf8");
+    const inspected = await inspectCompanyFixture(workspace);
     const skill = {
       id: "discovered:company-query",
       ownerUserId: "system",
@@ -294,14 +319,14 @@ test("load_skill reads a package execution manifest and tells the model to invok
       instructions: "Search candidates before showing registration details.",
       version: 1,
       sourceKind: "package" as const,
-      contentHash: "a".repeat(64),
+      contentHash: inspected.packageHash,
       updatedAt: 0,
       package: {
         root: workspace,
         entrypointPath: "SKILL.md",
-        packageHash: "a".repeat(64),
-        fileCount: 2,
-        totalBytes: 1,
+        packageHash: inspected.packageHash,
+        fileCount: inspected.fileCount,
+        totalBytes: inspected.totalBytes,
       },
     };
     const loader = createSkillLoader([skill]);
@@ -315,11 +340,12 @@ test("load_skill reads a package execution manifest and tells the model to invok
       }),
     }, loader.parse({ name: skill.name }));
 
-    assert.match(String(loaded), /command="python3" script="scripts\/company\.py"/);
-    assert.match(String(loaded), /invoke it directly with computer_run_command/);
-    assert.match(String(loaded), /do not list package directories/);
-    assert.match(String(loaded), /executable entrypoint, not a computation input/);
-    assert.match(String(loaded), /no evidence_input field, omit computationInputs/);
+    assert.doesNotMatch(String(loaded), /command="python3"|script="scripts\/company\.py"/);
+    assert.match(String(loaded), /Invoke a declared action using its named Skill tool/);
+    assert.match(String(loaded), /Do not list package directories/);
+    assert.match(String(loaded), /Read-only Skill reference root:/);
+    assert.match(String(loaded), /agentloop\.executors\.json for diagnostics/);
+    assert.doesNotMatch(String(loaded), /computer_run_command\.cwd|set cwd|computationInputs|Runtime execution cwd/);
   } finally {
     await fs.rm(workspace, { recursive: true, force: true });
   }
@@ -329,21 +355,25 @@ test("load_skill reports an invalid manifest as a Skill package error if the pac
   const workspace = await fs.mkdtemp(join(tmpdir(), "agentloop-loader-invalid-manifest-"));
   try {
     await fs.writeFile(join(workspace, "agentloop.executors.json"), JSON.stringify({
-      schema: "agentloop.skillExecutors/v1",
+      schema: "agentloop.skillExecutors/v2",
       executors: [{
         id: "company-query",
         description: "Query a company registry.",
         command: "python3",
         script: "scripts/company.py",
         actions: [{
-          id: "search",
+          effect: "write", replayPolicy: "never", id: "search",
           description: "Find company candidates.",
           inputs: [],
           args: ["--action", "search"],
-          result: "x".repeat(501),
+          result: "Candidate companies.",
         }],
       }],
     }), "utf8");
+    const inspected = await inspectCompanyFixture(workspace);
+    const validManifest = JSON.parse(await fs.readFile(join(workspace, "agentloop.executors.json"), "utf8"));
+    validManifest.executors[0].actions[0].result = "x".repeat(501);
+    await fs.writeFile(join(workspace, "agentloop.executors.json"), JSON.stringify(validManifest));
     const skill = {
       id: "discovered:company-query",
       ownerUserId: "system",
@@ -352,14 +382,14 @@ test("load_skill reports an invalid manifest as a Skill package error if the pac
       instructions: "Search candidates before showing registration details.",
       version: 1,
       sourceKind: "package" as const,
-      contentHash: "a".repeat(64),
+      contentHash: inspected.packageHash,
       updatedAt: 0,
       package: {
         root: workspace,
         entrypointPath: "SKILL.md" as const,
-        packageHash: "a".repeat(64),
-        fileCount: 2,
-        totalBytes: 1,
+        packageHash: inspected.packageHash,
+        fileCount: inspected.fileCount,
+        totalBytes: inspected.totalBytes,
       },
     };
     const loader = createSkillLoader([skill]);

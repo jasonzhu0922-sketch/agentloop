@@ -4,6 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 import { observeAssignment } from "../web/client/api/assignment-stream.js";
 import { projectAssistantEvent } from "../web/client/projections/assistant-event-projection.js";
+import { conversationMessagesFromTurns } from "../web/client/projections/conversation-history.js";
 
 const event = (seq: number, type: string, data = {}) => ({ seq, type, data, createdAt: seq });
 const packet = (value: ReturnType<typeof event>) => `id: ${value.seq}\nevent: ${value.type}\ndata: ${JSON.stringify(value)}\n\n`;
@@ -134,6 +135,64 @@ test("actual app error handler no longer converts connection errors into termina
   assert.deepEqual(assistant, { status: "running", text: "work remains visible", reasoning: "progress" });
 });
 
+
+test("cloud artifact refresh preserves an explicit unavailable state instead of rendering an empty result", async () => {
+  const source = await readFile(new URL("../web/client/app.js", import.meta.url), "utf8");
+  let rendered = 0;
+  const context = vm.createContext({
+    api: "/api",
+    encodeURIComponent,
+    fetch: async () => new Response(JSON.stringify({ error: "runtime_not_running" }), { status: 409 }),
+    localAgentFetch: async () => new Response(JSON.stringify({ error: "runtime_not_running" }), { status: 409 }),
+    sessionState: { localSessionToken: "local-session" },
+    saveSessions: () => {},
+    render: () => { rendered += 1; },
+  });
+  const start = source.indexOf("async function refreshArtifacts(");
+  const end = source.indexOf("async function cancelActive(");
+  vm.runInContext(source.slice(start, end), context);
+  const assistant: Record<string, any> = { executionLocation: "cloud", artifacts: [] };
+  await context.refreshArtifacts("assignment-local", assistant, "tenant", "owner");
+  assert.equal(assistant.artifactState, "unavailable");
+  assert.match(assistant.artifactError, /Router 产物查询失败/);
+  assert.equal(rendered, 1);
+});
+
+test("an empty Router artifact projection remains empty without device lookups", async () => {
+  const source = await readFile(new URL("../web/client/app.js", import.meta.url), "utf8");
+  let rendered = 0;
+  const context = vm.createContext({
+    api: "/api",
+    encodeURIComponent,
+    fetch: async () => new Response(JSON.stringify({ artifacts: [] }), { status: 200 }),
+    localAgentFetch: async () => new Response(JSON.stringify({ error: "runtime_not_found" }), { status: 404 }),
+    sessionState: { localSessionToken: "local-session" },
+    saveSessions: () => {},
+    render: () => { rendered += 1; },
+  });
+  const start = source.indexOf("async function refreshArtifacts(");
+  const end = source.indexOf("async function cancelActive(");
+  vm.runInContext(source.slice(start, end), context);
+  const assistant: Record<string, unknown> = { executionLocation: "local", localRuntimeId: "runtime-local", remoteRunId: "run-local", artifacts: [] };
+  await context.refreshArtifacts("assignment-local", assistant, "tenant", "owner");
+  assert.equal(assistant.artifactState, "empty");
+  assert.equal(assistant.artifactError, undefined);
+  assert.equal(rendered, 1);
+});
+
+test("historical local Assignments retain the Runtime identity needed for artifact recovery", () => {
+  const [user, assistant] = conversationMessagesFromTurns([{
+    clientMessageId: "message-local",
+    input: "生成本地报告",
+    createdAt: 1,
+    assignment: { id: "assignment-local", runtimeId: "runtime-local", executionLocation: "local", remoteRunId: "run-local", hasRun: true },
+    finalTurn: { status: "completed", assistantOutput: "done", completedAt: 2 },
+  }]);
+  assert.equal(user.role, "user");
+  assert.equal(assistant.localRuntimeId, "runtime-local");
+  assert.equal(assistant.remoteRunId, "run-local");
+});
+
 test("a persisted pre-admission failure completes the submitted message without opening SSE", async () => {
   const source = await readFile(new URL("../web/client/app.js", import.meta.url), "utf8");
   assert.match(source, /if \(body\.assignment\.status === "failed"\) \{[\s\S]*?completeAssistantMessage\(assistantMessage\);[\s\S]*?return;/);
@@ -184,6 +243,10 @@ test("a later turn's live event repaints only its own assistant card", async () 
     isNearBottom: () => true,
     nextScrollTop: () => 0,
     renderMessage: (message: { id: string }) => `<article>${message.id}</article>`,
+    updateMessageNode: (message: { id: string }, previous: { outerHTML: string }) => {
+      previous.outerHTML = `<article>${message.id}</article>`;
+      return cards.get(message.id);
+    },
     bindAssistantCard: (_card: unknown, _conversation: unknown, messages: Array<{ id: string }>) => bindings.push(messages.find((message) => message.id === "streaming")?.id || "missing"),
     render: () => { fullRenders += 1; },
     liveUpdates: { request() {}, flush() {} },
@@ -295,4 +358,24 @@ test("server refresh invalidates cached history so Assignment artifacts are hydr
 
   assert.equal(vm.runInContext('sessions[0].historyLoaded', context), false);
   assert.equal(vm.runInContext('sessions[0].messages[0].assignmentId', context), "assignment-cached");
+});
+
+test("successful Router refresh evicts cached conversations absent from a replacement Router database", async () => {
+  const source = await readFile(new URL("../web/client/app.js", import.meta.url), "utf8");
+  const context = vm.createContext({ activeRunsByConversation: new Map() });
+  vm.runInContext(`
+    const recoveredSessions = [{
+      id: "old-router-conversation",
+      title: "old Router conversation",
+      createdAt: 1,
+      updatedAt: 2,
+      messages: [{ role: "assistant", assignmentId: "old-assignment" }],
+    }];
+    let sessions = [...recoveredSessions];
+  `, context);
+  vm.runInContext(source.slice(source.indexOf("function mergeConversationSummaries("), source.indexOf("async function selectConversation(")), context);
+
+  context.mergeConversationSummaries([], true);
+
+  assert.equal(vm.runInContext("sessions.length", context), 0);
 });

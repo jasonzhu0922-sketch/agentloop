@@ -8,10 +8,20 @@ import { AppError, badRequest, forbidden } from "../shared/errors.ts";
 import { markActionFailedBeforeEffect } from "../runtime/action-effect.ts";
 import type { RuntimeDecisionCommit } from "../runtime/decision-ledger.ts";
 import type { ToolExecutionPlugin } from "./tool-execution-plugin.ts";
+import { projectBoundedToolDefinition, type BoundedToolContent, type ToolContentBudget } from "../runtime/tool-content-budget.ts";
+import { activationMatchesGrant, type SkillActivation, type SkillIdentity } from "../runtime/skill-activation.ts";
 
 export interface ToolExecutionContext {
   readonly grant: CapabilityGrant;
   readonly signal?: AbortSignal;
+  /** Current Runtime-selected file realizations, resolved immediately before execution. */
+  readonly artifactBindings?: readonly {
+    readonly targetId: string;
+    readonly deliveryTargetId: string;
+    readonly path: string;
+    readonly versionId: string;
+    readonly sha256: string;
+  }[];
 }
 
 /**
@@ -36,6 +46,12 @@ export interface ToolSourceCapability {
  */
 export interface ToolSourceDescriptor {
   readonly id: string;
+  /**
+   * Host-approved label that may be shown in a capability inventory.  Unlike
+   * `id` and `aliases`, this must never contain a connection identifier,
+   * credential reference, endpoint, or configuration value.
+   */
+  readonly displayName?: string;
   /** Exact tool name advertised by this source, before Runtime namespacing. */
   readonly toolName?: string;
   readonly aliases?: readonly string[];
@@ -44,16 +60,38 @@ export interface ToolSourceDescriptor {
 }
 
 export interface RuntimeTool<TInput = unknown> {
+  readonly artifactVerification?: readonly import("../acceptance/verification-capabilities.ts").ArtifactVerificationCapability[];
   readonly name: string;
+  /** Registration and Grant do not imply successful Skill loading. */
+  readonly requiresSkillActivation?: Pick<SkillActivation, "skillId" | "contentHash" | "packageHash">;
+  /** Trusted loader metadata. Consulted only after its execution succeeds;
+   * neither model arguments nor returned prose can declare a load fact. */
+  loadedSkillIdentity?(input: TInput): SkillIdentity | undefined;
+  /** Explicit composition selection from the same load call; may only retain
+   * identities active in this request's frozen catalog. */
+  retainedSkillIdentities?(input: TInput): readonly SkillIdentity[];
+  /** An alternate typed interface to this same registered operation, with the same parsed input. */
+  readonly executionDelegate?: RuntimeTool<unknown>;
+  /** May narrow an already-granted Tool to its immutable resource/scope binding. */
+  isAvailableInGrant?(grant: CapabilityGrant): boolean;
   readonly description: string;
+  /**
+   * Host-owned effect on the observed resource, independent of replay safety.
+   * Read tools may persist Runtime audit/results, but cannot mutate user or
+   * external state. Effect metadata does not grant or revoke Run-authorized tool access.
+   */
+  readonly effect?: "read" | "write";
   readonly source?: ToolSourceDescriptor;
   readonly inputSchema: JsonSchema;
+  readonly boundedContent?: BoundedToolContent;
   readonly executionMode: "parallel" | "exclusive";
   readonly replaySafe: boolean;
   /**
-   * A completion-preparation observer may consume already committed Runtime
-   * evidence after production Tools have been fenced off. It must be replay
-   * safe and must not publish a second Runtime Result identity.
+   * Identifies a preferred bounded observer for already committed Runtime
+   * evidence during completion preparation. It must be replay safe and must
+   * not publish a second Result identity. This hint does not narrow the Run
+   * catalog; it also permits one bounded final-candidate continuation after
+   * an exact observation at the step limit.
    */
   readonly availableDuringCompletionPreparation?: boolean;
   /**
@@ -95,6 +133,7 @@ export interface PreparedToolCall {
 }
 
 export interface MaterializedTools {
+  readonly boundedContentTools: ReadonlyMap<string, BoundedToolContent>;
   readonly definitions: readonly ModelToolDefinition[];
   readonly completionPreparationDefinitions: readonly ModelToolDefinition[];
   readonly prepare: (call: ModelToolCall) => PreparedToolCall;
@@ -103,6 +142,17 @@ export interface MaterializedTools {
 export class ToolRegistry {
   private readonly tools = new Map<string, RuntimeTool<unknown>>();
   private readonly plugins: readonly ToolExecutionPlugin[];
+
+  /** Host-owned effect metadata; consulting it does not grant tool access. */
+  effectOf(name: string): RuntimeTool["effect"] { return this.tools.get(name)?.effect; }
+
+  getTool(name: string): RuntimeTool<unknown> | undefined { return this.tools.get(name); }
+
+  operationNameOf(name: string): string { return this.tools.get(name)?.executionDelegate?.name ?? name; }
+
+  withTools(tools: readonly RuntimeTool<unknown>[]): ToolRegistry {
+    return new ToolRegistry([...this.tools.values(), ...tools], { plugins: this.plugins });
+  }
 
   constructor(tools: readonly RuntimeTool<unknown>[], options: { readonly plugins?: readonly ToolExecutionPlugin[] } = {}) {
     this.plugins = Object.freeze([...(options.plugins ?? [])]);
@@ -130,23 +180,29 @@ export class ToolRegistry {
 
   materialize(
     grant: CapabilityGrant,
-    options: { readonly decisionLedger?: readonly RuntimeDecisionCommit[] } = {},
+    options: { readonly decisionLedger?: readonly RuntimeDecisionCommit[]; readonly contentBudget?: ToolContentBudget; readonly skillActivations?: readonly SkillActivation[];
+      readonly currentSkillActivations?: () => readonly SkillActivation[] } = {},
   ): MaterializedTools {
-    const visible = [...this.tools.values()].filter((tool) => grant.allowedToolNames.has(tool.name));
+    const visible = [...this.tools.values()].filter((tool) => grant.allowedToolNames.has(tool.name)
+      && (tool.executionDelegate === undefined || grant.allowedToolNames.has(tool.executionDelegate.name))
+      && (tool.requiresSkillActivation === undefined || options.skillActivations?.some(activation =>
+        activationMatchesGrant(activation, grant) && activation.skillId === tool.requiresSkillActivation!.skillId
+        && activation.contentHash === tool.requiresSkillActivation!.contentHash
+        && activation.packageHash === tool.requiresSkillActivation!.packageHash) === true)
+      && (tool.isAvailableInGrant?.(grant) ?? true));
     const byName = new Map(visible.map((tool) => [tool.name, tool]));
+    const preparedContentTargets = new Set<string>();
+    const definitionFor = (tool: RuntimeTool<unknown>): ModelToolDefinition => {
+      const definition = { name: tool.name, description: tool.description, inputSchema: tool.inputSchema };
+      return tool.boundedContent !== undefined && options.contentBudget !== undefined
+        ? projectBoundedToolDefinition(definition, tool.boundedContent, options.contentBudget) : definition;
+    };
     return {
-      definitions: visible.map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-        inputSchema: tool.inputSchema,
-      })),
+      boundedContentTools: new Map(visible.flatMap(tool => tool.boundedContent === undefined ? [] : [[tool.name, tool.boundedContent] as const])),
+      definitions: visible.map(definitionFor),
       completionPreparationDefinitions: visible
         .filter((tool) => tool.availableDuringCompletionPreparation === true)
-        .map((tool) => ({
-          name: tool.name,
-          description: tool.description,
-          inputSchema: tool.inputSchema,
-        })),
+        .map(definitionFor),
       prepare: (call) => {
         const tool = byName.get(call.name);
         if (tool === undefined) throw forbidden(`Tool "${call.name}" is not available in this run`);
@@ -154,48 +210,115 @@ export class ToolRegistry {
         try {
           input = tool.parse(call.arguments);
         } catch (error) {
-          if (error instanceof Error) throw badRequest(`Invalid arguments for ${call.name}: ${error.message}`);
-          throw badRequest(`Invalid arguments for ${call.name}`);
+          const details: Record<string, unknown> | undefined = error instanceof AppError && error.code === "BAD_REQUEST"
+            ? { ...(error.details ?? {}), ...(error.details?.code === "invalid_tool_argument" ? { tool: call.name } : {}) }
+            : undefined;
+          if (call.name === "computer_search_text"
+            && details?.code === "invalid_tool_argument"
+            && isStructuredJsonPath(call.arguments)) {
+            Object.assign(details, {
+              suggested_tool: "computer_read_file",
+              reason: "Use computer_read_file with select.kind=json for structured JSON artifacts",
+            });
+          }
+          if (error instanceof Error) throw badRequest(`Invalid arguments for ${call.name}: ${error.message}`, details);
+          throw badRequest(`Invalid arguments for ${call.name}`, details);
         }
+        const operation = tool.executionDelegate ?? tool;
+        const retainedSkills = tool.retainedSkillIdentities?.(input) ?? [];
+        const assertRetainedSkills = (activations: readonly SkillActivation[] | undefined): void => {
+          for (const skill of retainedSkills) {
+            if (!activations?.some(activation => activationMatchesGrant(activation, grant)
+              && activation.skillId === skill.id && activation.contentHash === skill.contentHash
+              && activation.packageHash === skill.package?.packageHash)) {
+              throw badRequest(`Skill ${skill.name} is not active in this request; load it before retaining it`, {
+                code: "invalid_tool_argument", phase: "prepare", tool: call.name, path: "/retainSkills", keyword: "inactive_skill_retention",
+                skillId: skill.id,
+                executionReceipt: { schema: "agentloop.skillLoadExecution/v1", startState: "not_started" },
+              });
+            }
+          }
+        };
+        assertRetainedSkills(options.skillActivations);
         assertDecisionBinding(tool, input, grant, options.decisionLedger ?? []);
-        assertResolvedOperationBinding(tool, input, grant);
+        assertResolvedOperationBinding(operation, input, grant);
+        if (tool.boundedContent !== undefined && options.contentBudget !== undefined && input !== null && typeof input === "object") {
+          const target = (input as Record<string, unknown>)[tool.boundedContent.targetField];
+          if (typeof target === "string") {
+            const key = `${tool.name}:${target}`;
+            if (preparedContentTargets.has(key)) throw badRequest("Only one bounded content call for the same target is allowed in this model turn; wait for its committed receipt before continuing.");
+            preparedContentTargets.add(key);
+          }
+        }
         const execute = async (context: ToolExecutionContext): Promise<unknown> => {
+          const assertCurrentActivation = (): void => {
+            if (!context.grant.allowedToolNames.has(tool.name)
+              || tool.executionDelegate && !context.grant.allowedToolNames.has(operation.name)
+              || tool.isAvailableInGrant?.(context.grant) === false) throw forbidden(`Tool "${call.name}" is not bound to this execution scope`);
+            const currentActivations = options.currentSkillActivations?.() ?? options.skillActivations;
+            assertRetainedSkills(currentActivations);
+            const required = tool.requiresSkillActivation;
+            const expected = options.skillActivations?.find(activation => activation.skillId === required?.skillId);
+            if (required !== undefined && !currentActivations?.some(activation => activationMatchesGrant(activation, context.grant)
+              && activation.skillId === required.skillId && activation.contentHash === required.contentHash
+              && activation.packageHash === required.packageHash && activation.activationId === expected?.activationId)) {
+              throw new AppError("TOOL_POLICY_DENIED", `Skill tools were unloaded before ${call.name} could start; load the Skill again if it is still needed`, 403, {
+                policyCode: "skill_tools_unloaded", toolName: call.name, skillId: required.skillId,
+                executionReceipt: { schema: "agentloop.skillLoadExecution/v1", startState: "not_started" },
+              });
+            }
+            for (const skill of retainedSkills) {
+              const expectedRetained = options.skillActivations?.find(activation => activation.skillId === skill.id);
+              if (!currentActivations?.some(activation => activation.skillId === skill.id && activation.activationId === expectedRetained?.activationId)) {
+                throw forbidden(`Skill ${skill.name} was reloaded before it could be retained`);
+              }
+            }
+          };
           try {
-            for (const plugin of this.plugins) {
-              let decision;
-              try {
-                decision = await plugin.evaluate({ call, tool, input, context });
-              } catch {
+            assertCurrentActivation();
+            for (const policyTool of tool.executionDelegate === undefined ? [tool] : [tool, operation]) {
+              for (const plugin of this.plugins) {
+                let decision;
+                try {
+                  decision = await plugin.evaluate({
+                    call: policyTool === tool ? call : { ...call, name: operation.name, arguments: input },
+                    tool: policyTool, input, context,
+                  });
+                } catch {
+                  throw new AppError(
+                    "TOOL_POLICY_DENIED",
+                    `Tool execution plugin ${plugin.id}@${plugin.version} failed closed`,
+                    403,
+                    { pluginId: plugin.id, pluginVersion: plugin.version, toolName: tool.name },
+                  );
+                }
+                if (decision?.decision === "allow") continue;
+                if (decision?.decision === "deny") {
+                  throw new AppError(
+                    "TOOL_POLICY_DENIED",
+                    decision.reason,
+                    403,
+                    {
+                      pluginId: plugin.id,
+                      pluginVersion: plugin.version,
+                      toolName: tool.name,
+                      policyCode: decision.code,
+                      ...(decision.ruleId === undefined ? {} : { ruleId: decision.ruleId }),
+                    },
+                  );
+                }
                 throw new AppError(
                   "TOOL_POLICY_DENIED",
-                  `Tool execution plugin ${plugin.id}@${plugin.version} failed closed`,
+                  `Tool execution plugin ${plugin.id}@${plugin.version} returned an invalid decision`,
                   403,
                   { pluginId: plugin.id, pluginVersion: plugin.version, toolName: tool.name },
                 );
               }
-              if (decision?.decision === "allow") continue;
-              if (decision?.decision === "deny") {
-                throw new AppError(
-                  "TOOL_POLICY_DENIED",
-                  decision.reason,
-                  403,
-                  {
-                    pluginId: plugin.id,
-                    pluginVersion: plugin.version,
-                    toolName: tool.name,
-                    policyCode: decision.code,
-                    ...(decision.ruleId === undefined ? {} : { ruleId: decision.ruleId }),
-                  },
-                );
-              }
-              throw new AppError(
-                "TOOL_POLICY_DENIED",
-                `Tool execution plugin ${plugin.id}@${plugin.version} returned an invalid decision`,
-                403,
-                { pluginId: plugin.id, pluginVersion: plugin.version, toolName: tool.name },
-              );
             }
             await tool.preflight?.(context, input);
+            // Policy and preflight may await external work. Recheck at the
+            // actual effect boundary, including the exact load instance.
+            assertCurrentActivation();
           } catch (error) {
             throw markActionFailedBeforeEffect(error);
           }
@@ -213,6 +336,14 @@ export class ToolRegistry {
   }
 }
 
+function isStructuredJsonPath(argumentsValue: unknown): boolean {
+  if (argumentsValue === null || typeof argumentsValue !== "object" || Array.isArray(argumentsValue)) return false;
+  const path = (argumentsValue as Record<string, unknown>).path;
+  if (typeof path !== "string") return false;
+  const normalized = path.split(/[?#]/, 1)[0]!.toLowerCase();
+  return normalized.endsWith(".json") || normalized.endsWith(".jsonl") || normalized.includes("/content-refs/");
+}
+
 function assertResolvedOperationBinding(
   tool: RuntimeTool<unknown>,
   input: unknown,
@@ -225,10 +356,12 @@ function assertResolvedOperationBinding(
   if (typeof command !== "string" || !Array.isArray(args) || args.some((arg) => typeof arg !== "string")) return;
   for (const binding of grant.resolvedOperationBindings ?? []) {
     if (binding.command !== command || record.cwd !== binding.cwd) continue;
-    const staticConstraints = binding.argumentConstraints.filter((constraint) =>
-      constraint.value === "--action" || constraint.value === binding.actionId || constraint.value.endsWith(".py")
-    );
-    if (!staticConstraints.every((constraint) => args[constraint.index] === constraint.value)) continue;
+    const action = record.skillActionBinding as { skillId?: string; executorId?: string; actionId?: string } | undefined;
+    if (action !== undefined && (action.skillId !== binding.skillId || action.executorId !== binding.executorId || action.actionId !== binding.actionId)) continue;
+    if (args.length > binding.argumentTemplates.length || !binding.argumentTemplates.every((template, index) =>
+      index >= args.length ? binding.optionalArgumentIndexes.includes(index)
+        : /^\{\{[^}]+\}\}$/u.test(template) || args[index] === template
+    )) continue;
     const mismatch = binding.argumentConstraints.find((constraint) => args[constraint.index] !== constraint.value);
     if (mismatch === undefined) continue;
     throw new AppError(

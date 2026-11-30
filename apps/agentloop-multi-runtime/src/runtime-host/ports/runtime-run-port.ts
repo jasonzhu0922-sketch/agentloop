@@ -1,4 +1,5 @@
 import type {
+  RuntimeRunInputMessage,
   RuntimeArtifact,
   RuntimeArtifactPreview,
   RuntimeCommandOutput,
@@ -6,6 +7,7 @@ import type {
   RuntimeHumanLoopResponse,
   RuntimeRecoveryDetail,
   RuntimeRunEvent,
+  RuntimeRoundHistoryEntry,
   RuntimeToolArguments,
 } from "../../shared/contracts.ts";
 
@@ -21,10 +23,15 @@ export interface RuntimeHostRunPort {
   startConversation(actorUserId: string, input: unknown, options?: {
     readonly conversationId?: string;
     readonly sourceIds?: readonly string[];
+    /** Application-authorized Connector connection IDs resolved by the Host. */
+    readonly connectorConnectionIds?: readonly string[];
     readonly allowDangerousTools?: boolean;
     readonly modelKey?: string;
-  }): Promise<RuntimeHostRun>;
+  }, persistence?: { persist(run: { id: string; ownerUserId: string; conversationId?: string }): Promise<void> }): Promise<RuntimeHostRun>;
   get(actorUserId: string, runId: string): Promise<RuntimeHostRun>;
+  submitInput?(actorUserId: string, runId: string, input: { readonly requestId: string; readonly text: string }): Promise<RuntimeRunInputMessage>;
+  inputMessages?(actorUserId: string, runId: string): Promise<readonly RuntimeRunInputMessage[]>;
+  roundHistory?(actorUserId: string, runId: string): Promise<readonly RuntimeRoundHistoryEntry[]>;
   cancel?(actorUserId: string, runId: string): Promise<RuntimeHostRun>;
   events?(actorUserId: string, runId: string): Promise<readonly RuntimeRunEvent[]>;
   latestEvent?(actorUserId: string, runId: string): Promise<RuntimeRunEvent | undefined>;

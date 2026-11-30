@@ -8,13 +8,15 @@ import test from "node:test";
 import { ComputerExecutor } from "../src/computer/computer-executor.ts";
 import { runAgentLoop } from "../src/runtime/agent-loop.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
+import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { ContextAssembler, estimateTextTokens } from "../src/runtime/context-assembler.ts";
+import { deriveCurrentDecisionView } from "../src/runtime/current-decision-view.ts";
 import type { ModelInvocation, ModelMessage, RuntimeEvent } from "../src/runtime/contracts.ts";
-import { artifactStepToolProgressPolicy, deriveRuntimeStepEvidenceState } from "../src/runtime/tool-progress-policy.ts";
+import { deriveRuntimeStepEvidenceState } from "../src/runtime/tool-progress-policy.ts";
 import { WorkProductContext, WORK_PRODUCT_CONTEXT_MAX_CHARACTERS } from "../src/runtime/work-product-context.ts";
 import { DefaultStepExecutionStrategy } from "../src/runtime/step-execution-strategy.ts";
 import { ToolRegistry } from "../src/tools/tool-registry.ts";
-import { TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
+import { artifactProgressPolicyForTest, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 
 function memoryStore() {
   const saved = new Map<string, string>();
@@ -35,13 +37,51 @@ const completed = (seq: number, result: unknown): RuntimeEvent => ({ type: "tool
   toolCallId: `call-${seq}`, toolName: "computer_run_command", result: JSON.stringify(result), isError: false, operationStatus: "succeeded",
 } });
 
+test("prepared product provenance is invisible until commit acknowledgement", () => {
+  const context = new WorkProductContext("commit-boundary", { workspaceId: "w", goalId: "g", goal: "Build a product", ...memoryStore() });
+  const event = completed(1, { exitCode: 0, fileChanges: [{ path: "candidate.txt", changeType: "created", bytes: 2, sha256: "a".repeat(64) }] });
+  const prepared = context.prepare(event);
+  assert.equal(context.derive().observations.objects.length, 0);
+  assert.equal((prepared.data.workProductSequence as { seq: number }).seq, 1);
+  assert.deepEqual(context.prepare(event), prepared, "a failed sink can discard a prepared projection");
+  context.capture(prepared);
+  assert.equal(context.derive().observations.objects[0].path, "candidate.txt");
+  assert.equal((context.prepare(completed(2, {})).data.workProductSequence as { seq: number }).seq, 2);
+});
+
+test("a failed durable result sink cannot promote an uncommitted file version into the next decision", async () => {
+  let calls = 0, failed = false;
+  const events: RuntimeEvent[] = [];
+  await runAgentLoop({ runId: "failed-product-commit", input: "Create a draft", systemPrompt: "Preserve unknown effects", maxSteps: 2,
+    grant: createCapabilityGrant({ runId: "failed-product-commit", depth: 0, allowedToolNames: ["write"], allowedSkillIds: [] }),
+    workProductContext: { workspaceId: "w", goalId: "g", goal: "Create draft", ...memoryStore() },
+    tools: new ToolRegistry([{ name: "write", description: "Write draft", effect: "write", inputSchema: { type: "object" }, parse: value => value,
+      execute: async () => ({ exitCode: 0, fileChanges: [{ path: "uncommitted.txt", changeType: "created", bytes: 2, sha256: "a".repeat(64) }] }) }]),
+    emit: event => {
+      if (event.type === "tool.completed" && !failed) { failed = true; throw new Error("Synthetic persistence failure"); }
+      events.push(event);
+    },
+    model: { limits: TEST_MODEL_LIMITS, complete: async request => {
+      calls++;
+      if (calls === 1) return { content: "", toolCalls: [{ id: "write1", name: "write", arguments: {} }], finishReason: "tool_calls" };
+      const current = frame(request).currentDecisionView;
+      assert.equal(current.workProducts.currentObjects.length, 0);
+      assert.ok(request.messages.some(message => message.role === "tool" && message.isError));
+      return { content: "The effect must be reconciled before claiming a current version.", toolCalls: [], finishReason: "stop" };
+    } },
+  });
+  assert.equal(calls, 2);
+  assert.ok(events.some(event => event.type === "tool.failed"));
+  assert.equal(events.some(event => event.type === "tool.completed"), false);
+});
+
 for (const id of ["a", "b"]) test(`stage 3 fixture ${id}: actual model input preserves role, diagnosis and file facts under small tool previews`, async () => {
   const data = fixture(id);
   const storage = memoryStore();
   const emitted: RuntimeEvent[] = [];
   const modelInputs: string[] = [];
   const names = [...new Set<string>(data.events.map((event: any) => event.evidence.toolName))];
-  const plan = artifactStepToolProgressPolicy(["artifact_acceptance"], { expectedArtifactKind: "presentation" });
+  const plan = artifactProgressPolicyForTest(["artifact_acceptance"], [{ id: "artifact", kind: "presentation", terminalRequired: true }]);
   let round = 0;
   const result = await runAgentLoop({
     runId: data.runId, systemPrompt: "Do the bounded task", input: "Keep previous work and resolve the remaining gap", maxSteps: 20,
@@ -140,7 +180,7 @@ test("summary may omit all artifacts but the rebuilt Runtime frame retains them 
     emit: (event) => { events.push(event); },
   });
   assembler.setRuntimeStepFrame(JSON.stringify({ workProductContext: projection }));
-  const messages: ModelMessage[] = Array.from({ length: 30 }, (_, index) => ({ role: index % 2 ? "assistant" : "user",
+  const messages: ModelMessage[] = Array.from({ length: 30 }, (_, index) => ({ role: "assistant",
     content: "unrelated narrative without any artifact metadata ".repeat(80) }));
   const assembled = await assembler.assemble(messages, []);
   assert.ok(events.some((event) => event.type === "context.compacted"));
@@ -180,7 +220,7 @@ test("shared context changes neither authorized/preferred tools nor policy gates
   for (const event of data.events) context.capture({ type: "tool.completed", data: event.evidence });
   const state = await context.project();
   const strategy = new DefaultStepExecutionStrategy();
-  const policy = artifactStepToolProgressPolicy(["artifact_acceptance"], { expectedArtifactKind: "presentation" });
+  const policy = artifactProgressPolicyForTest(["artifact_acceptance"], [{ id: "artifact", kind: "presentation", terminalRequired: true }]);
   const input = { modelStep: 10, maxSteps: 20, hardLimit: 20, convergenceOnly: false, priorToolEvidence: data.events.map((event: any) => event.evidence),
     availableTools: [{ name: "computer_run_command", description: "command", inputSchema: { type: "object" as const } }],
     stepEvidenceState: deriveRuntimeStepEvidenceState({ policy, evidence: data.events.map((event: any) => event.evidence) }) };
@@ -219,6 +259,47 @@ test("a rejected evidence-repair candidate cannot trigger another Assessment unt
     (error: any) => error?.code === "STEP_NOT_COMPLETED" && error?.details?.repairExhausted === true,
   );
   assert.equal(assessed, 1);
+});
+
+test("latest committed explicit identity supersedes stale canonical identity in the decision view", () => {
+  const target = { targetId: "report", deliveryTargetId: "report", purpose: "Report", kind: "document", format: "docx" };
+  const context = new WorkProductContext("duplicate-current", {
+    goalId: "plan:duplicate-current:produce",
+    goal: target.purpose,
+    workspaceId: "workspace",
+    deliveryTargets: [target],
+    storeSnapshot: memoryStore().storeSnapshot,
+  });
+  const write = (toolCallId: string, path: string, sha256: string): RuntimeEvent => completed(toolCallId === "first" ? 1 : 2, {
+    exitCode: 0,
+    fileChanges: [{ path, changeType: "created", bytes: 42, sha256 }],
+    outputBindings: [{ targetId: "report", path }],
+  });
+  context.capture(write("first", "reports/first.docx", "1".repeat(64)));
+  context.capture(write("second", "reports/second.docx", "2".repeat(64)));
+  const binding = {
+    stepId: "produce", declarationId: "binding", path: "reports/first.docx", versionId: "first",
+    sha256: "1".repeat(64), bytes: 42, observedByToolCallId: "call-1", boundAt: 1,
+  };
+  const base = createCanonicalRunState({ runId: "duplicate-current", userInput: "Report", understanding: {} as any, now: 1 });
+  const canonicalState = {
+    ...base,
+    targets: {
+      report: {
+        targetId: "report", purpose: "Report", surface: "workspace_artifact" as const, kind: "document", format: "docx",
+        expectedCount: 1, terminalRequired: true as const, status: "open" as const, ownerStepIds: ["produce"], claims: [],
+        artifactBinding: binding, artifactBindings: [binding],
+      },
+    },
+  };
+  const view = deriveCurrentDecisionView({
+    runId: "duplicate-current",
+    context: { canonicalState, stepId: "produce" },
+    workProducts: context.derive(),
+  });
+  assert.equal(context.derive().semantics.deliveryTargets?.length, 1, "latest committed selection is unambiguous");
+  assert.equal(view.workProducts.deliveryTargets[0]?.path, "reports/second.docx");
+  assert.deepEqual(view.currentGap.unboundDeliveryTargetIds, []);
 });
 
 const SUMMARY = "## Goal\nContinue task\n## Constraints & Preferences\n- Original constraints\n## Progress\n### Done\n- Some work\n### In Progress\n- Task\n### Blocked\n- None\n## Key Decisions\n- None\n## Evidence\n- See Runtime\n## Next Steps\n1. Continue\n## Critical Context\n- Original goal";

@@ -110,13 +110,15 @@ init() {
   public_host="${AGENTLOOP_PUBLIC_HOST:-SERVER_IP}"
   umask 077
   mkdir -p "$DEPLOY_ROOT/config" "$DEPLOY_ROOT/data/workspace" "$DEPLOY_ROOT/secrets" "$DEPLOY_ROOT/backups"
-  mkdir -p "$DEPLOY_ROOT/downloads/catalog" "$DEPLOY_ROOT/downloads/installers"
-  if [ ! -f "$DEPLOY_ROOT/downloads/catalog/releases.json" ]; then
-    cp "$APP_ROOT/config/local-agent-releases.example.json" "$DEPLOY_ROOT/downloads/catalog/releases.json"
-  fi
+  mkdir -p "$DEPLOY_ROOT/downloads/desktop"
   if [ ! -f "$DEPLOY_ROOT/config/llm-providers.json" ]; then
     cp "$APP_ROOT/config/llm-providers.example.json" "$DEPLOY_ROOT/config/llm-providers.json"
     note "created editable provider configuration: $DEPLOY_ROOT/config/llm-providers.json"
+  fi
+  if [ ! -f "$DEPLOY_ROOT/config/mcp-servers.json" ]; then
+    cp "$APP_ROOT/config/mcp-servers.example.json" "$DEPLOY_ROOT/config/mcp-servers.json"
+    chmod 600 "$DEPLOY_ROOT/config/mcp-servers.json"
+    note "created editable MCP configuration: $DEPLOY_ROOT/config/mcp-servers.json"
   fi
   if [ ! -f "$DEPLOY_ROOT/secrets/runtime.env" ]; then
     cp "$SCRIPT_DIR/runtime.env.example" "$DEPLOY_ROOT/secrets/runtime.env"
@@ -134,6 +136,7 @@ init() {
       printf 'DEPLOY_ROOT=%s\n' "$DEPLOY_ROOT"
       printf 'RUNTIME_ENV_FILE=%s/secrets/runtime.env\n' "$DEPLOY_ROOT"
       printf 'LLM_PROVIDER_CONFIG_FILE=%s/config/llm-providers.json\n' "$DEPLOY_ROOT"
+      printf 'MCP_SERVERS_CONFIG_FILE=%s/config/mcp-servers.json\n' "$DEPLOY_ROOT"
       printf 'CUSTOM_SKILLS_HOST_PATH=%s/config/custom-skills\n' "$DEPLOY_ROOT"
       printf 'RUNTIME_WORKSPACE_HOST_PATH=%s/data/workspace\n' "$DEPLOY_ROOT"
       printf 'AGENTLOOP_STATE_DRIVER=sqlite\nAGENTLOOP_STATE_SQLITE_PATH=./data/state/agentloop.db\n'
@@ -206,7 +209,7 @@ up() {
   local previous driver job
   previous=$(active_compose) || previous=
   if [ -n "$previous" ]; then
-    driver=$(docker exec agentloop-runtime-general-01-1 printenv AGENTLOOP_RUNTIME_STATE_DRIVER) || return
+    driver=$(docker exec agentloop-runtime-general-01-1 sh -c 'printf "%s" "${AGENTLOOP_RUNTIME_STATE_BACKEND:-${AGENTLOOP_RUNTIME_STATE_DRIVER:-legacy}}"') || return
     if [ "$driver" = postgres ]; then
       job=$(mktemp -d "${TMPDIR:-/tmp}/agentloop-topology.XXXXXX")
       AGENTLOOP_DEPLOY_ROOT="$DEPLOY_ROOT" bash "$SCRIPT_DIR/../production/server-operations.sh" topology "$job" '' '' "$SCRIPT_DIR" || return

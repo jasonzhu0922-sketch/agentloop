@@ -1,5 +1,7 @@
 # Local Agent Skill 上传与自动 Metadata 生成方案
 
+> 2026-11-28 边界更新：本文涉及旧 Local Agent 的部分属于历史设计或部署记录。当前 Multi Runtime 仅执行云端任务，Desktop 是唯一设备端宿主；未来远程控制目标为 Desktop，尚未实现。现行边界见 [应用边界与退役说明](MULTI-RUNTIME-DESKTOP-BOUNDARY.md)。
+
 版本：v1.0-draft
 日期：2026-10-25
 状态：设计方案

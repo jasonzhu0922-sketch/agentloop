@@ -95,9 +95,42 @@ function compactMessage(message, tier) {
     completedAt: number(value.completedAt),
     planOpen: value.planOpen === true,
     plan: compactPlan(value.plan, tier),
+    rounds: compactRounds(value.rounds),
+    inputMessages: (Array.isArray(value.inputMessages) ? value.inputMessages : []).slice(-40).map(message => ({
+      id: string(message.id, 120), requestId: string(message.requestId, 128), runId: string(message.runId, 120), seq: number(message.seq),
+      text: string(message.text, tier.text), status: string(message.status, 40),
+      decision: { explanation: string(record(message.decision).explanation, tier.text), reason: string(record(message.decision).reason, 120) },
+    })),
     events: (Array.isArray(value.events) ? value.events : []).slice(-tier.events).map((event) => compactEvent(event, tier)),
     artifacts: compactArtifacts(value.artifacts, tier),
   };
+}
+
+function compactRounds(rounds) {
+  return (Array.isArray(rounds) ? rounds : []).slice(-12).map((round) => {
+    const result = record(round.result);
+    const decision = record(result.decision);
+    return {
+      roundNumber: number(round.roundNumber),
+      status: string(round.status, 40),
+      ...(round.roundScope ? { roundScope: {
+        kind: string(round.roundScope.kind, 40), purpose: string(round.roundScope.purpose, 400),
+        completionBoundary: string(round.roundScope.completionBoundary, 400), continuation: string(round.roundScope.continuation, 400),
+      } } : {}),
+      ...(result.schema ? { result: {
+        schema: string(result.schema, 80),
+        roundNumber: number(result.roundNumber),
+        planId: string(result.planId, 120),
+        planVersion: number(result.planVersion),
+        output: string(result.output, 400),
+        decision: {
+          kind: string(decision.kind, 40),
+          openGapIds: Array.isArray(decision.openGapIds) ? decision.openGapIds.slice(0, 20).map((item) => string(item, 120)) : [],
+          openTargetIds: Array.isArray(decision.openTargetIds) ? decision.openTargetIds.slice(0, 20).map((item) => string(item, 120)) : [],
+        },
+      } } : {}),
+    };
+  });
 }
 
 function compactPlan(plan, tier) {

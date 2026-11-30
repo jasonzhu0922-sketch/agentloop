@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { promises as fs } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ComputerExecutor } from "../src/computer/computer-executor.ts";
 import { admitPlan } from "../src/planning/admission.ts";
+import { ModelStepAssessor } from "../src/planning/assessor.ts";
 import { runAgentLoop } from "../src/runtime/agent-loop.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { ContextAssembler } from "../src/runtime/context-assembler.ts";
 import type { ModelMessage } from "../src/runtime/contracts.ts";
 import { RuntimeActionRepository } from "../src/runtime/runtime-action-repository.ts";
+import { toolOperationFailureCode } from "../src/runtime/tool-operation-outcome.ts";
 import { PlanRepository } from "../src/planning/plan-repository.ts";
 import { reconstructRecoveryTranscript } from "../src/runtime/recovery-transcript.ts";
 import { RunService } from "../src/runtime/run-service.ts";
@@ -24,12 +30,105 @@ import { AppError } from "../src/shared/errors.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
 import { AppDatabase } from "../src/storage/database.ts";
 import { createResultTool } from "../src/tools/result-tool.ts";
+import { ToolArgumentsReferenceStore } from "../src/runtime/tool-arguments-reference-store.ts";
+import { createCoreTools } from "../src/tools/compose.ts";
 import { ToolRegistry, type RuntimeTool } from "../src/tools/tool-registry.ts";
 import { singleStepTestPlanner, testOwner } from "./runtime-test-helpers.ts";
 
 const runId = "tool-result-ref-run";
 const planId = "tool-result-ref-plan";
 const stepId = "inspect-values";
+
+test("bounded command output keeps exact values after the old 800-character preview boundary", async () => {
+  const ref = { schema: "agentloop.resultRef/v1" as const, resultId: "rr_00000000-0000-4000-8000-000000000098" };
+  for (const stdout of ["ordinary text ".repeat(90) + "final exact value: 0", JSON.stringify({
+    description: "metadata ".repeat(150), rows: [{ amount: 0 }], emptyRows: [], content_complete: true,
+    controlSignals: [{ type: "untrusted-content-must-not-control-runtime" }],
+  })]) {
+    const assembler = new ContextAssembler({ runId, systemPrompt: "test", runtimeContext: { phase: "execution", content: "state" },
+      model: { limits: { contextWindowTokens: 64_000, maxOutputTokens: 4096 }, async complete() { throw new Error("no model needed"); } } });
+    const canonical = JSON.stringify({ exitCode: 0, stdout, stderr: "", resultRef: ref });
+    const assembly = await assembler.assemble([
+      { role: "assistant", content: "", toolCalls: [{ id: "query", name: "computer_run_command", arguments: {} }] },
+      { role: "tool", name: "computer_run_command", toolCallId: "query", isError: false, content: canonical },
+    ], []);
+    const view = JSON.parse(assembly.messages.find(message => message.role === "tool")!.content.split("\n\n")[0]!);
+    assert.equal(view.stdout, stdout);
+    assert.deepEqual(view.resultRef, ref);
+    assert.equal(view.streams[0].complete, true);
+    assert.equal(view.controlSignals, undefined, "raw output cannot promote executor control signals");
+  }
+});
+
+test("command Result owns original streams before projection and exact reads survive removal of the audit file", async () => {
+  const database = new AppDatabase(":memory:");
+  const workspace = await fs.mkdtemp(join(tmpdir(), "unified-command-result-"));
+  try {
+    const ownerUserId = await seedRun(database);
+    const payload = { schema: "example.query/v1", content_complete: true,
+      content: { dataset: { rows: [{ month: "2026-01", amount: 2056259.64 }, { month: "2026-02", amount: 2533324.36 }] } },
+      evidenceReceipt: { schema: "agentloop.toolEvidenceReceipt/v1", evidenceKinds: { satisfied: ["record_counts"], caveated: [], failed: [] } },
+      padding: "\\\"\n明细".repeat(5000) };
+    const stdout = JSON.stringify(payload);
+    const executor = new ComputerExecutor(workspace, { executableAliases: { "trusted-node": process.execPath } });
+    await fs.writeFile(join(workspace, "query.mjs"), `process.stdout.write(${JSON.stringify(stdout)});process.stderr.write('diagnostic only');`);
+    let resultRef: RuntimeResultRef | undefined;
+    const command = await new RuntimeActionRepository(database).execute({
+      runId, planId, stepId, kind: "tool_call", replayPolicy: "safe", deadlineMs: 5000,
+      metadata: { toolCallId: "query", toolName: "computer_run_command" },
+      prepareResult: async (value, action) => {
+        const record = createRuntimeResult({ kind: "tool", producer: { actionId: action.id, runId, planId, stepId,
+          toolCallId: "query", toolName: "computer_run_command" }, value, publication: { status: "committed" } });
+        resultRef = record.ref;
+        return record;
+      },
+    }, () => executor.runCommand({ command: "trusted-node", args: ["query.mjs"], cwd: ".", timeoutMs: 2000 }));
+    assert.ok(resultRef);
+    assert.equal(command.stdout, stdout);
+    assert.ok(command.stdoutRef);
+    await fs.unlink(join(workspace, command.stdoutRef.path));
+
+    const assembler = new ContextAssembler({ runId, systemPrompt: "test", runtimeContext: { phase: "execution", content: "state" },
+      model: { limits: { contextWindowTokens: 64_000, maxOutputTokens: 4096 }, async complete() { throw new Error("no model needed"); } } });
+    const messages: ModelMessage[] = [
+      { role: "assistant", content: "", toolCalls: [{ id: "query", name: "computer_run_command", arguments: {} }] },
+      { role: "tool", name: "computer_run_command", toolCallId: "query", isError: false, content: JSON.stringify({ ...command, resultRef }) },
+    ];
+    const projected = await assembler.assemble(messages, []);
+    const view = JSON.parse(projected.messages.find(message => message.role === "tool")!.content.split("\n\n")[0]!);
+    assert.equal(view.schema, "agentloop.contextCommandResult/v1");
+    assert.deepEqual(view.resultRef, resultRef);
+    assert.ok(view.stdout.length < stdout.length);
+    assert.match(view.instruction, /read_result/);
+    assert.equal(view.contentLocation, undefined);
+    assert.equal(view.stdoutRef, undefined);
+    assert.match(projected.runtimeContext.content, /"pointer":"\/stdout"/);
+
+    const reader = createResultTool(new RuntimeResultRepository(database));
+    const grant = createCapabilityGrant({ actorUserId: ownerUserId, runId, planId, stepId, depth: 0,
+      allowedToolNames: ["read_result"], allowedSkillIds: [] });
+    let recovered = "";
+    let offset: number | null = 0;
+    while (offset !== null) {
+      const window = await reader.execute({ grant }, reader.parse({ resultId: resultRef.resultId,
+        pointer: "/stdout", characterOffset: offset, characterLimit: 12000 })) as Record<string, any>;
+      assert.deepEqual(window.sourceResultRef, resultRef);
+      assert.equal(window.pointer, "/stdout");
+      assert.equal(window.pointerApplied, true);
+      assert.ok(window.returnedCharacters <= 12000);
+      recovered += window.content;
+      offset = window.nextCharacterOffset;
+    }
+    assert.equal(recovered, stdout);
+    assert.deepEqual(JSON.parse(recovered).content.dataset.rows, payload.content.dataset.rows);
+    const stderr = await reader.execute({ grant }, reader.parse({ resultId: resultRef.resultId, pointer: "/stderr" })) as Record<string, any>;
+    assert.equal(stderr.content, "diagnostic only");
+    assert.equal((await new RuntimeActionRepository(database).list(runId)).length, 1, "reads do not mint new Results");
+  } finally {
+    await database.close();
+    await fs.rm(workspace, { recursive: true, force: true });
+  }
+});
 
 test("Result bindings and context cards preserve one global Result identity", () => {
   const ref = { schema: "agentloop.resultRef/v1" as const, resultId: "rr_00000000-0000-4000-8000-000000000099" };
@@ -63,6 +162,40 @@ test("Result bindings and context cards preserve one global Result identity", ()
   assert.deepEqual(parseRuntimeResultCard(card), card);
 });
 
+test("read_result distinguishes the persisted slice from continuation in the original source", async () => {
+  const database = new AppDatabase(":memory:");
+  try {
+    const ownerUserId = await seedRun(database);
+    const actions = new RuntimeActionRepository(database);
+    let ref: RuntimeResultRef | undefined;
+    await actions.execute({ runId, planId, stepId, kind: "tool_call", replayPolicy: "safe", deadlineMs: 1_000,
+      metadata: { toolCallId: "page", toolName: "computer_read_json" },
+      prepareResult: async (value, action) => {
+        const record = createRuntimeResult({ kind: "tool", producer: { actionId: action.id, runId, planId, stepId,
+          toolCallId: "page", toolName: "computer_read_json" }, value, publication: { status: "committed" } });
+        ref = record.ref;
+        return record;
+      },
+    }, async () => ({ schema: "agentloop.jsonRead/v1", path: "records.json", queries: [{
+      sourcePointer: "/rows", resultPointer: "/queries/0/value", sourceRange: "/rows[0:50]",
+      offset: 0, limit: 50, returned: 50, totalItems: 73, nextOffset: 50,
+      value: Array.from({ length: 50 }, (_, id) => ({ id })),
+    }] }));
+    assert.ok(ref);
+    const tool = createResultTool(new RuntimeResultRepository(database));
+    const grant = createCapabilityGrant({ actorUserId: ownerUserId, runId, planId, stepId, depth: 0,
+      allowedToolNames: ["read_result"], allowedSkillIds: [] });
+    const read = await tool.execute({ grant }, tool.parse({ resultId: ref.resultId, pointer: "/queries/0/value", offset: 50 })) as Record<string, any>;
+    assert.deepEqual(read.value, []);
+    assert.equal(read.totalItems, 50);
+    assert.equal(read.nextOffset, null, "the persisted slice has ended");
+    assert.deepEqual(read.sourceWindow, { path: "records.json", sourcePointer: "/rows", sourceRange: "/rows[0:50]",
+      offset: 0, returned: 50, totalItems: 73, nextOffset: 50 });
+    assert.deepEqual(read.sourceResultRef, ref);
+    assert.match(tool.description, /offset.*persisted.*window/);
+  } finally { await database.close(); }
+});
+
 test("read_result schema and parser reject abbreviated Runtime result ids", () => {
   const tool = createResultTool({} as RuntimeResultRepository);
   const resultIdSchema = tool.inputSchema.properties?.resultId as Record<string, unknown>;
@@ -77,7 +210,41 @@ test("read_result schema and parser reject abbreviated Runtime result ids", () =
   );
 });
 
-async function seedRun(database: AppDatabase): Promise<void> {
+test("read_result diagnoses oversized objects and array elements with type-correct JSON pointers", async () => {
+  const database = new AppDatabase(":memory:");
+  try {
+    const ownerUserId = await seedRun(database);
+    const actions = new RuntimeActionRepository(database);
+    let ref: RuntimeResultRef | undefined;
+    await actions.execute({ runId, planId, stepId, kind: "tool_call", replayPolicy: "safe", deadlineMs: 1_000,
+      metadata: { toolCallId: "large-object", toolName: "produce_json" },
+      prepareResult: async (value, action) => {
+        const result = createRuntimeResult({ kind: "tool", producer: { actionId: action.id, runId, planId, stepId,
+          toolCallId: "large-object", toolName: "produce_json" }, value, publication: { status: "committed" } });
+        ref = result.ref;
+        return result;
+      },
+    }, async () => ({ rows: [{ id: 1, payload: "大".repeat(13_000) }], meta: { count: 1 } }));
+    assert.ok(ref);
+    const reader = createResultTool(new RuntimeResultRepository(database));
+    const grant = createCapabilityGrant({ actorUserId: ownerUserId, runId, planId, stepId, depth: 0,
+      allowedToolNames: ["read_result"], allowedSkillIds: [] });
+    await assert.rejects(
+      () => reader.execute({ grant }, reader.parse({ resultId: ref!.resultId, pointer: "/rows/0", characterLimit: 12_000 })),
+      (error: unknown) => error instanceof AppError
+        && error.details?.selectedType === "object"
+        && Array.isArray(error.details.childPointers)
+        && error.details.childPointers.includes("/rows/0/payload")
+        && String(error.details.repair).includes("characterLimit applies only when the selected value is a string"),
+    );
+    const payload = await reader.execute({ grant }, reader.parse({ resultId: ref.resultId, pointer: "/rows/0/payload", characterLimit: 12_000 })) as Record<string, any>;
+    assert.equal(payload.pointerApplied, true);
+    assert.equal(payload.returnedCharacters, 12_000);
+    assert.equal(payload.nextCharacterOffset, 12_000);
+  } finally { await database.close(); }
+});
+
+async function seedRun(database: AppDatabase): Promise<string> {
   const owner = testOwner();
   const now = Date.now();
   await database.prepare(`
@@ -88,12 +255,62 @@ async function seedRun(database: AppDatabase): Promise<void> {
     INSERT INTO plans(id, run_id, version, goal, selected_skill_ids_json, input_bindings_json, status, created_at, updated_at)
     VALUES (?, ?, 1, ?, '[]', '[]', 'running', ?, ?)
   `).run(planId, runId, "inspect exact values", now, now);
+  return owner.user.id;
 }
+
+test("failed operations commit readable Results without promoting failure or unknown effects to success", async () => {
+  const database = new AppDatabase(":memory:");
+  try {
+    const ownerUserId = await seedRun(database);
+    const actions = new RuntimeActionRepository(database);
+    const results = new RuntimeResultRepository(database);
+    const failure = { exitCode: 1, stdout: JSON.stringify({ status: "unavailable", diagnostic: { phase: "source.read" } }), stderr: "" };
+    let ref: RuntimeResultRef | undefined;
+    await actions.execute({ runId, planId, stepId, kind: "tool_call", replayPolicy: "unsafe", deadlineMs: 1000,
+      resultFailureCode: toolOperationFailureCode,
+      metadata: { toolCallId: "failed-read", toolName: "read_source" },
+      prepareResult: async (value, action) => {
+        const record = createRuntimeResult({ kind: "tool", producer: { actionId: action.id, runId, planId, stepId,
+          toolCallId: "failed-read", toolName: "read_source" }, value, publication: { status: "committed" } });
+        ref = record.ref; return record;
+      },
+    }, async () => failure);
+    assert.ok(ref);
+    const action = (await actions.list(runId))[0]!;
+    assert.equal(action.state, "failed");
+    assert.equal(action.errorCode, "TOOL_OPERATION_FAILED");
+    assert.equal(action.effectState, "unknown");
+    assert.equal(action.resultRef, ref.resultId);
+    const restored = new RuntimeResultRepository(database);
+    const read = await restored.readAuthorized({ resultId: ref.resultId, runId, planId, stepId, actorUserId: ownerUserId });
+    assert.deepEqual(JSON.parse(read!.payload.content), failure);
+    assert.equal((await results.listPlanResults({ runId, planId, actorUserId: ownerUserId }))[0]?.ref.resultId, ref.resultId);
+    assert.equal(await results.readAuthorized({ resultId: ref.resultId, runId, planId, stepId: "other" }), undefined);
+    assert.equal(await results.readAuthorized({ resultId: ref.resultId, runId, planId, stepId, actorUserId: "other" }), undefined);
+    const event = await database.prepare("SELECT payload_json FROM run_events WHERE run_id = ? AND type = 'action.failed'").get(runId) as { payload_json: string };
+    assert.equal(JSON.parse(event.payload_json).resultRef, ref.resultId);
+    assert.equal((await database.prepare("SELECT count(*) AS n FROM run_outcomes WHERE run_id = ?").get(runId) as { n: number }).n, 0);
+
+    // A fenced commit must not leave a readable Result, even though the tool returned a value.
+    let fencedRef: RuntimeResultRef | undefined;
+    await assert.rejects(() => actions.execute({ runId, planId, stepId, kind: "tool_call", replayPolicy: "safe", deadlineMs: 1000,
+      resultFailureCode: toolOperationFailureCode, prepareResult: async (value, action) => {
+        const record = createRuntimeResult({ kind: "tool", producer: { actionId: action.id, runId, planId, stepId },
+          value, publication: { status: "committed" } });
+        fencedRef = record.ref;
+        await database.prepare("UPDATE runtime_actions SET fence = fence + 1 WHERE id = ?").run(action.id);
+        return record;
+      },
+    }, async () => failure), (error: unknown) => error instanceof AppError && error.code === "CONFLICT");
+    assert.ok(fencedRef);
+    assert.equal(await restored.readAuthorized({ resultId: fencedRef.resultId, runId, planId, stepId }), undefined);
+  } finally { await database.close(); }
+});
 
 test("successful Tool Actions atomically bind a unified opaque result ref and authorize exact bounded reads", async () => {
   const database = new AppDatabase(":memory:");
   try {
-    await seedRun(database);
+    const ownerUserId = await seedRun(database);
     const actions = new RuntimeActionRepository(database);
     const results = new RuntimeResultRepository(database);
     let ref: RuntimeResultRef | undefined;
@@ -138,7 +355,7 @@ test("successful Tool Actions atomically bind a unified opaque result ref and au
     assert.equal(JSON.parse(committed.payload_json).resultRef, ref.resultId);
 
     const reader = new ToolRegistry([createResultTool(results)]).materialize(createCapabilityGrant({
-      actorUserId: testOwner().user.id,
+      actorUserId: ownerUserId,
       runId,
       planId,
       stepId,
@@ -152,7 +369,7 @@ test("successful Tool Actions atomically bind a unified opaque result ref and au
       arguments: { resultId: ref.resultId, pointer: "/queries/0/value", offset: 1, limit: 1 },
     });
     const recovered = await prepared.tool.execute({ grant: createCapabilityGrant({
-      actorUserId: testOwner().user.id,
+      actorUserId: ownerUserId,
       runId,
       planId,
       stepId,
@@ -172,7 +389,7 @@ test("successful Tool Actions atomically bind a unified opaque result ref and au
     });
     await assert.rejects(
       () => wrongNamespace.tool.execute({ grant: createCapabilityGrant({
-        actorUserId: testOwner().user.id,
+        actorUserId: ownerUserId,
         runId,
         planId,
         stepId,
@@ -195,7 +412,7 @@ test("successful Tool Actions atomically bind a unified opaque result ref and au
 test("read_result repairs an accidental pointer on a text Result without losing the canonical read", async () => {
   const database = new AppDatabase(":memory:");
   try {
-    await seedRun(database);
+    const ownerUserId = await seedRun(database);
     const actions = new RuntimeActionRepository(database);
     const results = new RuntimeResultRepository(database);
     let ref: RuntimeResultRef | undefined;
@@ -221,7 +438,7 @@ test("read_result repairs an accidental pointer on a text Result without losing 
     assert.ok(ref);
 
     const reader = new ToolRegistry([createResultTool(results)]).materialize(createCapabilityGrant({
-      actorUserId: testOwner().user.id,
+      actorUserId: ownerUserId,
       runId,
       planId,
       stepId,
@@ -235,7 +452,7 @@ test("read_result repairs an accidental pointer on a text Result without losing 
       arguments: { resultId: ref.resultId, pointer: "/content" },
     });
     const recovered = await prepared.tool.execute({ grant: createCapabilityGrant({
-      actorUserId: testOwner().user.id,
+      actorUserId: ownerUserId,
       runId,
       planId,
       stepId,
@@ -395,7 +612,7 @@ test("RunService gives every successful Tool Action a persisted ref and emits it
           assessmentProfile: input.assessmentProfile,
           assessmentMethod: "model" as const,
           approved: true,
-          criteria: input.step.successCriteria.map((criterion) => ({ criterionId: criterion.id, satisfied: true, evidenceRefs: ["structured"] })),
+          criteria: input.step.successCriteria.map((criterion) => ({ criterionId: criterion.id, satisfied: true, evidenceRefs: ["values-1"] })),
           skills: [],
           evidenceDigest: "structured-read",
           feedback: "approved",
@@ -494,6 +711,88 @@ test("authority-loss reconciliation aborts the active Tool executor", async () =
   }
 });
 
+test("checkpoint continuation preserves the parent Run's connector selections", async () => {
+  const database = new AppDatabase(":memory:");
+  try {
+    const owner = testOwner();
+    const skills = new SkillService(database);
+    let releaseExecution!: () => void;
+    const executionEntered = new Promise<void>((resolve) => { releaseExecution = resolve; });
+    let releaseAbort!: () => void;
+    const executionAborted = new Promise<void>((resolve) => { releaseAbort = resolve; });
+    let modelCalls = 0;
+    let resolveChildConnectorResolution!: () => void;
+    const childConnectorResolution = new Promise<void>((resolve) => { resolveChildConnectorResolution = resolve; });
+    let parentRunId: string | undefined;
+    let childConnectionIds: readonly string[] | undefined;
+    const tool: RuntimeTool<unknown> = {
+      name: "blocking_tool",
+      description: "Wait until its Run is cancelled.",
+      inputSchema: { type: "object", additionalProperties: false, properties: {} },
+      executionMode: "exclusive",
+      replaySafe: false,
+      parse: (input) => input,
+      execute: async (context) => {
+        releaseExecution();
+        await new Promise<never>((_resolve, reject) => {
+          context.signal?.addEventListener("abort", () => {
+            releaseAbort();
+            reject(new AppError("CANCELLED", "Tool execution was aborted", 409));
+          }, { once: true });
+        });
+      },
+    };
+    const runs = new RunService({
+      database,
+      skills,
+      tools: [tool],
+      runToolProvider: {
+        resolve: async (input) => {
+          if (parentRunId !== undefined && input.runId !== parentRunId) {
+            childConnectionIds = input.connectionIds;
+            resolveChildConnectorResolution();
+          }
+          return [];
+        },
+      },
+      plannerFactory: () => singleStepTestPlanner(),
+      modelFactory: () => ({
+        limits: { contextWindowTokens: 64_000, maxOutputTokens: 4_096 },
+        complete: async () => {
+          if (modelCalls++ === 0) {
+            return {
+              content: "",
+              finishReason: "tool_calls" as const,
+              toolCalls: [{ id: "block", name: "blocking_tool", arguments: {} }],
+            };
+          }
+          return { content: "done", finishReason: "stop" as const, toolCalls: [] };
+        },
+      }),
+    });
+    const parent = await runs.start(owner.user.id, "resume with the same connector", {
+      connectorConnectionIds: ["connector:mail-primary"],
+    });
+    parentRunId = parent.id;
+    await executionEntered;
+    const action = (await runs.actionsForRun(owner.user.id, parent.id)).find((item) => item.kind === "tool_call");
+    assert.ok(action);
+    await database.prepare("UPDATE runtime_actions SET deadline_at = 0, lease_until = 0 WHERE id = ?").run(action.id);
+
+    assert.equal(await runs.reconcileInterruptedRuns([parent.id]), 1);
+    await executionAborted;
+    const checkpoint = await runs.checkpointForRun(owner.user.id, parent.id);
+    assert.ok(checkpoint);
+
+    const child = await runs.startFromCheckpoint(owner.user.id, checkpoint.id);
+    await childConnectorResolution;
+    assert.notEqual(child.id, parent.id);
+    assert.deepEqual(childConnectionIds, ["connector:mail-primary"]);
+  } finally {
+    await database.close();
+  }
+});
+
 test("RunService records read_result as an audited observation without publishing a derived Runtime Result", async () => {
   const database = new AppDatabase(":memory:");
   try {
@@ -518,7 +817,7 @@ test("RunService records read_result as an audited observation without publishin
         assess: async (input) => ({
           id: "assessment", planId: input.planId, stepId: input.step.id, attempt: input.attempt,
           assessmentProfile: input.assessmentProfile, assessmentMethod: "model" as const, approved: true,
-          criteria: input.step.successCriteria.map((criterion) => ({ criterionId: criterion.id, satisfied: true, evidenceRefs: ["result"] })),
+          criteria: input.step.successCriteria.map((criterion) => ({ criterionId: criterion.id, satisfied: true, evidenceRefs: ["produce"] })),
           skills: [], evidenceDigest: "result-read", feedback: "approved", createdAt: Date.now(),
         }),
       }),
@@ -592,6 +891,8 @@ test("recovery reconstructs the model-visible ref from canonical Tool result plu
 
 test("consumed and compacted structured reads keep the canonical Result context even when the summary omits it", async () => {
   const ref = { schema: "agentloop.resultRef/v1", resultId: "rr_00000000-0000-4000-8000-000000000002" } as const;
+  const runtimeContext = { phase: "execution" as const, content: "Continue the admitted step.",
+    resultBindings: [{ schema: "agentloop.resultBinding/v1" as const, result: ref, relation: "continue_prior" as const }] };
   const messages: ModelMessage[] = [
     { role: "user", content: "inspect records" },
     { role: "assistant", content: "", toolCalls: [{ id: "read", name: "computer_read_json", arguments: { path: "data.json" } }] },
@@ -611,7 +912,7 @@ test("consumed and compacted structured reads keep the canonical Result context 
   const context = new ContextAssembler({
     runId,
     systemPrompt: "Inspect evidence.",
-    runtimeContext: { phase: "execution", content: "Continue the admitted step." },
+    runtimeContext,
     policy: { proactiveCompactionTokens: 3_000, preserveRecentTokens: 1_000, pruneProtectTokens: 100 },
     model: {
       limits: { contextWindowTokens: 64_000, maxOutputTokens: 4_096 },
@@ -635,6 +936,7 @@ test("consumed and compacted structured reads keep the canonical Result context 
   });
   const assembly = await context.assemble(messages, []);
   assert.ok(summaryCalls > 0);
+  assert.deepEqual(assembly.runtimeContext.resultBindings, runtimeContext.resultBindings);
   assert.match(assembly.runtimeContext.content, /agentloop\.resultContext\/v1/);
   assert.match(assembly.runtimeContext.content, new RegExp(ref.resultId));
   assert.match(assembly.runtimeContext.content, /read_result/);
@@ -644,12 +946,13 @@ test("consumed and compacted structured reads keep the canonical Result context 
   const restarted = new ContextAssembler({
     runId,
     systemPrompt: "Inspect evidence.",
-    runtimeContext: { phase: "execution", content: "Continue the admitted step." },
+    runtimeContext,
     model: { limits: { contextWindowTokens: 64_000, maxOutputTokens: 4_096 }, complete: async () => {
       throw new Error("restart should not compact this bounded transcript");
     } },
   });
   const restored = await restarted.assemble(messages.slice(0, 3), []);
+  assert.deepEqual(restored.runtimeContext.resultBindings, runtimeContext.resultBindings);
   assert.match(restored.runtimeContext.content, new RegExp(ref.resultId));
 });
 
@@ -691,24 +994,30 @@ test("an assessed Step result becomes the next Step's formal readable input", as
         }),
       }),
       assessorFactory: () => ({
-        assess: async (input) => ({
-          id: `assessment-${input.step.id}`,
+        assess: async (input) => {
+          if (input.step.id === "consume-result") {
+            assert.equal(input.evidence.boundResultEvidence?.origin, "assessment_evidence");
+            assert.equal(input.evidence.boundResultEvidence?.entries[0]?.windows[0]?.content, "first-step-value=42");
+            assert.equal(input.evidence.toolCalls.some(call => call.toolName === "read_result"), false);
+          }
+          return ({
+          id: `assessment-${input.step.id}${input.step.id === "consume-result" ? input.attempt : ""}`,
           planId: input.planId,
           stepId: input.step.id,
           attempt: input.attempt,
           assessmentProfile: input.assessmentProfile,
           assessmentMethod: "model" as const,
-          approved: true,
+          approved: !input.evidence.candidateOutput.includes("969"),
           criteria: input.step.successCriteria.map((criterion) => ({
             criterionId: criterion.id,
-            satisfied: true,
+            satisfied: !input.evidence.candidateOutput.includes("969"),
             evidenceRefs: ["candidateOutput"],
           })),
           skills: [],
           evidenceDigest: input.step.id,
           feedback: "approved",
           createdAt: Date.now(),
-        }),
+        }); },
       }),
       modelFactory: () => ({
         limits: { contextWindowTokens: 64_000, maxOutputTokens: 4_096 },
@@ -717,26 +1026,21 @@ test("an assessed Step result becomes the next Step's formal readable input", as
           if (context.includes('"id":"produce-result"')) {
             return { content: "first-step-value=42", finishReason: "stop" as const, toolCalls: [] };
           }
-          const toolResult = request.messages.findLast((message) => message.role === "tool" && message.name === "read_result");
-          if (toolResult?.role === "tool") {
-            const read = JSON.parse(toolResult.content) as { content: string };
-            assert.equal(read.content, "first-step-value=42");
-            consumed = true;
-            return { content: `consumed:${read.content}`, finishReason: "stop" as const, toolCalls: [] };
-          }
-          const match = /"resultId":"(rr_[0-9a-f-]{36})"/u.exec(context);
-          assert.ok(match?.[1], "the downstream context must bind the published dependency result");
-          assert.match(context, /first call read_result with only its opaque resultId/u);
-          dependencyResultId = match[1];
+          const prepared = /<bound_result_inputs source="runtime">\n([^\n]+)\n/u.exec(context);
+          assert.ok(prepared, "Runtime supplies dependency content before the first model turn");
+          const inputs = JSON.parse(prepared[1]!);
+          dependencyResultId = inputs.entries[0].result.resultId;
+          assert.equal(inputs.origin, "runtime_input");
+          assert.equal(inputs.entries[0].windows[0].content, "first-step-value=42");
+          const frame = JSON.parse(/<loop_step_frame source="server">\n([\s\S]*?)\n<\/loop_step_frame>/u.exec(context)![1]!);
+          assert.deepEqual(frame.currentDecisionView.currentGap.unreadResultRefs, []);
+          assert.notEqual(frame.currentDecisionView.nextAction, "read_bound_results");
           if (!fabricatedDependencyCandidateRejected) {
             fabricatedDependencyCandidateRejected = true;
             return { content: "fabricated:first-step-value=969", finishReason: "stop" as const, toolCalls: [] };
           }
-          return {
-            content: "",
-            finishReason: "tool_calls" as const,
-            toolCalls: [{ id: "read-dependency", name: "read_result", arguments: { resultId: dependencyResultId } }],
-          };
+          consumed = true;
+          return { content: "consumed:first-step-value=42", finishReason: "stop" as const, toolCalls: [] };
         },
       }),
       maxSteps: 3,
@@ -747,7 +1051,7 @@ test("an assessed Step result becomes the next Step's formal readable input", as
     assert.equal(fabricatedDependencyCandidateRejected, true);
     assert.equal((await runs.events(owner.user.id, run.id)).some((event) =>
       event.type === "candidate.dependency_results_unread"
-    ), true);
+    ), false);
     assert.equal(consumed, true);
     const plan = await new PlanRepository(database).getByRun(run.id);
     const first = plan.steps.find((step) => step.id === "produce-result")!;
@@ -757,6 +1061,98 @@ test("an assessed Step result becomes the next Step's formal readable input", as
     assert.ok(second.evidence?.publishedResult?.inputs.some((ref) => ref.resultId === dependencyResultId));
   } finally {
     await database.close();
+  }
+});
+
+test("original command rows flow through assessed fact Result and ResultBinding into the delivery", async () => {
+  const database = new AppDatabase(":memory:");
+  const workspace = await fs.mkdtemp(join(tmpdir(), "command-facts-delivery-"));
+  const rows = [{ month: "2026-01", amount: 2056259.64 }, { month: "2026-02", amount: 2533324.36 }];
+  const stdout = JSON.stringify({ schema: "example.query/v1", rows, padding: "original-row-evidence ".repeat(200),
+    evidenceReceipt: { schema: "agentloop.toolEvidenceReceipt/v1", evidenceKinds: { satisfied: ["source_summary", "record_counts"], caveated: [], failed: [] } } });
+  const commandScript = `const result=${JSON.stringify({ ...JSON.parse(stdout), padding: "" })};result.padding="original-row-evidence ".repeat(200);process.stdout.write(JSON.stringify(result));`;
+  try {
+    const owner = testOwner();
+    const scopes: string[] = [];
+    let commandResultId = "";
+    let dependencyResultId = "";
+    const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: workspace,
+      computerExecutableAliases: { "trusted-node": process.execPath }, maxSteps: 5,
+      plannerFactory: () => ({ async plan(task) { return {
+        schema: "agentloop.outcomePlan/v2", shape: "fact_then_produce", goal: task.canonicalState.intent.userInput,
+        selectedSkillIds: [], selectedSkillRoles: [], steps: [
+          { id: "collect-months", role: "fact_acquisition", objective: "Publish the requested monthly facts for downstream consumption.",
+            dependencies: [], skillIds: [], requiredCapabilities: ["conversation_delivery"], recommendedToolNames: ["computer_run_command"],
+            successCriteria: [{ id: "facts", description: "The reusable result contains both months and their amounts.", source: "planner" }] },
+          { id: "deliver-months", role: "deliver", objective: "Read the bound fact Result and list the monthly amounts.",
+            dependencies: ["collect-months"], skillIds: [], requiredCapabilities: ["conversation_delivery"],
+            successCriteria: [{ id: "answer", description: "List both monthly amounts in the reply.", source: "planner" }] },
+        ],
+      }; } }),
+      assessorFactory: model => new ModelStepAssessor(model),
+      modelFactory: () => ({ limits: { contextWindowTokens: 64000, maxOutputTokens: 4096 }, async complete(request) {
+        const context = request.runtimeContext?.content ?? "";
+        if (request.phase === "assessment") {
+          const view = JSON.parse(context.match(/<assessment_context source="server">\n([^\n]+)\n/)![1]!);
+          scopes.push(view.assessmentPolicy.scope);
+          assert.equal(view.assessmentPolicy.scope, view.step.id === "collect-months" ? "fact_result" : "user_delivery");
+          for (const row of rows) assert.ok(view.evidence.candidateOutput.includes(String(row.amount)));
+          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "assess", name: "submit_assessment", arguments: {
+            criteria: view.step.successCriteria.map((criterion: any) => ({ criterionId: criterion.id, satisfied: true,
+              rationale: "The current owned result contains the requested amounts.", evidenceRefs: ["candidateOutput"],
+              contractCheck: { status: "valid", rationale: "These facts answer the original request within this Step's scope." } })),
+            skills: [], feedback: "The owned result is complete.", failedBoundary: null, concernResolutions: [],
+          } }] };
+        }
+        const read = request.messages.findLast(message => message.role === "tool" && message.name === "read_result");
+        if (context.includes('"id":"collect-months"')) {
+          if (read?.role === "tool") {
+            const result = JSON.parse(read.content);
+            assert.equal(result.sourceResultRef.resultId, commandResultId);
+            assert.deepEqual(JSON.parse(result.content).rows, rows);
+            return { content: `${JSON.stringify(rows)}\nSource Result: ${commandResultId}`, finishReason: "stop", toolCalls: [] };
+          }
+          const command = request.messages.findLast(message => message.role === "tool" && message.name === "computer_run_command");
+          if (command?.role === "tool") {
+            const result = JSON.parse(command.content.split("\n\n")[0]!);
+            commandResultId = result.resultRef.resultId;
+            assert.equal(result.schema, "agentloop.contextCommandResult/v1");
+            return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "read-command", name: "read_result",
+              arguments: { resultId: commandResultId, pointer: "/stdout" } }] };
+          }
+          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "query", name: "computer_run_command",
+            arguments: { command: "trusted-node", args: ["-e", commandScript], cwd: ".", timeoutMs: 2000 } }] };
+        }
+        if (read?.role === "tool") {
+          const result = JSON.parse(read.content);
+          assert.equal(result.sourceResultRef.resultId, dependencyResultId);
+          return { content: `Monthly amounts: ${result.content}`, finishReason: "stop", toolCalls: [] };
+        }
+        const match = /"resultId":"(rr_[0-9a-f-]{36})"/.exec(context);
+        assert.ok(match);
+        dependencyResultId = match[1]!;
+        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "consume-facts", name: "read_result",
+          arguments: { resultId: dependencyResultId } }] };
+      } }),
+    });
+    const run = await runs.execute(owner.user.id, "Read the prepared monthly series and list each month's amount.");
+    assert.equal(run.status, "completed", run.output);
+    assert.deepEqual(scopes, ["fact_result", "user_delivery"]);
+    for (const row of rows) assert.ok(run.output?.includes(String(row.amount)));
+    const plan = await new PlanRepository(database).getByRun(run.id);
+    const facts = plan.steps.find(step => step.id === "collect-months")!.evidence!.publishedResult!;
+    const delivery = plan.steps.find(step => step.id === "deliver-months")!.evidence!.publishedResult!;
+    assert.equal(facts.ref.resultId, dependencyResultId);
+    assert.ok(facts.inputs.some(ref => ref.resultId === commandResultId));
+    assert.ok(delivery.inputs.some(ref => ref.resultId === facts.ref.resultId));
+    const events = await runs.events(owner.user.id, run.id);
+    const command = events.find(event => event.type === "tool.completed" && event.data.toolName === "computer_run_command")!;
+    assert.equal(JSON.parse(command.data.result as string).stdout, stdout);
+    assert.equal(events.filter(event => event.type === "tool.completed" && event.data.toolName === "computer_run_command").length, 1);
+    assert.equal(events.some(event => event.type === "tool.completed" && ["computer_read_file", "computer_read_json"].includes(event.data.toolName as string)), false);
+  } finally {
+    await database.close();
+    await fs.rm(workspace, { recursive: true, force: true });
   }
 });
 
@@ -948,4 +1344,82 @@ test("Step result publication is fenced once its Run is terminal", async () => {
   } finally {
     await database.close();
   }
+});
+
+test("Result history views read exact old exchanges from the existing ledger within the owning Step and hide private reasoning", async () => {
+  const database = new AppDatabase(":memory:");
+  const historyRoot = await fs.mkdtemp(join(tmpdir(), "agentloop-history-arguments-"));
+  try {
+    const owner = await seedRun(database);
+    const results = new RuntimeResultRepository(database);
+    const actions = new RuntimeActionRepository(database);
+    let anchor: RuntimeResultRef | undefined;
+    await actions.execute({ runId, planId, stepId, kind: "tool_call", replayPolicy: "safe", deadlineMs: 1000,
+      metadata: { toolCallId: "source-old", toolName: "inspect" },
+      prepareResult: async (value, action) => {
+        const result = createRuntimeResult({ kind: "tool", producer: { runId, planId, stepId, actionId: action.id,
+          toolCallId: "source-old", toolName: "inspect" }, value, publication: { status: "committed" } });
+        anchor = result.ref; return result;
+      },
+    }, async () => ({ rows: [{ population: "A", period: "2026", amount: 42 }], limitation: "B is unknown" }));
+    const { RunRepository } = await import("../src/storage/repositories/run-repository.ts");
+    const runs = new RunRepository(database);
+    const identity = { runId, planId, stepId, viewId: "original-view", decisionBasisDigest: "basis", reducerVersion: "v1", eventWatermark: 1 };
+    await runs.appendEvent(runId, { type: "assistant.committed", createdAt: 0, data: {
+      executionHistoryBasis: { identity: { ...identity, stepId: "other-step" }, toolEffects: { inspect: "read" } },
+      toolCalls: [{ id: "source-old", name: "inspect", arguments: {} }], content: "UNAUTHORIZED_REUSED_CALL" } });
+    await runs.appendEvent(runId, { type: "tool.completed", createdAt: 0, data: { toolCallId: "source-old", toolName: "inspect",
+      result: "UNAUTHORIZED_OTHER_STEP_RESULT", invocationStatus: "completed", operationStatus: "succeeded" } });
+    await runs.appendEvent(runId, { type: "assistant.committed", createdAt: 1, data: { step: 1,
+      content: "Compare the scope before delivery; preserve unknown B.", privateReasoningContent: "PRIVATE_REASONING_SENTINEL",
+      executionHistoryBasis: { identity, toolEffects: { inspect: "read" } },
+      toolCalls: [{ id: "source-old", name: "inspect", arguments: { population: "A", exactSelector: "revision-1" } }],
+    } });
+    await runs.appendEvent(runId, { type: "tool.completed", createdAt: 2, data: { toolCallId: "source-old", toolName: "inspect",
+      result: '{"rows":[{"population":"A","period":"2026","amount":42}],"limitation":"B is unknown"}',
+      resultRef: anchor, invocationStatus: "completed", operationStatus: "succeeded", isError: false } });
+    await runs.appendEvent(runId, { type: "assistant.committed", createdAt: 3, data: { content: "OTHER_STEP_SENTINEL",
+      executionHistoryBasis: { identity: { ...identity, stepId: "other-step" } }, toolCalls: [{ id: "other-call", name: "inspect", arguments: {} }] } });
+    const tool = createResultTool(results);
+    const context = { grant: createCapabilityGrant({ actorUserId: owner, runId, planId, stepId, depth: 0,
+      allowedToolNames: ["read_result"], allowedSkillIds: [] }) };
+    const index = await tool.execute(context, tool.parse({ resultId: anchor!.resultId, view: "step_history", pointer: "/entries", limit: 1 })) as any;
+    assert.deepEqual(index.value, [{ toolCallId: "source-old", toolName: "inspect", assistantEventSeq: index.value[0].assistantEventSeq }]);
+    const exact = await tool.execute(context, tool.parse({ resultId: anchor!.resultId, view: "producer_exchange", toolCallId: "source-old" })) as any;
+    assert.match(exact.content, /Compare the scope before delivery/);
+    assert.match(exact.content, /revision-1/);
+    assert.match(exact.content, /B is unknown/);
+    assert.doesNotMatch(exact.content, /PRIVATE_REASONING_SENTINEL|OTHER_STEP_SENTINEL|UNAUTHORIZED/);
+    const body = await tool.execute(context, tool.parse({ resultId: anchor!.resultId, view: "producer_exchange", toolCallId: "source-old", pointer: "/outcome/result", characterOffset: 0, characterLimit: 12000 })) as any;
+    assert.equal(JSON.parse(body.content).rows[0].amount, 42);
+    await assert.rejects(() => tool.execute(context, tool.parse({ resultId: anchor!.resultId, view: "producer_exchange", toolCallId: "other-call" })), /history/);
+    await assert.rejects(() => tool.execute({ grant: { ...context.grant, stepId: "other-step" } }, tool.parse({ resultId: anchor!.resultId, view: "step_history" })), /result/i);
+    assert.equal(await results.readHistoryAuthorized({ resultId: anchor!.resultId, runId, planId, stepId, actorUserId: "wrong-owner" }), undefined);
+    const restored = new RuntimeResultRepository(database);
+    assert.deepEqual(await restored.readHistoryAuthorized({ resultId: anchor!.resultId, runId, planId, stepId }),
+      await results.readHistoryAuthorized({ resultId: anchor!.resultId, runId, planId, stepId }));
+    await runs.appendEvent(runId, { type: "assistant.committed", createdAt: 4, data: { executionHistoryBasis: {identity,toolEffects:{inspect:"write"}},
+      toolCalls:[{id:"source-old",name:"inspect",arguments:{revision:2}}],content:"Later same-Step incarnation" } });
+    await runs.appendEvent(runId, {type:"tool.completed",createdAt:5,data:{toolCallId:"source-old",toolName:"inspect",result:"partial write",invocationStatus:"completed",operationStatus:"failed"}});
+    const ambiguous=await results.readHistoryAuthorized({resultId:anchor!.resultId,runId,planId,stepId,toolCallId:"source-old"}) as any;
+    assert.match(ambiguous.gaps[0],/Ambiguous/);
+    assert.equal(ambiguous.outcome,undefined);
+    const original=await results.readHistoryAuthorized({resultId:anchor!.resultId,runId,planId,stepId,toolCallId:"source-old",assistantEventSeq:index.value[0].assistantEventSeq}) as any;
+    assert.match(original.outcome.result,/amount/);
+    const latest=await results.readHistoryAuthorized({resultId:anchor!.resultId,runId,planId,stepId,toolCallId:"source-old",assistantEventSeq:ambiguous.candidates[1].assistantEventSeq}) as any;
+    assert.equal(latest.outcome.result,"partial write");
+    assert.ok(latest.gaps.length,"failed writes retain unknown-effect warning");
+    const argumentsValue={body:"EXACT_OLD_ARGUMENTS_".repeat(5000)};
+    const projected=new ToolArgumentsReferenceStore(historyRoot).project(argumentsValue);
+    assert.ok(projected.argumentsRef);
+    await runs.appendEvent(runId,{type:"assistant.committed",createdAt:6,data:{executionHistoryBasis:{identity,toolEffects:{inspect:"read"}},
+      toolCalls:[{id:"source-ref",name:"inspect",...projected}],content:"Original argument content is stored once"}});
+    await runs.appendEvent(runId,{type:"tool.completed",createdAt:7,data:{toolCallId:"source-ref",toolName:"inspect",result:"observed",invocationStatus:"completed",operationStatus:"succeeded"}});
+    const coreReader=createCoreTools({executor:new ComputerExecutor(historyRoot),results}).find(tool=>tool.name==="read_result")!;
+    const scopedContext={grant:{...context.grant,workspaceRoot:join(historyRoot,"nested-conversation")}};
+    const originalArguments=await coreReader.execute(scopedContext,coreReader.parse({resultId:anchor!.resultId,view:"producer_exchange",toolCallId:"source-ref",pointer:"/assistant/toolCall/arguments/body",characterLimit:19})) as any;
+    assert.equal(originalArguments.content,"EXACT_OLD_ARGUMENTS");
+    const missingResolver=await tool.execute(context,tool.parse({resultId:anchor!.resultId,view:"producer_exchange",toolCallId:"source-ref",pointer:"/gaps"})) as any;
+    assert.match(missingResolver.value.join(" "),/resolver/);
+  } finally { await database.close(); await fs.rm(historyRoot,{recursive:true,force:true}); }
 });

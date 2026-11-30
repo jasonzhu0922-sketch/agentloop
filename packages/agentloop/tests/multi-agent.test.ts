@@ -73,8 +73,8 @@ class SingleAgentModel implements ModelAdapter {
         toolCalls: [{ id: "load-1", name: "load_skill", arguments: { name: "private-brief" } }],
       };
     }
-    const result = request.messages.find((message) => message.role === "tool" && message.name === "load_skill");
-    assert.match(result?.content ?? "", /SECRET-INSTRUCTION/);
+    assert.match(request.runtimeContext?.content ?? "", /SECRET-INSTRUCTION/);
+    assert.equal(request.messages.some(message => message.content.includes("SECRET-INSTRUCTION")), false, "current instructions are injected once");
     return { content: "private skill loaded and applied", finishReason: "stop", toolCalls: [] };
   }
 }
@@ -97,7 +97,7 @@ function approvingAssessor(): StepAssessor {
         skillId: skill.id,
         followed: true,
         rationale: "The exact Skill body was loaded before completion",
-        evidenceRefs: ["load_skill"],
+        evidenceRefs: input.evidence.toolCalls.filter(call => call.toolName === "load_skill").map(call => call.toolCallId),
       })),
       evidenceDigest: "test-evidence",
       feedback: "",

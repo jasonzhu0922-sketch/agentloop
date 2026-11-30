@@ -36,6 +36,7 @@ const OPERATION_PROFILES: readonly OperationProfile[] = [
     description: "Inspect, transform, summarize, or reason over tabular, spreadsheet, log, metric, or other bulk data inputs.",
     topLevelPrompt: "Data-analysis paradigm: acquire the smallest trustworthy data scope that answers the request, analyze it, then deliver. A successful bounded extraction or aggregation is canonical for the current step. In a multi-stage Plan, use dependency evidence as input; when successful, scope-matched evidence obtained in the current stage conflicts with an earlier-stage result, the current-stage evidence governs this stage. Preserve the earlier result as provenance and mention a material conflict, but do not reacquire or revalidate data merely to reconcile it. Do not plan or perform duplicate acquisition, readback, aggregation, or validation merely to increase confidence; do so only for an explicit user request, concrete evidence gap, freshness need, tool failure, or Runtime high-risk gate.",
     planningRules: [
+      "Analysis describes the reasoning operation, not a database source requirement. For news, current events or other narrative evidence, use relevant fresh observations and a bounded synthesis; do not invent table/schema/count requirements or explore unrelated business catalogs. Apply structured extraction requirements below only to structured data inputs.",
       "Plan a bounded extraction-and-analysis workflow; do not make full raw-data dumping the success criterion.",
       "Require a durable structured extraction artifact when the input is a visible spreadsheet directory, large, wide, or likely to be reused by later writing/reporting.",
       "Choose the smallest dependency shape that preserves semantic boundaries: one fact_acquisition leaf may both profile and extract when a generic extraction tool exists; split authoring/execution only when a custom parser, expensive transformation, or multiple data stages are actually needed.",
@@ -45,6 +46,7 @@ const OPERATION_PROFILES: readonly OperationProfile[] = [
       "Success criteria should cite source scope, schema/fields, row or record counts, and the analysis artifact or hash.",
     ],
     executionRules: [
+      "Before any additional acquisition, identify the material unresolved fact it can establish. Stop exploring a source when observed scope or dates make it unsuitable; do not keep querying adjacent terms merely to strengthen a negative coverage conclusion. Use another relevant authorized source or surface the capability blocker, preserving the original user goal.",
       "First identify source files, sheets/tables, schema, row/record counts, and the exact ranges or filters needed for the user goal.",
       "For authorized uploaded CSV, XLSX, or XLSM sources, use extract_source_tables first when field-based analysis, grouping, counting, or schema fidelity is needed; do not reconstruct CSV from read_source text.",
       "For user-authorized visible spreadsheet directories, use visible_index_directory spreadsheetProfile first, then visible_extract_tables for bounded structured table evidence when available.",
@@ -145,10 +147,10 @@ const OPERATION_PROFILES: readonly OperationProfile[] = [
     description: "Create, render, export, or save a concrete file or media artifact.",
     planningRules: [
       "Success criteria must name the required artifact type and observable delivery evidence.",
-      "When the user requests an artifact format, treat its minimum usable shape as core evidence: openable/readable output, requested type, workspace path, and non-empty receipt.",
-      "For browser-presentable, presentation-style, or document-like artifacts, basic openability and requested format/type are core delivery evidence; navigation, interaction, visual polish, and browser checks are Skill-owned QA or tool signals unless the user or loaded Skill explicitly requires them.",
+      "Require real, non-empty files bound to the requested delivery targets. Preserve requested format/type and content as result properties assessed against the original request.",
+      "Acceptance, format-check, openability, navigation, interaction, visual and browser checks are declared task/Skill requirements or observations. Do not add a verification obligation merely because a verifier is available.",
       "Do not force a particular renderer or implementation. Plan only the requested artifact boundary; the loaded Skill and general-purpose file-production tools determine the implementation appropriate to that target.",
-      "Prefer one aggregate artifact_acceptance evidence object over separate QA leaves when the available Tool catalog exposes verify_artifact_acceptance.",
+      "Keep the unified artifact evidence entrypoint and its current-version receipts; recording an observation does not add a success criterion or a separate QA leaf.",
       "When the requested artifact transforms uploaded original files rather than their extracted text, require uploaded_source_materialization on the producing leaf and bind the concrete uploaded source IDs.",
       "Keep an uploaded artifact's native inspection, transformation, format-Skill workflow, repair, and acceptance in the same primary-builder leaf; source-summary leaves are only for independently reusable facts consumed by a different deliverable.",
       "Do not plan artifact delivery unless a file-producing tool is available.",
@@ -158,7 +160,7 @@ const OPERATION_PROFILES: readonly OperationProfile[] = [
       "Establish the output path and expected format before producing the artifact.",
       "For merge, split, rotate, convert, archive, or other original-file operations, call materialize_source_file for each authorized uploaded operand and use only its returned relative workspace path; read_source text is not a substitute for original bytes.",
       "After generation, record existence, size, and any format evidence required by the current leaf or loaded Skill contract.",
-      "When verify_artifact_acceptance is available, call it once for the final artifact and preserve its checks, verdict, satisfied evidence kinds, failed evidence kinds, and explicit skipped_unavailable caveats.",
+      "Use the existing unified evidence entrypoint for the final artifact and preserve its actual checks, verdict and caveats. Only declared requirements determine which checks constrain completion; availability alone does not require additional professional QA.",
       "After artifact acceptance satisfies the required evidence, do not reread generated files merely to restate paths, hashes, size, or format facts already present in receipts.",
       "Use the artifact path as evidence; command stdout that only mentions a filename is not delivery evidence by itself.",
     ],

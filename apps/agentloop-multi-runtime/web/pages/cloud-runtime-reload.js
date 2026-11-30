@@ -16,7 +16,6 @@ const messages = {
 // Injectable browser dependencies allow the actual request/polling workflow to
 // be exercised without a production Docker host.
 export function mountRuntimeReload({ document, fetch, confirm, setTimeout, clearTimeout, configurationInput, onConfiguration }) {
-  const operationsBase = `${String(globalThis.AGENTLOOP_ROUTER_URL || "/api").replace(/\/+$/, "")}/operations`;
   const form = document.getElementById("reload-form");
   const token = document.getElementById("operator-token");
   const button = document.getElementById("reload-runtime");
@@ -45,7 +44,7 @@ export function mountRuntimeReload({ document, fetch, confirm, setTimeout, clear
     let running = false;
     let uncertain = true;
     try {
-      const response = await fetch(payload ? `${operationsBase}/model-configuration` : `${operationsBase}/runtime-reload`, {
+      const response = await fetch(payload ? "/api/operations/model-configuration" : "/api/operations/runtime-reload", {
         method, headers: { authorization: `Bearer ${token.value.trim()}`, ...(payload ? { "content-type": "application/json" } : {}) },
         ...(payload ? { body: JSON.stringify(payload) } : {}), cache: "no-store",
         signal: AbortSignal.timeout(10000),
@@ -66,8 +65,12 @@ export function mountRuntimeReload({ document, fetch, confirm, setTimeout, clear
       } else if (state.status === "succeeded") {
         const at = state.finishedAt ? `（${new Date(state.finishedAt * 1000).toLocaleString()}）` : "";
         const catalog = Array.isArray(state.models) ? `当前 ${state.models.length} 个模型：${state.models.map((model) => model.displayName || model.key).join("、")}。` : "";
-        const target = globalThis.AGENTLOOP_RUNTIME_CONTROL_DEV_MODE ? "开发沙盒" : "生产";
-        show(`${state.operation === "apply" ? `已保存并应用到${target}` : "重新加载完成"}${at}：所有云端 Runtime 已就绪，实际模型列表核对通过。${catalog}返回工作区后模型列表会重新读取。`);
+        if (globalThis.AGENTLOOP_RUNTIME_CONTROL_DEV_MODE && state.operation === "apply") {
+          show(`已保存到开发沙盒${at}：${catalog}工作区重新读取模型列表时会自动刷新 Runtime。`);
+        } else {
+          const target = globalThis.AGENTLOOP_RUNTIME_CONTROL_DEV_MODE ? "开发沙盒" : "生产";
+          show(`${state.operation === "apply" ? `已保存并应用到${target}` : "重新加载完成"}${at}：所有云端 Runtime 已就绪，实际模型列表核对通过。${catalog}返回工作区后模型列表会重新读取。`);
+        }
       } else if (state.status === "failed") {
         show(messages[state.phase] ?? messages.reload_failed, true);
       } else { show("当前没有重新加载记录。"); }
@@ -107,7 +110,7 @@ export function mountRuntimeReload({ document, fetch, confirm, setTimeout, clear
     if (!confirm("读取生产配置将替换当前 JSON 编辑内容和未保存的 Key 输入，是否继续？")) return;
     busy = true; load.disabled = true;
     try {
-      const response = await fetch(`${operationsBase}/model-configuration`, { headers: { authorization: `Bearer ${token.value.trim()}` }, cache: "no-store", signal: AbortSignal.timeout(10000) });
+      const response = await fetch("/api/operations/model-configuration", { headers: { authorization: `Bearer ${token.value.trim()}` }, cache: "no-store", signal: AbortSignal.timeout(10000) });
       const body = await response.json();
       if (!response.ok) throw new Error(messages[body.error] ?? "读取生产配置失败。");
       onConfiguration(body.configuration);

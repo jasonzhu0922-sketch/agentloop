@@ -19,7 +19,7 @@ const planId = "result-materialize-plan";
 const stepId = "result-materialize-step";
 const owner = "result-materialize-owner";
 
-test("Runtime materializes only an authorized JSON Result into a hash-bound extraction artifact", async () => {
+test("Runtime materializes authorized JSON and exact text Results into a hash-bound evidence artifact", async () => {
   const root = await fs.mkdtemp(join(tmpdir(), "agentloop-result-materialize-"));
   const database = new AppDatabase(":memory:");
   try {
@@ -75,10 +75,11 @@ test("Runtime materializes only an authorized JSON Result into a hash-bound extr
       value: { fields: ["TABLE_NAME", "ROW_COUNT"], rows: [["T_ODS_CUSTOMER", 4117]] },
     }]);
 
-    await assert.rejects(
-      () => tool.execute({ grant }, tool.parse({ resultIds: [textResultId], path: "extractions/text.json" })),
-      (error: unknown) => error instanceof AppError && error.code === "BAD_REQUEST" && error.message.includes("Only JSON Runtime Results"),
-    );
+    await tool.execute({ grant }, tool.parse({ resultIds: [textResultId], path: "extractions/text.json" }));
+    const textBundle = JSON.parse(await fs.readFile(join(root, "extractions/text.json"), "utf8"));
+    assert.equal(textBundle.sources[0].source.contentFormat, "text");
+    assert.equal(textBundle.sources[0].value, "not JSON");
+    assert.equal(textBundle.sources[0].sourceResultRef.resultId, textResultId);
     const otherStepGrant = createCapabilityGrant({
       actorUserId: owner,
       runId,
@@ -109,7 +110,8 @@ test("Assessment rereads every Runtime Result in a multi-result evidence bundle 
     const resultIds = await Promise.all([
       commitToolResult(actions, { toolCallId: "query-tables", toolName: "mcp_query", value: { table: "T_ODS_A", rows: 11 } }),
       commitToolResult(actions, { toolCallId: "query-columns", toolName: "mcp_query", value: { table: "T_ODS_A", columns: ["ID", "AMOUNT"] } }),
-      commitToolResult(actions, { toolCallId: "query-counts", toolName: "mcp_query", value: { table: "T_ODS_A", count: 11 } }),
+      commitToolResult(actions, { toolCallId: "query-counts", toolName: "mcp_query", value: `Accepted prior result: total=11
+Exact Unicode 文本` }),
     ]);
     const tool = createResultJsonMaterializer(results, new ComputerExecutor(root));
     const grant = createCapabilityGrant({
