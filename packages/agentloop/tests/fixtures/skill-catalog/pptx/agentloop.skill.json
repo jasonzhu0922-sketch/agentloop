@@ -1,0 +1,26 @@
+{
+  "schema": "agentloop.skillDeclaration/v1",
+  "identity": {
+    "name": "pptx",
+    "description": "Create, edit, or merge PowerPoint PPTX slides and presentation decks."
+  },
+  "activation": {
+    "semanticTags": [],
+    "intentExamples": []
+  },
+  "workflow": {
+    "roles": [
+      "primary_builder"
+    ],
+    "artifactKinds": [
+      "presentation"
+    ],
+    "sourceKinds": [],
+    "qaKinds": [
+      "content",
+      "openability",
+      "visual"
+    ],
+    "requiredSkills": []
+  }
+}

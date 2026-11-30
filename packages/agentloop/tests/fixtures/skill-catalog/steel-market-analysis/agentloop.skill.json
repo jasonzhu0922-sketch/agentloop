@@ -1,0 +1,34 @@
+{
+  "schema": "agentloop.skillDeclaration/v1",
+  "identity": {
+    "name": "steel-market-analysis",
+    "description": "分析钢铁市场价格、热轧卷板走势、价格涨跌幅和统计。"
+  },
+  "activation": {
+    "semanticTags": [],
+    "intentExamples": [
+      "分析钢铁市场价格、热轧卷板走势、价格涨跌幅和统计。"
+    ]
+  },
+  "workflow": {
+    "roles": [
+      "primary_builder"
+    ],
+    "artifactKinds": [
+      "none"
+    ],
+    "sourceKinds": [
+      "database"
+    ],
+    "qaKinds": [],
+    "requiredSkills": [
+      "mysql-steel-data"
+    ]
+  },
+  "compatibility": {
+    "producesEvidenceKinds": [
+      "source_summary",
+      "record_counts"
+    ]
+  }
+}

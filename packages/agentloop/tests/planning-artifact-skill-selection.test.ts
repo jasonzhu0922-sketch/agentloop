@@ -12,7 +12,7 @@ import { planningCapabilitiesFromToolNames, planningCapabilitiesFromSkills } fro
 import type { ConversationTurnResolution, TaskSpec } from "../src/planning/contracts.ts";
 
 const documentSkills = Promise.all(["docx", "pdf"].map(async (name) => {
-  const inspected = await inspectSkillPackage(resolve(import.meta.dirname, "../../agentloop-skills/skills", name));
+  const inspected = await inspectSkillPackage(resolve(import.meta.dirname, "fixtures/skill-catalog", name));
   return {
     id: `discovered:${name}`, name, description: inspected.description, agentLoop: inspected.agentLoop,
   } as PrivateSkill;

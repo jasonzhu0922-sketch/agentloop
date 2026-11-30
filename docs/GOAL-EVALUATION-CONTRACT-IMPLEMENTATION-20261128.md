@@ -4,7 +4,7 @@
 
 本文区分源码回归、构建、宿主装配、真实模型交付和内容正确性。对应目标方案见
 [全链路一致性优化方案](GOAL-EVALUATION-CONTRACT-OPTIMIZATION-20261128.md)。
-原始失败基线保留在 [Multi Runtime 原始验收](MULTI-RUNTIME-LIVE-ACCEPTANCE-20261128.md)，不追改历史结论。
+原始失败基线见 Git 提交 `5ce999e` 中的 `docs/MULTI-RUNTIME-LIVE-ACCEPTANCE-20261128.md`。
 本轮逐案根因、完整参数和专项反例见 [失败案例分析](GOAL-EVALUATION-CONTRACT-FAILURE-ANALYSIS-20261128.md)。该分析补充了属性覆盖、方法证明范围及休眠关联证据，以下结论据此更新。
 用户随后确认默认“一轮先交付、反馈再优化”。当前设计校准和已复现脆弱点见 [轻量交付审查](ARTIFACT-LIGHT-DELIVERY-REVIEW-20261128.md)：已交付报告的普通质量瑕疵不单独判为评估机制失败；新契约固化附加门槛、同格式目标条件串用已在后续源码优化中修复，详见 [轻量交付实施记录](ARTIFACT-LIGHT-DELIVERY-IMPLEMENTATION-20261128.md)。下表与真实模型记录保留首批实施时的历史验证范围，最新结论以该补充记录为准。
 

@@ -1,0 +1,32 @@
+{
+  "schema": "agentloop.skillDeclaration/v1",
+  "identity": {
+    "name": "mysql-steel-data",
+    "description": "查询钢材、热轧卷板和钢铁数据库中的价格记录。"
+  },
+  "activation": {
+    "semanticTags": [],
+    "intentExamples": [
+      "查询钢材、热轧卷板和钢铁数据库中的价格记录。"
+    ]
+  },
+  "workflow": {
+    "roles": [
+      "source_provider"
+    ],
+    "artifactKinds": [
+      "none"
+    ],
+    "sourceKinds": [
+      "database"
+    ],
+    "qaKinds": [],
+    "requiredSkills": []
+  },
+  "compatibility": {
+    "producesEvidenceKinds": [
+      "source_summary",
+      "record_counts"
+    ]
+  }
+}

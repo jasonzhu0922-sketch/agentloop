@@ -99,15 +99,11 @@ test("writes and conversions declare routing metadata without attesting format q
   }
 });
 
-test("kernel and Host no longer ship or register artifact-specific structural/browser QA", async () => {
+test("the kernel ships only generic artifact inspection", async () => {
   const src = new URL("../src/", import.meta.url);
   const acceptance = await readFile(new URL("acceptance/artifact-acceptance.ts", src), "utf8");
   assert.doesNotMatch(acceptance, /verifyByProfile|htmlparser2|countHtmlSlides|verifyBasicNavigation|verifyOfficePackageProfile|verifyPdfTextLayer|verifyCsv/);
   await assert.rejects(access(new URL("acceptance/playwright-artifact-acceptance-provider.ts", src)));
   await assert.rejects(access(new URL("acceptance/csv-verification.ts", src)));
-  for (const path of ["../agentloop-local-runtime/src/service/local-runtime-factory.ts",
-    "../../apps/agentloop-multi-runtime/src/runtime-host/main.ts"]) {
-    const source = await readFile(new URL(path, new URL("../", import.meta.url)), "utf8");
-    assert.doesNotMatch(source, /createProbedPlaywrightArtifactAcceptanceProvider|acceptanceProviders:/);
-  }
+
 });

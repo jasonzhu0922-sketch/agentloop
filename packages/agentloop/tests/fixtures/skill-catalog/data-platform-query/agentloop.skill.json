@@ -1,0 +1,32 @@
+{
+  "schema": "agentloop.skillDeclaration/v1",
+  "identity": {
+    "name": "data-platform-query",
+    "description": "查询数据中台数据表、字段、主键、血缘和数据资产。"
+  },
+  "activation": {
+    "semanticTags": [],
+    "intentExamples": [
+      "查询数据中台数据表、字段、主键、血缘和数据资产。"
+    ]
+  },
+  "workflow": {
+    "roles": [
+      "source_provider"
+    ],
+    "artifactKinds": [
+      "none"
+    ],
+    "sourceKinds": [
+      "database"
+    ],
+    "qaKinds": [],
+    "requiredSkills": []
+  },
+  "compatibility": {
+    "producesEvidenceKinds": [
+      "source_summary",
+      "record_counts"
+    ]
+  }
+}

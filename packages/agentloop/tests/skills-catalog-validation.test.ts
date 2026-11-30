@@ -13,45 +13,20 @@ import { AppDatabase } from "../src/storage/database.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { createSkillLoader } from "../src/tools/skill-loader.ts";
 
-const ROOT = resolve(import.meta.dirname, "..", "..", "agentloop-skills");
-const SKILL_DIRECTORY = resolve(ROOT, "skills");
-const CUSTOM_SKILL_DIRECTORY = resolve(import.meta.dirname, "..", "..", "..", "apps", "agentloop-app", "custom-skills");
-const EXPECTED_BUILTIN_SKILL_NAMES = [
-  "build-dashboard",
-  "docx",
-  "frontend-design",
-  "pdf",
-  "pptx",
-  "research",
-  "skill-creator",
-  "theme-factory",
-  "xlsx",
-] as const;
-const EXPECTED_CUSTOM_SKILL_NAMES = [
-  "api-query",
-  "city-carbon-ai-assessment",
-  "pdf-image-text-extractor",
-  "review-contract",
-  "statistical-analysis",
-] as const;
+const SKILL_DIRECTORY = resolve(import.meta.dirname, "fixtures/skill-catalog");
 const EXPECTED_SKILL_NAMES = [
-  ...EXPECTED_BUILTIN_SKILL_NAMES,
-  ...EXPECTED_CUSTOM_SKILL_NAMES,
-] as const;
-const EXPECTED_SKILL_NAMES_BY_CATALOG_ORDER = [...EXPECTED_SKILL_NAMES].sort((left, right) =>
-  left.localeCompare(right, "en")
-);
+  "data-analysis", "data-platform-query", "docx", "hr-report-data",
+  "mysql-steel-data", "pdf", "pptx", "research", "steel-market-analysis",
+];
+const EXPECTED_SKILL_NAMES_BY_CATALOG_ORDER = [...EXPECTED_SKILL_NAMES].sort((left, right) => left.localeCompare(right, "en"));
 
-test("every checked-in Skill package is discoverable, exact, and progressively disclosed", async () => {
+test("every fixture Skill package is discoverable, exact, and progressively disclosed", async () => {
   const workspace = await fs.mkdtemp(join(tmpdir(), "agentloop-real-skills-"));
   const packageStore = join(workspace, "skill-packages");
   const database = new AppDatabase(":memory:");
   try {
-    const builtin = await discoverSkillDirectory(SKILL_DIRECTORY);
-    const custom = await discoverSkillDirectory(CUSTOM_SKILL_DIRECTORY);
-    assert.deepEqual(builtin.map((entry) => entry.inspection.name), EXPECTED_BUILTIN_SKILL_NAMES);
-    assert.deepEqual(custom.map((entry) => entry.inspection.name), EXPECTED_CUSTOM_SKILL_NAMES);
-    const discovered = [...builtin, ...custom];
+    const discovered = await discoverSkillDirectory(SKILL_DIRECTORY);
+    assert.deepEqual(discovered.map((entry) => entry.inspection.name), EXPECTED_SKILL_NAMES);
 
     for (const entry of discovered) {
       const source = await inspectSkillPackage(entry.sourceDirectory);
@@ -64,30 +39,10 @@ test("every checked-in Skill package is discoverable, exact, and progressively d
       assert.ok(entry.inspection.files.includes("SKILL.md"));
     }
 
-    const themeFactory = discovered.find((entry) => entry.inspection.name === "theme-factory");
-    assert.notEqual(themeFactory, undefined);
-    assert.match(themeFactory!.inspection.instructions, /Persist the choice as HIL/);
-    assert.match(themeFactory!.inspection.instructions, /call `request_human_loop`/);
-    assert.match(themeFactory!.inspection.instructions, /a sentence in assistant output[^\n]*never a substitute/);
-    assert.match(themeFactory!.inspection.instructions, /kind: "selection"/);
-    assert.match(themeFactory!.inspection.instructions, /responseSchema\.type: "select"/);
-    assert.match(themeFactory!.inspection.instructions, /kind: "confirmation"/);
-    assert.match(themeFactory!.inspection.instructions, /responseSchema\.type: "confirm"/);
-    assert.match(themeFactory!.inspection.instructions, /resume\.mode: "continue_step"/);
-    assert.match(themeFactory!.inspection.instructions, /Do not render “please confirm” as ordinary assistant prose/);
-
-    const pdf = discovered.find((entry) => entry.inspection.name === "pdf");
-    assert.notEqual(pdf, undefined);
-    assert.ok(pdf!.inspection.files.includes("assets/fonts/NotoSansSC.ttf"));
-    assert.ok(pdf!.inspection.files.includes("assets/fonts/OFL.txt"));
-    assert.match(pdf!.inspection.instructions, /AGENTLOOP_SKILL_ROOT_PDF/);
-    assert.match(pdf!.inspection.instructions, /NotoSansSC\.ttf/);
-    assert.doesNotMatch(pdf!.inspection.instructions, /from `fc-list` or a system font path/);
-
     const owner = testOwner();
     const skills = new SkillService(database, {
       packageStoreRoot: packageStore,
-      skillDirectories: [SKILL_DIRECTORY, CUSTOM_SKILL_DIRECTORY],
+      skillDirectory: SKILL_DIRECTORY,
     });
     const catalog = await skills.refreshSkillDirectory();
     assert.deepEqual(catalog.map((skill) => skill.name), EXPECTED_SKILL_NAMES);
@@ -123,38 +78,6 @@ test("every checked-in Skill package is discoverable, exact, and progressively d
     database.close();
     await removeSkillPackage(workspace).catch(() => undefined);
   }
-});
-
-test("data-analysis belongs to the multi-runtime custom catalog rather than bundled Skills", async () => {
-  const builtin = await discoverSkillDirectory(SKILL_DIRECTORY);
-  assert.equal(builtin.some((entry) => entry.inspection.name === "data-analysis"), false);
-  await assert.rejects(fs.stat(resolve(SKILL_DIRECTORY, "data-analysis.zip")), { code: "ENOENT" });
-
-  const applicationRoot = resolve(import.meta.dirname, "../../../apps/agentloop-multi-runtime");
-  const config = JSON.parse(await fs.readFile(resolve(applicationRoot, "config/skill-directories.json"), "utf8"));
-  assert.ok(config.customSkillDirectories.includes("./custom-skills"));
-  const customRoot = resolve(applicationRoot, "custom-skills/data-analysis");
-  const skill = await inspectSkillPackage(customRoot);
-  assert.equal(skill.name, "data-analysis");
-  assert.ok(skill.agentLoop);
-  assert.ok(skill.files.includes("scripts/data_client.py"));
-  assert.ok(skill.files.includes("references/input-contract.md"));
-  const entrypoints = await readSkillExecutionManifest(customRoot);
-  assert.ok(entrypoints.length > 0);
-});
-
-test("theme-factory persists both packaged-theme selection and custom-theme approval as HIL", async () => {
-  const themeFactory = await inspectSkillPackage(resolve(SKILL_DIRECTORY, "theme-factory"));
-
-  assert.match(themeFactory.instructions, /Persist the choice as HIL/);
-  assert.match(themeFactory.instructions, /call `request_human_loop`/);
-  assert.match(themeFactory.instructions, /a sentence in assistant output[^\n]*never a substitute/);
-  assert.match(themeFactory.instructions, /kind: "selection"/);
-  assert.match(themeFactory.instructions, /responseSchema\.type: "select"/);
-  assert.match(themeFactory.instructions, /kind: "confirmation"/);
-  assert.match(themeFactory.instructions, /responseSchema\.type: "confirm"/);
-  assert.match(themeFactory.instructions, /resume\.mode: "continue_step"/);
-  assert.match(themeFactory.instructions, /Do not render “please confirm” as ordinary assistant prose/);
 });
 
 test("loaded package Skills show the Runtime path contract before Skill instructions", async () => {

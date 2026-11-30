@@ -6,7 +6,7 @@
 2. 一个应用如何装配数据库、模型、Skill、工具和用户体系。
 3. `@zhujun/agentloop` 当前到底暴露了哪些公开接口。
 
-相关背景见 [KERNEL-DELIVERY-PLAN](KERNEL-DELIVERY-PLAN.md) 和 [INTEGRATION](INTEGRATION.md)。参考应用在 `apps/agentloop-app`。
+内核相关背景见 [KERNEL-DELIVERY-PLAN](KERNEL-DELIVERY-PLAN.md) 和 [INTEGRATION](INTEGRATION.md)。本仓库的实际装配案例是 [XAgent Web Runtime](../apps/xagent-web-runtime/README.md)。
 
 ---
 
@@ -99,10 +99,10 @@ app.post("/runs", async (req, res) => {
 
 ## 3. 应用目录建议
 
-参考应用采用这个结构：
+独立宿主可采用以下示例结构。
 
 ```text
-apps/agentloop-app/
+my-agentloop-host/
 ├── .env
 ├── config/
 │   └── llm-providers.json
@@ -122,26 +122,23 @@ apps/agentloop-app/
     └── .agentloop/skill-packages/
 ```
 
-内核自带 Skill 来自 `@zhujun/agentloop-skills`。参考应用的 `custom-skills/` 是额外 Skill 目录，但不会被源码隐式扫描，而是通过 `.env` 中的 `CUSTOM_SKILL_DIRECTORIES_JSON` 显式配置；启动时它与内核目录合并后传给 `SkillService`：
+独立宿主可以显式配置本机 Skill 目录，并在启动时传给 `SkillService`。
 
 ```ts
 const skills = new SkillService(database, {
-  skillDirectories: [
-    ...bundledSkillDirectories(),
-    ...extraSkillDirectories,
-  ],
+  skillDirectories: configuredSkillDirectories,
 });
 ```
 
 每个额外 Skill 根目录必须是目录包形式。发现器扫描每个 discovery root 的直接子目录，只认 `<name>/SKILL.md`，会忽略 zip 文件。
 
-内核自带 Skill 目录不放进 `.env`，参考应用会用 `bundledSkillDirectories()` 固定解析它。应用或部署环境需要额外加载 Skill 时配置：
+如果宿主通过环境变量读取目录，示例配置如下。
 
 ```bash
 CUSTOM_SKILL_DIRECTORIES_JSON='["./custom-skills"]'
 ```
 
-`SKILL_PACKAGE_STORE_ROOT` 也不作为应用配置暴露；参考应用固定从 `WORKSPACE_ROOT` 派生为 `<workspaceRoot>/.agentloop/skill-packages`。
+宿主可以从自身的工作区派生 Skill 存储路径，例如 `<workspaceRoot>/.agentloop/skill-packages`。
 
 启动时必须把应用决定的所有扩展目录传给内核，并调用 `skills.syncSkillDirectories()`。这个内核方法会检查目录、扫描包、处理跨目录重名、同步 `discovered_skills`，并刷新已安装包元数据。
 

@@ -1,0 +1,22 @@
+{
+  "schema": "agentloop.skillDeclaration/v1",
+  "identity": {
+    "name": "pdf",
+    "description": "Create, merge, split, extract, or edit PDF documents."
+  },
+  "activation": {
+    "semanticTags": [],
+    "intentExamples": []
+  },
+  "workflow": {
+    "roles": [
+      "primary_builder"
+    ],
+    "artifactKinds": [
+      "document"
+    ],
+    "sourceKinds": [],
+    "qaKinds": [],
+    "requiredSkills": []
+  }
+}

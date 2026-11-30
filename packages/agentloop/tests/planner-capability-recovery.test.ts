@@ -194,11 +194,11 @@ test("Planner rejects the removed derived aggregation evidence kind", async () =
 });
 
 async function customSkill(name: string): Promise<PrivateSkill> {
-  const inspection = await inspectSkillPackage(resolve(import.meta.dirname, "../../../apps/agentloop-multi-runtime/custom-skills", name));
+  const inspection = await inspectSkillPackage(resolve(import.meta.dirname, "fixtures/skill-catalog", name));
   return { id: `discovered:${name}`, name, description: inspection.description, agentLoop: inspection.agentLoop } as PrivateSkill;
 }
 
-test("the real data-analysis package owns regional sales acquisition and passes first-turn Planner and final Admission without an HR source", async () => {
+test("the selected data-analysis package owns regional sales acquisition and passes first-turn Planner and final Admission without an HR source", async () => {
   const analysis = await customSkill("data-analysis");
   const hr = await customSkill("hr-report-data");
   assert.ok(analysis.agentLoop?.roles.includes("primary_builder"));

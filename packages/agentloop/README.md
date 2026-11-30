@@ -6,35 +6,24 @@ engine and exposes it through the `@zhujun/agentloop` entry point only.
 
 - Identity is an opaque `userId` string; bring your own authentication.
 - Persistence goes through injectable connections/stores (SQLite default).
-- HTTP application routing is host-owned; `streamRuntimeRun` supplies the shared durable SSE transport. See `apps/agentloop-desktop` for the Desktop host and
-  `apps/agentloop-multi-runtime` for the multi-runtime application.
-- Bundled Skills live in `@zhujun/agentloop-skills`.
+- Hosts own HTTP routing. The kernel provides durable event streaming through `streamRuntimeRun`.
+- The [XAgent Web Runtime](../../apps/xagent-web-runtime/README.md) is the application in this repository. XG Ops publishes its business Skills.
 
 ## Delivery to baowu-super-agent
 
-Only this directory is the integration artifact. Build and pack it with:
+Build and pack the kernel for an external npm consumer with:
 
 ```sh
 npm run pack:kernel
 ```
 
-Bundled Skills are packaged separately with:
-
-```sh
-npm run pack:skills
-```
-
-The generated package contains the compiled kernel only; it does not contain
-the Desktop App or bundled Skills. The host should install the generated
-tarball (or the published `@zhujun/agentloop` package) and import only from the
-package entry point:
+The package contains the compiled kernel. The host installs the generated
+tarball or the published `@zhujun/agentloop` package and imports from the package
+entry point:
 
 ```ts
 import { AppDatabase, RunService, SkillService } from "@zhujun/agentloop";
 ```
-
-The Desktop App is an independent local host. Its HTTP server, authentication,
-and web UI are not part of the kernel delivery contract.
 
 ## Usage
 

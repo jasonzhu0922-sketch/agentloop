@@ -13,7 +13,7 @@
 
 ## 1 已确认的问题和保留基础
 
-2026-11-28 的真实 Multi Runtime 任务中，CSV 和 HTML 已生成，但 CSV 的格式证据未覆盖准入条件。随后评估拒绝，GoalGap 修复计划又因续接约束不满足而失败。完整证据见 [真实运行验收](MULTI-RUNTIME-LIVE-ACCEPTANCE-20261128.md)。
+2026-11-28 的真实 Multi Runtime 任务中，CSV 和 HTML 已生成，但 CSV 的格式证据未覆盖准入条件。随后评估拒绝，GoalGap 修复计划又因续接约束不满足而失败。完整证据见 Git 提交 `5ce999e` 中的 `docs/MULTI-RUNTIME-LIVE-ACCEPTANCE-20261128.md`。
 
 | 当前边界 | 已核实的实现 | 需要恢复的契约 |
 | --- | --- | --- |

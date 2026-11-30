@@ -1,0 +1,36 @@
+{
+  "schema": "agentloop.skillDeclaration/v1",
+  "identity": {
+    "name": "data-analysis",
+    "description": "Query and analyze regional sales totals, rankings and shares in a selected scenario."
+  },
+  "activation": {
+    "semanticTags": [],
+    "intentExamples": [
+      "Query and analyze regional sales totals, rankings and shares in a selected scenario."
+    ]
+  },
+  "workflow": {
+    "roles": [
+      "primary_builder",
+      "source_provider"
+    ],
+    "artifactKinds": [
+      "none"
+    ],
+    "sourceKinds": [
+      "database"
+    ],
+    "qaKinds": [],
+    "requiredSkills": []
+  },
+  "compatibility": {
+    "executionProfiles": [
+      "local_script"
+    ],
+    "producesEvidenceKinds": [
+      "source_summary",
+      "record_counts"
+    ]
+  }
+}

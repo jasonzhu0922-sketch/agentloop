@@ -1,8 +1,7 @@
 // Public API surface of the AgentLoop kernel ("@zhujun/agentloop").
 // The kernel is a headless library: identity is an opaque `userId` string and
 // persistence goes through injectable stores. HTTP serving and authentication
-// belong to the embedding application (see apps/agentloop-app for the
-// reference implementation).
+// belong to the embedding application (see apps/xagent-web-runtime).
 export { BatchService } from "./batch/batch-service.ts";
 export type { BatchItemRecord, BatchRecord } from "./batch/batch-service.ts";
 export { ComputerExecutor, buildCommandEnvironment } from "./computer/computer-executor.ts";

@@ -12,9 +12,6 @@ import { SkillService } from "../src/skills/skill-service.ts";
 import { removeSkillPackage } from "../src/skills/skill-package.ts";
 import { approvingTestAssessor, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 import type { ModelResponse } from "../src/runtime/contracts.ts";
-import { connectorOperationTools } from "../../connector-sdk/src/agentloop-adapter.ts";
-import { create126MailConnector } from "../../connector-126-mail/src/index.ts";
-import { queryScope, timeCoverage } from "../../connector-126-mail/src/mail-query.ts";
 
 function resolve(goal: string, extra: Record<string, unknown> = {}): ModelResponse {
   return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
@@ -276,33 +273,38 @@ test("reply tool calls still obey operation policies before any side effect", as
 });
 
 for (const recovery of [false, true]) {
-  test(`126 Mail remains callable in reply ${recovery ? "after a plan revision" : "without effect metadata"}`, async () => {
+  test(`an authorized mail provider remains callable in reply ${recovery ? "after a plan revision" : "without effect metadata"}`, async () => {
     const root = await mkdtemp(join(tmpdir(), "agentloop-mail-reply-"));
     const db = new AppDatabase(":memory:");
-    const connection = { id: "mail", connectorKey: "126-mail", ownerType: "user" as const,
-      ownerId: "owner", scopes: [], credentialRef: "fixture", status: "active" as const };
-    const credentialProvider = { get: async () => ({}) };
+    const connectionId = "mail";
     const range = { receivedAtGte: "2026-11-15T16:00:00.000Z", receivedAtLt: "2026-11-16T07:31:00.000Z", timeZone: "Asia/Shanghai" };
     const message = { id: "message-1", from: "fixture@example.test", subject: "Review request",
       receivedAt: "2026-11-16T01:00:00.000Z", text: "Please review the proposal." };
     const operations: string[] = [];
     let revisions = 0;
     const turns = new Map<string, number>();
-    const instance = await create126MailConnector(async () => ({
-      count: async query => { operations.push("count"); return { count: 1,
-        dailyCounts: [{ date: "2026-11-16", weekday: "Monday", count: 1 }], complete: true,
-        scope: queryScope(query), temporalCoverage: timeCoverage(query, true), observedAt: range.receivedAtLt }; },
-      search: async query => { operations.push("search"); return { messages: [message], totalMatches: 1,
-        totalMatchesExact: true, returnedCount: 1, complete: true, scope: queryScope(query),
-        temporalCoverage: timeCoverage(query, true), observedAt: range.receivedAtLt }; },
-      read: async input => { operations.push("read"); assert.equal(input.messageId, message.id); return message; },
-    })).connect({ connection, credentialProvider });
+    const available = ["count", "search", "read"].map(operation => ({
+      ...tool(`connector_fixture_mail_email_${operation}`),
+      description: `Connector operation: email.${operation}`,
+      source: { id: "connector.fixture-mail.mail", displayName: "测试邮箱", aliases: ["测试邮箱"], transport: "connector", capabilities: [{
+        id: `email.${operation}`, category: "read", label: operation,
+        producesEvidenceKinds: ["source_summary"], sourceKinds: ["email"],
+      }] },
+      execute: async (context: Parameters<RuntimeTool["execute"]>[0], input: unknown) => {
+        assert.equal(context.grant.actorUserId, "owner");
+        assert.deepEqual(input, operation === "read" ? { messageId: message.id } : range);
+        operations.push(operation);
+        return { result: operation === "count" ? { count: 1 } : operation === "search" ? { messages: [message] } : message,
+          evidenceReceipt: { schema: "agentloop.toolEvidenceReceipt/v1", sourceType: "connector",
+            receiptId: `fixture:${operation}`, facts: [{ text: "One matching mailbox record." }],
+            sourceRefs: [], caveats: [], evidenceKinds: { satisfied: ["source_summary"], caveated: [], failed: [] } } };
+      },
+    }));
     try {
       const service = new RunService({ database: db, skills: new SkillService(db), workspaceRoot: root,
         runToolProvider: { resolve: async input => {
-          assert.deepEqual(input.connectionIds, [connection.id]);
-          return connectorOperationTools(instance, { ...input, connection, credentialProvider })
-            .map(({ effect: _effect, ...tool }) => tool); // Other authorized providers may omit effect metadata.
+          assert.deepEqual(input.connectionIds, [connectionId]);
+          return available;
         } },
         assessorFactory: () => ({ assess: async input => {
           const approved = await approvingTestAssessor().assess(input);
@@ -311,7 +313,7 @@ for (const recovery of [false, true]) {
             failedBoundary: { stepId: input.step.id, missingEvidenceKinds: ["source_summary" as const],
               violatedSkillRequirements: [], reusableEvidenceRefs: [], suggestedRepairShape: "revise_plan" as const } };
           assert.deepEqual(operations, ["count", "search", "read"]);
-          assert.equal(input.evidence.toolCalls.filter(item => item.toolName.startsWith("connector_126_mail_")).length, 3);
+          assert.equal(input.evidence.toolCalls.filter(item => item.toolName.startsWith("connector_fixture_mail_")).length, 3);
           return approved;
         } }),
         planRevisionAssessorFactory: () => ({ assess: async () => ({ approved: true, feedback: "", evidenceRefs: [] }) }),
@@ -327,7 +329,7 @@ for (const recovery of [false, true]) {
         } }),
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
           if (request.runId.startsWith("conversation-turn:")) return resolve("整理我今天收到的邮件", {
-            evidenceStrategy: "source_grounded", requiredCapabilityReferences: [{ kind: "tool_source", reference: "126 邮箱" }],
+            evidenceStrategy: "source_grounded", requiredCapabilityReferences: [{ kind: "tool_source", reference: "测试邮箱" }],
           });
           if (request.phase === "planning") return answerPlan("整理我今天收到的邮件", ["email.count", "email.search", "email.read"]);
           const toolFor = (operation: string) => request.tools.find(tool => tool.description.includes(`Connector operation: ${operation}`))!;
@@ -343,8 +345,8 @@ for (const recovery of [false, true]) {
           return text("今天收到 1 封邮件：fixture@example.test，Review request，请审阅提案。");
         } }),
       });
-      const run = await service.executeConversation("owner", "用126 邮箱整理我今天收到的邮件", {
-        connectorConnectionIds: [connection.id], allowDangerousTools: false,
+      const run = await service.executeConversation("owner", "用测试邮箱整理我今天收到的邮件", {
+        connectorConnectionIds: [connectionId], allowDangerousTools: false,
       });
       const events = await service.events("owner", run.id);
       assert.equal(run.status, "completed", JSON.stringify(events.filter(event => /failed|rejected/.test(event.type))));

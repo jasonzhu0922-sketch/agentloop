@@ -16,8 +16,8 @@ for (const scenario of ["preserve", "repair", "exhausted"] as const) test(`Steer
   try {
     const base = singleStepTestPlanner();
     const skills = new SkillService(db, { skillPackageRoots: [
-      resolve(import.meta.dirname, "../../../apps/agentloop-multi-runtime/custom-skills/data-analysis"),
-      resolve(import.meta.dirname, "../../agentloop-skills/skills/research"),
+      resolve(import.meta.dirname, "fixtures/skill-catalog/data-analysis"),
+      resolve(import.meta.dirname, "fixtures/skill-catalog/research"),
     ] });
     await skills.refreshSkillDirectory();
     runs = new RunService({ database: db, skills, assessorFactory: approvingTestAssessor,

@@ -2,7 +2,7 @@
 
 版本：v0.4
 日期：2026-08-19
-状态：单 Agent + Plan-first + Package Skill 本地参考实现
+状态：内核的历史设计。当前交付结构见 [AgentLoop Web Runtime 模块关系](agentloop-module-diagram.md)。
 
 ## 1. 设计结论
 

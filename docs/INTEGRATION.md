@@ -24,7 +24,7 @@ import {
   createWebTools,
 } from "@zhujun/agentloop";
 // 注意：内核是 headless 库，不包含 HTTP Server 与账号体系。
-// 参考实现（HTTP API + AuthService + Web 前端）见仓库内 apps/agentloop-app。
+// XAgent Hub 的 Runtime 装配见 apps/xagent-web-runtime。
 
 const database = new AppDatabase("./data/app.db");
 const providers = await LlmProviderRegistry.fromConfigFile("./llm-providers.json");
@@ -78,7 +78,7 @@ Host Protocol 是给 Python/FastAPI、Java、Go 等宿主适配层用的稳定�
 - 你传什么，内核就把数据归属到什么（runs/conversations/skills/sources/batches 全部按它隔离）
 - 内核不验证、不解释、不要求该 id 在任何内置表里存在；业务表对内核自带 `users` 表**没有外键**
 - 鉴权与授权完全在你的应用内完成：谁能调 `execute`、能用哪些工具、能看哪些 Skill，由你的调用方代码决定
-- 内置 email+密码 `AuthService` 与 HTTP Server 不在内核包内，参考实现在 `apps/agentloop-app`（可直接复制改造）；嵌入宿主自带身份时不创建它们
+- XAgent Hub 完成用户身份验证，Runtime 使用 Hub 为 Run 签发的身份和执行授权。
 
 ## 3. Skill 目录
 
@@ -181,7 +181,7 @@ new RunService({ ..., tools: [assessContractTool] });
 
 ### MCP 注册文件接入
 
-如果工具来自外部 MCP server，建议在 App 侧增加独立注册文件 `apps/agentloop-app/config/mcp-servers.json`。App 启动时自动读取该文件，再把每个 MCP server 物化成 `RuntimeTool[]` 注入 `RunService`。
+独立宿主可将自有 MCP 配置转换为 `RuntimeTool[]` 注入 `RunService`。XAgent Web Runtime 的 MCP 配置和授权以 Hub 下发的 Run 快照为准。
 
 详细设计见 [MCP-SOURCE-DESIGN](MCP-SOURCE-DESIGN.md)。
 
@@ -266,7 +266,7 @@ SQLite 注意：单写者；每应用实例独立库文件，勿多进程共享�
 - [ ] （可选）`tools:` 注入专业工具、`selectVisibleSkills` 接权限系统
 - [ ] 用真实业务 userId 发起首个 Run 并检查事件流
 
-## 11. 待实施需求：接入 XAgent Hub 时适配 XAgent 的 Skill 和 MCP
+## 11. XAgent Hub 的 Skill 和 MCP 适配
 
 Skill 选择、包授权、脚本执行、MCP、交付和恢复的共同契约见 [AgentLoop 执行 XAgent Skill 的机制](./XAGENT_SKILL_RUNTIME.md)。
 
@@ -278,7 +278,7 @@ Skill 选择、包授权、脚本执行、MCP、交付和恢复的共同契约�
 | XG Ops | 通过现有配置将 `loop` 加入本机 Web 入口，把本机已发布 Skill 和 MCP 同时绑定到 `web` 和 `loop`。 |
 | AgentLoop（本项目） | 承担其余全部接入工作，包括对接 Hub 的会话、Run 和事件协议，适配 Skill 和 MCP，以及按现有 Web 协议回传结果和文件。 |
 
-本项目删除自有 Web、Desktop、独立本地 Runtime 产品、旧 Router、账号服务和其他与 Web Runtime 无关的交付物。先提取执行所需的代码，再清理旧入口、依赖、部署和发布链路。删除源码与清理线上历史数据是两项独立操作。
+仓库已删除自有 Web、Desktop、独立本地 Runtime 产品、旧 Router、账号服务及其构建和发布配置。旧版本源码见 Git 提交 `5ce999e`。当前 Runtime 已验证 PPT制作，其他 Skill、MCP 和恢复的覆盖范围见[运行机制](./XAGENT_SKILL_RUNTIME.md)。
 
 业务方沿用 XG Ops 现有的发布流程。AgentLoop 应能使用同一份已发布的 Skill 包和 MCP 定义，所需的格式和行为转换均在本项目内完成。
 

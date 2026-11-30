@@ -1,0 +1,29 @@
+{
+  "schema": "agentloop.skillDeclaration/v1",
+  "identity": {
+    "name": "docx",
+    "description": "Create, merge, split, or edit Word DOCX documents."
+  },
+  "activation": {
+    "semanticTags": [],
+    "intentExamples": []
+  },
+  "workflow": {
+    "roles": [
+      "primary_builder"
+    ],
+    "artifactKinds": [
+      "document"
+    ],
+    "sourceKinds": [
+      "document"
+    ],
+    "qaKinds": [],
+    "requiredSkills": []
+  },
+  "compatibility": {
+    "executionProfiles": [
+      "local_script"
+    ]
+  }
+}

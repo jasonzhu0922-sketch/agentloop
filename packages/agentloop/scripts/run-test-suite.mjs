@@ -57,7 +57,6 @@ const suites = Object.freeze({
     "tests/skill-tool-catalog-integration.test.ts",
     "tests/command-sandbox.test.ts",
     "tests/host-command-runner.test.ts",
-    "tests/pptx-execution-manifest.test.ts",
     "tests/batch.test.ts",
     "tests/concurrency.test.ts",
     "tests/tool-call-scheduling.test.ts",

@@ -30,8 +30,7 @@ for (const folder of folders) {
 }
 
 const hostPaths = [
-  "packages/agentloop-local-runtime/src/service/local-runtime-factory.ts",
-  "apps/agentloop-multi-runtime/src/runtime-host/main.ts",
+  "apps/xagent-web-runtime/src/engine.ts",
 ];
 const hosts = [];
 for (const path of hostPaths) {
