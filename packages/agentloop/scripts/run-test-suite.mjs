@@ -25,6 +25,7 @@ const suites = Object.freeze({
     "tests/capability-unavailable.test.ts",
     "tests/canonical-run-state.test.ts",
     "tests/current-decision-view.test.ts",
+    "tests/execution-lifecycle.test.ts",
     "tests/decision-binding.test.ts",
     "tests/decision-ledger.test.ts",
     "tests/evidence-gate-causality.test.ts",

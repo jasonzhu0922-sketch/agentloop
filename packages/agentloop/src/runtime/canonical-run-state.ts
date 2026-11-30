@@ -27,6 +27,7 @@ export interface CanonicalRunStateRef {
 }
 
 export interface CanonicalGoalGap {
+  readonly origin?: "assessment" | "execution_diagnostic";
   readonly id: string;
   readonly stepId?: string;
   readonly targetId?: string;
@@ -485,6 +486,7 @@ export function recordCanonicalAssessment(
     ? "blocked" as const
     : "repairable" as const;
   const gap = boundary === undefined ? undefined : Object.freeze({
+    origin: "assessment" as const,
     id: currentGap?.id ?? randomUUID(),
     stepId: assessment.stepId,
     status: "open" as const,
@@ -518,6 +520,32 @@ export function recordCanonicalAssessment(
       : currentGap === undefined ? [...progressedGaps, gap]
       : progressedGaps.map((existing) => existing.id === gap.id ? gap : existing)),
   }, now);
+}
+
+/** A Runtime stall opens a recovery boundary without manufacturing an
+ * Assessment, criterion verdict, or accepted user-delivery claim. */
+export function recordCanonicalExecutionDiagnostic(state: CanonicalRunState, boundary: FailedBoundary, now = Date.now()): CanonicalRunState {
+  assertMutable(state);
+  const step = requiredStep(state, boundary.stepId);
+  const current = state.gaps.find(gap => gap.status === "open" && gap.targetId === undefined
+    && (gap.stepId === boundary.stepId || gap.repairScopeStepIds?.includes(boundary.stepId)));
+  const gap: CanonicalGoalGap = {
+    ...current, id: current?.id ?? randomUUID(), origin: "execution_diagnostic", stepId: boundary.stepId,
+    status: "open", missingEvidenceKinds: boundary.missingEvidenceKinds,
+    violatedSkillRequirements: [...new Set([...(current?.violatedSkillRequirements ?? []), ...boundary.violatedSkillRequirements])],
+    ...((boundary.evidenceConcerns ?? current?.evidenceConcerns) === undefined ? {} : {
+      evidenceConcerns: [...(current?.evidenceConcerns ?? []), ...(boundary.evidenceConcerns ?? []).filter(concern =>
+        !(current?.evidenceConcerns ?? []).some(prior => JSON.stringify(prior) === JSON.stringify(concern)))],
+    }),
+    evidenceRefs: [...new Set([...(current?.evidenceRefs ?? []), ...boundary.reusableEvidenceRefs])],
+    reusableEvidenceRefs: boundary.reusableEvidenceRefs, suggestedAction: boundary.suggestedRepairShape,
+    repairPrerequisite: boundary.repairPrerequisite,
+    unmetCriteria: [...(current?.unmetCriteria ?? []).filter(item => !boundary.unmetCriteria?.some(next => next.criterionId === item.criterionId)), ...(boundary.unmetCriteria ?? [])],
+    openedAt: current?.openedAt ?? now, repairStepIds: current?.repairStepIds ?? [boundary.stepId],
+    repairScopeStepIds: current?.repairScopeStepIds ?? [boundary.stepId], repairAttempts: current ? canonicalGapRepairAttempts(current) : 0,
+  };
+  return next(state, { phase: "executing", steps: replaceStep(state, { ...step, status: "repairable", updatedAt: now }),
+    gaps: current ? state.gaps.map(item => item.id === current.id ? gap : item) : [...state.gaps, gap] }, now);
 }
 
 /**

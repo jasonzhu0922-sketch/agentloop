@@ -383,7 +383,12 @@ export function admitPlan(input: {
     }
     const executionBinding = createStepExecutionBinding({
       availableSkills: input.availableSkills,
-      step: { ...step, targetIds, sourceConstraint, requiredCapabilities: [...requiredCapabilities] },
+      step: { ...step, targetIds, sourceConstraint, requiredCapabilities: [...requiredCapabilities,
+        // A concrete upload constraint owns a source channel, even when a
+        // repair changes its authoring method to workspace tools.
+        ...(constrainedUploadedSourceIds.length > 0 && availableCapabilities.some(capability => capability.id === "uploaded_source_read")
+          ? ["uploaded_source_read"] : []),
+      ] },
       artifactTargets,
       availableToolNames: input.availableToolNames,
       ...(input.availableTools === undefined ? {} : { availableTools: input.availableTools }),
@@ -391,6 +396,11 @@ export function admitPlan(input: {
       evidenceContract: completionEvidenceContract,
     });
     const capabilityById = new Map(availableCapabilities.map((capability) => [capability.id, capability]));
+    if (constrainedUploadedSourceIds.length > 0 && !executionBinding.resolvedToolNames.includes("read_source")) {
+      // A Result ID alone cannot prove that it covers this concrete source.
+      // Keep the authorized route available; valid inputs still avoid rereads.
+      reject(`Step ${step.id} requires uploaded sources without an authorized upload reader`);
+    }
     const unboundSourceProviderCapabilities = executionBinding.requiredCapabilities.flatMap((capabilityId) => {
       const capability = capabilityById.get(capabilityId);
       if (capability?.category !== "skill_source_provider") return [];

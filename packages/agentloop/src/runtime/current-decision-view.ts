@@ -130,6 +130,7 @@ export interface CurrentDecisionViewProjection {
   readonly identity: CurrentDecisionView["identity"];
   readonly contract: CurrentDecisionView["contract"];
   readonly evidence?: {
+    readonly sourceEvidence?: RuntimeStepEvidenceState["sourceEvidence"];
     readonly requiredEvidenceKinds: readonly string[];
     readonly satisfiedEvidenceKinds: readonly string[];
     readonly caveatedEvidenceKinds: readonly string[];
@@ -325,6 +326,7 @@ export function projectCurrentDecisionView(view: CurrentDecisionView): CurrentDe
     contract: view.contract,
     ...(view.evidence === undefined ? {} : { evidence: {
       requiredEvidenceKinds: view.evidence.requiredEvidenceKinds,
+      ...(view.evidence.sourceEvidence === undefined ? {} : { sourceEvidence: view.evidence.sourceEvidence }),
       satisfiedEvidenceKinds: view.evidence.satisfiedEvidenceKinds,
       caveatedEvidenceKinds: view.evidence.caveatedEvidenceKinds,
       failedEvidenceKinds: view.evidence.failedEvidenceKinds,

@@ -79,6 +79,7 @@ export function createSourceTools(repository: SourceRepository): RuntimeTool<unk
       return {
         schema: "agentloop.uploadedSourceRead/v1",
         sourceId: source.id,
+        sourceSha256: source.sha256,
         originalName: source.originalName,
         totalChunks: allChunks.length,
         returnedChunks: chunks.length,

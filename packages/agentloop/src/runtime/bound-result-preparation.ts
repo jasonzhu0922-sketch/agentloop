@@ -66,6 +66,11 @@ export async function prepareBoundResults(input: {
       if (value?.schema === "agentloop.jsonRead/v1") sourceCoverage = { schema: value.schema, path: value.path,
         queries: value.queries?.map((q: Record<string, unknown>) => ({ sourcePointer: q.sourcePointer, sourceRange: q.sourceRange,
           offset: q.offset, returned: q.returned, totalItems: q.totalItems, nextOffset: q.nextOffset })) };
+      if (value?.schema === "agentloop.uploadedSourceRead/v1") sourceCoverage = {
+        schema: value.schema, sourceId: value.sourceId, sourceSha256: value.sourceSha256,
+        totalChunks: value.totalChunks, returnedChunks: value.returnedChunks, truncated: value.truncated,
+        chunkIndexes: value.chunks?.map((chunk: Record<string, unknown>) => chunk.chunkIndex),
+      };
     }
     entries.push({ result: ref, producer: result.producer, version: result.payload.sha256, contentFormat: result.payload.contentFormat,
       characters: result.payload.characters, integrity: "verified", windows: [{ offset: 0, end, content: result.payload.content.slice(0, end) }],

@@ -440,6 +440,7 @@ export interface AgentLoopToolEvidence {
 }
 
 export interface CandidateCompletionContext {
+  readonly reviewSnapshot?: import("./step-lifecycle.ts").StepReviewSnapshot;
   readonly output: string;
   readonly deliveryCandidate?: RuntimeDeliveryCandidate;
   readonly stepSemanticFrame?: Readonly<{

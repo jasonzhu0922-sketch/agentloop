@@ -477,7 +477,7 @@ test("repeated prepare rejection enters canonical Recovery with prior Results an
     assert.equal(malformedQueries, 3);
     assert.equal(correctedQueries, 1);
     assert.equal(recoveries, 1);
-    assert.equal(events.some(event => event.type === "assessment.failed_boundary"), true);
+    assert.equal(events.some(event => event.type === "execution.diagnostic_recorded"), true);
     assert.equal(events.some(event => event.type === "loop.limit_exceeded"), false);
     assert.equal(events.filter(event => event.type === "terminal.delivery_committed").length, 1);
   } finally {

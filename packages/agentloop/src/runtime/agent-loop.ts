@@ -1,4 +1,5 @@
 import type { CurrentDecisionView } from "./current-decision-view.ts";
+import { freezeStepReview, executionStallBoundary, reviewDeliveryText, type StepReviewSnapshot } from "./step-lifecycle.ts";
 import { isDecisionRecordEvent } from "./committed-decision-records.ts";
 import { decisionContextEvidenceReferences, decisionContextReferenceBindings } from "./decision-context-transport.ts";
 import { createHash } from "node:crypto";
@@ -1012,6 +1013,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     ), input.step, input.output, input.evaluation);
   };
   const evaluateToolBackedCandidate = async (input: {
+    readonly reviewSnapshot?: StepReviewSnapshot;
     readonly step: number;
     readonly output: string;
     readonly projectedToolEvidence: readonly AgentLoopToolEvidence[];
@@ -1020,6 +1022,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     readonly repairCheckpoint?: ArtifactRepairCheckpoint;
   }): Promise<AgentLoopResult | undefined> => {
     const evaluation = await evaluateCandidate(input.step, {
+      ...(input.reviewSnapshot === undefined ? {} : { reviewSnapshot: input.reviewSnapshot }),
       output: input.output,
       stepSemanticFrame: input.stepSemanticFrame,
       deliveryCandidate: buildDeliveryCandidate({
@@ -1107,6 +1110,32 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     ].join("\n"));
     return undefined;
   };
+  const reviewStalledWork = async (step: number, reason: string): Promise<AgentLoopResult | undefined> => {
+    await options.checkpoint?.();
+    const current = options.currentDecisionContext?.();
+    const facts = await workProducts?.deriveForDecision();
+    const view = deriveCurrentDecisionView({ runId: options.runId, context: current,
+      resultBindings: options.runtimeContext?.resultBindings, stepSemanticFrame: options.stepSemanticFrame,
+      evidence: deriveRuntimeStepEvidenceState({ policy: options.progressPolicy, evidence: toolEvidence }), toolEvidence,
+      ...(facts === undefined ? {} : { workProducts: facts }) });
+    const intent = current?.canonicalState.intent;
+    const snapshot = freezeStepReview(view, reason, intent === undefined ? undefined : { id: intent.id, revision: intent.revision },
+      (options.deliveryTargets ?? []).some(target => target.surface === "conversation"));
+    await emit({ type: "runtime.review_snapshot.created", data: { step, snapshot } });
+    if (snapshot.purpose === "delivery_review" && options.evaluateCandidate !== undefined) {
+      return evaluateToolBackedCandidate({ step, output: reviewDeliveryText(snapshot, options.input),
+        reviewSnapshot: snapshot, projectedToolEvidence: contextAssembler.projectToolEvidence(messages, toolEvidence),
+        stepSemanticFrame: options.stepSemanticFrame,
+        rejectionDirective: "Review the current semantic gap and repair that specific requirement.",
+        repairCheckpoint: { turnsWithoutDeliveryProgress: 1, failedToolCallIds: [],
+          observedToolCallIds: [], warning: true, assessmentRequired: true } });
+    }
+    const refs = toolEvidence.filter(item => !item.isError).map(item => item.resultRef?.resultId ?? item.toolCallId);
+    const failedBoundary = executionStallBoundary(snapshot, refs, consecutivePrepareRejectedToolCallIds);
+    throw new AppError("STEP_NOT_COMPLETED", "Execution stopped making progress; Runtime recovery must resolve the recorded boundary.", 422, {
+      reason, origin: "execution_diagnostic", repairExhausted: true, reviewSnapshot: snapshot, failedBoundary,
+    });
+  };
   let lastModelStep = 0;
   const artifactRepairProgress = new ArtifactRepairProgress();
   let repairEvidenceOffset = 0;
@@ -1151,11 +1180,21 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         step, reason: "artifact_repair_no_progress", ...repairCheckpoint,
         decisionBasisDigest: currentDecisionView.identity.decisionBasisDigest,
       } });
+      if (repairCheckpoint.completionCandidateRequired && options.currentDecisionContext !== undefined) {
+        const completion = await reviewStalledWork(Math.max(1, step - 1), "delivery_selection_no_progress");
+        if (completion !== undefined) return completion;
+        continue;
+      }
       if (repairCheckpoint.completionCandidateRequired) {
         requestedConvergenceReason = "delivery_selection_no_progress";
         setCandidateRepairDirective(feedback);
       }
       if (repairCheckpoint.assessmentRequired) {
+        if (options.currentDecisionContext !== undefined) {
+          const completion = await reviewStalledWork(Math.max(1, step - 1), "artifact_repair_no_progress");
+          if (completion !== undefined) return completion;
+          continue;
+        }
         if (options.evaluateCandidate === undefined) throw new AppError("STEP_NOT_COMPLETED", feedback, 422, {
           reason: "artifact_repair_no_progress", repairExhausted: true, repairCheckpoint,
         });
@@ -2237,6 +2276,11 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       const repeated = reusedArtifactChecks.find(check => duplicateAcceptanceSteps.has(acceptanceDigest(check.identity)));
       for (const check of reusedArtifactChecks) duplicateAcceptanceSteps.set(acceptanceDigest(check.identity), step);
       if (repeated !== undefined) {
+        if (options.currentDecisionContext !== undefined && options.evaluateCandidate !== undefined) {
+          const completion = await reviewStalledWork(step, "repeated_artifact_acceptance");
+          if (completion !== undefined) return completion;
+          continue;
+        }
         await emit({ type: "loop.artifact_acceptance_stopped", data: {
           step, reason: "repeated_artifact_acceptance", ...repeated, currentGap: view.currentGap,
         } });
@@ -2410,8 +2454,12 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           },
         });
         if (stalled) {
-          const decisionContext = options.currentDecisionContext?.();
-          const stepId = decisionContext?.stepId;
+          if (options.currentDecisionContext !== undefined) {
+            const completion = await reviewStalledWork(step, "repeated_prepare_rejection");
+            if (completion !== undefined) return completion;
+            continue;
+          }
+          const stepId = options.grant.stepId;
           const reusableEvidenceRefs = [...new Set(toolEvidence
             .filter((item) => !item.isError && item.operationStatus === "succeeded")
             .map((item) => item.resultRef?.resultId ?? item.toolCallId))];
@@ -2763,6 +2811,10 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     }
   }
 
+  if (toolEvidence.length > 0 && options.currentDecisionContext !== undefined && options.evaluateCandidate !== undefined) {
+    const completion = await reviewStalledWork(lastModelStep, "execution_budget_boundary");
+    if (completion !== undefined) return completion;
+  }
   await emit({
     type: "loop.limit_exceeded",
     data: {

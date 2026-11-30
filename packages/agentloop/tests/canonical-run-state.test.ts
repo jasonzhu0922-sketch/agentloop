@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { AppDatabase } from "../src/storage/database.ts";
 import { RunRepository } from "../src/storage/repositories/run-repository.ts";
@@ -10,6 +11,7 @@ import {
   createCanonicalRunState,
   markCanonicalReadyForTerminal,
   recordCanonicalAssessment,
+  recordCanonicalExecutionDiagnostic,
   recordCanonicalStepResult,
   reconcileCanonicalDeliveryTargetBindings,
   reviseCanonicalPlan,
@@ -18,6 +20,8 @@ import {
 import { CanonicalRunStateRepository } from "../src/runtime/canonical-run-state-repository.ts";
 import { StepResultCommitter } from "../src/runtime/step-result-committer.ts";
 import { TerminalCommitter } from "../src/runtime/terminal-committer.ts";
+import { RuntimeActionRepository } from "../src/runtime/runtime-action-repository.ts";
+import { freezeStepReview } from "../src/runtime/step-lifecycle.ts";
 import { RunRoundRepository } from "../src/runtime/run-round-repository.ts";
 import { decideRoundProgress } from "../src/runtime/round-progress.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
@@ -133,6 +137,31 @@ test("an open repair gap retains concerns without reclassifying all provenance a
     failedBoundary: { stepId: "produce", missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: [],
       suggestedRepairShape: "repair_leaf" } }, evidence(), 5);
   assert.deepEqual(next.gaps.find((item) => item.id === gap.id)?.evidenceConcerns, [concern]);
+});
+
+test("execution diagnostics retain unresolved semantic requirements and the existing repair budget", () => {
+  const base = createCanonicalRunState({ runId: "diagnostic-retains-assessment", userInput: "produce result", understanding: understanding(), now: 1 });
+  const active = startCanonicalStep(bindCanonicalPlan(base, planFor(base), 2), "produce", 3);
+  const concern = { observation: "Source facts contradict the report", evidenceRefs: ["tool-1"] };
+  const unmet = { criterionId: "report_content", status: "conflict" as const, rationale: "Required content conflicts with sources", evidenceRefs: ["tool-1"] };
+  const rejected = recordCanonicalAssessment(active, { id: "rejected", stepId: "produce", approved: false, criteria: [],
+    failedBoundary: { stepId: "produce", missingEvidenceKinds: ["artifact_path"], violatedSkillRequirements: ["source_grounding"],
+      reusableEvidenceRefs: [], evidenceConcerns: [concern], unmetCriteria: [unmet], suggestedRepairShape: "repair_leaf" } }, evidence(), 4);
+  const previous = { ...rejected, gaps: rejected.gaps.map(gap => ({ ...gap, repairAttempts: 2 })) };
+  const stalled = recordCanonicalExecutionDiagnostic(previous, { stepId: "produce", missingEvidenceKinds: [],
+    violatedSkillRequirements: [], reusableEvidenceRefs: ["tool-1"], evidenceConcerns: [concern], suggestedRepairShape: "repair_leaf",
+    unmetCriteria: [{ criterionId: "execution_progress", status: "unverified", rationale: "Repeated same-version checks", evidenceRefs: [] }] }, 5);
+  const gap = stalled.gaps.find(gap => gap.id === previous.gaps[0]!.id)!;
+  assert.equal(gap.origin, "execution_diagnostic");
+  assert.equal(gap.status, "open");
+  assert.equal(gap.openedAt, previous.gaps[0]!.openedAt);
+  assert.equal(gap.repairAttempts, 2);
+  assert.deepEqual(gap.violatedSkillRequirements, ["source_grounding"]);
+  assert.deepEqual(gap.evidenceConcerns, [concern]);
+  assert.deepEqual(gap.unmetCriteria?.[0], unmet);
+  assert.equal(gap.unmetCriteria?.length, 2);
+  assert.equal(stalled.steps.produce!.assessmentId, "rejected");
+  assert.equal(stalled.steps.produce!.status, "repairable");
 });
 
 test("round progress separates incomplete work, open goal gaps, and goal completion", () => {
@@ -454,6 +483,80 @@ test("canonical Plan revision retires the failed Step without discarding its evi
   assert.equal(repairApproved.gaps.find((item) => item.id === gap.id)?.status, "resolved");
   const repairPublished = recordCanonicalStepResult(repairApproved, "produce.repair.1", evidence(), 8);
   assert.equal(markCanonicalReadyForTerminal(repairPublished, 9).phase, "ready_for_terminal");
+});
+
+test("terminal delivery retains an approved file review after an unrelated Plan repair", async t => {
+  const database = new AppDatabase(":memory:");
+  t.after(async () => { await database.close(); });
+  const runs = new RunRepository(database);
+  await runs.insertRun({ id: "retained-review", ownerUserId: "owner", allowDangerousTools: false, input: "Create a report", createdAt: 1 });
+  const states = new CanonicalRunStateRepository(database);
+  const plans = new PlanRepository(database);
+  let state = await states.create(createCanonicalRunState({ runId: "retained-review", userInput: "Create a report", now: 1,
+    understanding: understandTask({ objective: "Create a report", resolvedTaskIntent: {
+      schema: "agentloop.conversationTaskIntent/v1", operation: "create_artifact", requiresExecution: true,
+      deliverables: [{ targetId: "report", purpose: "Create a report", expectedArtifactCount: 1,
+        action: "create", kind: "html", format: "html", surface: "workspace_artifact" }],
+    } }) }));
+  const base = planFor(state);
+  let plan = await plans.create({ ...base, steps: [
+    { ...base.steps[0]!, executionBinding: { ...base.steps[0]!.executionBinding, targetIds: ["report"] } },
+    { ...base.steps[0]!, id: "followup", position: 1 },
+  ] });
+  const rounds = new RunRoundRepository(database);
+  await rounds.createInitial(state.runId, 1);
+  await rounds.bindPlan(state.runId, plan.id, 2);
+  state = await states.commit({ expectedRevision: state.revision, state: bindCanonicalPlan(state, plan, 2), reason: "plan_admitted" });
+  plan = await plans.startStep(plan.id, "produce");
+  state = await states.commit({ expectedRevision: state.revision, state: startCanonicalStep(state, "produce", 3), reason: "step_started" });
+  const binding = { targetId: "report", deliveryTargetId: "report", path: "report.html", versionId: "v1", bytes: 42,
+    sha256: "a".repeat(64), declarationId: "declaration", observedByToolCallId: "tool-1", bindingAuthority: "runtime" as const };
+  state = await states.commit({ expectedRevision: state.revision,
+    state: reconcileCanonicalDeliveryTargetBindings(state, { stepId: "produce", bindings: [binding], now: 4 }), reason: "artifact_bound" });
+  const snapshot = freezeStepReview({ candidateReadiness: { readyForAssessment: true, blockedBy: [] },
+    identity: { runId: state.runId, planId: plan.id, planVersion: plan.version, stepId: "produce", decisionBasisDigest: "basis" },
+    workProducts: { deliveryTargets: [binding] }, currentGap: { receipts: { missingToolEvidenceKinds: [] } },
+  } as any, "repeated_artifact_acceptance", { id: state.intent.id, revision: state.intent.revision });
+  const reviewed: StepEvidence = { ...evidence(), reviewSnapshot: snapshot, deliveryCandidate: {
+    schema: "agentloop.runtimeDeliveryCandidate/v1", output: "已生成", caveats: [],
+    evidenceKinds: { satisfied: [], caveated: [], failed: [] }, sourceToolCallIds: [],
+    deliveryClaims: [{ targetId: "report", evidenceRefs: [], artifacts: [{ ...binding, acceptanceToolCallId: "verify" }] }],
+  } };
+  const approved = { ...assessment(true), criteria: [{ criterionId: "delivery_target:report", targetId: "report",
+    satisfied: true, rationale: "Current report matches the request", evidenceRefs: [] }], reviewBinding: { snapshot,
+    candidateDigest: createHash("sha256").update(reviewed.candidateOutput).digest("hex") } };
+  await plans.saveAssessment(approved);
+  state = await states.commit({ expectedRevision: state.revision,
+    state: recordCanonicalAssessment(state, approved, reviewed, 5), reason: "step_assessed" });
+  const published = await new StepResultCommitter(plans).commit({ runId: state.runId, plan, step: plan.steps[0]!, evidence: reviewed });
+  state = await states.commit({ expectedRevision: state.revision,
+    state: recordCanonicalStepResult(state, "produce", { ...reviewed, publishedResult: published.result }, 6), reason: "step_published" });
+  plan = published.plan;
+  const action = await new RuntimeActionRepository(database).dispatch({ runId: state.runId, planId: plan.id,
+    stepId: "followup", kind: "planning", replayPolicy: "safe", deadlineMs: 1000 });
+  const replacement = { ...plan.steps[1]!, id: "followup.repair", position: 2, role: "repair" as const };
+  await assert.rejects(plans.validateRevision({ planId: plan.id,
+    proposal: { ...plan, steps: [{ ...plan.steps[0]!, objective: "Changed reviewed contract" }, replacement] },
+    retiredStepIds: ["followup"], reason: "repair", actionId: action.id }), /cannot alter existing step produce/);
+  plan = await plans.revise({ planId: plan.id, proposal: { ...plan, steps: [plan.steps[0]!, replacement] },
+    retiredStepIds: ["followup"], reason: "repair", actionId: action.id });
+  state = await states.commit({ expectedRevision: state.revision, state: reviseCanonicalPlan(state, plan, 7), reason: "plan_revised" });
+  plan = await plans.startStep(plan.id, replacement.id);
+  state = await states.commit({ expectedRevision: state.revision, state: startCanonicalStep(state, replacement.id, 8), reason: "repair_started" });
+  const repairApproval = { ...assessment(true), id: "repair-approved", stepId: replacement.id };
+  await plans.saveAssessment(repairApproval);
+  state = await states.commit({ expectedRevision: state.revision,
+    state: recordCanonicalAssessment(state, repairApproval, evidence(), 9), reason: "repair_assessed" });
+  const repaired = await new StepResultCommitter(plans).commit({ runId: state.runId, plan,
+    step: plan.steps.find(step => step.id === replacement.id)!, evidence: evidence() });
+  state = await states.commit({ expectedRevision: state.revision,
+    state: recordCanonicalStepResult(state, replacement.id, { ...evidence(), publishedResult: repaired.result }, 10), reason: "repair_published" });
+  assert.equal(repaired.plan.version, 2);
+  assert.equal(repaired.plan.steps[0]!.evidence!.reviewSnapshot!.identity.planVersion, 1);
+  await new TerminalCommitter(plans, new RunOutcomeRepository(database), undefined, states, database)
+    .commitCompleted(state.runId, plan.id, "Report delivered");
+  assert.equal((await states.get(state.runId)).terminal?.status, "completed");
+  assert.equal((await runs.get(state.runId))?.status, "completed");
 });
 
 test("terminal Outcome failure rolls back the canonical terminal mutation", async () => {

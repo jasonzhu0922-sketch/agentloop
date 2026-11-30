@@ -235,6 +235,23 @@ export class TerminalCommitter {
     const state = await this.canonicalStates.get(plan.runId);
     await this.verifyCurrentArtifacts?.(plan);
     for (const step of activeLeafSteps(plan)) {
+      const review = step.evidence?.reviewSnapshot;
+      if (review !== undefined) {
+        const assessed = assessments.findLast(item => item.stepId === step.id);
+        if (review.purpose !== "delivery_review" || assessed?.reviewBinding?.snapshot.id !== review.id
+          || review.intent?.id !== state.intent.id || review.intent.revision !== state.intent.revision
+          || review.identity.runId !== plan.runId || review.identity.stepId !== step.id
+          || review.identity.planId !== plan.id || review.identity.planVersion === undefined
+          // PlanRepository retains completed Steps unchanged across revisions.
+          // Their original approval remains valid while intent and artifacts match.
+          || review.identity.planVersion < 1 || review.identity.planVersion > plan.version
+          || step.evidence?.publishedResult?.publication.assessmentRef !== assessed.id
+          || review.targets.some(target => {
+            const canonical = state.targets[target.deliveryTargetId];
+            const bindings = canonical?.artifactBindings ?? (canonical?.artifactBinding ? [canonical.artifactBinding] : []);
+            return !bindings.some(binding => binding.path === target.path && binding.versionId === target.versionId && binding.sha256 === target.sha256);
+          })) throw new AppError("ASSESSMENT_ERROR", "Delivery review no longer matches the current goal or target versions", 409);
+      }
       const contract = step.executionBinding.evaluationContract;
       if (contract === undefined) continue;
       const assessment = assessments.findLast(item => item.stepId === step.id);

@@ -93,7 +93,7 @@ export function buildStepRuntimeContextSnapshot(input: {
           successCriteria: input.step.successCriteria,
         },
         evidenceProductionPolicy: {
-          instruction: "For each required evidence kind, use only its admitted evidenceProducers. A Tool that creates similar content but is not bound as a producer cannot satisfy the receipt contract. Repair must preserve these bindings instead of guessing another Tool from the evidence-kind name.",
+          instruction: "Reuse authorized Results first. Source observations must match the required source identity, current version and observed coverage. A kernel upload read can contribute those neutral observations across a changed execution method. Explicit Skill/workflow obligations still require their admitted producer; a similar evidence-kind label cannot replace that action.",
           producers: input.step.executionBinding.evidenceProducers,
         },
         ...(boundOutcomeConversion === undefined ? {} : { boundOutcomeConversion }),
@@ -489,6 +489,7 @@ export function buildStepToolProgressPolicy(input: {
   /** Structured targets owned or adopted by this Step. */
   readonly artifactTargets?: readonly import("../planning/contracts.ts").ArtifactTarget[];
   readonly workflowEvidenceActions?: readonly RuntimeWorkflowEvidenceAction[];
+  readonly uploadedSources?: readonly UploadedSourceSummary[];
 }): RuntimeToolProgressPolicy | undefined {
   const requiredKinds = input.step.evidenceContract?.requiredKinds ?? [];
   if (!input.requiresFileOutput && !stepRequiresRuntimeEvidenceProgress(requiredKinds) && input.step.executionBinding.targetIds.length === 0) return undefined;
@@ -501,6 +502,8 @@ export function buildStepToolProgressPolicy(input: {
     artifactDeliveryRequired: input.requiresFileOutput,
     workflowEvidenceActions: input.workflowEvidenceActions,
     evidenceProducers: input.step.executionBinding.evidenceProducers,
+    uploadedSources: input.uploadedSources,
+    requiredUploadedSourceIds: input.step.executionBinding.requiredUploadedSourceIds,
     scope: stepRequiresArtifactEvidence(input.step)
       ? "artifact"
       : stepRequiresSourceEvidence(requiredKinds) ? "source" : "generic",
