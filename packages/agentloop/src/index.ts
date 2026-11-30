@@ -447,3 +447,5 @@ export type { TableSourceRef, TableSelection, TableDataDocument } from "./tools/
 
 export { DELIVERY_BINDING_CAPABILITY } from "./tools/delivery-binding-tool.ts";
 export type { RuntimeToolCapability } from "./runtime/run-service.ts";
+
+export type { BoundResultPreparation } from "./runtime/bound-result-preparation.ts";

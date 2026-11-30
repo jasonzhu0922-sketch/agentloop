@@ -181,7 +181,7 @@ test("history index is navigation, never evidence that a bound original Result w
   const binding = [{ schema: "agentloop.resultBinding/v1" as const, result: ref(), relation: "dependency" as const }];
   const evidence = { toolName: "read_result", toolCallId: "read", isError: false, result: JSON.stringify({ schema: "agentloop.resultRead/v1", sourceResultRef: ref(), source: { view: "step_history" }, value: [] }) };
   assert.deepEqual(unreadRuntimeResultRefs(binding, [evidence]), [ref()]);
-  assert.deepEqual(unreadRuntimeResultRefs(binding, [{ ...evidence, result: JSON.stringify({ sourceResultRef: ref(), source: { view: "result" }, content: "42" }) }]), []);
+  assert.deepEqual(unreadRuntimeResultRefs(binding, [{ ...evidence, result: JSON.stringify({ sourceResultRef: ref(), source: { view: "result", characters: 2 }, characterOffset: 0, returnedCharacters: 2, nextCharacterOffset: null, content: "42" }) }]), []);
 });
 
 test("restart and HIL reconstruction preserve the same items, native pairs and committed effect boundaries", () => {

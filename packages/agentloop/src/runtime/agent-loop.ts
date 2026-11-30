@@ -1151,6 +1151,10 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         step, reason: "artifact_repair_no_progress", ...repairCheckpoint,
         decisionBasisDigest: currentDecisionView.identity.decisionBasisDigest,
       } });
+      if (repairCheckpoint.completionCandidateRequired) {
+        requestedConvergenceReason = "delivery_selection_no_progress";
+        setCandidateRepairDirective(feedback);
+      }
       if (repairCheckpoint.assessmentRequired) {
         if (options.evaluateCandidate === undefined) throw new AppError("STEP_NOT_COMPLETED", feedback, 422, {
           reason: "artifact_repair_no_progress", repairExhausted: true, repairCheckpoint,
@@ -3666,7 +3670,7 @@ async function executePrepared(
     // The transcript/evidence retain the same original command Result. Only
     // ContextAssembler projects its streams for a model invocation.
     if (call.name === "read_result") await emit({ type: "context.history.read", data: {
-      phase: "execution", step, toolCallId: call.id, toolName: call.name,
+      phase: "execution", origin: "execution_model_read", step, toolCallId: call.id, toolName: call.name,
       runId: grant.runId, planId: grant.planId, stepId: grant.stepId,
       selection: typeof call.arguments === "object" && call.arguments !== null ? Object.fromEntries(
         ["resultId", "view", "toolCallId", "assistantEventSeq", "pointer", "characterOffset", "characterLimit", "offset", "limit"]

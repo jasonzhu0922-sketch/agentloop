@@ -326,20 +326,20 @@ for (const rejectUnreadInput of [false, true]) test(`feedback reuses the publish
       throw new Error(JSON.stringify(events.filter(e => /failed|rejected|assessed|plan.admitted/.test(e.type))), { cause: error });
     });
     assert.equal(second.status, "completed", JSON.stringify((await runs.events("owner", second.id)).filter(e => /failed|rejected|unread|repair|assessed/.test(e.type))));
-    assert.equal(writes, 2); assert.equal(reads, 1);
+    assert.equal(writes, 2); assert.equal(reads, rejectUnreadInput ? 0 : 1);
     const text = await readFile(join(root, "conversations", first.conversationId!, "report.html"), "utf8");
     assert.match(text, /销售与研发收入并列最高/); assert.match(text, /<td>研发<\/td><td>300/);
     assert.deepEqual(await new PlanRepository(database).getByRun(first.id), firstPlan);
     const events = await runs.events("owner", second.id);
     if (rejectUnreadInput) {
-      assert.equal(events.filter(e => e.type === "candidate.dependency_results_unread").length, 1);
+      assert.equal(events.filter(e => e.type === "candidate.dependency_results_unread").length, 0);
       const repository = new PlanRepository(database); const plan = (await repository.getByRun(second.id))!;
-      const rejected = (await repository.assessments(plan.id)).find(assessment => !assessment.approved)!;
-      assert.equal(rejected.assessmentMethod, "rule");
-      assert.equal(rejected.evaluationContractDigest, plan.steps[0]!.executionBinding.evaluationContract!.digest);
+      const approved = (await repository.assessments(plan.id)).find(assessment => assessment.approved)!;
+      assert.equal(approved.boundResultAssessment?.evidence.origin, "assessment_evidence");
+      assert.equal(approved.evaluationContractDigest, plan.steps[0]!.executionBinding.evaluationContract!.digest);
     }
     assert.equal(events.some(e => e.type === "human_loop.requested"), false);
-    assert.equal(events.filter(e => e.type === "tool.completed" && e.data.toolName === "read_result").length, 1);
+    assert.equal(events.filter(e => e.type === "tool.completed" && e.data.toolName === "read_result").length, rejectUnreadInput ? 0 : 1);
     assert.equal(events.some(e => e.type === "tool.completed" && ["websearch", "extract_source_tables"].includes(String(e.data.toolName))), false);
   } finally { await database.close(); }
 }));

@@ -221,7 +221,8 @@ for (const recoveryMode of ["direct", "planned"] as const) {
             ?? JSON.parse(request.messages.find(message => message.role === "tool" && message.name === "observe_total")!.content as string).resultRef.resultId;
           if (stepId === "test-step") return { content: "The total is incorrect.", finishReason: "stop", toolCalls: [] };
           if (reads === 0) {
-            assert.equal(frame.currentDecisionView.nextAction, "read_bound_results");
+            assert.notEqual(frame.currentDecisionView.nextAction, "read_bound_results");
+            assert.match(context, /bound_result_inputs/);
             reads += 1;
             return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "consume-original", name: "read_result", arguments: { resultId } }] };
           }

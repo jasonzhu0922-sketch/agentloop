@@ -321,7 +321,7 @@ export class ModelStepAssessor implements StepAssessor {
           try { content = await input.contextReads!.execute(call, signal); }
           catch (error) { content = JSON.stringify({ error: error instanceof Error ? error.message : "Evidence read failed" }); isError = true; }
           messages.push({ role: "tool", name: call.name, toolCallId: call.id, content, isError });
-          await emit?.({ type: "context.history.read", data: { phase: "assessment", stepId: input.step.id,
+          await emit?.({ type: "context.history.read", data: { phase: "assessment", origin: "assessment_model_read", stepId: input.step.id,
             runId: input.runId, planId: input.planId,
             toolCallId: call.id, toolName: call.name, historyReadCount: historyReads, isError,
             resultId: typeof call.arguments === "object" && call.arguments !== null ? (call.arguments as Record<string, unknown>).resultId : undefined,
@@ -1510,6 +1510,8 @@ export function assessmentView(input: StepAssessmentInput, references = new Asse
     })),
     assessmentPolicy: assessmentPolicy(input),
     evidence: sanitizeStepEvidence(input.modelEvidence ?? input.evidence),
+    boundResultEvidence: input.evidence.boundResultEvidence,
+    boundResultPolicy: "Compare the candidate's claims to these Runtime-authorized source windows, the current artifact version and canonical user goal. Runtime input injection and assessment reads are separate from execution tool calls. Payload completeness and source coverage are reported independently; a partial window may support only the facts it actually contains. Never infer omitted content or claim the full Result was consumed. If a fact needed to assess the candidate is outside these windows, use read_result for the missing authorized window before approving. File acceptance alone proves neither semantic correctness nor terminal delivery.",
     ...(input.evidenceTimeline === undefined ? {} : { evidenceTimeline: input.evidenceTimeline }),
     ...(input.confirmedResponseMemory?.facts === undefined ? {} : {
       confirmedResponseMemory: {

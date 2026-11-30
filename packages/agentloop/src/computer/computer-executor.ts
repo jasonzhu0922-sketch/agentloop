@@ -18,6 +18,7 @@ import {
 } from "./spreadsheet-inspector.ts";
 import { mapWithConcurrencyLimit } from "../shared/concurrency.ts";
 import { CONTENT_REFERENCE_WINDOW_CHARACTERS, type ContentReference } from "../runtime/content-reference.ts";
+import { runtimeEvidenceKindArrays } from "../runtime/tool-result-evidence.ts";
 
 const COMMAND_OUTPUT_REFERENCE_PREVIEW = 2_000;
 const EXECUTABLE_NAME_PATTERN = /^[A-Za-z0-9._+-]+$/;
@@ -2008,12 +2009,15 @@ export class ComputerExecutor {
       if (await sha256File(resolved.absolutePath) !== source.sha256) return undefined;
     }
     const reported = extractStdoutEvidenceReceipt(input.stdout);
-    const reportedKinds = reported === undefined || !isPlainRecord(reported.evidenceKinds)
-      ? []
-      : Array.isArray(reported.evidenceKinds.satisfied)
-        ? reported.evidenceKinds.satisfied.filter((kind): kind is string => typeof kind === "string")
-        : [];
-    if (!input.binding.producesEvidenceKinds.every((kind) => reportedKinds.includes(kind))) return undefined;
+    if (reported === undefined) return undefined;
+    const reportedKinds = runtimeEvidenceKindArrays(reported);
+    const declared = new Set(input.binding.producesEvidenceKinds);
+    const evidenceKinds = {
+      satisfied: reportedKinds.satisfied.filter(kind => declared.has(kind)),
+      caveated: reportedKinds.caveated.filter(kind => declared.has(kind)),
+      failed: reportedKinds.failed.filter(kind => declared.has(kind)),
+    };
+    if (Object.values(evidenceKinds).every(kinds => kinds.length === 0)) return undefined;
     const output = {
       stream: "stdout",
       sha256: createHash("sha256").update(input.stdout).digest("hex"),
@@ -2033,11 +2037,8 @@ export class ComputerExecutor {
       },
       sourceRefs: input.inputs,
       output,
-      evidenceKinds: {
-        satisfied: input.binding.producesEvidenceKinds,
-        caveated: [],
-        failed: [],
-      },
+      evidenceKinds,
+      ...(Array.isArray(reported.caveats) ? { caveats: reported.caveats } : {}),
     };
   }
 

@@ -1,14 +1,20 @@
+import { createHash } from "node:crypto";
+import { boundResultBindingDigest, boundResultsAvailable } from "./bound-result-preparation.ts";
+import type { RuntimeResultRepository } from "./runtime-result-repository.ts";
 import { AppError } from "../shared/errors.ts";
 import { assertGoalEvaluationContract } from "../planning/evaluation-contract.ts";
 import type { ExecutionPlan, PlanStep, SkillComplianceAssessment, StepEvidence } from "../planning/contracts.ts";
 import type { PlanRepository } from "../planning/plan-repository.ts";
-import { createRuntimeResult, parseRuntimeResultRef, runtimeResultBindingsForStep, unreadRuntimeResultRefs, type RuntimeResultRecord, type RuntimeResultRef } from "./runtime-result.ts";
+import { createRuntimeResult, parseRuntimeResultRef, runtimeResultBindingsForStep, type RuntimeResultRecord, type RuntimeResultRef } from "./runtime-result.ts";
 
 /** The only boundary allowed to publish a formal Step result. */
 export class StepResultCommitter {
   private readonly plans: PlanRepository;
 
-  constructor(plans: PlanRepository) {
+  private readonly results?: RuntimeResultRepository;
+
+  constructor(plans: PlanRepository, results?: RuntimeResultRepository) {
+    this.results = results;
     this.plans = plans;
   }
 
@@ -47,10 +53,26 @@ export class StepResultCommitter {
       );
     }
     const resultBindings = runtimeResultBindingsForStep(persistedPlan, step);
-    const unread = unreadRuntimeResultRefs(resultBindings, input.evidence.toolCalls);
-    if (unread.length > 0) {
-      throw new AppError("ASSESSMENT_ERROR",
-        `Step result publication requires read_result consumption of bound Results: ${unread.map(ref => ref.resultId).join(", ")}`, 409);
+    if (resultBindings.length > 0) {
+      const receipt = assessment.boundResultAssessment;
+      const digest = boundResultBindingDigest(persistedPlan, step);
+      const validScope = (scope: import("./bound-result-preparation.ts").BoundResultPreparation["scope"]) =>
+        scope.runId === input.runId && scope.planId === persistedPlan.id && scope.planVersion === persistedPlan.version && scope.stepId === step.id;
+      if (!assessment.approved || !this.results || !receipt || receipt.execution.origin !== "runtime_input"
+        || receipt.evidence.origin !== "assessment_evidence" || !validScope(receipt.execution.scope) || !validScope(receipt.evidence.scope)
+        || receipt.execution.bindingDigest !== digest || receipt.evidence.bindingDigest !== digest
+        || receipt.candidateDigest !== createHash("sha256").update(input.evidence.candidateOutput).digest("hex")
+        || !boundResultsAvailable(receipt.execution) || !boundResultsAvailable(receipt.evidence)) {
+        throw new AppError("ASSESSMENT_ERROR", "Bound Result publication requires a current approved semantic assessment with trusted Runtime input and evidence preparation", 409);
+      }
+      for (const binding of resultBindings) {
+        const entry = receipt.evidence.entries.find(entry => entry.result.resultId === binding.result.resultId);
+        const execution = receipt.execution.entries.find(entry => entry.result.resultId === binding.result.resultId);
+        const current = await this.results.readAuthorized({ ...receipt.evidence.scope, resultId: binding.result.resultId });
+        if (!current || !entry || !execution || execution.integrity !== "verified" || !validPreparedWindows(entry, current)
+          || !validPreparedWindows(execution, current) || current.payload.sha256 !== entry.version
+          || execution.version !== entry.version) throw new AppError("ASSESSMENT_ERROR", "Bound Result authorization, integrity or version changed before publication", 409);
+      }
     }
     const result = createRuntimeResult({
       kind: "step",
@@ -61,7 +83,7 @@ export class StepResultCommitter {
       },
       value: input.evidence.candidateOutput,
       inputs: uniqueResultRefs([
-        ...resultBindings.filter(binding => binding.relation === "dependency").map(binding => binding.result),
+        ...resultBindings.map(binding => binding.result),
         ...input.evidence.toolCalls.flatMap((toolCall) => toolCall.resultRef === undefined ? [] : [toolCall.resultRef]),
         // A Result observation does not publish another Result, but its
         // original identity remains an input of the answer it supports.
@@ -155,4 +177,15 @@ function parseRecord(value: unknown): Record<string, unknown> | undefined {
 function uniqueResultRefs(refs: readonly RuntimeResultRef[]): RuntimeResultRef[] {
   const unique = new Map(refs.map((ref) => [ref.resultId, ref]));
   return [...unique.values()];
+}
+
+function validPreparedWindows(entry: import("./bound-result-preparation.ts").BoundResultPreparation["entries"][number], result: RuntimeResultRecord): boolean {
+  if (entry.version !== result.payload.sha256 || entry.characters !== result.payload.characters || entry.integrity !== "verified") return false;
+  let end = 0;
+  for (const window of [...entry.windows].sort((a, b) => a.offset - b.offset)) {
+    if (!Number.isInteger(window.offset) || window.offset < 0 || window.end !== window.offset + window.content.length
+      || window.content !== result.payload.content.slice(window.offset, window.end)) return false;
+    if (window.offset <= end) end = Math.max(end, window.end);
+  }
+  return !entry.complete || end === result.payload.characters;
 }

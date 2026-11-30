@@ -220,30 +220,35 @@
   background: rgba(220, 38, 38, .18);
 }
 
-/* Keep scrollbars quiet and compact; reveal stronger contrast only on hover. */
-.conversation-scroll {
+/* Keep native scrolling and a stable gutter; only the active scroller is visible.
+   Do not reveal on hover: a resting pointer must not keep the scrollbar shown. */
+* {
   scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--border-2) 78%, transparent) transparent;
+  scrollbar-color: transparent transparent;
 }
 
-.conversation-scroll::-webkit-scrollbar {
+*.is-scrolling {
+  scrollbar-color: color-mix(in srgb, var(--text-3) 65%, transparent) transparent;
+}
+
+*::-webkit-scrollbar {
   width: 10px;
   height: 10px;
 }
 
-.conversation-scroll::-webkit-scrollbar-track {
+*::-webkit-scrollbar-track {
   background: transparent;
 }
 
-.conversation-scroll::-webkit-scrollbar-thumb {
+*::-webkit-scrollbar-thumb {
   border: 3px solid transparent;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--border-2) 78%, transparent);
+  background: transparent;
   background-clip: padding-box;
 }
 
-.conversation-scroll::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--brand) 48%, var(--border-2));
+*.is-scrolling::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-3) 65%, transparent);
   background-clip: padding-box;
 }
 

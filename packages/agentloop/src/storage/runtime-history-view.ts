@@ -6,7 +6,7 @@ import { AppError } from '../shared/errors.ts';
 import type { RunService } from '../runtime/run-service.ts';
 import { previewProcessArtifactContent, type ProcessArtifact } from '../runtime/process-artifacts.ts';
 
-/** One query boundary for hosts: live execution wins; finished content comes from the history reader. */
+/** History owns archived versions; owner-scoped Runtime evidence serves artifacts awaiting archival. */
 export class RuntimeHistoryView {
   private readonly state: RuntimePersistence;
   private readonly reader: RuntimeHistoryReader;
@@ -36,21 +36,49 @@ export class RuntimeHistoryView {
     if (!run || run.status === 'running') throw new AppError('CONFLICT','成果正在入库，请稍后重试',503);
     return { run,humanLoop:null,artifacts:run.artifacts ?? [],dataSource:'history' as const };
   }
-  async processArtifacts(owner:string,id:string) {
-    const snapshot=await this.getRun(owner,id);
-    return snapshot.dataSource==='runtime' ? await this.live.processArtifacts(owner,id) : snapshot.run.artifacts ?? [];
+  private async artifactSnapshot(owner: string, id: string) {
+    const current = (await this.state.records.find('runs', { id, owner_user_id: owner }))[0];
+    if (current?.status === 'running') return { current, run: undefined };
+    const run = await this.reader.getRun(owner, id);
+    // Terminal status is committed before asynchronous archive descriptors. It
+    // cannot by itself revoke the URLs already published by the live stream.
+    if ((!run || run.status === 'running') && !current)
+      throw new AppError('CONFLICT', '成果正在入库，请稍后重试', 503);
+    return { current, run: run?.status === 'running' ? undefined : run };
   }
-  async readProcessArtifact(owner:string,id:string,artifactId:string) {
-    const snapshot=await this.getRun(owner,id);
-    if(snapshot.dataSource==='runtime')return await this.live.readProcessArtifact(owner,id,artifactId);
-    const matches=snapshot.run.artifacts?.filter(a=>a.id===artifactId) ?? [];
-    if(matches.length>1)throw new AppError('CONFLICT','History artifact identity matches multiple versions',409);
-    const artifact=matches[0];
-    if(!artifact)throw new AppError('NOT_FOUND','Artifact',404);
-    if(artifact.storageKind!=='archive' || !this.archives?.get)throw new AppError('CONFLICT','产物正在归档，请稍后重试',503);
-    const content=Buffer.from(await this.archives.get(artifact.storageRef));
-    if(content.length!==artifact.bytes || createHash('sha256').update(content).digest('hex')!==artifact.sha256)throw new Error('History artifact checksum mismatch');
-    return {artifact:artifact as ProcessArtifact,content};
+  async processArtifacts(owner: string, id: string) {
+    const { current, run } = await this.artifactSnapshot(owner, id);
+    const archived = run?.artifacts ?? [];
+    if (!current) return archived;
+    const live = await this.live.processArtifacts(owner, id);
+    // An archived descriptor remains authoritative, including ambiguous versions.
+    // Only not-yet-archived identities may be supplied by current Run evidence.
+    const ids = new Set(archived.map(artifact => artifact.id));
+    return [...archived, ...live.filter(artifact => !ids.has(artifact.id)
+      && !run?.artifactConflicts?.some(conflict => conflict.path === artifact.path))];
+  }
+  async readProcessArtifact(owner: string, id: string, artifactId: string) {
+    const { current, run } = await this.artifactSnapshot(owner, id);
+    const matches = run?.artifacts?.filter(artifact => artifact.id === artifactId) ?? [];
+    if (matches.length > 1) throw new AppError('CONFLICT', 'History artifact identity matches multiple versions', 409);
+    const artifact = matches[0];
+    if (!artifact) {
+      if (current) {
+        const pending = (await this.live.processArtifacts(owner, id)).find(item => item.id === artifactId);
+        if (pending) {
+          if (run?.artifactConflicts?.some(conflict => conflict.path === pending.path))
+            throw new AppError('CONFLICT', 'History artifact identity conflicts with Runtime evidence', 409);
+          return await this.live.readProcessArtifact(owner, id, artifactId);
+        }
+      }
+      throw new AppError('NOT_FOUND', 'Artifact', 404);
+    }
+    if (artifact.storageKind !== 'archive' || !this.archives?.get)
+      throw new AppError('CONFLICT', '产物正在归档，请稍后重试', 503);
+    const content = Buffer.from(await this.archives.get(artifact.storageRef));
+    if (content.length !== artifact.bytes || createHash('sha256').update(content).digest('hex') !== artifact.sha256)
+      throw new Error('History artifact checksum mismatch');
+    return { artifact: artifact as ProcessArtifact, content };
   }
   async previewProcessArtifact(owner:string,id:string,artifactId:string) {
     const {artifact,content}=await this.readProcessArtifact(owner,id,artifactId);

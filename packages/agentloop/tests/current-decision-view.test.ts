@@ -15,7 +15,7 @@ test("bound Result consumption drives the same current decision before and after
     result: { schema: "agentloop.resultRef/v1", resultId: "rr_11111111-1111-4111-8111-111111111111" } };
   const other = { ...binding.result, resultId: "rr_22222222-2222-4222-8222-222222222222" };
   const observe = (ref = binding.result, isError = false): AgentLoopToolEvidence => ({ toolCallId: "read", toolName: "read_result", isError,
-    result: JSON.stringify({ schema: "agentloop.resultRead/v1", sourceResultRef: ref, content: "published facts with explicit caveats" }) });
+    result: JSON.stringify({ schema: "agentloop.resultRead/v1", sourceResultRef: ref, source: { view: "result", characters: "published facts with explicit caveats".length }, characterOffset: 0, returnedCharacters: "published facts with explicit caveats".length, nextCharacterOffset: null, content: "published facts with explicit caveats" }) });
   for (const relation of ["dependency", "continue_prior", "refine_prior"] as const) {
     const resultBindings = [{ ...binding, relation }];
     if (relation !== "dependency") {

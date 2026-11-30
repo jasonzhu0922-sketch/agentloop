@@ -171,7 +171,7 @@ test("artifact repair stagnation creates one canonical Gap and Recovery complete
 });
 
 for (const finish of ["complete", "stop"] as const) {
-  test(`revised prerequisites permit Assessment, unread Result rejection persists the shared Gap, and recovery can ${finish}`, async () => {
+  test(`revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can ${finish}`, async () => {
     const database = new AppDatabase(":memory:");
     let gapId = "";
     let recoveries = 0;
@@ -192,6 +192,11 @@ for (const finish of ["complete", "stop"] as const) {
               evidenceKinds: { satisfied: ["source_summary"], caveated: [], failed: [] } } }) }],
         assessorFactory: () => ({ assess: async input => {
           const approved = await approvingTestAssessor().assess(input);
+          if (input.step.id === "repair-answer") return { ...approved, approved: false,
+            criteria: approved.criteria.map(criterion => ({ ...criterion, satisfied: false })),
+            feedback: "The draft does not explain the supplied total=42.",
+            failedBoundary: { stepId: input.step.id, suggestedRepairShape: "repair_leaf" as const,
+              missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: input.evidence.boundResultEvidence!.entries.map(e => e.result.resultId) } };
           if (input.step.id !== "test-step") return approved;
           return { ...approved, approved: false,
             criteria: approved.criteria.map(criterion => ({ ...criterion, satisfied: false })),
@@ -286,7 +291,7 @@ for (const finish of ["complete", "stop"] as const) {
       const plan = await new PlanRepository(database).getByRun(run.id);
       const unread = (await new PlanRepository(database).assessments(plan.id)).filter(assessment => assessment.stepId === "repair-answer");
       assert.ok(unread.length > 0);
-      assert.ok(unread.every(assessment => assessment.assessmentMethod === "rule" && assessment.failedBoundary?.suggestedRepairShape === "repair_leaf"));
+      assert.ok(unread.every(assessment => assessment.boundResultAssessment?.evidence.origin === "assessment_evidence" && assessment.failedBoundary?.suggestedRepairShape === "repair_leaf"));
       const events = await runs.events("owner", run.id);
       assert.equal(events.some(event => event.type === "run.failed" && event.data.code === "CONFLICT"), false);
       assert.equal(events.filter(event => event.type === "terminal.delivery_committed").length, finish === "complete" ? 1 : 0);

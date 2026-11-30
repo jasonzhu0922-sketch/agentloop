@@ -54,6 +54,27 @@ function context(invocation: any): any {
   return JSON.parse(invocation.runtimeContext.content.split('<assessment_context source="server">\n')[1].split("\n</assessment_context>")[0]);
 }
 
+test("formal Assessor keeps canonical intent readable and the nested copy encoded without changing evidence authority", async () => {
+  const input = inputFor("alias");
+  const before = structuredClone(input);
+  const observed = await new ModelStepAssessor({ limits, async complete(invocation) {
+    const view = context(invocation);
+    assert.deepEqual(view.canonicalIntent, input.canonicalState.intent);
+    assert.deepEqual(view.canonicalRunState.intent,
+      { schema: "agentloop.assessmentEvidenceReference/v1", ref: "#/canonicalIntent" });
+    assert.equal(view.assessmentPolicy.boundary, "user_request_match");
+    assert.ok(view.evidenceReferenceContract.contextReferences.includes("canonicalIntent"));
+    assert.ok(!view.evidenceReferenceContract.contextReferences.includes("#/canonicalIntent"));
+    assert.equal(view.assessmentPolicy.scope, "user_delivery");
+    const submission = response(input, "@e10");
+    return submission;
+  } }).assess(input);
+  assert.equal(observed.approved, false);
+  assert.deepEqual(observed.claimDependencies![0]!.scope.evidenceRefs, ["canonicalIntent"]);
+  assert.deepEqual(observed.claimDependencies![0]!.evidenceRefs, [input.evidence.toolCalls[9]!.resultRef!.resultId]);
+  assert.deepEqual(input, before);
+});
+
 test("original @e10 shape resolves to its bound Result and retains submitted identity", async () => {
   const input = inputFor("alias"), call = input.evidence.toolCalls[9]!;
   let seenContract: unknown;
@@ -155,7 +176,7 @@ for (const [scenario, reason] of [
   });
 }
 
-for (const pointer of ["#/evidence/toolCalls/999/result/stdout", "#/canonicalIntent/userInput", "#/__proto__/polluted", "#/evidence/toolCalls/1/result/~2"]) {
+for (const pointer of ["#/evidence/toolCalls/999/result/stdout", "#/canonicalIntent/userInput", "#/canonicalRunState/intent/userInput", "#/__proto__/polluted", "#/evidence/toolCalls/1/result/~2"]) {
   test(`encoding pointer has no guessed source: ${pointer}`, async () => {
     const input = inputFor();
     await assert.rejects(new ModelStepAssessor({ limits, async complete() { return response(input, pointer); } }).assess(input),

@@ -1,3 +1,5 @@
+import { selectRecoveryResultInputs } from "./recovery-result-selection.ts";
+import { prepareBoundResults, withBoundResultContext, boundResultsAvailable, recordBoundResultWindow } from "./bound-result-preparation.ts";
 import { selectRecoveryWorkProducts, refreshRecoveryWorkProducts, recoveryWorkProductPaths } from "./recovery-work-products.ts";
 import { DELIVERY_BINDING_CAPABILITY } from "../tools/delivery-binding-tool.ts";
 import { DurableRunEventSubscriptions } from "./durable-run-event-subscription.ts";
@@ -146,7 +148,7 @@ import { CompletionFailure, partialOutputForFailure } from "./completion-failure
 import { RuntimeActionRepository, type RuntimeActionRecord } from "./runtime-action-repository.ts";
 import { RuntimeResultRepository } from "./runtime-result-repository.ts";
 import { toolNamesForConversationMode } from "./conversation-tool-policy.ts";
-import { createRuntimeResult, runtimeResultBindingsForStep, unreadRuntimeResultRefs, type RuntimeResultRef, type RuntimeResultRecord } from "./runtime-result.ts";
+import { createRuntimeResult, type RuntimeResultRef, type RuntimeResultRecord } from "./runtime-result.ts";
 import { RunCheckpointRepository, type RunCheckpointRecord } from "./run-checkpoint-repository.ts";
 import { RunRoundRepository } from "./run-round-repository.ts";
 import { PlanningBudgetRepository } from "./planning-budget-repository.ts";
@@ -637,7 +639,7 @@ export class RunService {
     this.plans = new PlanRepository(options.database);
     this.canonicalStates = new CanonicalRunStateRepository(options.database);
     this.planQueries = new RuntimePlanQueryService({ plans: this.plans, rounds: this.rounds, run: async (actorUserId, runId) => await this.get(actorUserId, runId) });
-    this.stepResults = new StepResultCommitter(this.plans);
+    this.stepResults = new StepResultCommitter(this.plans, new RuntimeResultRepository(options.database));
     this.sources = new SourceRepository(options.database);
     const eventPersistence = assembleRuntimeEventPersistence(options.database, options.eventBatching, (runId, seq, event) => {
       this.eventHub.publish(runId, publicRunEvent({ seq, ...event }));
@@ -3968,11 +3970,17 @@ export class RunService {
           });
         });
       };
+      const boundResultInputs = await prepareBoundResults({ repository: this.results, plan, step: activeStep,
+        origin: "runtime_input", actorUserId: stepGrant.actorUserId, conversationId: stepGrant.conversationId,
+        budgetCharacters: Math.min(24_000, Math.floor(input.model.limits.contextWindowTokens / 2)) });
+      await input.emit({ type: "runtime.bound_results.prepared", data: { ...boundResultInputs, entries: boundResultInputs.entries.map(({ windows, ...entry }) => ({ ...entry, windows: windows.map(({ content, ...window }) => window) })) } });
+      let lastBoundAssessment: SkillComplianceAssessment["boundResultAssessment"];
       const result = await runAgentLoop({
         runId: input.runId,
         currentDecisionContext: () => ({
           canonicalState,
           stepId: activeStep.id,
+          boundResults: boundResultInputs,
         }),
         // File-producing leaves must keep the same delivery-target reducer after
         // a HIL/recovery pause. Otherwise the resumed step can produce and
@@ -4080,7 +4088,7 @@ export class RunService {
         ...(stepTaskProfile.artifactAction === "modify"
           ? { artifactWritePolicy: "overwrite_observed_existing" as const }
           : {}),
-        runtimeContext: recovery === undefined
+        runtimeContext: withBoundResultContext(recovery === undefined
           ? buildStepRuntimeContext(
             activeStep,
             plan,
@@ -4113,7 +4121,7 @@ export class RunService {
             input.runtimeCapabilitySnapshot,
             input.runtimeCapabilityInventory,
             userAuthority,
-          ),
+          ), boundResultInputs),
         input: canonicalState.intent.userInput,
         ...(input.conversationHistory === undefined ? {} : { conversationHistory: input.conversationHistory }),
         ...(recovery === undefined ? {} : {
@@ -4325,45 +4333,11 @@ export class RunService {
             toolCalls: mergeAssessmentToolEvidence(inheritedAssessmentToolEvidence, candidate.toolEvidence),
             modelSteps: candidate.modelSteps,
           };
-          const turn = canonicalState.intent.turnResolution;
-          const unreadDependencyResultIds = unreadRuntimeResultRefs(runtimeResultBindingsForStep(plan, activeStep), candidate.toolEvidence,
-            turn?.mode === "reply" && turn.targetResult !== undefined ? [turn.targetResult] : [])
-            .map(ref => ref.resultId);
-          if (unreadDependencyResultIds.length > 0) {
-            const feedback = [
-              "This Step has bound input Results that it did not consume.",
-              `Call read_result with only resultId (no pointer, offset, or limit) for each bound dependency before writing the completion: ${unreadDependencyResultIds.join(", ")}.`,
-              "Do not infer or restate dependency facts from metadata, a prior draft, or the original request.",
-            ].join(" ");
-            const failedBoundary: FailedBoundary = {
-              stepId: activeStep.id,
-              missingEvidenceKinds: [],
-              violatedSkillRequirements: [],
-              reusableEvidenceRefs: unreadDependencyResultIds,
-              suggestedRepairShape: "repair_leaf",
-            };
-            await commitAssessment({
-              id: randomUUID(), planId: plan.id, stepId: activeStep.id, attempt: assessmentAttempt,
-              assessmentProfile: "deterministic", assessmentMethod: "rule", approved: false,
-              ...(activeStep.executionBinding.evaluationContract === undefined ? {} : { evaluationContractDigest: activeStep.executionBinding.evaluationContract.digest }),
-              criteria: [], skills: [], feedback, failedBoundary,
-              evidenceDigest: createHash("sha256").update(JSON.stringify({
-                unreadDependencyResultIds, toolCalls: candidate.toolEvidence, output: candidate.output,
-              })).digest("hex"),
-              createdAt: Date.now(),
-            }, evidence);
-            await input.emit({
-              type: "candidate.dependency_results_unread",
-              data: {
-                planId: plan.id,
-                stepId: activeStep.id,
-                attempt: assessmentAttempt,
-                resultIds: unreadDependencyResultIds,
-                failedBoundary,
-              },
-            });
-            return { approved: false, feedback, requiresEvidenceProgress: true, failedBoundary };
-          }
+          const boundResultEvidence = await prepareBoundResults({ repository: this.results, plan, step: activeStep,
+            origin: "assessment_evidence", actorUserId: stepGrant.actorUserId, conversationId: stepGrant.conversationId,
+            budgetCharacters: Math.min(48_000, Math.floor(input.model.limits.contextWindowTokens)) });
+          Object.assign(evidence, { boundResultInputs, boundResultEvidence });
+          await input.emit({ type: "runtime.bound_results.prepared", data: { ...boundResultEvidence, entries: boundResultEvidence.entries.map(({ windows, ...entry }) => ({ ...entry, windows: windows.map(({ content, ...window }) => window) })) } });
           const activatedStepSkills = activatedSkillsForAssessment(stepSkills, candidate.activatedSkillNames);
           const temporalScopeGap = temporalEvidenceGap(canonicalState.intent.turnResolution?.temporalScope, evidence.toolCalls.map((call) => call.result));
           if (temporalScopeGap !== undefined) {
@@ -4384,7 +4358,7 @@ export class RunService {
             && (gap.stepId === activeStep.id || gap.repairScopeStepIds?.includes(activeStep.id)) && (gap.evidenceConcerns?.length ?? 0) > 0)
             .map((gap) => ({ gapId: gap.id, evidenceConcerns: gap.evidenceConcerns }));
           const useProfiledRuleAssessor = temporalScopeGap === undefined && input.defaultAssessmentPolicyEnabled
-            && openEvidenceConcerns.length === 0 && isProfiledRuleAssessmentProfile(assessmentProfile);
+            && boundResultEvidence.entries.length === 0 && openEvidenceConcerns.length === 0 && isProfiledRuleAssessmentProfile(assessmentProfile);
           const assessor = useProfiledRuleAssessor
             ? new ProfiledRuleStepAssessor(assessmentProfile)
             : input.assessor;
@@ -4412,7 +4386,7 @@ export class RunService {
             userAuthority,
           });
           const reusedAssessment = assessedCandidates.get(assessmentSignature);
-          if (reusedAssessment !== undefined) {
+          if (reusedAssessment !== undefined && boundResultEvidence.entries.length === 0) {
             await input.emit({
               type: "skill.compliance.assessment_reused",
               data: {
@@ -4456,14 +4430,21 @@ export class RunService {
             toolCalls: evidence.toolCalls,
           });
           const assessmentReadSources: import("../planning/assessment-evidence-references.ts").AssessmentReadSource[] = [];
-          const bindAssessmentRead = async (args: Record<string, unknown>) => {
+          for (const entry of boundResultEvidence.entries) {
+            if (entry.integrity !== "verified" || !entry.producer) continue;
+            assessmentReadSources.push({ readOrigin: "assessment_evidence", resultId: entry.result.resultId, producer: entry.producer,
+              ...(entry.producer.toolCallId ? { toolCallId: entry.producer.toolCallId } : {}),
+              read: { resultId: entry.result.resultId, view: "result", characterOffset: 0,
+                characterLimit: entry.windows[0]?.end ?? 0 } });
+          }
+          const bindAssessmentRead = async (args: Record<string, unknown>, readOrigin: "execution_model_read" | "assessment_model_read" = "assessment_model_read") => {
             const view = String(args.view ?? "result");
             const source = await this.results.readSourceForViewAuthorized({ resultId: String(args.resultId), view,
               runId: input.runId, planId: plan.id, stepId: activeStep.id, actorUserId: stepGrant.actorUserId,
               conversationId: stepGrant.conversationId,
               toolCallId: typeof args.toolCallId === "string" ? args.toolCallId : undefined,
               assistantEventSeq: typeof args.assistantEventSeq === "number" ? args.assistantEventSeq : undefined });
-            if (source) assessmentReadSources.push({ resultId: source.ref.resultId,
+            if (source) assessmentReadSources.push({ readOrigin, resultId: source.ref.resultId,
               ...(source.producer.toolCallId ? { toolCallId: source.producer.toolCallId } : {}), producer: source.producer,
               read: { resultId: String(args.resultId), view,
                 ...Object.fromEntries(["pointer", "characterOffset", "characterLimit", "offset", "limit", "assistantEventSeq"]
@@ -4484,7 +4465,7 @@ export class RunService {
               || (data.stepId ?? readEventStepId) !== activeStep.id) continue;
             const selection = data.selection as Record<string, unknown> | undefined;
             if (!selection && data.view !== undefined && data.view !== "result") continue;
-            await bindAssessmentRead(selection ?? { resultId: data.resultId, view: data.view });
+            await bindAssessmentRead(selection ?? { resultId: data.resultId, view: data.view }, "execution_model_read");
           }
           // Assessment reads are Actions too. After interruption, recover their
           // original selectors from acknowledged receipts, then reauthorize;
@@ -4508,10 +4489,10 @@ export class RunService {
             modelEvidence,
             decisionWorkingSet: candidate.decisionWorkingSet,
             currentDecisionView: candidate.currentDecisionView,
-            ...(candidate.decisionWorkingSet?.history === undefined && assessmentReadSources.length === 0 ? {} : {
+            ...(candidate.decisionWorkingSet?.history === undefined && boundResultEvidence.entries.length === 0 && assessmentReadSources.length === 0 ? {} : {
               contextReads: {
                 sources: assessmentReadSources,
-                definitions: candidate.decisionWorkingSet?.history === undefined ? []
+                definitions: candidate.decisionWorkingSet?.history === undefined && boundResultEvidence.entries.length === 0 ? []
                   : input.registry.materialize(stepGrant).definitions.filter(tool => tool.name === "read_result"),
                 execute: async (call: import("./contracts.ts").ModelToolCall, signal?: AbortSignal) => {
                   if (call.name !== "read_result") throw new AppError("TOOL_POLICY_DENIED", "Assessment can only read existing evidence", 403);
@@ -4523,6 +4504,7 @@ export class RunService {
                   }, () => prepared.execute({ grant: stepGrant, signal }));
                   // Bind from canonical producer records after the reader's
                   // own authorization succeeds, never from returned body text.
+                  await recordBoundResultWindow(this.results, boundResultEvidence, call.arguments as Record<string, unknown>, value);
                   await bindAssessmentRead(call.arguments as Record<string, unknown>);
                   return JSON.stringify(value);
                 },
@@ -4577,7 +4559,18 @@ export class RunService {
             }, assess)
             : await assess();
           await new RunInputRepository(this.database).checkpoint(input.runId);
-          const admittedAssessment = enforceAdmittedAssessment(assessmentInput, assessed);
+          const consumptionValid = boundResultsAvailable(boundResultEvidence)
+            && boundResultInputs.bindingDigest === boundResultEvidence.bindingDigest
+            && boundResultInputs.entries.every(entry => entry.integrity === "verified"
+              && boundResultEvidence.entries.some(source => source.result.resultId === entry.result.resultId && source.version === entry.version));
+          const checked = consumptionValid ? assessed : { ...assessed, approved: false,
+            feedback: "Current authorized Result evidence is unavailable or changed since execution input preparation. " + assessed.feedback,
+            criteria: [...assessed.criteria, { criterionId: "bound_result_evidence", satisfied: false, blocking: true,
+              rationale: "Every admitted dependency must provide at least one current authorized, integrity-checked evidence window before publication.", evidenceRefs: [] }] };
+          const boundResultAssessment = { schema: "agentloop.boundResultAssessment/v1" as const, execution: boundResultInputs,
+            evidence: boundResultEvidence, candidateDigest: createHash("sha256").update(candidate.output).digest("hex") };
+          lastBoundAssessment = boundResultAssessment;
+          const admittedAssessment = enforceAdmittedAssessment(assessmentInput, { ...checked, boundResultAssessment });
           const assessment = assessDecisionBindings({ assessment: admittedAssessment, planId: plan.id, stepId: activeStep.id, ledger: decisionLedger, evidence: evidence.toolCalls });
           assessedCandidates.set(assessmentSignature, assessment);
           await commitAssessment(assessment, evidence);
@@ -4621,6 +4614,8 @@ export class RunService {
       });
       const evidence: StepEvidence = {
         candidateOutput: result.output,
+        boundResultInputs: lastBoundAssessment?.execution,
+        boundResultEvidence: lastBoundAssessment?.evidence,
         deliveryCandidate: result.deliveryCandidate,
         toolCalls: result.toolEvidence,
         modelSteps: result.steps,
@@ -4813,13 +4808,12 @@ export class RunService {
       const sourceStepIds = new Set([repairGap.stepId, ...(repairGap.repairStepIds ?? [])]);
       planRevision = { ...planRevision, steps: planRevision.steps.map(step => {
         const targetIds = new Set(step.targetIds ?? []);
-        const refs = availableResults.filter(result => sourceStepIds.has(result.producer.stepId)
-          && Array.isArray(parseJsonRecord(result.payload.content)?.outputBindings)
-          && (parseJsonRecord(result.payload.content)!.outputBindings as Array<{ targetId?: string }>).some(binding => binding.targetId !== undefined
-            && (targetIds.has(binding.targetId) || input.currentPlan!.steps.some(source => sourceStepIds.has(source.id)
-              && source.executionBinding.artifactTargets?.some(target => target.id === binding.targetId && targetIds.has(target.deliveryTargetId ?? target.id))))))
-          .map(result => result.ref);
-        return refs.length === 0 ? step : { ...step, inputResultRefs: [...new Map([...(step.inputResultRefs ?? []), ...refs]
+        const sourceTargets = new Set([...targetIds, ...input.currentPlan!.steps.filter(source => sourceStepIds.has(source.id))
+          .flatMap(source => (source.executionBinding.artifactTargets ?? []).filter(target => targetIds.has(target.deliveryTargetId ?? target.id)).map(target => target.id))]);
+        const refs = selectRecoveryResultInputs(availableResults.filter(result => sourceStepIds.has(result.producer.stepId)), sourceTargets).map(result => result.ref);
+        const inheritedRefs = input.currentPlan!.steps.filter(source => sourceStepIds.has(source.id)
+          && source.executionBinding.targetIds.some(id => targetIds.has(id))).flatMap(source => source.executionBinding.inputResultRefs ?? []);
+        return refs.length === 0 && inheritedRefs.length === 0 ? step : { ...step, inputResultRefs: [...new Map([...(step.inputResultRefs ?? []), ...inheritedRefs, ...refs]
           .map(ref => [ref.resultId, ref])).values()] };
       }) };
     }
@@ -5039,7 +5033,7 @@ export class RunService {
           // completion contract. The current decision view supplies that contract.
           requiredEvidenceKinds: step.evidenceContract?.requiredKinds ?? [],
         }, messages: [...exchanges.messages, { role: "user" as const, content:
-          "Continue only the current admitted Step's objective and completionBoundary. Consume its bound Results with read_result; reuse observations for the properties they support. The shared GoalGap remains open until its replacement scope is assessed. Historical rejected drafts are not facts or extra current-step obligations." }] }] as const;
+          "Continue only the current admitted Step's objective and completionBoundary. Use its Runtime-prepared bound Result inputs; read missing windows when needed; reuse observations for the properties they support. The shared GoalGap remains open until its replacement scope is assessed. Historical rejected drafts are not facts or extra current-step obligations." }] }] as const;
     }));
     let runningStepId: string | undefined;
     try {
@@ -6551,13 +6545,9 @@ function failedBoundaryRecoveryDecision(
   ]);
   // Target-associated observations and computation provenance are reusable
   // inputs even when the assessor named only the remaining source gap.
-  for (const result of availableResults) {
-    if (result.producer.stepId !== target.id && !canonicalState?.gaps.some(gap => gap.stepId === target.id
-      && gap.repairStepIds?.includes(result.producer.stepId ?? ""))) continue;
-    const value = parseJsonRecord(result.payload.content);
-    const bindings = Array.isArray(value?.outputBindings) ? value.outputBindings as Array<{ targetId?: string }> : [];
-    if (bindings.some(binding => target.executionBinding.artifactTargets?.some(item => item.id === binding.targetId))) selected.add(result.ref.resultId);
-  }
+  const repairSourceResults = availableResults.filter(result => result.producer.stepId === target.id
+    || canonicalState?.gaps.some(gap => gap.stepId === target.id && gap.repairStepIds?.includes(result.producer.stepId ?? "")));
+  for (const result of selectRecoveryResultInputs(repairSourceResults, new Set((target.executionBinding.artifactTargets ?? []).map(item => item.id)))) selected.add(result.ref.resultId);
   const inputResultRefs = [...new Map([
     ...(target.executionBinding.inputResultRefs ?? []),
     ...availableResults.filter(result => selected.has(result.ref.resultId)
@@ -8547,6 +8537,8 @@ function stepAssessmentSignature(input: {
     activatedSkills: input.activatedSkills
       .map((skill) => ({ id: skill.id, contentHash: skill.contentHash }))
       .sort((left, right) => left.id.localeCompare(right.id, "en")),
+    boundResultInputs: input.evidence.boundResultInputs,
+    boundResultEvidence: input.evidence.boundResultEvidence,
     evidence: assessmentEvidenceSignature(input.evidence),
     modelEvidence: assessmentEvidenceSignature(input.modelEvidence),
     decisionWorkingSet: input.decisionWorkingSet,

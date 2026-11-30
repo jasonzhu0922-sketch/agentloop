@@ -9,6 +9,7 @@ import type { RuntimeResultRecord } from "../runtime/runtime-result.ts";
  * Never extract these bindings from a Tool's returned text. */
 export interface AssessmentReadSource {
   readonly resultId: string;
+  readonly readOrigin?: "runtime_input" | "execution_model_read" | "assessment_evidence" | "assessment_model_read";
   readonly toolCallId?: string;
   readonly producer: RuntimeResultRecord["producer"];
   readonly read: { readonly resultId: string; readonly view: string; readonly pointer?: string;
@@ -25,6 +26,7 @@ interface Source {
   readonly skillId?: string;
   readonly gapId?: string;
   readonly producer?: AssessmentReadSource["producer"];
+  readonly readOrigin?: AssessmentReadSource["readOrigin"];
   readonly read?: AssessmentReadSource["read"];
   readonly reads?: readonly AssessmentReadSource["read"][];
 }
@@ -106,7 +108,7 @@ export class AssessmentEvidenceReferences {
     for (const source of input.contextReads?.sources ?? []) {
       const entry: Source = { canonicalReference: source.resultId, kind: "tool", resultId: source.resultId,
         ...(source.producer.toolName ? { toolName: source.producer.toolName } : {}),
-        ...(source.toolCallId ? { toolCallId: source.toolCallId } : {}), producer: source.producer, read: source.read };
+        ...(source.toolCallId ? { toolCallId: source.toolCallId } : {}), producer: source.producer, read: source.read, readOrigin: source.readOrigin };
       add(source.resultId, entry);
       if (source.toolCallId) add(source.toolCallId, { ...entry, canonicalReference: source.toolCallId });
     }

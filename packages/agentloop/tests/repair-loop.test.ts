@@ -57,6 +57,33 @@ test("argument preparation failures never start an artifact repair episode", () 
     view: deriveCurrentDecisionView({ runId: "prepare", evidence: deriveRuntimeStepEvidenceState({ policy, evidence }), toolEvidence: evidence }) })?.turnsWithoutDeliveryProgress, 1);
 });
 
+test("accepted current artifacts checkpoint repeated non-progress while another receipt remains missing", () => {
+  const policy = { ...runtimeStepToolProgressPolicy(["artifact_path", "artifact_non_empty", "source_summary"]),
+    artifactDeliveryRequired: true, expectedArtifactKind: "document", expectedArtifactFormat: "html" };
+  const artifact = { path: "reports/final.html", bytes: 800, sha256: "a".repeat(64) };
+  const evidence: AgentLoopToolEvidence[] = [
+    { toolCallId: "write", toolName: "computer_write_file", isError: false, result: JSON.stringify(artifact) },
+    { toolCallId: "verify", toolName: "verify_artifact_acceptance", isError: false,
+      result: JSON.stringify({ schema: "agentloop.artifactAcceptance/v1", verdict: "accepted", artifact: { ...artifact, kind: "html" },
+        evidenceKinds: { satisfied: ["artifact_path", "artifact_non_empty", "artifact_acceptance"], caveated: [], failed: [] } }) },
+  ];
+  const monitor = new ArtifactRepairProgress();
+  const state = deriveRuntimeStepEvidenceState({ policy, evidence })!;
+  assert.equal(state.workProduct.status, "accepted");
+  assert.deepEqual(state.missingToolEvidenceKinds, ["source_summary"]);
+  for (let turn = 1; turn <= 5; turn += 1) {
+    const item = { toolCallId: `repeat-${turn}`, toolName: "bind_delivery_target", isError: false,
+      operationStatus: "succeeded" as const, result: JSON.stringify({ schema: "agentloop.deliverySelection/v1", outputBindings: [{ targetId: "report", path: artifact.path }] }) };
+    evidence.push(item);
+    const checkpoint = monitor.observe({ policy, latestEvidence: [item], toolEffect: () => "read",
+      view: deriveCurrentDecisionView({ runId: "accepted-gap", evidence: deriveRuntimeStepEvidenceState({ policy, evidence }), toolEvidence: evidence }) });
+    assert.equal(checkpoint?.turnsWithoutDeliveryProgress, turn);
+    assert.equal(checkpoint?.warning, turn >= 3);
+    assert.equal(checkpoint?.assessmentRequired, turn >= 5);
+    assert.deepEqual(checkpoint?.missingEvidenceKinds, ["source_summary"]);
+  }
+});
+
 test("artifact repair tracks delivery milestones rather than changing file hashes, tool IDs, or error text", () => {
   const policy = { ...runtimeStepToolProgressPolicy(["artifact_path", "artifact_non_empty", "artifact_acceptance"]),
     artifactDeliveryRequired: true, expectedArtifactKind: "presentation", expectedArtifactFormat: "pptx" };

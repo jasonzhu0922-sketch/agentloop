@@ -22,7 +22,7 @@ import type { PrivateSkill } from "../src/skills/skill-service.ts";
 import type { ToolExecutionPlugin } from "../src/tools/tool-execution-plugin.ts";
 
 const scope = { actorUserId: "owner", runId: "run", planId: "plan", stepId: "step" };
-function manifest() {
+function manifest(producesEvidenceKinds = ["source_summary"]) {
   return { schema: "agentloop.skillExecutors/v2", executors: [{
     id: "package-task", description: "A bounded package operation", command: "fixture-node", script: "scripts/task.mjs",
     actions: [{ id: "execute", description: "Preserve declared inputs and publish package facts", effect: "write", replayPolicy: "never",
@@ -36,10 +36,10 @@ function manifest() {
         { name: "text", description: "Exact literal text", required: true, serialization: "text", schema: { type: "string", maxLength: 4096 } },
         { name: "source", description: "Immutable task data", required: true, serialization: "text", schema: { type: "string" }, evidenceInput: "immutable_workspace_artifact" },
         { name: "optional", description: "Optional trailing text", required: false, serialization: "text", schema: { type: "string" } },
-      ], args: ["execute", "{{request}}", "{{text}}", "{{source}}", "{{optional}}"], result: "Exact producer arguments with source evidence", producesEvidenceKinds: ["source_summary"] }],
+      ], args: ["execute", "{{request}}", "{{text}}", "{{source}}", "{{optional}}"], result: "Exact producer arguments with source evidence", producesEvidenceKinds }],
   }] };
 }
-async function setup(t: test.TestContext, options: ComputerExecutorOptions = {}, plugins: ToolExecutionPlugin[] = [], fixture: { script?: string; timeoutMs?: number; delivery?: boolean; bundle?: boolean } = {}) {
+async function setup(t: test.TestContext, options: ComputerExecutorOptions = {}, plugins: ToolExecutionPlugin[] = [], fixture: { script?: string; timeoutMs?: number; delivery?: boolean; bundle?: boolean; partialEvidence?: boolean } = {}) {
   const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "skill-actions-")));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const workspace = join(root, "workspace"); await fs.mkdir(workspace);
@@ -48,7 +48,8 @@ async function setup(t: test.TestContext, options: ComputerExecutorOptions = {},
   for (const name of ["text-indexer", "image-catalog"]) {
     const packageRoot = join(root, name); await fs.mkdir(join(packageRoot, "scripts"), { recursive: true });
     await fs.writeFile(join(packageRoot, "SKILL.md"), `---\nname: ${name}\ndescription: A package for ${name}\n---\nUse the declared execute action.\n`);
-    const declared = manifest();
+    const declared = manifest(fixture.partialEvidence
+      ? ["source_summary", "record_counts", "explicit_caveats"] : ["source_summary"]);
     if (fixture.delivery) (declared.executors[0]!.actions[0] as any).deliveryOutputs = [{ id: "report", pathInputs: ["text"] }];
     if (fixture.bundle) {
       declared.executors[0]!.actions[0]!.inputs[3]!.required = true;
@@ -58,7 +59,7 @@ async function setup(t: test.TestContext, options: ComputerExecutorOptions = {},
     await fs.writeFile(join(packageRoot, "agentloop.executors.json"), JSON.stringify(declared));
     await fs.writeFile(join(packageRoot, "scripts/task.mjs"), fixture.script ?? `import fs from 'node:fs';import path from 'node:path';
 const argv = process.argv.slice(2); fs.writeFileSync(path.join(process.env.AGENTLOOP_WORKSPACE_ROOT,'generated.txt'),'same artifact');
-process.stdout.write(JSON.stringify({schema:'agentloop.commandComputation/v1',inputRefs:[{path:'source.txt'}],facts:{argv, fixtureKind:'${name}'},evidenceReceipt:{schema:'agentloop.toolEvidenceReceipt/v1',sourceRefs:[{uri:'https://example.test/fixture'}],evidenceKinds:{satisfied:['source_summary'],caveated:[],failed:[]}}})); process.stderr.write('producer diagnostic');`);
+process.stdout.write(JSON.stringify({schema:'agentloop.commandComputation/v1',inputRefs:[{path:'source.txt'}],facts:{argv, fixtureKind:'${name}'},evidenceReceipt:{schema:'agentloop.toolEvidenceReceipt/v1',sourceRefs:[{uri:'https://example.test/fixture'}],evidenceKinds:${fixture.partialEvidence ? "{satisfied:['source_summary'],caveated:['explicit_caveats'],failed:['record_counts']}" : "{satisfied:['source_summary'],caveated:[],failed:[]}"}}})); process.stderr.write('producer diagnostic');`);
     const inspected = await inspectSkillPackage(packageRoot);
     skills.push({ id: name, ownerUserId: "owner", name, description: inspected.description, instructions: inspected.instructions,
       version: 1, sourceKind: "package", contentHash: inspected.packageHash, updatedAt: 0,
@@ -113,6 +114,14 @@ test("same-named actions in different packages have stable scoped identities; ex
   const otherResult = await second.execute({ grant: f.grant }) as any;
   assert.equal(JSON.parse(otherResult.stdout).facts.fixtureKind, "image-catalog");
   assert.equal(otherResult.workflowEvidenceReceipt.skill.skillId, "image-catalog");
+});
+
+test("partial declared workflow receipts retain satisfied, caveated and failed kinds independently", async t => {
+  const f = await setup(t, {}, [], { partialEvidence: true });
+  const prepared = f.tools.prepare({ id: "partial-evidence", name: f.actions[0]!.name, arguments: parameters() });
+  const result = await prepared.execute({ grant: f.grant }) as any;
+  assert.deepEqual(result.workflowEvidenceReceipt.evidenceKinds,
+    { satisfied: ["source_summary"], caveated: ["explicit_caveats"], failed: ["record_counts"] });
 });
 
 test("invalid parameters report precise pointers and not_started before any command or workflow evidence", async t => {

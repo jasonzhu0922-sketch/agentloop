@@ -169,9 +169,9 @@ export class PlanRepository {
       attempt: assessment.attempt, assessment_profile: assessment.assessmentProfile ?? "result_judged", assessment_method: assessment.assessmentMethod ?? "model",
       approved: assessment.approved ? 1 : 0, criteria_json: JSON.stringify(assessment.criteria), skills_json: JSON.stringify(assessment.skills),
       claim_dependencies_json: JSON.stringify(assessment.claimDependencies ?? []),
-      inspection_json: assessment.evidenceReferenceAudit === undefined && assessment.concernResolutions === undefined && assessment.evaluationContractDigest === undefined ? null
+      inspection_json: assessment.evidenceReferenceAudit === undefined && assessment.concernResolutions === undefined && assessment.evaluationContractDigest === undefined && assessment.boundResultAssessment === undefined ? null
         : JSON.stringify({ schema: "agentloop.assessmentInspection/v1", evidenceReferenceAudit: assessment.evidenceReferenceAudit,
-          concernResolutions: assessment.concernResolutions, evaluationContractDigest: assessment.evaluationContractDigest }),
+          boundResultAssessment: assessment.boundResultAssessment, concernResolutions: assessment.concernResolutions, evaluationContractDigest: assessment.evaluationContractDigest }),
       evidence_digest: assessment.evidenceDigest, feedback: assessment.feedback,
       failed_boundary_json: assessment.failedBoundary === undefined ? null : JSON.stringify(assessment.failedBoundary),
       decision_bindings_json: JSON.stringify(assessment.decisionBindings ?? []), created_at: assessment.createdAt });
@@ -195,6 +195,7 @@ export class PlanRepository {
         decisionBindings: JSON.parse(row.decision_bindings_json ?? "[]"),
         skills: JSON.parse(row.skills_json),
         claimDependencies: JSON.parse(row.claim_dependencies_json ?? "[]"),
+        ...(referenceState?.boundResultAssessment === undefined ? {} : { boundResultAssessment: referenceState.boundResultAssessment }),
         ...(referenceState?.evidenceReferenceAudit === undefined ? {} : { evidenceReferenceAudit: referenceState.evidenceReferenceAudit }),
         ...(referenceState?.concernResolutions === undefined ? {} : { concernResolutions: referenceState.concernResolutions }),
         ...(referenceState?.evaluationContractDigest === undefined ? {} : { evaluationContractDigest: referenceState.evaluationContractDigest }),

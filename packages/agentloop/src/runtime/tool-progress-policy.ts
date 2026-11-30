@@ -630,8 +630,10 @@ function collectPolicyEvidenceKinds(
   }
   for (const item of evidence) {
     for (const kind of declaredWorkflowKinds) {
-      if (toolEvidenceSatisfiesDeclaredWorkflowAction(item, policy.workflowEvidenceActions, new Set([kind]))) {
-        evidenceKinds.satisfied.add(kind);
+      if (item.isError) continue;
+      for (const record of declaredWorkflowEvidenceRecords(item, policy.workflowEvidenceActions)) {
+        if (policy.workflowEvidenceActions.some(action => workflowRecordMatchesAction(record, action)
+          && action.producesEvidenceKinds.includes(kind))) collectOneEvidenceKindFromRecord(record, kind, evidenceKinds);
       }
     }
   }
@@ -674,9 +676,10 @@ function applyAdmittedEvidenceProducerBindings(
         if (!eligible.some((producer) => producer.skillId === undefined)) {
           const workflow = record.schema === "agentloop.skillWorkflowEvidenceReceipt/v1" ? record : asRecord(record.workflowEvidenceReceipt);
           const skill = asRecord(workflow?.skill);
-          if (workflow?.schema !== "agentloop.skillWorkflowEvidenceReceipt/v1"
-            || !eligible.some((producer) => producer.skillId === skill?.skillId)) continue;
-          collectOneEvidenceKindFromRecord(workflow, kind, evidenceKinds);
+          if (workflow?.schema === "agentloop.skillWorkflowEvidenceReceipt/v1"
+            && eligible.some((producer) => producer.skillId === skill?.skillId)) {
+            collectOneEvidenceKindFromRecord(workflow, kind, evidenceKinds);
+          }
           continue;
         }
         collectOneEvidenceKindFromRecord(record, kind, evidenceKinds);
@@ -685,6 +688,22 @@ function applyAdmittedEvidenceProducerBindings(
         const workflow = asRecord(record.workflowEvidenceReceipt);
         if (workflow === undefined || trustedWorkflowEvidenceRecord(item, workflow)) {
           collectOneEvidenceKindFromRecord(workflow, kind, evidenceKinds);
+        }
+      }
+      if (eligible.every(producer => producer.skillId !== undefined)) {
+        const envelope = parseJsonRecord(item.result);
+        const action = asRecord(envelope?.skillAction);
+        const execution = asRecord(envelope?.executionReceipt);
+        if (item.toolName === "computer_run_command" && item.invokedToolName !== undefined
+          && item.invocationStatus === "completed" && item.operationStatus === "succeeded"
+          && action?.schema === "agentloop.skillActionInvocation/v1" && action.tool === item.invokedToolName
+          && typeof action.packageHash === "string" && action.packageHash.length > 0
+          && eligible.some(producer => producer.skillId === action.skillId)
+          && execution?.schema === "agentloop.commandExecutionReceipt/v1"
+          && execution.startState === "started" && execution.completionState === "exited"
+          && envelope?.exitCode === 0 && envelope.timedOut !== true && envelope.truncated !== true
+          && envelope.workflowEvidenceReceipt === undefined) {
+          collectOneEvidenceKindFromRecord(asRecord(envelope.evidenceReceipt), kind, evidenceKinds);
         }
       }
     }
@@ -922,7 +941,6 @@ function classifyWorkProduct(
       : []
     : artifacts;
   const acceptanceSatisfied = prerequisiteArtifactOrderSatisfied
-    && acceptanceRequired
     && (evidenceKinds.satisfied.has("artifact_acceptance") || evidenceKinds.caveated.has("artifact_acceptance"))
     && !evidenceKinds.failed.has("artifact_acceptance");
   const status: RuntimeStepWorkProductStatus = deliverableArtifacts.length > 0 && acceptanceSatisfied
@@ -996,18 +1014,24 @@ function toolEvidenceSatisfiesDeclaredWorkflowAction(
   actions: readonly RuntimeWorkflowEvidenceAction[],
   kinds: ReadonlySet<string>,
 ): boolean {
-  if (evidence.toolName !== "computer_run_command") return false;
-  return runtimeEvidenceRecordsFromToolResult(evidence.result).some((record) => {
-    if (record.schema !== "agentloop.skillWorkflowEvidenceReceipt/v1") return false;
-    const skill = asRecord(record.skill);
+  return declaredWorkflowEvidenceRecords(evidence, actions).some((record) => {
     const receiptKinds = runtimeEvidenceKindArrays(record).satisfied;
     return actions.some((action) =>
-      skill?.skillName === action.skillName
-      && skill.executorId === action.executorId
-      && skill.actionId === action.actionId
+      workflowRecordMatchesAction(record, action)
       && action.producesEvidenceKinds.some((kind) => kinds.has(kind) && receiptKinds.includes(kind))
     );
   });
+}
+
+function workflowRecordMatchesAction(record: Record<string, unknown>, action: RuntimeWorkflowEvidenceAction): boolean {
+  const skill = asRecord(record.skill);
+  return skill?.skillName === action.skillName && skill.executorId === action.executorId && skill.actionId === action.actionId;
+}
+
+function declaredWorkflowEvidenceRecords(evidence: AgentLoopToolEvidence, actions: readonly RuntimeWorkflowEvidenceAction[]): readonly Record<string, unknown>[] {
+  if (evidence.toolName !== "computer_run_command") return [];
+  return runtimeEvidenceRecordsFromToolResult(evidence.result).filter(record =>
+    record.schema === "agentloop.skillWorkflowEvidenceReceipt/v1" && actions.some(action => workflowRecordMatchesAction(record, action)));
 }
 
 function isAcceptanceDeliverableArtifact(

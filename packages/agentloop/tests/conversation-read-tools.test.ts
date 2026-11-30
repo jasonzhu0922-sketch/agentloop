@@ -195,7 +195,11 @@ test("a reply reads a bound prior Result exactly and publishes its provenance wi
   let turn = 0, read = false, skippedRead = false, resultId = "";
   try {
     const options = { database: db, skills: new SkillService(db), workspaceRoot: root,
-      assessorFactory: () => approvingTestAssessor(),
+      assessorFactory: () => ({ assess: async input => {
+        const assessment = await approvingTestAssessor().assess(input);
+        return input.evidence.candidateOutput.includes("unsupported answer") ? { ...assessment, approved: false,
+          criteria: assessment.criteria.map(c => ({ ...c, satisfied: false })), feedback: "Explain from the supplied definitions" } : assessment;
+      } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) {
           turn++;
@@ -229,7 +233,7 @@ test("a reply reads a bound prior Result exactly and publishes its provenance wi
     assert.equal(events.some(event => event.type === "conversation.turn.resolution_rejected"), false);
     const resolution = events.find(event => event.type === "conversation.turn.resolved")!.data;
     assert.equal(resolution.mode, "reply"); assert.equal(resolution.inputMode, "prior_result");
-    assert.ok(events.some(event => event.type === "candidate.dependency_results_unread"));
+    assert.equal(events.some(event => event.type === "candidate.dependency_results_unread"), false);
     assert.equal((resolution.targetResult as { resultId: string }).resultId, resultId);
     const { plan } = await service.plan("owner", second.id);
     assert.ok(plan.steps[0].evidence?.publishedResult?.inputs.some(ref => ref.resultId === resultId));

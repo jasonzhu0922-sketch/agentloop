@@ -79,7 +79,14 @@ export function acceptedArtifactCheck(events: readonly RuntimeEvent[], identity:
 
 function acceptanceConfigurationDigest(input: { profileId: string; checks: readonly string[]; configuration: unknown }): string {
   const configuration = record(input.configuration) ?? {};
-  return acceptanceDigest({ profileId: input.profileId, checks: input.checks,
+  const capabilities = configuration.capabilities;
+  // The built-in verifier observes only bytes/path/integrity. A profile alias
+  // cannot change those checks. Registered providers may interpret profiles,
+  // so their identities keep the exact profile and capability configuration.
+  const fileFactsOnly = Array.isArray(capabilities) && capabilities.length === 1
+    && record(capabilities[0])?.id === "kernel.file"
+    && arrayOfStrings(record(capabilities[0])?.profiles).every(profile => profile === "generic_file");
+  return acceptanceDigest({ profileId: fileFactsOnly ? "generic_file" : input.profileId, checks: input.checks,
     evaluationContract: configuration.evaluationContract,
     capabilities: configuration.capabilities });
 }

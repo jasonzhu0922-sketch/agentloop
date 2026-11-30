@@ -10,10 +10,12 @@ export interface ArtifactRepairCheckpoint {
   readonly missingEvidenceKinds?: readonly string[];
   readonly warning: boolean;
   readonly assessmentRequired: boolean;
+  readonly completionCandidateRequired?: boolean;
 }
 
 /**
- * A bounded local repair episode, activated by a failed write operation.
+ * Bounded progress windows cover failed writes, accepted artifacts with
+ * missing receipts, and repeated delivery selections.
  * File versions, call IDs, diagnostic wording and process-file counts are
  * deliberately absent from the progress milestones. They describe activity,
  * not repaired delivery. Semantic acceptance still belongs to Assessment.
@@ -26,6 +28,8 @@ export class ArtifactRepairProgress {
   private turns = 0;
   private evidenceGapTurns = 0;
   private evidenceGapKey?: string;
+  private selectionTurns = 0;
+  private selectionKey?: string;
 
   observe(input: {
     readonly policy?: RuntimeToolProgressPolicy;
@@ -43,14 +47,30 @@ export class ArtifactRepairProgress {
       const key = JSON.stringify({ missing: [...missing].sort(), satisfied: view.evidence.satisfiedEvidenceKinds,
         objects: view.workProducts.objects.map(object => [object.path, object.presence, object.sha256,
           object.checks.map(check => [check.id, check.status, check.binding])]),
+        deliveryTargets: view.workProducts.deliveryTargets.map(target => [target.targetId, target.path, target.versionId, target.sha256]),
         pendingComputation: view.evidence.pendingComputation });
-      if (missing.length === 0) { this.evidenceGapTurns = 0; this.evidenceGapKey = undefined; return undefined; }
+      if (missing.length === 0) {
+        this.evidenceGapTurns = 0; this.evidenceGapKey = undefined;
+        const selectionOnly = view.candidateReadiness.readyForAssessment && view.workProducts.deliveryTargets.length > 0
+          && latestEvidence.every(item => !item.isError && input.toolEffect(item.toolName) === "read"
+            && parseJsonRecord(item.result)?.schema === "agentloop.deliverySelection/v1");
+        if (!selectionOnly) { this.selectionTurns = 0; this.selectionKey = undefined; return undefined; }
+        if (key !== this.selectionKey) { this.selectionKey = key; this.selectionTurns = 0; return undefined; }
+        this.selectionTurns += 1;
+        return { turnsWithoutDeliveryProgress: this.selectionTurns, failedToolCallIds: [],
+          observedToolCallIds: latestEvidence.map(item => item.toolCallId),
+          warning: this.selectionTurns >= 3, assessmentRequired: false,
+          completionCandidateRequired: this.selectionTurns >= 5 };
+      }
+      this.selectionTurns = 0; this.selectionKey = undefined;
       if (key !== this.evidenceGapKey) { this.evidenceGapKey = key; this.evidenceGapTurns = 0; }
       this.evidenceGapTurns += 1;
       return { turnsWithoutDeliveryProgress: this.evidenceGapTurns, failedToolCallIds: [],
         observedToolCallIds: latestEvidence.map(item => item.toolCallId), missingEvidenceKinds: missing,
         warning: this.evidenceGapTurns >= 3, assessmentRequired: this.evidenceGapTurns >= 5 };
     }
+    this.evidenceGapTurns = 0; this.evidenceGapKey = undefined;
+    this.selectionTurns = 0; this.selectionKey = undefined;
     const required = new Set(view.evidence.requiredEvidenceKinds);
     const current = view.evidence.satisfiedEvidenceKinds.filter(kind => required.has(kind)).map(kind => `receipt:${kind}`);
     for (const item of latestEvidence) {
@@ -99,6 +119,10 @@ export class ArtifactRepairProgress {
 }
 
 export function artifactRepairCheckpointAdvice(checkpoint: ArtifactRepairCheckpoint): string {
+  if (checkpoint.failedToolCallIds.length === 0 && !checkpoint.missingEvidenceKinds?.length) return [
+    "The current accepted file set is already bound to its delivery targets. Repeating the same selection adds no delivery evidence.",
+    "Submit a concise user-visible completion candidate grounded in the current Results for independent semantic Assessment. Physical checks and binding do not approve completion.",
+  ].join(" ");
   if (checkpoint.missingEvidenceKinds?.length) return [
     `The artifact is generated and physical checks passed; missing evidence remains: ${checkpoint.missingEvidenceKinds.join(", ")}.`,
     "Do not repeat image/artifact checks to fill a different evidence obligation. Consume an authorized bound Result or acquire the specifically missing evidence. Report a contract conflict to Assessment if no authorized action can provide it.",

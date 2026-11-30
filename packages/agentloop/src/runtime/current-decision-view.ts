@@ -17,6 +17,7 @@ import { unreadRuntimeResultRefs, type RuntimeResultBinding, type RuntimeResultR
 export interface CurrentDecisionContext {
   readonly canonicalState: CanonicalRunState;
   readonly stepId: string;
+  readonly boundResults?: import("./bound-result-preparation.ts").BoundResultPreparation;
 }
 
 export interface WorkProductDiagnosticFact {
@@ -245,8 +246,15 @@ export function deriveCurrentDecisionView(input: {
     && (stepStatus === "pending" || stepStatus === "running")).map((gap) => gap.id);
   const awaitingDecision = assessmentGaps.filter((gap) => !repairInProgressGapIds.includes(gap.id));
   const turn = state?.intent.turnResolution;
+  const prepared = input.context?.boundResults;
+  const scopedPrepared = prepared !== undefined && prepared.scope.runId === input.runId
+    && prepared.scope.planId === state?.plan?.id
+    && prepared.scope.stepId === basis.stepId
+    && prepared.scope.planVersion === state?.plan?.version
+    && prepared.bindingDigest === createHash("sha256").update(JSON.stringify(contract.resultBindings)).digest("hex");
   const unreadResultRefs = unreadRuntimeResultRefs(contract.resultBindings, input.toolEvidence ?? [],
-    turn?.mode === "reply" && turn.targetResult !== undefined ? [turn.targetResult] : []);
+    turn?.mode === "reply" && turn.targetResult !== undefined ? [turn.targetResult] : [])
+    .filter(ref => !scopedPrepared || !prepared.entries.some(entry => entry.result.resultId === ref.resultId && entry.integrity === "verified"));
   const nextAction = awaitingDecision.some((gap) => gap.suggestedAction === "fail") ? "stop"
     : awaitingDecision.some((gap) => gap.suggestedAction === "ask_user") ? "request_input"
     : awaitingDecision.some((gap) => gap.suggestedAction === "revise_plan") ? "revise_plan"

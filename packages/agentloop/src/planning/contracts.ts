@@ -641,6 +641,8 @@ export interface ToolEvidence {
 
 export interface StepEvidence {
   readonly candidateOutput: string;
+  readonly boundResultInputs?: import("../runtime/bound-result-preparation.ts").BoundResultPreparation;
+  readonly boundResultEvidence?: import("../runtime/bound-result-preparation.ts").BoundResultPreparation;
   /** Formal Runtime publication created only after this candidate is assessed. */
   readonly publishedResult?: RuntimeResultRecord;
   readonly deliveryCandidate?: RuntimeDeliveryCandidate;
@@ -774,6 +776,7 @@ export interface SkillComplianceAssessment {
    * externally injected assessments. */
   readonly claimDependencies?: readonly ClaimDependencyAssessment[];
   /** Runtime-resolved identities, independent of request-local aliases/encoding. */
+  readonly boundResultAssessment?: { readonly schema: "agentloop.boundResultAssessment/v1"; readonly execution: import("../runtime/bound-result-preparation.ts").BoundResultPreparation; readonly evidence: import("../runtime/bound-result-preparation.ts").BoundResultPreparation; readonly candidateDigest: string };
   readonly evidenceReferenceAudit?: import("./assessment-evidence-references.ts").AssessmentEvidenceReferenceAudit;
   readonly concernResolutions?: readonly EvidenceConcernResolution[];
   readonly evidenceDigest: string;

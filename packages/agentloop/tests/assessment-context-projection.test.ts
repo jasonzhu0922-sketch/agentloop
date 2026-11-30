@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { projectAssessmentContext } from "../src/planning/assessment-context-projection.ts";
+import { projectEvidenceContext } from "../src/runtime/evidence-context-projection.ts";
 
 function expand(view: Record<string, unknown>): any {
   const visit = (value: any): any => {
@@ -22,6 +23,37 @@ function expand(view: Record<string, unknown>): any {
   }
   return restored;
 }
+
+test("assessment intent has one literal owner and an exact existing-format nested reference", () => {
+  const intent = { id: "intent", revision: 3, userInput: "Answer only A, keep zero and NULL distinct. ".repeat(30),
+    amendments: [{ text: "Do not refresh sources or publish.", source: "user" }],
+    understanding: { operationProfiles: ["data_analysis"], scope: "A" } };
+  const input = { canonicalIntent: intent, canonicalRunState: { stateId: "state", revision: 7, intent,
+    targets: { A: { versionId: "v2" } }, gaps: [{ id: "gap", status: "open" }] },
+    userAuthority: { originalUserInput: intent.userInput, humanLoopAnswers: [{ answer: "A only" }] },
+    evidence: { candidateOutput: "A=0; B=NULL", toolCalls: [] } };
+  const before = structuredClone(input);
+  const old = projectEvidenceContext(input);
+  const result = projectAssessmentContext(input);
+  assert.deepEqual(input, before);
+  assert.deepEqual(result.view.canonicalIntent, intent);
+  assert.deepEqual((result.view.canonicalRunState as any).intent,
+    { schema: "agentloop.assessmentEvidenceReference/v1", ref: "#/canonicalIntent" });
+  assert.deepEqual(expand(result.view), input);
+  assert.equal(result.diagnostics.sourceCharacters, JSON.stringify(input).length);
+  assert.ok(result.diagnostics.projectedCharacters < old.diagnostics.projectedCharacters);
+  assert.equal(result.diagnostics.sharedReferences, old.diagnostics.sharedReferences + 1);
+});
+
+test("different or short intents and other evidence projections retain their established behavior", () => {
+  for (const input of [
+    { canonicalIntent: { userInput: "A" }, canonicalRunState: { intent: { userInput: "B" } } },
+    { canonicalIntent: { userInput: "A" }, canonicalRunState: { intent: { userInput: "A" } } },
+    { canonicalIntent: { userInput: "A" }, canonicalRunState: null },
+    { canonicalRunState: { intent: { userInput: "A" } } },
+    { canonicalRunState: { intent: { userInput: "Exact intent ".repeat(100) } }, canonicalIntent: { userInput: "Exact intent ".repeat(100) } },
+  ]) assert.deepEqual(projectAssessmentContext(input), projectEvidenceContext(input));
+});
 
 for (const domain of ["code", "research", "analysis", "document"]) {
   test(`${domain} assessment shares identical evidence without losing exact content, unknowns or versions`, () => {

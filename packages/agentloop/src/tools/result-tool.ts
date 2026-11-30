@@ -118,6 +118,8 @@ export function createResultTool(repository: RuntimeResultRepository, options?: 
       }
       const source = {
         view: input.view,
+        producer: record.producer,
+        version: record.payload.sha256,
         kind: record.kind,
         ...(record.producer.toolName === undefined ? {} : { toolName: record.producer.toolName }),
         ...(payload.resultSchema === undefined ? {} : { resultSchema: payload.resultSchema }),

@@ -1,17 +1,19 @@
 # 执行画像与评估意图优化方案
 
-日期：2026-11-29。状态：研究与实施方案，本文只新增文档，未修改内核、应用代码、依赖或安装包。
+日期：2026-11-29。状态：首批实施已完成；按用户后续约束收窄为相同字段的提示编码去重。执行画像候选未通过稳定性接受条件，已撤回；仅保留评估中完全相同 canonical intent 的可逆编码去重。实际范围与证据见 [实施记录](EXECUTION-ASSESSMENT-PROJECTION-IMPLEMENTATION-20261129.md)。
+
+后续约束优先：不得改变顶层范式，应用稳定性优先于 token 收益。因此下文新增 AssessmentIntent、拆分 assessmentProfile、调整画像选择和新增持久化绑定的设想均未实施，也不属于本轮后续自动推进范围。P0 使用隔离研究证据，不新增生产诊断系统；现有 assessmentPolicy、TaskProfile.intent、方法选择、blocking、授权和交付协议均保持原状。
 
 ## 结论先行
 
 执行画像和评估意图应当分开优化，不能合并成一个更大的“运行画像”。执行画像回答“当前步骤应该怎样工作”，评估意图回答“本轮需要判断什么、依据什么判断、哪些结果可以阻塞提交”。两者现在都以 `TaskProfile` 的不同字段进入提示，但权威来源、生命周期和失败后果不同。
 
-首批只推进两项有明确证据的窄优化：
+首批只评估以下两项窄候选；当前执行画像候选已撤回，仅保留第二项编码优化：
 
 1. 在执行请求中保留一个完整 operation profile 投影，其他位置只保留稳定引用和当前步骤专属规则。
-2. 在评估请求中建立独立的 assessment intent 投影，把用户请求匹配、证据门槛、交付验收和评估方法分开；保留一份可读的 canonical intent，删除经过审计确认的重复嵌套 intent。
+2. 在评估请求中保留现有评估语义和一份字面可读的 canonical intent；重复嵌套 intent 仅用已有编码协议引用，不新建评估意图对象或改变策略。
 
-第二批才考虑把 operation profile 身份绑定到已准入 Step，以及把 `assessmentProfile` 拆成多个正交维度。它们涉及持久化和旧 Plan 兼容，不能以提示词变短为理由直接改动。
+第二批涉及 Step 绑定和评估维度拆分的设想已因后续约束搁置，不能以提示词变短为理由推进。
 
 ## 1. 当前边界和第一个语义断点
 
@@ -124,7 +126,9 @@
 
 这一阶段的回归重点是“可恢复且不改语义”：被删对象必须能从单一 owner 和 reference 恢复，工具目录、toolChoice、输出上限、授权、Result/版本身份、事件和 Assessment 输入保持不变。
 
-### P1：评估意图单一投影
+### P1：评估意图单一投影（原设计，新增结构部分已搁置）
+
+本轮仅实施 canonicalRunState.intent 的相同值编码引用；下面第 1、3 项的新结构与策略重排不实施，其余评估语义维持原状。
 
 1. 从 canonical intent、Step targets、criteria basis、evaluation contract、evidence contract 和当前 `assessmentProfile` 生成 `AssessmentIntent`。
 2. `assessmentView` 保留一份正式且可读的 canonical intent/user authority；删除重复的 nested intent 仅限于经过 schema、引用和诊断消费者审计的投影字段。
@@ -227,4 +231,4 @@ operationProfileId + profileRevision/contentHash + selectionSource
 - 已完成的执行框架研究：[EXECUTION-FRAME-DEDUPLICATION-20261128.md](EXECUTION-FRAME-DEDUPLICATION-20261128.md)。
 - 提示去重样本与测量：[.workspace/prompt-dedup-study-20261128/REVIEW.md](../.workspace/prompt-dedup-study-20261128/REVIEW.md)。
 
-本文是方案文档，不代表 P1/P2 已经实现，也不代表 Desktop、multi-runtime 或 report-agent 已完成兼容性验收。
+本文保留研究设想供追溯；实际代码仅采用已有评估编码协议的相同值引用。执行画像和 P2 均未落地，验证范围以实施记录为准，不宣称应用整体兼容验收完成。

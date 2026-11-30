@@ -132,7 +132,7 @@ export function buildStepRuntimeContextSnapshot(input: {
         ...(hasStructuredJsonArtifactDependencies
           ? {
             structuredArtifactConsumptionDiscipline:
-              "Consume bound evidence with read_result first. Read JSON files using computer_read_file select.kind=json; copy nextRead for paging. Use computer_inspect_table for structure and samples; computer_compute_table requires explicit table selections and source version, and computer_search_text when the needed location is unknown.",
+              "Use Runtime-prepared bound evidence first; use read_result for missing windows. Read JSON files using computer_read_file select.kind=json; copy nextRead for paging. Use computer_inspect_table for structure and samples; computer_compute_table requires explicit table selections and source version, and computer_search_text when the needed location is unknown.",
           }
           : {}),
         ...(evidenceAcquisitionDiscipline === undefined ? {} : { evidenceAcquisitionDiscipline }),
@@ -605,7 +605,7 @@ function buildStepDependencyContexts(
   return {
     schema: "agentloop.stepDependencyContexts/v1",
     instruction:
-      "Each completed dependency publishes a formal Runtime result and binds it with relation=dependency. Treat the binding's ResultRef as the only authoritative content identity for this step; step handoff carries metadata only and never re-projects tool content. Before using any dependency fact, first call read_result with only its opaque resultId (no pointer, offset, or limit); this works for both text and JSON Results. Use a pointer only in a later read after the initial Result content confirms that a JSON subvalue is needed. Preserve caveats and acquire only missing, stale, unresolved conflicts, or explicitly refreshed evidence. A successful scope-matched result obtained in the current step resolves a conflict for this step; retain the dependency as provenance instead of re-acquiring data solely to reconcile it.",
+      "Each completed dependency publishes a formal Runtime result and binds it with relation=dependency. Treat the binding's ResultRef as the only authoritative content identity for this step; step handoff carries metadata only and never re-projects tool content. Runtime prepares current authorized bound inputs before execution. Use the supplied content and coverage to ground this step; request missing windows only when needed. A pointer selects an already stored JSON subvalue; it never substitutes for unavailable source coverage. Preserve caveats and acquire only missing, stale, unresolved conflicts, or explicitly refreshed evidence. A successful scope-matched result obtained in the current step resolves a conflict for this step; retain the dependency as provenance instead of re-acquiring data solely to reconcile it.",
     currentStepId: step.id,
     dependencies: bindings,
     ...(earlyArtifactCandidates === undefined ? {} : { earlyArtifactCandidates }),

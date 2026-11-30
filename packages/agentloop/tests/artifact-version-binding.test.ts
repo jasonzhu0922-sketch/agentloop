@@ -1,3 +1,4 @@
+import { artifactAcceptanceIdentity } from "../src/runtime/artifact-acceptance-progress.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -309,4 +310,17 @@ test("failed rewrites revoke acceptance but never select a failed output or fall
   assert.equal(next.targets.report.status, "open");
   assert.equal(next.targets.report.artifactBinding, undefined);
   assert.equal(next.targets.report.claims.length, 1);
+});
+
+
+test("identical built-in file checks reuse one identity across profile labels while registered providers retain exact profile scope", () => {
+  const configuration = { capabilities: [{ id: "kernel.file", version: "1", profiles: ["generic_file"], checks: ["artifact_path", "artifact_integrity"], readiness: "ready" }] };
+  const observations = { objects: [{ path: "report.docx", presence: "present", currentVersionId: "v1", versions: [{ id: "v1", sha256: "a".repeat(64), bytes: 100 }] }] } as any;
+  const args = { observations, configuration };
+  const explicit = artifactAcceptanceIdentity({ ...args, arguments: { artifactPath: "report.docx", artifactKind: "docx" } });
+  const automatic = artifactAcceptanceIdentity({ ...args, arguments: { artifactPath: "report.docx" } });
+  assert.deepEqual(explicit, automatic);
+  const provider = { capabilities: [...configuration.capabilities, { id: "host.office", version: "1", profiles: ["docx", "word"], checks: ["format_matches_request"], readiness: "ready" }] };
+  assert.notDeepEqual(artifactAcceptanceIdentity({ observations, configuration: provider, arguments: { artifactPath: "report.docx", artifactKind: "docx" } }),
+    artifactAcceptanceIdentity({ observations, configuration: provider, arguments: { artifactPath: "report.docx", artifactKind: "word" } }));
 });

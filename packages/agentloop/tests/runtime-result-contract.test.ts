@@ -994,24 +994,30 @@ test("an assessed Step result becomes the next Step's formal readable input", as
         }),
       }),
       assessorFactory: () => ({
-        assess: async (input) => ({
-          id: `assessment-${input.step.id}`,
+        assess: async (input) => {
+          if (input.step.id === "consume-result") {
+            assert.equal(input.evidence.boundResultEvidence?.origin, "assessment_evidence");
+            assert.equal(input.evidence.boundResultEvidence?.entries[0]?.windows[0]?.content, "first-step-value=42");
+            assert.equal(input.evidence.toolCalls.some(call => call.toolName === "read_result"), false);
+          }
+          return ({
+          id: `assessment-${input.step.id}${input.step.id === "consume-result" ? input.attempt : ""}`,
           planId: input.planId,
           stepId: input.step.id,
           attempt: input.attempt,
           assessmentProfile: input.assessmentProfile,
           assessmentMethod: "model" as const,
-          approved: true,
+          approved: !input.evidence.candidateOutput.includes("969"),
           criteria: input.step.successCriteria.map((criterion) => ({
             criterionId: criterion.id,
-            satisfied: true,
+            satisfied: !input.evidence.candidateOutput.includes("969"),
             evidenceRefs: ["candidateOutput"],
           })),
           skills: [],
           evidenceDigest: input.step.id,
           feedback: "approved",
           createdAt: Date.now(),
-        }),
+        }); },
       }),
       modelFactory: () => ({
         limits: { contextWindowTokens: 64_000, maxOutputTokens: 4_096 },
@@ -1020,33 +1026,21 @@ test("an assessed Step result becomes the next Step's formal readable input", as
           if (context.includes('"id":"produce-result"')) {
             return { content: "first-step-value=42", finishReason: "stop" as const, toolCalls: [] };
           }
-          const toolResult = request.messages.findLast((message) => message.role === "tool" && message.name === "read_result");
+          const prepared = /<bound_result_inputs source="runtime">\n([^\n]+)\n/u.exec(context);
+          assert.ok(prepared, "Runtime supplies dependency content before the first model turn");
+          const inputs = JSON.parse(prepared[1]!);
+          dependencyResultId = inputs.entries[0].result.resultId;
+          assert.equal(inputs.origin, "runtime_input");
+          assert.equal(inputs.entries[0].windows[0].content, "first-step-value=42");
           const frame = JSON.parse(/<loop_step_frame source="server">\n([\s\S]*?)\n<\/loop_step_frame>/u.exec(context)![1]!);
-          const decision = frame.currentDecisionView;
-          if (toolResult?.role === "tool") {
-            const read = JSON.parse(toolResult.content) as { content: string };
-            assert.equal(read.content, "first-step-value=42");
-            assert.deepEqual(decision.currentGap.unreadResultRefs, []);
-            assert.notEqual(decision.nextAction, "read_bound_results");
-            consumed = true;
-            return { content: `consumed:${read.content}`, finishReason: "stop" as const, toolCalls: [] };
-          }
-          const match = /"resultId":"(rr_[0-9a-f-]{36})"/u.exec(context);
-          assert.ok(match?.[1], "the downstream context must bind the published dependency result");
-          assert.match(context, /first call read_result with only its opaque resultId/u);
-          dependencyResultId = match[1];
-          assert.equal(decision.nextAction, "read_bound_results", "both first execution and rejected candidate repair consume the existing Result");
-          assert.deepEqual(decision.currentGap.unreadResultRefs.map((ref: RuntimeResultRef) => ref.resultId), [dependencyResultId]);
-          assert.equal(request.runtimeContext?.resultBindings?.[0]?.result.resultId, dependencyResultId);
+          assert.deepEqual(frame.currentDecisionView.currentGap.unreadResultRefs, []);
+          assert.notEqual(frame.currentDecisionView.nextAction, "read_bound_results");
           if (!fabricatedDependencyCandidateRejected) {
             fabricatedDependencyCandidateRejected = true;
             return { content: "fabricated:first-step-value=969", finishReason: "stop" as const, toolCalls: [] };
           }
-          return {
-            content: "",
-            finishReason: "tool_calls" as const,
-            toolCalls: [{ id: "read-dependency", name: "read_result", arguments: { resultId: dependencyResultId } }],
-          };
+          consumed = true;
+          return { content: "consumed:first-step-value=42", finishReason: "stop" as const, toolCalls: [] };
         },
       }),
       maxSteps: 3,
@@ -1057,7 +1051,7 @@ test("an assessed Step result becomes the next Step's formal readable input", as
     assert.equal(fabricatedDependencyCandidateRejected, true);
     assert.equal((await runs.events(owner.user.id, run.id)).some((event) =>
       event.type === "candidate.dependency_results_unread"
-    ), true);
+    ), false);
     assert.equal(consumed, true);
     const plan = await new PlanRepository(database).getByRun(run.id);
     const first = plan.steps.find((step) => step.id === "produce-result")!;

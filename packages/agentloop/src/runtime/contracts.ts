@@ -14,6 +14,7 @@ export interface RuntimeContextSnapshot {
   readonly content: string;
   /** The Result bindings serialized in this same server-authored Context. */
   readonly resultBindings?: readonly RuntimeResultBinding[];
+  readonly boundResults?: import("./bound-result-preparation.ts").BoundResultPreparation;
   readonly supersedesId?: string;
   /** Server-authored user decisions; exact/required commitments constrain execution and assessment records explicit conflicts. */
   readonly decisionLedger?: readonly import("./decision-ledger.ts").RuntimeDecisionCommit[];
