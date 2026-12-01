@@ -1,4 +1,6 @@
 import { selectRecoveryResultInputs } from "./recovery-result-selection.ts";
+import { uploadedSourceObservation } from "./source-evidence.ts";
+import { executionStallBoundary } from "./step-lifecycle.ts";
 import { prepareBoundResults, withBoundResultContext, boundResultsAvailable, recordBoundResultWindow } from "./bound-result-preparation.ts";
 import { selectRecoveryWorkProducts, refreshRecoveryWorkProducts, recoveryWorkProductPaths } from "./recovery-work-products.ts";
 import { DELIVERY_BINDING_CAPABILITY } from "../tools/delivery-binding-tool.ts";
@@ -189,6 +191,7 @@ import {
   artifactPathsFromCommandFileChanges,
   artifactPathsMentionedInCommandOutput,
   collectProcessArtifacts,
+  previewProcessArtifactContent,
   type ProcessArtifact,
   type ProcessArtifactPreview,
 } from "./process-artifacts.ts";
@@ -212,6 +215,7 @@ import {
   createCanonicalRunState,
   reconcileCanonicalDeliveryTargetBindings,
   recordCanonicalAssessment,
+  recordCanonicalExecutionDiagnostic,
   recordCanonicalStepResult,
   reviseCanonicalPlan,
   startCanonicalStep,
@@ -727,6 +731,14 @@ export class RunService {
           ...(run.conversation_id === null ? {} : { conversationId: run.conversation_id }) }));
         for (const step of plan.steps) if (step.retiredAt === undefined && step.executionBinding.evaluationContract !== undefined && step.evidence !== undefined) {
           await assertCurrentArtifactBytes(step.executionBinding.evaluationContract, step.evidence, executor);
+        }
+        for (const step of plan.steps) if (step.retiredAt === undefined && step.evidence?.reviewSnapshot) {
+          for (const target of step.evidence.reviewSnapshot.targets) {
+            const current = await executor.inspectFile(target.path);
+            if (current.sha256 !== target.sha256 || current.bytes !== target.bytes) {
+              throw new AppError("ASSESSMENT_ERROR", "Reviewed artifact changed before terminal delivery", 409);
+            }
+          }
         }
       },
     );
@@ -1446,6 +1458,34 @@ export class RunService {
 
   async previewProcessArtifact(actorUserId: string, runId: string, artifactId: string): Promise<ProcessArtifactPreview> {
     return await this.artifactQueries.preview(actorUserId, runId, artifactId);
+  }
+
+  private async reviewArtifactContents(actorUserId: string, runId: string,
+    snapshot: import("./step-lifecycle.ts").StepReviewSnapshot): Promise<NonNullable<import("../planning/contracts.ts").StepAssessmentInput["reviewContents"]>> {
+    const artifacts = await this.processArtifacts(actorUserId, runId);
+    const contents: { path: string; sha256: string; content: string; truncated: boolean }[] = [];
+    let remaining = 48_000;
+    for (const target of snapshot.targets) {
+      const artifact = artifacts.find(item => item.path === target.path && item.sha256 === target.sha256);
+      if (!artifact) continue;
+      const { content } = await this.readProcessArtifact(actorUserId, runId, artifact.id);
+      if (createHash("sha256").update(content).digest("hex") !== target.sha256) {
+        throw new AppError("STEP_NOT_COMPLETED", "Review artifact changed after its snapshot", 422, {
+          origin: "execution_diagnostic", reason: "review_artifact_changed", repairExhausted: true, reviewSnapshot: snapshot,
+          failedBoundary: executionStallBoundary(snapshot, [target.observedByToolCallId]),
+        });
+      }
+      const preview = previewProcessArtifactContent(artifact, content);
+      const text = preview.kind === "text" ? preview.text : preview.kind === "docx" ? preview.paragraphs.join("\n")
+        : preview.kind === "xlsx" ? JSON.stringify(preview.sheets)
+        : preview.kind === "pptx" ? JSON.stringify(preview.slides.map(slide => ({ index: slide.index, title: slide.title, paragraphs: slide.paragraphs }))) : "";
+      const take = Math.max(0, Math.min(remaining, text.length));
+      contents.push({ path: target.path, sha256: target.sha256, content: text.slice(0, take),
+        truncated: take < text.length || ("truncated" in preview && preview.truncated === true)
+          || preview.kind === "xlsx" && preview.sheets.some(sheet => sheet.truncated) });
+      remaining -= take;
+    }
+    return contents;
   }
 
   async readCommandOutput(
@@ -3904,6 +3944,7 @@ export class RunService {
       });
       const stepProgressPolicy = buildStepToolProgressPolicy({
         step: activeStep,
+        uploadedSources: stepSources,
         requiresFileOutput: fileOutputStep,
         taskProfile: stepTaskProfile,
         ...(expectedArtifactFormat === undefined ? {} : { expectedArtifactFormat }),
@@ -3921,7 +3962,7 @@ export class RunService {
         turnResolution,
         activeStep,
       );
-      const inheritedAssessmentToolEvidence = mergeAssessmentToolEvidence(
+      let inheritedAssessmentToolEvidence = mergeAssessmentToolEvidence(
         dependencyToolEvidence,
         conversationToolEvidence,
       );
@@ -3940,7 +3981,7 @@ export class RunService {
         event.type !== "recovery.work_product_observed" ? [] : [{ toolCallId: String(event.data.toolCallId),
           toolName: "kernel_recovery_observe_file", result: JSON.stringify(event.data.observation), isError: false,
           invocationStatus: "completed" as const, operationStatus: "succeeded" as const }]);
-      const initialToolEvidence = mergeAssessmentToolEvidence(
+      let initialToolEvidence = mergeAssessmentToolEvidence(
         mergeAssessmentToolEvidence(recovery?.toolEvidence ?? [], conversationToolEvidence), refreshEvidence,
       );
       // A visible directory is intentionally not preclassified from its path.
@@ -3973,8 +4014,25 @@ export class RunService {
       const boundResultInputs = await prepareBoundResults({ repository: this.results, plan, step: activeStep,
         origin: "runtime_input", actorUserId: stepGrant.actorUserId, conversationId: stepGrant.conversationId,
         budgetCharacters: Math.min(24_000, Math.floor(input.model.limits.contextWindowTokens / 2)) });
+      const boundToolEvidence: AgentLoopToolEvidence[] = [];
+      for (const entry of boundResultInputs.entries) {
+        if (entry.integrity !== "verified") continue;
+        const record = await this.results.readAuthorized({ ...boundResultInputs.scope, resultId: entry.result.resultId });
+        if (!record || record.payload.sha256 !== entry.version || record.kind !== "tool"
+          || !record.producer.toolName || !record.producer.toolCallId) continue;
+        // Preserve the original producer. Binding an input never turns it
+        // into an invocation of the new Step, or into approved work.
+        const source = uploadedSourceObservation(record.producer.toolName, record.payload.content);
+        if (!source || !stepSources.some(upload => upload.id === source.sourceId && upload.sha256 === source.sourceSha256)) continue;
+        boundToolEvidence.push({ toolCallId: record.producer.toolCallId, toolName: record.producer.toolName,
+          result: record.payload.content, resultRef: record.ref, isError: false,
+          invocationStatus: "completed", operationStatus: "succeeded" });
+      }
+      initialToolEvidence = mergeAssessmentToolEvidence(initialToolEvidence, boundToolEvidence);
+      inheritedAssessmentToolEvidence = mergeAssessmentToolEvidence(inheritedAssessmentToolEvidence, boundToolEvidence);
       await input.emit({ type: "runtime.bound_results.prepared", data: { ...boundResultInputs, entries: boundResultInputs.entries.map(({ windows, ...entry }) => ({ ...entry, windows: windows.map(({ content, ...window }) => window) })) } });
       let lastBoundAssessment: SkillComplianceAssessment["boundResultAssessment"];
+      let lastReviewSnapshot: import("./step-lifecycle.ts").StepReviewSnapshot | undefined;
       const result = await runAgentLoop({
         runId: input.runId,
         currentDecisionContext: () => ({
@@ -4268,66 +4326,23 @@ export class RunService {
         },
         deferFailureReport: true,
         failureReportContext: () => this.latestFailureReportContext(input.runId),
-        onLocalRepairExhausted: async (failure) => {
-          await new RunInputRepository(this.database).checkpoint(input.runId);
-          assessmentAttempt += 1;
-          const evidence: StepEvidence = {
-            candidateOutput: "",
-            toolCalls: mergeAssessmentToolEvidence(inheritedAssessmentToolEvidence, failure.toolEvidence),
-            modelSteps: failure.modelSteps,
-          };
-          const assessment: SkillComplianceAssessment = {
-            id: randomUUID(),
-            planId: plan.id,
-            stepId: activeStep.id,
-            attempt: assessmentAttempt,
-            assessmentProfile: "deterministic",
-            assessmentMethod: "rule",
-            approved: false,
-            ...(activeStep.executionBinding.evaluationContract === undefined ? {} : { evaluationContractDigest: activeStep.executionBinding.evaluationContract.digest }),
-            criteria: [],
-            skills: [],
-            evidenceDigest: createHash("sha256").update(JSON.stringify({
-              reason: failure.reason,
-              failedBoundary: failure.failedBoundary,
-              toolCalls: evidence.toolCalls,
-            })).digest("hex"),
-            feedback: failure.feedback,
-            failedBoundary: failure.failedBoundary,
-            createdAt: Date.now(),
-          };
-          await commitAssessment(assessment, evidence);
-          await input.emit({
-            type: "skill.compliance.assessed",
-            data: {
-              planId: plan.id,
-              stepId: activeStep.id,
-              attempt: assessment.attempt,
-              assessmentProfile: assessment.assessmentProfile,
-              assessmentMethod: assessment.assessmentMethod,
-              approved: false,
-              evidenceDigest: assessment.evidenceDigest,
-              criteria: [],
-              skills: [],
-              feedback: assessment.feedback,
-              failedBoundary: assessment.failedBoundary,
-            },
-          });
-          await input.emit({
-            type: "assessment.failed_boundary",
-            data: {
-              planId: plan.id,
-              stepId: activeStep.id,
-              attempt: assessment.attempt,
-              failedBoundary: assessment.failedBoundary,
-              reason: failure.reason,
-            },
-          });
-        },
         evaluateCandidate: async (candidate) => {
+          lastReviewSnapshot = candidate.reviewSnapshot;
           await new RunInputRepository(this.database).checkpoint(input.runId);
+          if (candidate.reviewSnapshot !== undefined) {
+            const unknown = await this.unresolvedUnsafeEffects(input.runId, plan.id, activeStep.id);
+            if (unknown.length > 0) throw new AppError("STEP_NOT_COMPLETED", "An unresolved external effect must be reconciled before reviewing delivery", 422, {
+              origin: "execution_diagnostic", reason: "unresolved_action_effect", repairExhausted: true,
+              reviewSnapshot: candidate.reviewSnapshot, failedBoundary: {
+                stepId: activeStep.id, missingEvidenceKinds: [], violatedSkillRequirements: [],
+                reusableEvidenceRefs: candidate.toolEvidence.flatMap(item => item.resultRef ? [item.resultRef.resultId] : []),
+                suggestedRepairShape: "revise_plan", repairPrerequisite: "external_change",
+              },
+            });
+          }
           assessmentAttempt += 1;
           const evidence: StepEvidence = {
+            ...(candidate.reviewSnapshot === undefined ? {} : { reviewSnapshot: candidate.reviewSnapshot }),
             candidateOutput: candidate.output,
             deliveryCandidate: candidate.deliveryCandidate,
             toolCalls: mergeAssessmentToolEvidence(inheritedAssessmentToolEvidence, candidate.toolEvidence),
@@ -4357,7 +4372,7 @@ export class RunService {
           const openEvidenceConcerns = canonicalState.gaps.filter((gap) => gap.status === "open" && gap.stepId !== undefined
             && (gap.stepId === activeStep.id || gap.repairScopeStepIds?.includes(activeStep.id)) && (gap.evidenceConcerns?.length ?? 0) > 0)
             .map((gap) => ({ gapId: gap.id, evidenceConcerns: gap.evidenceConcerns }));
-          const useProfiledRuleAssessor = temporalScopeGap === undefined && input.defaultAssessmentPolicyEnabled
+          const useProfiledRuleAssessor = candidate.reviewSnapshot === undefined && temporalScopeGap === undefined && input.defaultAssessmentPolicyEnabled
             && boundResultEvidence.entries.length === 0 && openEvidenceConcerns.length === 0 && isProfiledRuleAssessmentProfile(assessmentProfile);
           const assessor = useProfiledRuleAssessor
             ? new ProfiledRuleStepAssessor(assessmentProfile)
@@ -4477,6 +4492,8 @@ export class RunService {
             await bindAssessmentRead(action.metadata.arguments);
           }
           const assessmentInput = {
+            ...(candidate.reviewSnapshot === undefined ? {} : { reviewSnapshot: candidate.reviewSnapshot,
+              reviewContents: await this.reviewArtifactContents(input.actorUserId, input.runId, candidate.reviewSnapshot) }),
             runId: input.runId,
             planId: plan.id,
             step: activeStep,
@@ -4546,6 +4563,16 @@ export class RunService {
             userAuthority,
             workflowEvidenceActions,
           };
+          if (candidate.reviewSnapshot !== undefined && candidate.reviewSnapshot.targets.some(target =>
+            !(assessmentInput.reviewContents ?? []).some(content => content.path === target.path
+              && content.sha256 === target.sha256 && content.content.length > 0))) {
+            throw new AppError("STEP_NOT_COMPLETED", "Current artifact content is unavailable for Runtime-scheduled semantic review", 422, {
+              origin: "execution_diagnostic", reason: "review_content_unavailable", repairExhausted: true,
+              reviewSnapshot: candidate.reviewSnapshot,
+              failedBoundary: executionStallBoundary(candidate.reviewSnapshot,
+                candidate.toolEvidence.flatMap(item => item.resultRef ? [item.resultRef.resultId] : [])),
+            });
+          }
           const assess = async () => assessor.assess(assessmentInput, input.signal, input.emit);
           const assessed = useProfiledRuleAssessor
             ? await this.actions.execute({
@@ -4571,7 +4598,9 @@ export class RunService {
             evidence: boundResultEvidence, candidateDigest: createHash("sha256").update(candidate.output).digest("hex") };
           lastBoundAssessment = boundResultAssessment;
           const admittedAssessment = enforceAdmittedAssessment(assessmentInput, { ...checked, boundResultAssessment });
-          const assessment = assessDecisionBindings({ assessment: admittedAssessment, planId: plan.id, stepId: activeStep.id, ledger: decisionLedger, evidence: evidence.toolCalls });
+          const judgedAssessment = assessDecisionBindings({ assessment: admittedAssessment, planId: plan.id, stepId: activeStep.id, ledger: decisionLedger, evidence: evidence.toolCalls });
+          const assessment = candidate.reviewSnapshot === undefined ? judgedAssessment : { ...judgedAssessment,
+            reviewBinding: { snapshot: candidate.reviewSnapshot, candidateDigest: createHash("sha256").update(candidate.output).digest("hex") } };
           assessedCandidates.set(assessmentSignature, assessment);
           await commitAssessment(assessment, evidence);
           await input.emit({
@@ -4613,6 +4642,7 @@ export class RunService {
         },
       });
       const evidence: StepEvidence = {
+        ...(lastReviewSnapshot === undefined ? {} : { reviewSnapshot: lastReviewSnapshot }),
         candidateOutput: result.output,
         boundResultInputs: lastBoundAssessment?.execution,
         boundResultEvidence: lastBoundAssessment?.evidence,
@@ -4810,7 +4840,11 @@ export class RunService {
         const targetIds = new Set(step.targetIds ?? []);
         const sourceTargets = new Set([...targetIds, ...input.currentPlan!.steps.filter(source => sourceStepIds.has(source.id))
           .flatMap(source => (source.executionBinding.artifactTargets ?? []).filter(target => targetIds.has(target.deliveryTargetId ?? target.id)).map(target => target.id))]);
-        const refs = selectRecoveryResultInputs(availableResults.filter(result => sourceStepIds.has(result.producer.stepId)), sourceTargets).map(result => result.ref);
+        const requiredUploads = [...new Set([...(step.sourceConstraint?.requiredUploadedSourceIds ?? []),
+          ...input.currentPlan!.steps.filter(source => sourceStepIds.has(source.id)
+            && source.executionBinding.targetIds.some(id => targetIds.has(id)))
+            .flatMap(source => source.executionBinding.requiredUploadedSourceIds ?? [])])];
+        const refs = selectRecoveryResultInputs(availableResults.filter(result => sourceStepIds.has(result.producer.stepId)), sourceTargets, requiredUploads).map(result => result.ref);
         const inheritedRefs = input.currentPlan!.steps.filter(source => sourceStepIds.has(source.id)
           && source.executionBinding.targetIds.some(id => targetIds.has(id))).flatMap(source => source.executionBinding.inputResultRefs ?? []);
         return refs.length === 0 && inheritedRefs.length === 0 ? step : { ...step, inputResultRefs: [...new Map([...(step.inputResultRefs ?? []), ...inheritedRefs, ...refs]
@@ -5093,8 +5127,22 @@ export class RunService {
     const error = input.error;
     if (!(error instanceof AppError) || error.code !== "STEP_NOT_COMPLETED"
       || input.planId === undefined || input.stepId === undefined) return false;
-    const failedBoundary = failedBoundaryFromErrorDetails(error.details);
+    let failedBoundary = failedBoundaryFromErrorDetails(error.details);
     if (failedBoundary === undefined || failedBoundary.stepId !== input.stepId) return false;
+    if (asRecord(error.details)?.origin === "execution_diagnostic") {
+      const diagnosticBoundary = failedBoundary;
+      await this.database.transaction(async () => {
+        const state = await this.canonicalStates.get(input.runId);
+        await this.canonicalStates.commit({ expectedRevision: state.revision,
+          state: recordCanonicalExecutionDiagnostic(state, diagnosticBoundary), reason: "execution_stalled" });
+      });
+      await this.appendRunEvent(input.runId, { type: "execution.diagnostic_recorded", data: {
+        stepId: input.stepId, planId: input.planId, failedBoundary,
+        reviewSnapshot: error.details?.reviewSnapshot, reason: error.details?.reason,
+      } });
+      const updated = await this.canonicalStates.get(input.runId);
+      failedBoundary = failedBoundaryFromCanonicalGap(updated.gaps.find(gap => gap.status === "open" && gap.stepId === input.stepId)!);
+    }
     await this.plans.failStep(input.planId, input.stepId, error.message);
     if (input.completedRecoveryActionId !== undefined) {
       await this.actions.resolveRecoveryReview(input.completedRecoveryActionId);
@@ -8561,6 +8609,7 @@ function stepAssessmentSignature(input: {
 
 function assessmentEvidenceSignature(evidence: StepEvidence): Record<string, unknown> {
   return {
+    ...(evidence.reviewSnapshot === undefined ? {} : { reviewSnapshotId: evidence.reviewSnapshot.id }),
     candidateOutput: evidence.candidateOutput.trim(),
     deliveryCandidate: evidence.deliveryCandidate,
     toolCalls: [
@@ -9577,7 +9626,7 @@ function conversationTurnTool(context: ConversationIntentExternalContext): Model
           ],
         },
         ...priorCandidateProperties,
-        effectiveGoal: { type: "string", minLength: 1, maxLength: 2_000, description: "Self-contained requested outcome. Preserve the user's scope; do not add methodology, source metadata, audit or comparison requirements inferred from professional practice." },
+        effectiveGoal: { type: "string", minLength: 1, maxLength: 2_000, description: "Self-contained requested outcome grounded in user messages and accepted choices. Preserve the named subject/scenario. Do not expand complete/full/all into every scenario or output listed by an available Skill or Tool; leave scenario-specific package contents to its workflow. Do not add methodology, source metadata, audit or comparison requirements inferred from professional practice." },
         taskIntent: CONVERSATION_TASK_INTENT_SCHEMA,
         evidenceStrategy: {
           type: "string",
@@ -10375,7 +10424,8 @@ function conversationTurnResolverPrompt(repairFeedback: string | undefined): str
       "Do not interpret an elliptical follow-up in isolation. Rebind corrections, challenges, refinements, and continuations to the concrete prior goal they modify.",
       "An acknowledgement, thanks, or statement that the user will handle the next action is reply-only: naming prior work does not by itself authorize Runtime to execute that work again.",
       "effectiveGoal must be a self-contained description of the outcome Runtime should now deliver; preserve the latest user constraints without requiring imperative wording.",
-      "Preserve the exact requested facts, roles, measures, scope and time in effectiveGoal and every deliverable purpose. Available Skills or source fields describe acquisition options, not permission to narrow the user goal to a provider's scope or replace a requested concept with a related field. A source-specific qualification may be added only when the user requested it or established conversation context requires it.",
+      "Keep effectiveGoal and EACH taskIntent.deliverables[].purpose at the granularity the user supplied. For a named package whose contents the user did not enumerate, describe the requested package without inventing a contents list, including in parentheses or examples. Catalog metadata cannot establish that list. Additional explicitly requested outputs remain separate requested scope; they do not authorize unpacking the package from the catalog. Before submitting, compare every output noun in every purpose and userConstraint with the actual user messages, not just with your effectiveGoal.",
+      "Preserve the exact requested facts, roles, measures, scope and time in effectiveGoal and every deliverable purpose. Available Skills or source fields describe execution options, not permission to expand the goal to the whole catalog, narrow it to a provider's scope, or replace a requested concept with a related field. Keep a requested scenario package as a scenario package instead of enumerating catalog capabilities as mandatory contents. A source-specific qualification may be added only when the user requested it or established conversation context requires it.",
       "Evidence demand is channel-neutral. Do not add public-web, external-source-only, official-site, or database-only restrictions to effectiveGoal unless the user or established context requires them. A requested output format changes delivery, not the domain analysis or data source; capability and workflow selection belong to Planner.",
       "Resolve effectiveGoal, evidenceStrategy, and sourceBinding as one decision. Do not make evidence strategy independent from the task input you selected.",
       "Use evidenceStrategy=none when the requested work can use supplied values, transcript facts, stable general knowledge, or creative content without acquiring outside facts. Comparison, calculation, generation and result assessment do not by themselves require source research; describe the actual missing fact before selecting a source-acquisition strategy.",

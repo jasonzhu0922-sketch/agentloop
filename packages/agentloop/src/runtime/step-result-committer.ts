@@ -37,6 +37,16 @@ export class StepResultCommitter {
     }
     const assessments = await this.plans.assessments(persistedPlan.id);
     const assessment = assessments.filter((item) => item.stepId === step.id).at(-1);
+    if (input.evidence.reviewSnapshot !== undefined) {
+      const snapshot = input.evidence.reviewSnapshot;
+      if (snapshot.purpose !== "delivery_review" || snapshot.identity.runId !== input.runId
+        || snapshot.identity.planId !== persistedPlan.id || snapshot.identity.planVersion !== persistedPlan.version
+        || snapshot.identity.stepId !== step.id || !assessment?.approved
+        || assessment.reviewBinding?.snapshot.id !== snapshot.id
+        || assessment.reviewBinding.candidateDigest !== createHash("sha256").update(input.evidence.candidateOutput).digest("hex")) {
+        throw new AppError("ASSESSMENT_ERROR", "Only the approved current delivery review can publish a Step result", 409);
+      }
+    }
     const contract = step.executionBinding.evaluationContract;
     if (contract !== undefined) {
       assertGoalEvaluationContract(contract, step.successCriteria, step.executionBinding.artifactTargets ?? []);

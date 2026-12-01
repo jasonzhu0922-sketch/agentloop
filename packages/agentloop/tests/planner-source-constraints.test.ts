@@ -294,7 +294,7 @@ test("submit_outcome_plan uses the provider-supported strict schema subset for d
     truncated: false,
   };
   const runId = "run-provider-supported-planning-schema";
-  const tools = [{ name: "computer_write_file", description: "Write a workspace artifact." }, { name: "verify_artifact_acceptance", description: "Verify the requested artifact structure." }];
+  const tools = [{ name: "computer_write_file", description: "Write a workspace artifact." }, { name: "verify_artifact_acceptance", description: "Verify the requested artifact structure." }, { name: "read_source", description: "Read the authorized upload." }];
   const understanding = understandTask({
     objective: "Create a Markdown report from the uploaded design.",
     toolNames: tools.map((tool) => tool.name),

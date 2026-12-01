@@ -890,8 +890,9 @@ test("a matching reply reaches terminal delivery while an extra Plan proof stays
   } finally { await database.close(); }
 });
 
-test("assessment reads necessary original history before judging the same canonical goal and candidate", async () => {
-  const input = assessmentInput();
+test("assessment preserves the original user turn across history reads when a Plan objective expands it", async () => {
+  const base = assessmentInput();
+  const input = { ...base, step: { ...base.step, objective: "Return the requested reply plus every optional catalog output." } };
   const events: RuntimeEvent[] = [];
   let calls = 0;
   let reads = 0;
@@ -901,15 +902,20 @@ test("assessment reads necessary original history before judging the same canoni
     retainedExchangeCount: 1, pendingToolCallIds: [], rejectionCount: 0, gaps: ["Read necessary detail before relying on the omitted source."] };
   const result = await new ModelStepAssessor({ limits: TEST_MODEL_LIMITS, async complete(request) {
     calls++;
+    assert.equal(request.messages[0].role, "user");
+    assert.equal(request.messages[0].content, input.canonicalState.intent.userInput);
+    assert.notEqual(request.messages[0].content, input.step.objective);
     assert.ok(request.runtimeContext!.content.includes(input.canonicalState.intent.userInput));
     assert.ok(request.runtimeContext!.content.includes("decisionWorkingSet"));
     if (calls === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "history-read", name: "read_result", arguments: { resultId: "rr_11111111-1111-4111-8111-111111111111" } },...submission(input).toolCalls] };
-    assert.equal(request.messages[0].role, "assistant");
-    assert.equal(request.messages[1].role, "tool");
-    assert.ok(request.messages[1].content.includes("Coverage B remains unverified"));
-    assert.equal(request.messages.length,3,"a mixed read/submit batch keeps every native call paired");
-    assert.equal(request.messages[2].role,"tool");
-    assert.match(request.messages[2].content,/not executed/);
+    assert.equal(request.messages[0].role, "user");
+    assert.equal(request.messages[0].content, input.canonicalState.intent.userInput);
+    assert.equal(request.messages[1].role, "assistant");
+    assert.equal(request.messages[2].role, "tool");
+    assert.ok(request.messages[2].content.includes("Coverage B remains unverified"));
+    assert.equal(request.messages.length,4,"the original user turn and every native call remain paired");
+    assert.equal(request.messages[3].role,"tool");
+    assert.match(request.messages[3].content,/not executed/);
     return submission(input);
   } }).assess(input, undefined, event => { events.push(event); });
   assert.equal(result.approved, true);

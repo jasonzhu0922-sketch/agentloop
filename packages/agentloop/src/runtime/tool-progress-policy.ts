@@ -1,6 +1,8 @@
 import { canonicalArtifactFormatFamily, isSourceArtifactPath, semanticArtifactFamily } from "../shared/artifact-format.ts";
 import type { ArtifactTarget, StepEvidenceProducerBinding } from "../planning/contracts.ts";
 import type { AgentLoopToolEvidence, ModelToolCall } from "./contracts.ts";
+import type { UploadedSourceSummary } from "./contracts.ts";
+import { matchesCurrentUploadedSource } from "./source-evidence.ts";
 import {
   parseJsonRecord,
   canonicalArtifactAcceptanceVerdict,
@@ -15,6 +17,9 @@ export interface RuntimeToolProgressPolicy {
   readonly targetIds: readonly string[];
   /** Admitted capability/Tool ownership for each Step evidence obligation. */
   readonly evidenceProducers?: readonly StepEvidenceProducerBinding[];
+  /** Current authorized uploads; matched by identity/version, not Tool family. */
+  readonly uploadedSources?: readonly UploadedSourceSummary[];
+  readonly requiredUploadedSourceIds?: readonly string[];
   /** Semantic delivery family such as document, presentation, or audio. */
   readonly expectedArtifactKind?: string;
   /** Exact output format resolved from the admitted task, such as pdf or html. */
@@ -132,6 +137,12 @@ export interface RuntimeStepWorkProductState {
 }
 
 export interface RuntimeStepEvidenceState {
+  readonly sourceEvidence?: readonly {
+    readonly sourceId: string;
+    readonly status: "observed" | "missing" | "version_mismatch";
+    readonly evidenceToolCallIds: readonly string[];
+    readonly reason: string;
+  }[];
   readonly schema: "agentloop.runtimeStepEvidenceState/v1";
   readonly requiredEvidenceKinds: readonly string[];
   readonly satisfiedEvidenceKinds: readonly string[];
@@ -317,6 +328,17 @@ export function deriveRuntimeStepEvidenceState(input: {
         : "The current admitted step evidence obligation is not satisfied by current receipts.", expectedAction: nextAction }));
   return {
     schema: "agentloop.runtimeStepEvidenceState/v1",
+    ...(!policy.requiredUploadedSourceIds?.length ? {} : { sourceEvidence: policy.requiredUploadedSourceIds.map(sourceId => {
+      const matching = input.evidence.filter(item => !item.isError
+        && ["read_source", "materialize_source_file", "extract_source_tables"].includes(item.toolName)
+        && parseJsonRecord(item.result)?.sourceId === sourceId);
+      const current = matching.filter(item => matchesCurrentUploadedSource(item.toolName, item.result, policy.uploadedSources ?? []));
+      return { sourceId, status: current.length > 0 ? "observed" as const : matching.length > 0 ? "version_mismatch" as const : "missing" as const,
+        evidenceToolCallIds: current.map(item => item.toolCallId),
+        reason: current.length > 0 ? "Current upload windows were acquired; semantic sufficiency is assessed separately."
+          : matching.length > 0 ? "The recorded read does not match the current upload identity or integrity."
+          : "No current upload observation is recorded; use an authorized source observation or bound Result." };
+    }) }),
     requiredEvidenceKinds: policy.requiredEvidenceKinds,
     satisfiedEvidenceKinds: [...evidenceKinds.satisfied].sort(),
     caveatedEvidenceKinds: [...evidenceKinds.caveated].sort(),
@@ -366,6 +388,8 @@ export function runtimeStepToolProgressPolicy(
     readonly artifactDeliveryRequired?: boolean;
     readonly workflowEvidenceActions?: readonly RuntimeWorkflowEvidenceAction[];
     readonly evidenceProducers?: readonly StepEvidenceProducerBinding[];
+    readonly uploadedSources?: readonly UploadedSourceSummary[];
+    readonly requiredUploadedSourceIds?: readonly string[];
     readonly scope?: "artifact" | "source" | "generic";
     readonly additionalExploratoryToolNames?: readonly string[];
     readonly additionalEvidenceProducingToolNames?: readonly string[];
@@ -393,6 +417,8 @@ export function runtimeStepToolProgressPolicy(
     // correctly.
     requiredEvidenceKinds: observableRequiredEvidenceKinds,
     targetIds: Object.freeze([...(options.targetIds ?? [])]),
+    ...(options.uploadedSources === undefined ? {} : { uploadedSources: options.uploadedSources }),
+    ...(options.requiredUploadedSourceIds === undefined ? {} : { requiredUploadedSourceIds: options.requiredUploadedSourceIds }),
     ...(options.evidenceProducers === undefined
       ? {}
       : { evidenceProducers: Object.freeze([...options.evidenceProducers]) }),
@@ -638,6 +664,13 @@ function collectPolicyEvidenceKinds(
     }
   }
   applyAdmittedEvidenceProducerBindings(evidence, policy, evidenceKinds);
+  if (policy.requiredUploadedSourceIds?.length && policy.requiredEvidenceKinds.includes("source_summary")
+    && policy.evidenceProducers?.some(producer => producer.evidenceKind === "source_summary" && producer.skillId === undefined)) {
+    const observed = new Set(evidence.filter(item => !item.isError
+      && matchesCurrentUploadedSource(item.toolName, item.result, policy.uploadedSources ?? []))
+      .map(item => parseJsonRecord(item.result)?.sourceId));
+    if (policy.requiredUploadedSourceIds.some(id => !observed.has(id))) evidenceKinds.satisfied.delete("source_summary");
+  }
   const workProduct = classifyWorkProduct(evidence, policy, evidenceKinds);
   if (workProduct.status === "process_artifact_available") {
     for (const kind of NON_DELIVERABLE_ARTIFACT_EVIDENCE_KINDS) {
@@ -669,7 +702,17 @@ function applyAdmittedEvidenceProducerBindings(
     const producers = policy.evidenceProducers.filter((producer) => producer.evidenceKind === kind);
     for (const item of evidence) {
       if (item.isError) continue;
-      const eligible = producers.filter((producer) => producer.resolvedToolNames.includes(item.toolName));
+      const neutralUpload = kind === "source_summary" && policy.uploadedSources !== undefined
+        && !policy.workflowEvidenceActions.some(action => action.producesEvidenceKinds.includes(kind))
+        && producers.some(producer => producer.skillId === undefined)
+        && matchesCurrentUploadedSource(item.toolName, item.result, policy.uploadedSources);
+      const eligible: readonly StepEvidenceProducerBinding[] = neutralUpload ? [{ evidenceKind: "source_summary", capabilityId: "uploaded_source_read", resolvedToolNames: [item.toolName] }]
+        : producers.filter((producer) => producer.resolvedToolNames.includes(item.toolName));
+      // With a concrete upload contract, the source reader cannot satisfy it
+      // using another upload or an obsolete version, even if its name matches.
+      if (kind === "source_summary" && ["read_source", "materialize_source_file", "extract_source_tables"].includes(item.toolName)
+        && policy.uploadedSources?.length
+        && !matchesCurrentUploadedSource(item.toolName, item.result, policy.uploadedSources)) continue;
       if (eligible.length === 0) continue;
       for (const record of runtimeEvidenceRecordsFromToolResult(item.result)) {
         if (!trustedWorkflowEvidenceRecord(item, record)) continue;
@@ -1609,10 +1652,9 @@ function artifactKindMatchesExpected(actual: string, expected: string): boolean 
   const normalizedExpected = normalizeArtifactKind(expected);
   if (normalizedActual === normalizedExpected) return true;
   if (normalizedExpected === "document") {
-    return normalizedActual === "word"
-      || normalizedActual === "pdf"
-      || normalizedActual === "markdown"
-      || normalizedActual === "html"
+    return normalizedActual === "spreadsheet"
+      || normalizedActual === "presentation"
+      || isDocumentFormat(normalizedActual)
       || normalizedActual === "generic_file";
   }
   if (normalizedExpected === "code") {
@@ -1633,11 +1675,7 @@ function artifactPathMatchesExpectedKind(path: string, expected: string): boolea
     case "html":
       return extension === ".html" || extension === ".htm";
     case "document":
-      return extension === ".pdf"
-        || canonicalArtifactFormatFamily(extension) === "word"
-        || extension === ".md"
-        || extension === ".markdown"
-        || extension === ".txt";
+      return isDocumentFormat(extension);
     case "word":
       return canonicalArtifactFormatFamily(extension) === "word";
     case "presentation":
@@ -1653,6 +1691,12 @@ function artifactPathMatchesExpectedKind(path: string, expected: string): boolea
     default:
       return false;
   }
+}
+
+/** Broad document membership is independent of concrete format equivalence. */
+function isDocumentFormat(format: string): boolean {
+  return ["word", "pdf", "ppt", "pptx", "txt", "markdown", "xls", "xlsx", "csv", "html"]
+    .includes(canonicalArtifactFormatFamily(format));
 }
 
 function normalizeArtifactKind(kind: string): string {

@@ -20,6 +20,32 @@ import { ToolRegistry } from "../src/tools/tool-registry.ts";
 const require = createRequire(import.meta.url);
 const JSZip = require("jszip") as { new(): { file(path: string, content: string): unknown; generateAsync(options: { type: "nodebuffer" }): Promise<Buffer> } };
 
+test("broad document targets admit the same physical formats and explicit receipt kinds", () => {
+  for (const format of ["doc", "docx", "pdf", "ppt", "pptx", "txt", "md", "markdown", "xls", "xlsx", "csv", "html", "htm"]) {
+    for (const artifactKind of [undefined, format, ...(format === "xlsx" ? ["spreadsheet", "excel"] : format === "pptx" ? ["presentation"] : [])]) {
+      const artifact = { path: `outputs/report.${format}`, ...(artifactKind === undefined ? {} : { artifactKind }) };
+      assert.equal(artifactMatchesExpectedKind(artifact, "document"), true, JSON.stringify(artifact));
+      assert.equal(artifactMatchesExpectedTarget(artifact, "document"), true);
+      assert.equal(artifactMatchesExpectedTarget(artifact, "document", "pdf"), format === "pdf");
+    }
+  }
+  for (const path of ["unknown.bin", "unknown", "unknown.document", "unknown.spreadsheet", "unknown.presentation", "script.py", "image.png", "audio.wav"]) {
+    assert.equal(artifactMatchesExpectedTarget({ path }, "document"), false, path);
+  }
+  // Preserve metadata authority, including legacy generic_file receipts.
+  assert.equal(artifactMatchesExpectedTarget({ path: "unknown.bin", artifactKind: "generic_file" }, "document"), true);
+  assert.equal(artifactMatchesExpectedTarget({ path: "report.xlsx", artifactKind: "image" }, "document"), false);
+  for (const kind of ["spreadsheet", "presentation"]) {
+    for (const format of ["docx", "pdf", "txt", "xls", "ppt"]) {
+      assert.equal(artifactMatchesExpectedTarget({ path: `report.${format}` }, kind), false);
+    }
+  }
+  // Broad membership does not introduce new concrete format aliases.
+  for (const [actual, expected] of [["xls", "xlsx"], ["xlsx", "xls"], ["ppt", "pptx"], ["pptx", "ppt"]]) {
+    assert.equal(artifactMatchesExpectedTarget({ path: `report.${actual}`, artifactKind: actual }, "document", expected), false);
+  }
+});
+
 test("code artifacts are classified by source extension while generic files stay distinct", () => {
   assert.equal(artifactMatchesExpectedKind({ path: "player.py", artifactKind: "code" }, "code"), true);
   assert.equal(artifactMatchesExpectedKind({ path: "player.java", artifactKind: "generic_file" }, "code"), true);

@@ -640,6 +640,7 @@ export interface ToolEvidence {
 }
 
 export interface StepEvidence {
+  readonly reviewSnapshot?: import("../runtime/step-lifecycle.ts").StepReviewSnapshot;
   readonly candidateOutput: string;
   readonly boundResultInputs?: import("../runtime/bound-result-preparation.ts").BoundResultPreparation;
   readonly boundResultEvidence?: import("../runtime/bound-result-preparation.ts").BoundResultPreparation;
@@ -760,6 +761,11 @@ export type AssessmentProfileId =
 export type AssessmentMethod = "rule" | "model";
 
 export interface SkillComplianceAssessment {
+  /** Runtime-bound review approval identity, never supplied by the model. */
+  readonly reviewBinding?: {
+    readonly snapshot: import("../runtime/step-lifecycle.ts").StepReviewSnapshot;
+    readonly candidateDigest: string;
+  };
   readonly evaluationContractDigest?: string;
   readonly id: string;
   readonly planId: string;
@@ -790,6 +796,10 @@ export interface Planner {
 }
 
 export interface StepAssessmentInput {
+  readonly reviewSnapshot?: import("../runtime/step-lifecycle.ts").StepReviewSnapshot;
+  readonly reviewContents?: readonly {
+    readonly path: string; readonly sha256: string; readonly content: string; readonly truncated: boolean;
+  }[];
   readonly runId: string;
   readonly planId: string;
   readonly step: PlanStep;

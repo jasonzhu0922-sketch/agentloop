@@ -126,7 +126,18 @@ export interface DocxPreviewRun {
 }
 export interface DocxPreviewTable {
   readonly type: "table";
-  readonly rows: readonly { readonly cells: readonly { readonly blocks: readonly DocxPreviewBlock[] }[] }[];
+  readonly columnWidthsTwips?: readonly number[];
+  readonly widthTwips?: number;
+  readonly rows: readonly { readonly minHeightTwips?: number; readonly cells: readonly DocxPreviewTableCell[] }[];
+}
+export interface DocxPreviewTableCell {
+  readonly blocks: readonly DocxPreviewBlock[];
+  readonly colSpan?: number;
+  readonly rowSpan?: number;
+  readonly mergeContinuation?: boolean;
+  readonly widthTwips?: number;
+  readonly verticalAlign?: "top" | "center" | "bottom";
+  readonly background?: string;
 }
 export interface DocxPreviewImage {
   readonly type: "image";
@@ -596,7 +607,7 @@ function xmlAttribute(attrs: string, name: string): string | undefined {
   return new RegExp(`(?:^|\\s)${name.replace(":", "\\:")}="([^"]*)"`).exec(attrs)?.[1];
 }
 
-function parseDocxBlocks(xml: string, orderedByNumId: ReadonlyMap<number, boolean> = new Map(), relationships: ReadonlyMap<string, string> = new Map(), binaryFiles: ReadonlyMap<string, Buffer> = new Map()): DocxPreviewBlock[] {
+function parseDocxBlocks(xml: string, orderedByNumId: ReadonlyMap<number, boolean> = new Map(), relationships: ReadonlyMap<string, string> = new Map(), binaryFiles: ReadonlyMap<string, Buffer> = new Map(), preserveEmptyParagraphs = false): DocxPreviewBlock[] {
   const body = /<w:body\b[\s\S]*?<\/w:body>/.exec(xml)?.[0] ?? xml;
   const blocks: DocxPreviewBlock[] = [];
   for (const match of body.matchAll(/<w:tbl\b[\s\S]*?<\/w:tbl>|<w:p\b[\s\S]*?<\/w:p>/g)) {
@@ -604,7 +615,7 @@ function parseDocxBlocks(xml: string, orderedByNumId: ReadonlyMap<number, boolea
     if (block.startsWith("<w:tbl")) blocks.push(parseDocxTable(block, orderedByNumId, relationships, binaryFiles));
     else {
       const paragraph = parseDocxParagraph(block, orderedByNumId);
-      if (paragraph.runs.length > 0) blocks.push(paragraph);
+      if (paragraph.runs.length > 0 || preserveEmptyParagraphs) blocks.push(paragraph);
       blocks.push(...parseDocxImages(block, relationships, binaryFiles));
     }
   }
@@ -612,10 +623,50 @@ function parseDocxBlocks(xml: string, orderedByNumId: ReadonlyMap<number, boolea
 }
 
 function parseDocxTable(xml: string, orderedByNumId: ReadonlyMap<number, boolean>, relationships: ReadonlyMap<string, string>, binaryFiles: ReadonlyMap<string, Buffer>): DocxPreviewTable {
-  const rows = [...xml.matchAll(/<w:tr\b[\s\S]*?<\/w:tr>/g)].map((rowMatch) => ({
-    cells: [...(rowMatch[0] ?? "").matchAll(/<w:tc\b[\s\S]*?<\/w:tc>/g)].map((cellMatch) => ({ blocks: parseDocxBlocks(cellMatch[0] ?? "", orderedByNumId, relationships, binaryFiles) })),
-  }));
-  return { type: "table", rows };
+  const positive = (value: string | undefined): number | undefined => {
+    const n = Number(value); return Number.isSafeInteger(n) && n > 0 && n <= 100_000 ? n : undefined;
+  };
+  const grid = /<w:tblGrid\b[\s\S]*?<\/w:tblGrid>/.exec(xml)?.[0] ?? "";
+  const columnWidthsTwips = [...grid.matchAll(/<w:gridCol\b([^>]*)\/?>/g)].map(m => positive(xmlAttribute(m[1] ?? "", "w:w")) ?? 0);
+  const tableProps = /<w:tblPr\b[\s\S]*?<\/w:tblPr>/.exec(xml)?.[0] ?? "";
+  const widthAttrs = /<w:tblW\b([^>]*)\/?>/.exec(tableProps)?.[1] ?? "";
+  const widthTwips = xmlAttribute(widthAttrs, "w:type") === "dxa" ? positive(xmlAttribute(widthAttrs, "w:w")) : undefined;
+  type MutableCell = { -readonly [K in keyof DocxPreviewTableCell]: DocxPreviewTableCell[K] };
+  let active = new Map<number, { cell: MutableCell; span: number }>();
+  const rows = [...xml.matchAll(/<w:tr\b[\s\S]*?<\/w:tr>/g)].map(rowMatch => {
+    const rowXml = rowMatch[0], cells: MutableCell[] = [];
+    const rowProps = /<w:trPr\b[\s\S]*?<\/w:trPr>/.exec(rowXml)?.[0] ?? "";
+    const heightAttrs = /<w:trHeight\b([^>]*)\/?>/.exec(rowProps)?.[1] ?? "";
+    const minHeightTwips = positive(xmlAttribute(heightAttrs, "w:val"));
+    const next = new Map<number, { cell: MutableCell; span: number }>();
+    let column = positive(/<w:gridBefore\b[^>]*\bw:val="(\d+)"/.exec(rowProps)?.[1]) ?? 0;
+    if (column > 0) cells.push({ blocks: [], colSpan: column });
+    for (const match of rowXml.matchAll(/<w:tc\b[\s\S]*?<\/w:tc>/g)) {
+      const cellXml = match[0], props = /<w:tcPr\b[\s\S]*?<\/w:tcPr>/.exec(cellXml)?.[0] ?? "";
+      const colSpan = Math.min(512, positive(/<w:gridSpan\b[^>]*\bw:val="(\d+)"/.exec(props)?.[1]) ?? 1);
+      const mergeTag = /<w:vMerge\b([^>]*)\/?>/.exec(props);
+      const merge = mergeTag ? xmlAttribute(mergeTag[1] ?? "", "w:val") ?? "continue" : undefined;
+      const v = /<w:vAlign\b[^>]*\bw:val="(\w+)"/.exec(props)?.[1];
+      const background = /<w:shd\b[^>]*\bw:fill="([a-fA-F0-9]{6})"/.exec(props)?.[1];
+      const cw = /<w:tcW\b([^>]*)\/?>/.exec(props)?.[1] ?? "";
+      const cellWidth = xmlAttribute(cw, "w:type") === "dxa" ? positive(xmlAttribute(cw, "w:w")) : undefined;
+      const cell: MutableCell = { blocks: parseDocxBlocks(cellXml, orderedByNumId, relationships, binaryFiles, true),
+        ...(colSpan === 1 ? {} : { colSpan }), ...(cellWidth ? { widthTwips: cellWidth } : {}),
+        ...(["top", "center", "bottom"].includes(v ?? "") ? { verticalAlign: v as "top" | "center" | "bottom" } : {}),
+        ...(background ? { background } : {}) };
+      const previous = active.get(column);
+      if (merge === "continue" && previous?.span === colSpan && cell.blocks.every(block => block.type === "paragraph" && block.runs.every(run => !run.text.trim()))) {
+        cell.mergeContinuation = true;
+        previous.cell.rowSpan = (previous.cell.rowSpan ?? 1) + 1;
+        next.set(column, previous);
+      } else if (merge === "restart") next.set(column, { cell, span: colSpan });
+      // A malformed continuation with content or mismatched span stays visible.
+      cells.push(cell); column += colSpan;
+    }
+    active = next;
+    return { cells, ...(minHeightTwips ? { minHeightTwips } : {}) };
+  });
+  return { type: "table", rows, ...(columnWidthsTwips.length && columnWidthsTwips.every(n => n > 0) ? { columnWidthsTwips } : {}), ...(widthTwips ? { widthTwips } : {}) };
 }
 
 function parseDocxImages(xml: string, relationships: ReadonlyMap<string, string>, binaryFiles: ReadonlyMap<string, Buffer>): DocxPreviewImage[] {

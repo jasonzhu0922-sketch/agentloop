@@ -73,7 +73,7 @@ export class AssessmentEvidenceReferences {
     const context = (ref: string, kind: Source["kind"] = "context") => add(ref, { canonicalReference: ref, kind });
     context("candidateOutput"); context("canonicalIntent");
     for (const key of ["currentDecisionView", "decisionWorkingSet", "confirmedResponseMemory", "currentTurnMemoryCommit",
-      "runtimeCapabilitySnapshot", "runtimeSkillCatalog", "runtimeCapabilityInventory"] as const) if (input[key]) context(key);
+      "runtimeCapabilitySnapshot", "runtimeSkillCatalog", "runtimeCapabilityInventory", "reviewSnapshot", "reviewContents"] as const) if (input[key]) context(key);
     for (const id of input.confirmedResponseMemory?.memoryRevisionIds ?? []) context(id, "memory");
     const authority = input.userAuthority ?? buildUserAuthorityContext({ userInput: input.canonicalState.intent.userInput,
       intent: input.canonicalState.intent, decisionLedger: input.decisionLedger });
