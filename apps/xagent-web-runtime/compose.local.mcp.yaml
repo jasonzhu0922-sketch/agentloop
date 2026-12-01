@@ -1,0 +1,60 @@
+services:
+  loop:
+    environment:
+      AGENTLOOP_MCP_SOCKET: /mcp-ipc/mcp.sock
+    volumes:
+      - loop-mcp-ipc:/mcp-ipc:ro
+    depends_on:
+      loop-mcp-adapter:
+        condition: service_healthy
+
+  loop-mcp-adapter:
+    build:
+      context: ../../apps/xagent-web-runtime/mcp-adapter
+      args:
+        XAGENT_RUNTIME_IMAGE: ${AGENTLOOP_LOCAL_XAGENT_IMAGE:?set the existing XAgent Runtime image}
+    image: ${AGENTLOOP_LOCAL_MCP_IMAGE:-agentloop-xagent-mcp:local}
+    env_file:
+      - path: ${AGENTLOOP_LOCAL_MCP_ENV:?set the adapter configuration file}
+        format: raw
+    environment:
+      AGENTLOOP_MCP_SOCKET: /mcp-ipc/mcp.sock
+      AGENTLOOP_MCP_RUNTIME_CREDENTIAL_FILE: /run/secrets/runtime_credential
+      AGENTLOOP_MCP_OPS_SERVICE_TOKEN_FILE: /run/secrets/mcp_ops_service_token
+      AGENTLOOP_MCP_GATEWAY_SERVICE_TOKEN_FILE: /run/secrets/gateway_service_token
+      AGENTLOOP_MCP_CREDENTIAL_KEY_FILE: /run/secrets/mcp_credential_key
+    secrets:
+      - runtime_credential
+      - mcp_ops_service_token
+      - gateway_service_token
+      - mcp_credential_key
+    volumes:
+      - loop-mcp-ipc:/mcp-ipc
+    networks:
+      - xagent-mcp
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=64m
+    init: true
+    healthcheck:
+      test: [CMD, test, -S, /mcp-ipc/mcp.sock]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+
+volumes:
+  loop-mcp-ipc:
+
+secrets:
+  mcp_ops_service_token:
+    file: ${AGENTLOOP_LOCAL_MCP_OPS_SERVICE_TOKEN_FILE:?set the XAgent MCP service credential path}
+  mcp_credential_key:
+    file: ${AGENTLOOP_LOCAL_MCP_CREDENTIAL_KEY_FILE:?set the existing Run credential broker key path}
+
+networks:
+  xagent-mcp:
+    external: true
+    name: ${AGENTLOOP_LOCAL_MCP_NETWORK:?set the existing XAgent Hub and Ops network}

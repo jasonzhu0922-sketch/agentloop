@@ -12,9 +12,15 @@ export type PublishedArtifact = {
   size: number
   zone: 'final_product'
 }
+export type McpReceipt = {
+  invocationId: string
+  toolName: string
+  outcome: string
+  receiptStatus: 'recorded' | 'failed' | 'not_required'
+}
 export type Outcome = {
   status: 'succeeded' | 'failed' | 'cancelled' | 'blocked'
-  result?: { response: string; artifacts?: readonly PublishedArtifact[] }
+  result?: { response: string; artifacts?: readonly PublishedArtifact[]; mcpReceipts?: readonly McpReceipt[] }
   error?: { code: string; message: string }
 }
 
@@ -239,11 +245,15 @@ export class HubRuntime {
   async outcome(claim: Claim, outcome: Outcome, sequence: number, signal: AbortSignal) {
     const { result, ...terminal } = outcome
     const artifacts = result?.artifacts
+    const mcpReceipts = result?.mcpReceipts
+    const context = {
+      ...(artifacts?.length ? { current_turn_artifact_previews: artifacts } : {}),
+      ...(mcpReceipts?.length ? { mcp_invocation_receipts: mcpReceipts } : {}),
+    }
     const receipt = await this.#json('POST', `/runs/${claim.runId}/outcomes`, {
       ...claim.holder, ...terminal, last_producer_sequence: sequence,
-      ...(result ? { result: { response: result.response, ...(artifacts?.length ? {
-        context: { current_turn_artifact_previews: artifacts },
-      } : {}) } } : {}),
+      ...(result ? { result: { response: result.response,
+        ...(Object.keys(context).length ? { context } : {}) } } : {}),
       ...(artifacts?.length ? { worker_outcome: { terminal_payload: { event: 'agent_end', status: outcome.status } } } : {}),
     }, `outcome-${claim.runId}-${claim.holder.fencing_token}`, signal)
     if (receipt?.run_id !== claim.runId || receipt.status !== outcome.status) throw invalid()

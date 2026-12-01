@@ -1,8 +1,10 @@
 # AgentLoop Web Runtime
 
-本服务通过 XAgent Hub 的 Runtime v1 协议认领 `loop`（AgentLoop）的 Run。`web` 由 XAgent Runtime 处理。当前实现覆盖文本会话、冻结历史、版本化附件、已提交产物和取消。PPT制作支持在 Web 明确选中 `pptx` 后，从对话文本新建演示文稿。其他 Skill、MCP、人工交互及需要恢复状态的任务返回明确的阻塞状态。模型从受信的 Run 读取模型凭据。
+本服务通过 XAgent Hub 的 Runtime v1 协议认领 `loop`（AgentLoop）的 Run。`web` 由 XAgent Runtime 处理。当前实现覆盖文本会话、冻结历史、版本化附件、已提交产物和取消。PPT制作支持在 Web 明确选中 `pptx` 后从对话文本新建演示文稿。启用 MCP 适配器后，文本任务可直接调用本次 Run 已授权的 MCP 工具。模型从受信的 Run 读取模型凭据。
 
 PPT制作根据 Hub 冻结的选择确定 Skill，校验版本、ZIP 摘要及 `scripts/render_pptx.py` 执行资格。模型根据手册生成演示文稿内容，Runtime 通过本机 Unix socket 调用专用脚本容器。容器使用独立临时目录、只读镜像文件系统和禁用网络的 Docker 配置。Runtime 核对脚本回执、页数、文件版本与摘要，将通过验收的文件上传并绑定到当前 Hub Run。用户在 Web 选择技能后只需描述演示文稿内容。
+
+MCP 适配器在私有 Unix socket 上接收 Run 标识和工具参数，每次调用前通过 Hub 重新校验租约、执行代际与冻结授权。与本机 XAgent Runtime 同版本的工具目录、工具网关、安全策略和 MCP 执行库负责校验、Ops 预留、调用和登记回执。AgentLoop 将原生调用 ID 和回执状态写入 Run 的 `result.context.mcp_invocation_receipts`。选定连接器的任务必须获得真实调用结果和已确认回执才能成功。结果不明、回执未确认、MCP 人工交互及 Skill 内嵌 MCP 由 Runtime 明确报告。
 
 ## 本机 Docker 验收
 
@@ -36,6 +38,8 @@ PPT制作根据 Hub 冻结的选择确定 Skill，校验版本、ZIP 摘要及 `
    ```
 
    本机 XAgent 使用平台模型凭据时，将对应模型密钥再通过 `AGENTLOOP_LOCAL_SHARED_MODEL_KEY_FILE` 提供，并追加 Compose 文件 `apps/xagent-web-runtime/compose.local.shared-model.yaml`。Runtime 先验证 Hub 发来的 Run 身份，只在 Hub 明确返回空的员工模型密钥时使用该平台密钥。
+
+   MCP 联调时追加 Compose 文件 `apps/xagent-web-runtime/compose.local.mcp.yaml` 并构建 `loop-mcp-adapter`。设置 `AGENTLOOP_LOCAL_XAGENT_IMAGE` 为本机已运行的 XAgent Runtime 镜像，`AGENTLOOP_LOCAL_MCP_NETWORK` 为能访问已有 Hub、Ops 和 Redis 的网络。用 `AGENTLOOP_LOCAL_MCP_ENV` 指向私有 env 文件，提供现有 XAgent 的 Hub、Ops、连接器端点策略和 Redis 配置。沿用现有 Run 凭据与网关凭据，另由 `AGENTLOOP_LOCAL_MCP_OPS_SERVICE_TOKEN_FILE`、`AGENTLOOP_LOCAL_MCP_CREDENTIAL_KEY_FILE` 提供现有 Ops MCP 服务令牌和 Run 凭据存储密钥路径。
 
 5. 用既有测试用户通过 Hub 的 `/api/v1/agents/loop` 会话和 Run 接口创建任务，检查认领实例、终态、原会话及文件回执。再在同一套本机 Docker 环境用共用 Web 分别选择 XAgent 和 AgentLoop，核对会话所属 Agent。Skill 和 MCP 验收依赖 Hub 已为该 Run 授权的同版本业务资源。
 

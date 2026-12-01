@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { AppDatabase, LlmProviderRegistry, RunService, SkillService } from '@zhujun/agentloop'
 import { executeFileSkill } from './file-skill.ts'
 import { identifier, MAX_RUN_FILE_BYTES, object, positiveInteger, text, type Checkout, type HubRuntime, type Outcome, type Payload, type PublishedArtifact } from './hub.ts'
+import { executeMcpRun, type McpConnection } from './mcp.ts'
 import { bindPresentationSkill, parsePresentationSource, presentationSourceTool, type PresentationSandbox } from './presentation.ts'
 import { readFrozenSkills, verifySelectedSkill } from './skill-scope.ts'
 import { RunBlocked, type Execute } from './worker.ts'
@@ -50,9 +51,12 @@ function readRun({ grant, run }: Checkout) {
   const presentation = bindPresentationSkill(skillScope)
   const directText = admittedTextReply(evidence, message)
   const capabilities = requireList(catalog.capabilities)
-  if (scope.policy_version !== 2 || scope.mode !== 'auto' || requireList(scope.server_ids).length
-    || (capabilities.length > 0 && !directText && !presentation) || evidence.mcp_result_projection !== undefined
-    || evidence.direct_answer_kind === 'inline_html_card') {
+  const serverIds = requireList(scope.server_ids)
+  const useMcp = scope.mode === 'selected' || evidence.mcp_result_projection !== undefined
+    || (capabilities.length > 0 && !directText && !presentation)
+  if (scope.policy_version !== 2 || (scope.mode !== 'auto' && scope.mode !== 'selected')
+    || (scope.mode === 'auto' ? serverIds.length > 0 : serverIds.length === 0)
+    || (presentation && useMcp) || evidence.direct_answer_kind === 'inline_html_card') {
     throw new RunBlocked('RUN_MCP_ADAPTER_REQUIRED', '本次任务需要 XAgent MCP 执行适配。')
   }
   const frozenFiles = requireList(snapshot.files).map(object)
@@ -79,7 +83,7 @@ function readRun({ grant, run }: Checkout) {
     return { role: entry.role, content: text(entry.content).slice(0, 4_000) }
   })
   return {
-    modelId, message, history, files, presentation,
+    modelId, message, history, files, presentation, useMcp,
     actor: text(run.user_id), conversationId: identifier(run.conversation_id),
   }
 }
@@ -95,6 +99,7 @@ export function createEngine(config: {
   resolveKey: ModelCredential
   files: Pick<HubRuntime, 'readInput' | 'publishArtifact'> & Partial<Pick<HubRuntime, 'readSkillPackage'>>
   presentationSandbox?: Pick<PresentationSandbox, 'instructions' | 'render'>
+  mcp?: McpConnection
 }): Execute {
   // Only the per-Run credential is made available to the model registry.
   // Reject literal keys throughout the model configuration.
@@ -110,7 +115,9 @@ export function createEngine(config: {
   const available = LlmProviderRegistry.fromConfigObject(config.models, {})
   const modelCatalog = available.modelCatalog()
   return async (checkout, signal): Promise<Outcome> => {
-    const { actor, conversationId, modelId, message, history, files, presentation } = readRun(checkout)
+    const { actor, conversationId, modelId, message, history, files, presentation, useMcp } = readRun(checkout)
+    if (useMcp && !config.mcp) throw new RunBlocked('RUN_MCP_ADAPTER_REQUIRED', '本次任务需要 XAgent MCP 执行适配。')
+    if (useMcp && files.length) throw new RunBlocked('RUN_MCP_INPUT_UNSUPPORTED', '此 MCP 执行入口还不支持附带文件。')
     const providerMatches = modelCatalog.filter(model => model.providerModel === modelId)
     const modelKey = modelCatalog.find(model => model.key === modelId)?.key
       ?? (providerMatches.length === 1 ? providerMatches[0]!.key : undefined)
@@ -118,12 +125,13 @@ export function createEngine(config: {
     const key = await config.resolveKey(checkout, signal)
     signal.throwIfAborted()
     const models = LlmProviderRegistry.fromConfigObject(config.models, { XAGENT_RUN_MODEL_KEY: key })
+    const input = formatInput(message, history)
+    if (useMcp && config.mcp) return await executeMcpRun(config.mcp, checkout.claim, models.create(modelKey), input, signal)
     const root = await mkdtemp(join(config.workspaceRoot, 'run-'))
     let database: AppDatabase | undefined
     try {
       const workspaceRoot = join(root, 'workspace')
       await mkdir(workspaceRoot, { mode: 0o700 })
-      const input = formatInput(message, history)
       if (presentation) {
         const sandbox = config.presentationSandbox
         if (!sandbox || !config.files.readSkillPackage) throw new RunBlocked('RUN_SKILL_SANDBOX_UNAVAILABLE', 'PPT Skill 脚本执行服务未配置。')

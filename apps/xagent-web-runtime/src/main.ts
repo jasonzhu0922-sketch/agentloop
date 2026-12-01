@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { createEngine } from './engine.ts'
 import { modelCredentialResolver } from './credentials.ts'
 import { HubError, HubRuntime, object, positiveInteger } from './hub.ts'
+import { XAgentMcp } from './mcp.ts'
 import { PresentationSandbox } from './presentation.ts'
 import { runWorker } from './worker.ts'
 
@@ -25,6 +26,7 @@ async function main() {
   const localDocker = process.env.XAGENT_RUNTIME_LOCAL_DOCKER === '1'
   const sharedKeyFile = process.env.XAGENT_RUNTIME_SHARED_MODEL_KEY_FILE
   const skillSocket = process.env.AGENTLOOP_SKILL_SANDBOX_SOCKET
+  const mcpSocket = process.env.AGENTLOOP_MCP_SOCKET
   const workspaceRoot = resolve(process.env.XAGENT_RUNTIME_WORKDIR ?? './data/xagent-web-runtime')
   await mkdir(workspaceRoot, { recursive: true, mode: 0o700 })
   const config = object(JSON.parse(await readFile(required('XAGENT_RUNTIME_MODEL_CONFIG'), 'utf8')))
@@ -37,6 +39,7 @@ async function main() {
   const execute = createEngine({
     workspaceRoot, models: config, files: hub,
     ...(skillSocket ? { presentationSandbox: new PresentationSandbox(skillSocket) } : {}),
+    ...(mcpSocket ? { mcp: new XAgentMcp(mcpSocket) } : {}),
     resolveKey: modelCredentialResolver({
       url, localDocker, serviceToken: await secret('XAGENT_RUNTIME_GATEWAY_SERVICE_TOKEN'),
       sharedModelKey: sharedKeyFile ? (await readFile(sharedKeyFile, 'utf8')).trim() : undefined,
