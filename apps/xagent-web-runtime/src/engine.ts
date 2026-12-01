@@ -2,9 +2,10 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { AppDatabase, LlmProviderRegistry, RunService, SkillService } from '@zhujun/agentloop'
+import { executeFileSkill } from './file-skill.ts'
 import { identifier, MAX_RUN_FILE_BYTES, object, positiveInteger, text, type Checkout, type HubRuntime, type Outcome, type Payload, type PublishedArtifact } from './hub.ts'
-import { bindPresentationSkill, presentationAcceptanceProvider, type PresentationSandbox } from './presentation.ts'
-import { readFrozenSkills } from './skill-scope.ts'
+import { bindPresentationSkill, parsePresentationSource, presentationSourceTool, type PresentationSandbox } from './presentation.ts'
+import { readFrozenSkills, verifySelectedSkill } from './skill-scope.ts'
 import { RunBlocked, type Execute } from './worker.ts'
 
 type ModelCredential = (checkout: Checkout, signal: AbortSignal) => Promise<string>
@@ -45,6 +46,7 @@ function readRun({ grant, run }: Checkout) {
     throw new RunBlocked('RUN_INPUT_MISMATCH', 'Hub 的运行输入和授权清单不一致。')
   }
   const skillScope = readFrozenSkills(identifier(run.id), grant, connectorScope, evidence.retained_skill_packages)
+  verifySelectedSkill(context, skillScope)
   const presentation = bindPresentationSkill(skillScope)
   const directText = admittedTextReply(evidence, message)
   const capabilities = requireList(catalog.capabilities)
@@ -92,7 +94,7 @@ export function createEngine(config: {
   models: Payload
   resolveKey: ModelCredential
   files: Pick<HubRuntime, 'readInput' | 'publishArtifact'> & Partial<Pick<HubRuntime, 'readSkillPackage'>>
-  presentationSandbox?: Pick<PresentationSandbox, 'instructions' | 'tool'>
+  presentationSandbox?: Pick<PresentationSandbox, 'instructions' | 'render'>
 }): Execute {
   // Only the per-Run credential is made available to the model registry.
   // Reject literal keys throughout the model configuration.
@@ -117,41 +119,39 @@ export function createEngine(config: {
     signal.throwIfAborted()
     const models = LlmProviderRegistry.fromConfigObject(config.models, { XAGENT_RUN_MODEL_KEY: key })
     const root = await mkdtemp(join(config.workspaceRoot, 'run-'))
-    const database = new AppDatabase(join(root, 'engine.sqlite'))
+    let database: AppDatabase | undefined
     try {
       const workspaceRoot = join(root, 'workspace')
       await mkdir(workspaceRoot, { mode: 0o700 })
-      const skills = new SkillService(database)
-      const sandbox = config.presentationSandbox
-      const renderedDigests = new Set<string>()
-      let presentationTool: ReturnType<PresentationSandbox['tool']> | undefined
+      const input = formatInput(message, history)
       if (presentation) {
+        const sandbox = config.presentationSandbox
         if (!sandbox || !config.files.readSkillPackage) throw new RunBlocked('RUN_SKILL_SANDBOX_UNAVAILABLE', 'PPT Skill 脚本执行服务未配置。')
         const content = await config.files.readSkillPackage(checkout.claim, presentation, signal)
-        const input = { content, binding: presentation }
-        const instructions = await sandbox.instructions(input, signal).catch(() => {
+        const packageInput = { content, binding: presentation }
+        const instructions = await sandbox.instructions(packageInput, signal).catch(() => {
           signal.throwIfAborted()
           throw new RunBlocked('RUN_SKILL_SANDBOX_UNAVAILABLE', 'PPT Skill 手册暂时无法读取。')
         })
-        await skills.create(actor, {
-          name: 'pptx', description: '本次 Hub 明确选中的 PPT制作 Skill。用 render_xagent_presentation 从对话内容制作可下载的 PowerPoint 演示文稿。',
-          instructions: '这次执行通过 render_xagent_presentation 直接提交完整内容源 JSON 并运行已批准的脚本。该工具接管下文的内容源保存和渲染。成功后使用 verify_artifact_acceptance 登记返回的真实 .pptx 路径并完成交付。\n\n' + instructions,
+        return await executeFileSkill({
+          claim: checkout.claim, workspaceRoot, model: models.create(modelKey), input, instructions,
+          tool: presentationSourceTool, parse: parsePresentationSource,
+          render: (submission, executionSignal) => sandbox.render(packageInput, submission, executionSignal),
+          files: config.files, signal,
         })
-        presentationTool = sandbox.tool(input, signal, sha256 => { renderedDigests.add(sha256) })
       }
+      database = new AppDatabase(join(root, 'engine.sqlite'))
+      const skills = new SkillService(database)
       const runs = new RunService({
         database,
         skills,
-        ...(presentationTool ? { tools: [presentationTool], acceptanceProviders: [presentationAcceptanceProvider(renderedDigests)] } : {}),
         modelFactory: (retry) => models.create(modelKey, retry),
         modelKeys: [modelKey], requireExplicitModel: true, workspaceRoot,
         ownerScopedWorkspace: true,
         computerCommandEnvironment: {},
         computerCommandRunner: async () => { throw new Error('This Runtime has no command executor') },
-        systemPrompt: '你是通过 XAgent Web 提供服务的 AgentLoop。根据当前用户消息回答。输入包含 conversation_history 时，将其视为历史消息，current_user_message 为用户本轮请求。'
-          + (presentationTool ? '本轮已选 PPT制作。加载冻结的 pptx Skill 指南，并调用 render_xagent_presentation 生成真实 PPTX，基于工具回执交付文件。' : ''),
+        systemPrompt: '你是通过 XAgent Web 提供服务的 AgentLoop。根据当前用户消息回答。输入包含 conversation_history 时，将其视为历史消息，current_user_message 为用户本轮请求。',
       })
-      const input = formatInput(message, history)
       await runs.ensureConversation(actor, conversationId, message)
       const sourceIds: string[] = []
       let inputBytes = 0
@@ -189,11 +189,7 @@ export function createEngine(config: {
         const finished = await runs.get(actor, started.id)
         if (finished.status === 'completed' && finished.output?.trim()) {
           const artifacts = await runs.processArtifacts(actor, started.id)
-          const outputs = artifacts.filter(item => item.role === 'final' && item.verification?.delivery === 'committed'
-            && (!presentationTool || (item.name.endsWith('.pptx') && !!item.sha256 && renderedDigests.has(item.sha256))))
-          if (presentationTool && !outputs.length) {
-            return { status: 'failed', error: { code: 'RUN_PPTX_ARTIFACT_MISSING', message: '本次任务未生成可交付的 PPT 文件。' } }
-          }
+          const outputs = artifacts.filter(item => item.role === 'final' && item.verification?.delivery === 'committed')
           const published: PublishedArtifact[] = []
           for (const artifact of outputs) {
             if (artifact.bytes > MAX_RUN_FILE_BYTES) throw new RunBlocked('RUN_ARTIFACT_TOO_LARGE', '本次任务的产物超过上传上限。')
@@ -220,7 +216,7 @@ export function createEngine(config: {
         signal.removeEventListener('abort', onAbort)
       }
     } finally {
-      await database.close()
+      await database?.close()
       await rm(root, { recursive: true, force: true })
     }
   }

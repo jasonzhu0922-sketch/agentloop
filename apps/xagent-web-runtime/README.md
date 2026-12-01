@@ -2,7 +2,7 @@
 
 本服务通过 XAgent Hub 的 Runtime v1 协议认领 `loop`（AgentLoop）的 Run。`web` 由 XAgent Runtime 处理。当前实现覆盖文本会话、冻结历史、版本化附件、已提交产物和取消。PPT制作支持在 Web 明确选中 `pptx` 后，从对话文本新建演示文稿。其他 Skill、MCP、人工交互及需要恢复状态的任务返回明确的阻塞状态。模型从受信的 Run 读取模型凭据。
 
-PPT制作校验 Hub 冻结的 Skill 版本、ZIP 摘要及 `scripts/render_pptx.py` 执行资格。AgentLoop 内核根据手册准备演示文稿内容，并通过本机 Unix socket 调用专用脚本容器。容器使用独立临时目录、只读镜像文件系统和禁用网络的 Docker 配置。Run 只通过 Hub 上传经包内检查并由内核确认交付的 PPTX。
+PPT制作根据 Hub 冻结的选择确定 Skill，校验版本、ZIP 摘要及 `scripts/render_pptx.py` 执行资格。模型根据手册生成演示文稿内容，Runtime 通过本机 Unix socket 调用专用脚本容器。容器使用独立临时目录、只读镜像文件系统和禁用网络的 Docker 配置。Runtime 核对脚本回执、页数、文件版本与摘要，将通过验收的文件上传并绑定到当前 Hub Run。用户在 Web 选择技能后只需描述演示文稿内容。
 
 ## 本机 Docker 验收
 

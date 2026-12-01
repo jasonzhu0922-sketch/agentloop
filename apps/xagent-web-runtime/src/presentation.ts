@@ -1,9 +1,7 @@
-import { createHash } from 'node:crypto'
-import { writeFile } from 'node:fs/promises'
 import { request } from 'node:http'
-import { join } from 'node:path'
-import { ArtifactAcceptanceService, ComputerExecutor, type ArtifactAcceptanceProvider, type RuntimeTool } from '@zhujun/agentloop'
-import { MAX_RUN_FILE_BYTES, object, positiveInteger, text, type Payload } from './hub.ts'
+import type { ArtifactAcceptanceProvider, ModelToolDefinition } from '@zhujun/agentloop'
+import { MAX_RUN_FILE_BYTES, object, text, type Payload } from './hub.ts'
+import { SkillSourceRejected, type SkillFile } from './file-skill.ts'
 import type { FrozenSkills, SkillPackageRef } from './skill-scope.ts'
 import { RunBlocked } from './worker.ts'
 
@@ -29,22 +27,73 @@ export function bindPresentationSkill(scope: FrozenSkills): SkillPackageRef | un
 
 function emptyList(value: unknown): boolean { return Array.isArray(value) && value.length === 0 }
 
-export function presentationAcceptanceProvider(rendered: ReadonlySet<string>): ArtifactAcceptanceProvider {
+const presentationChecks = ['artifact_openable', 'format_matches_request']
+
+function presentationAcceptanceProvider(sha256: string): ArtifactAcceptanceProvider {
   const id = 'xagent.pptx-render-validation'
-  const checks = ['artifact_openable', 'format_matches_request']
   return {
     id,
-    capabilities: [{ id, version: '1', profiles: ['pptx'], checks, readiness: 'ready' }],
-    supports: query => query.profileId === 'pptx' && rendered.has(query.artifact.sha256),
+    capabilities: [{ id, version: '1', profiles: ['pptx'], checks: presentationChecks, readiness: 'ready' }],
+    supports: query => query.profileId === 'pptx' && query.artifact.sha256 === sha256,
     verify: async ({ artifact }) => ({
       providerId: id,
-      checks: rendered.has(artifact.sha256) ? checks.map(check => ({ id: check, status: 'passed',
+      checks: artifact.sha256 === sha256 ? presentationChecks.map(check => ({ id: check, status: 'passed',
         evidence: { sha256: artifact.sha256, source: 'validated_pptx_ready' } })) : [],
     }),
   }
 }
 
 type RenderInput = { output: string; mode: 'general' | 'baowu'; source: Payload }
+
+export const presentationSourceTool: ModelToolDefinition = {
+  name: 'submit_presentation_source',
+  description: 'Submit the complete presentation source. Set layout, not type, on semantic pages. ' +
+    'For a simple title and list, use {"layout":"cover","slots":{"title":"…"}} and ' +
+    '{"layout":"contents","slots":{"title":"…"},"items":["…","…"]}. items is a top-level page field, never a slot. ' +
+    'Omit template for the default theme. expectedPages counts final slides after expansion.',
+  inputSchema: { type: 'object', additionalProperties: false, required: ['source', 'output', 'mode'], properties: {
+    source: { type: 'object', required: ['title', 'pages'], properties: {
+      title: { type: 'string' }, expectedPages: { type: 'integer', minimum: 1 }, template: { type: 'string' },
+      pages: { type: 'array', minItems: 1, items: { type: 'object', properties: {
+        layout: { type: 'string' }, slots: { type: 'object' }, items: { type: 'array', items: { type: 'string' } },
+        elements: { type: 'array', items: { type: 'object' } },
+      }, additionalProperties: true } },
+    }, additionalProperties: true },
+    output: { type: 'string', description: 'A single .pptx filename with no path' },
+    mode: { type: 'string', enum: ['general', 'baowu'] },
+  } },
+}
+
+export function parsePresentationSource(value: unknown): RenderInput {
+  const { output, source, mode } = object(value)
+  const filename = text(output)
+  if (!/^[\p{L}\p{N}_][\p{L}\p{N}_. -]{0,94}\.pptx$/u.test(filename)
+    || (mode !== 'general' && mode !== 'baowu')) throw new TypeError('Invalid presentation filename or mode')
+  const document = object(source)
+  text(document.title)
+  if (!Array.isArray(document.pages) || !document.pages.length
+    || document.pages.some(page => page === null || typeof page !== 'object' || Array.isArray(page))) {
+    throw new TypeError('Invalid presentation pages')
+  }
+  if (document.expectedPages !== undefined && !isPageCount(document.expectedPages)) throw new TypeError('Invalid page count')
+  return { output: filename, mode, source: document }
+}
+
+function isPageCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
+function sourceIssues(value: unknown): { code: string; path: string }[] {
+  const error = value && typeof value === 'object' ? value as Payload : {}
+  if (!Array.isArray(error.issues)) return []
+  return error.issues.slice(0, 12).flatMap((issue: unknown) => {
+    const entry = issue && typeof issue === 'object' ? issue as Payload : {}
+    const { code, path, stage } = entry
+    return (stage === 'source_validate' || stage === 'source_load' || stage === 'template_expand')
+      && typeof code === 'string' && /^[A-Z0-9_]{1,80}$/.test(code) && typeof path === 'string' && /^[\w/~.-]{0,180}$/.test(path)
+      ? [{ code, path }] : []
+  })
+}
 
 export class PresentationSandbox {
   readonly #socketPath: string
@@ -82,52 +131,19 @@ export class PresentationSandbox {
     return text(result.instructions)
   }
 
-  tool(input: SandboxInput, executionSignal: AbortSignal, recordRendered: (sha256: string) => void): RuntimeTool<RenderInput> {
-    const name = 'render_xagent_presentation'
-    return {
-      name,
-      description: 'Execute the authorized XAgent PPT制作 Skill render_pptx.py. Pass the complete source object directly (title, pages, expectedPages). In the default template, use cover with slots.title, and contents with slots.title and a string items array for a simple list. On success call verify_artifact_acceptance on the returned .pptx path and use the verified file for delivery.',
-      effect: 'write', executionMode: 'exclusive', replaySafe: false, timeoutMs: 135_000,
-      inputSchema: { type: 'object', additionalProperties: false, required: ['source', 'output', 'mode'], properties: {
-        source: { type: 'object', required: ['title', 'pages'], properties: {
-          title: { type: 'string' }, expectedPages: { type: 'integer' }, template: { type: 'string' },
-          pages: { type: 'array', items: { type: 'object', additionalProperties: true } },
-        }, additionalProperties: true },
-        output: { type: 'string', description: 'A single .pptx filename with no path' },
-        mode: { type: 'string', enum: ['general', 'baowu'] },
-      } },
-      parse: value => {
-        const { output, source, mode } = object(value)
-        if (mode !== 'general' && mode !== 'baowu') throw new TypeError('Unsupported presentation mode')
-        const filename = text(output)
-        if (!/^[\p{L}\p{N}_][\p{L}\p{N}_. -]{0,94}\.pptx$/u.test(filename)) throw new TypeError('Expected a single .pptx filename')
-        return { output: filename, mode, source: object(source) }
-      },
-      execute: async (context, request) => {
-        const root = text(context.grant.workspaceRoot)
-        const executor = new ComputerExecutor(root)
-        const destination = await executor.prepareWritableFile(request.output, 'create')
-        const signal = AbortSignal.any([executionSignal, ...(context.signal ? [context.signal] : [])])
-        const result = await this.#send('/render', input, request, signal)
-        if (result.success !== true) return { success: false, error: result.error }
-        const artifact = Buffer.from(text(result.artifact), 'base64')
-        const sha256 = createHash('sha256').update(artifact).digest('hex')
-        const slideCount = positiveInteger(result.slide_count)
-        if (!artifact.length || artifact.length > MAX_RUN_FILE_BYTES || result.sha256 !== sha256) throw new Error('Skill sandbox returned an invalid artifact')
-        signal.throwIfAborted()
-        await writeFile(join(root, destination.path), artifact, { flag: 'wx', mode: 0o600 })
-        const acceptance = await new ArtifactAcceptanceService().verify(executor, {
-          artifactPath: destination.path, artifactKind: 'pptx',
-        }, { signal })
-        if (acceptance.artifact.sha256 !== sha256 || !acceptance.checks.some(check => check.id === 'artifact_integrity' && check.status === 'passed')) {
-          throw new Error('Generated presentation was changed')
-        }
-        recordRendered(sha256)
-        return { success: true, path: acceptance.artifact.path, slideCount, structuralValidated: true, contentValidated: true,
-          artifactReceipt: acceptance,
-          deliverables: [{ path: acceptance.artifact.path }],
-        }
-      },
+  async render(input: SandboxInput, request: RenderInput, signal: AbortSignal): Promise<SkillFile> {
+    const result = await this.#send('/render', input, request, AbortSignal.any([signal, AbortSignal.timeout(135_000)]))
+    if (result.success !== true) {
+      const issues = sourceIssues(result.error)
+      if (issues.length) throw new SkillSourceRejected(issues)
+      throw new RunBlocked('RUN_SKILL_SCRIPT_FAILED', 'PPT 制作脚本未生成通过检查的文件。')
     }
+    const sha256 = text(result.sha256)
+    if (!isPageCount(result.slide_count) || (request.source.expectedPages !== undefined && result.slide_count !== request.source.expectedPages)
+      || !/^[a-f0-9]{64}$/.test(sha256)) {
+      throw new RunBlocked('RUN_SKILL_ARTIFACT_INVALID', 'PPT 产物页数或摘要与渲染回执不一致。')
+    }
+    return { name: request.output, content: Buffer.from(text(result.artifact), 'base64'), sha256,
+      kind: 'pptx', checks: presentationChecks, verifier: presentationAcceptanceProvider(sha256) }
   }
 }

@@ -16,6 +16,12 @@ export type FrozenSkills = {
   mcpDependencies: Payload
 }
 
+export function verifySelectedSkill(context: Payload, scope: FrozenSkills): void {
+  if (context.selected_tool_type === 'skill' && !scope.skills.some(skill => skill.id === context.selected_tool_id)) {
+    throw mismatch()
+  }
+}
+
 export function readFrozenSkills(runId: string, grant: Payload, scope: Payload, retained: unknown): FrozenSkills {
   const selection = object(grant.skills)
   const members = selection.member_capabilities ?? []
