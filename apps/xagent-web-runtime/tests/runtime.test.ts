@@ -128,6 +128,24 @@ test('orders answer and outcome, retries with the same event id and body', async
   assert.equal(seen.at(-1)!.body.status, 'succeeded')
 })
 
+test('retries a claim with the same identity when both transport attempts lose its receipt', async () => {
+  const requests: { key: string | null; body: unknown }[] = []
+  const hub = new HubRuntime({
+    url: 'https://hub.invalid', runtimeName: instance, credential: 'rtv1_' + 'c'.repeat(43), generation: 4,
+    fetch: async (_url, init) => {
+      const body = object(JSON.parse(String(init!.body)))
+      requests.push({ key: new Headers(init!.headers).get('Idempotency-Key'), body })
+      if (requests.length <= 2) throw new TypeError('receipt lost')
+      return new Response(null, { status: 204 })
+    },
+  })
+  await assert.rejects(hub.claim(), /HUB_TRANSPORT_UNAVAILABLE/)
+  assert.equal(await hub.claim(), undefined)
+  assert.deepEqual(requests.slice(1), [requests[0], requests[0]])
+  await hub.claim()
+  assert.notEqual(requests[3]!.key, requests[0]!.key)
+})
+
 test('refuses another Agent or mismatched fencing token before engine entry', async () => {
   const wrongAgent = protocol({ claimAgent: 'web' })
   await assert.rejects(claimRun(wrongAgent.hub), /INVALID_HUB_RESPONSE/)

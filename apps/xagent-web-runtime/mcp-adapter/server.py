@@ -95,19 +95,19 @@ async def execute_while_connected(reader, gateway, invocation):
 
 
 async def handle(reader, writer, resources, http, hub, credential):
-    from xagent.runtime.mcp_runtime import claim_mcp_executor
-    from xagent.runtime.web_adapter.host import build_runtime_request
-    from xagent.runtime.web_adapter.ports import WebSecurityPolicyPort
-    from xagent.runtime.web_adapter.tool_gateway import CatalogBoundToolGateway
-    from xagent.shared.security.connector_execution import execution_identity_from_run, execution_identity_scope
-    from xagent_runtime_kernel.ports import RuntimePorts
-    from xagent_runtime_kernel.tool.catalog import ToolInvocationRequest
-    from xagent_runtime_kernel.tool.gateway import RuntimeToolGateway
-
     try:
         first = await read_frame(reader)
         if first is None:
             return
+        from xagent.runtime.mcp_runtime import claim_mcp_executor
+        from xagent.runtime.web_adapter.host import build_runtime_request
+        from xagent.runtime.web_adapter.ports import WebSecurityPolicyPort
+        from xagent.runtime.web_adapter.tool_gateway import CatalogBoundToolGateway
+        from xagent.shared.security.connector_execution import execution_identity_from_run, execution_identity_scope
+        from xagent_runtime_kernel.ports import RuntimePorts
+        from xagent_runtime_kernel.tool.catalog import ToolInvocationRequest
+        from xagent_runtime_kernel.tool.gateway import RuntimeToolGateway
+
         claim = parse_open(first)
         holder = claim[2]
         fence = {"worker_id": holder["worker_id"], "fencing_token": holder["fencing_token"]}

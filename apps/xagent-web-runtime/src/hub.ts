@@ -121,6 +121,7 @@ export class HubRuntime {
   readonly #workerId = randomUUID()
   #generation?: number
   #heartbeatSequence = 0
+  #pendingClaimKey?: string
 
   constructor(config: RuntimeConfig) {
     this.#base = hubBase(config.url, config.localDocker)
@@ -198,9 +199,11 @@ export class HubRuntime {
 
   async claim(signal?: AbortSignal): Promise<Claim | undefined> {
     const generation = positiveInteger(this.#generation)
+    const key = this.#pendingClaimKey ??= randomUUID()
     const receipt = await this.#json('POST', `/runtime-instances/${this.#name}/run-claims`, {
       runtime_generation: generation, worker_id: this.#workerId,
-    }, undefined, signal)
+    }, key, signal)
+    this.#pendingClaimKey = undefined
     if (!receipt) return
     if (receipt.agent_code !== LOOP_AGENT_CODE || receipt.worker_id !== this.#workerId) throw invalid()
     return {

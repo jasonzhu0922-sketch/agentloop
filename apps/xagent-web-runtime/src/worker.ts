@@ -6,6 +6,10 @@ type Timing = { heartbeatMs: number; renewalMs: number; pollMs: number }
 const timing: Timing = { heartbeatMs: 5_000, renewalMs: 3_000, pollMs: 1_000 }
 const cancelled: Outcome = { status: 'cancelled' }
 
+function isHubTransportError(error: unknown) {
+  return error instanceof HubError && error.code === 'HUB_TRANSPORT_UNAVAILABLE'
+}
+
 export class RunBlocked extends Error {
   readonly code: string
 
@@ -105,8 +109,12 @@ export async function runWorker(hub: HubRuntime, execute: Execute, stop: AbortSi
       while (!pulseStop.signal.aborted) {
         await delay(options.heartbeatMs, undefined, { signal: pulseStop.signal })
         draining = stop.aborted
-        expiresAt = await hub.heartbeat(draining ? 'draining' : 'ready')
-        if (!pulseStop.signal.aborted) watch()
+        try {
+          expiresAt = await hub.heartbeat(draining ? 'draining' : 'ready')
+          if (!pulseStop.signal.aborted) watch()
+        } catch (error) {
+          if (!isHubTransportError(error) || life.signal.aborted) throw error
+        }
       }
     } catch (error) {
       if (!pulseStop.signal.aborted) life.abort(error)
@@ -115,7 +123,9 @@ export async function runWorker(hub: HubRuntime, execute: Execute, stop: AbortSi
   try {
     while (!pollSignal.aborted) {
       // Complete an in-flight claim even if shutdown starts while Hub is replying.
-      const claim = await hub.claim(life.signal)
+      const claim = await hub.claim(life.signal).catch(error => {
+        if (!isHubTransportError(error) || life.signal.aborted) throw error
+      })
       if (claim) await executeClaim(hub, claim, execute, life.signal, options.renewalMs)
       else await delay(options.pollMs, undefined, { signal: pollSignal }).catch(error => {
         if (!pollSignal.aborted) throw error
