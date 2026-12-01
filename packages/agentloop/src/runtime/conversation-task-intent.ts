@@ -22,7 +22,8 @@ export const CONVERSATION_TASK_INTENT_SCHEMA = {
         required: ["targetId", "purpose", "expectedArtifactCount", "action", "kind", "surface"],
         properties: {
           targetId: { type: "string", minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$" },
-          purpose: { type: "string", minLength: 1, maxLength: 500 },
+          purpose: { type: "string", minLength: 1, maxLength: 500,
+            description: "The user-requested output at the user's granularity. For a named package without a user-enumerated inventory, name the package only; do not invent parenthetical contents or examples from capability metadata. Preserve explicitly requested additional outputs." },
           expectedArtifactCount: { type: "integer", minimum: 1, maximum: 8 },
           action: { type: "string", enum: ["none", "create", "modify", "transform"] },
           kind: { type: "string", enum: ["html", "document", "presentation", "spreadsheet", "image", "audio", "code", "none"] },

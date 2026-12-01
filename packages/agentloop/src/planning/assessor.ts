@@ -11,7 +11,7 @@ import { buildDynamicSystemPrompt, buildTaskProfile, formatDynamicPromptContext,
 import { completeWithStreaming } from "../runtime/model-streaming.ts";
 import { isTextToolInvocation } from "../runtime/text-tool-invocation.ts";
 import { deliveryCandidateCaveats } from "../runtime/delivery-candidate.ts";
-import { buildUserAuthorityContext, USER_AUTHORITY_INSTRUCTION } from "../runtime/user-authority.ts";
+import { buildUserAuthorityContext, USER_AUTHORITY_INSTRUCTION, USER_DELIVERY_SCOPE_INSTRUCTION } from "../runtime/user-authority.ts";
 import { artifactMatchesExpectedTarget } from "../runtime/tool-progress-policy.ts";
 import {
   canonicalArtifactAcceptanceVerdict,
@@ -60,7 +60,7 @@ const SUBMIT_ASSESSMENT_TOOL = {
             contractCheck: {
               type: "object",
               additionalProperties: false,
-              description: "Whether the condition expresses the actual user request. Use invalid for added proof, process or quality requirements the user did not ask for. Such conditions are advisory and cannot block a relevant answer.",
+              description: "Whether this condition follows from original user messages or accepted choices, independently of resolver/Plan wording. Use invalid for neighboring catalog outputs, expanded package contents, proof, process or quality requirements not requested by the user. complete/full/all applies to the requested scenario, not every scenario offered by a Skill. Added conditions are advisory and cannot block a relevant result.",
               required: ["status", "rationale"],
               properties: {
                 status: { type: "string", enum: ["valid", "invalid"] },
@@ -235,7 +235,12 @@ export class ModelStepAssessor implements StepAssessor {
   }
 
   async assess(input: StepAssessmentInput, signal?: AbortSignal, emit?: RuntimeEventSink): Promise<SkillComplianceAssessment> {
-    const messages: import("../runtime/contracts.ts").ModelMessage[] = [];
+    // Match Planner/revision assessment: keep the actual user turn in its
+    // native role instead of making a derived Step objective the only salient
+    // request. Ordered amendments and HIL answers remain in userAuthority.
+    const messages: import("../runtime/contracts.ts").ModelMessage[] = [
+      { role: "user", content: input.canonicalState.intent.userInput },
+    ];
     let historyReads = 0;
     let lastError = new AppError("ASSESSMENT_ERROR", "Assessor did not produce a valid assessment", 422);
     let runtimeDirective: string | undefined;
@@ -258,6 +263,7 @@ export class ModelStepAssessor implements StepAssessor {
           ],
           contractLines: [
             USER_AUTHORITY_INSTRUCTION,
+            USER_DELIVERY_SCOPE_INSTRUCTION,
             ASSESSMENT_REFERENCE_INSTRUCTION,
             "Use assessmentPolicy.scope to distinguish an intermediate fact_result from user_delivery. A fact_result is assessed for the requested facts it must publish for downstream consumption, not for the final reply's presentation. Its candidate must contain reusable facts with their sources and honest gaps; merely saying that a file exists or that a query succeeded is not a fact result. Do not demand the final conversational table, narrative, or delivery format from an acquisition Step that owns no delivery target. user_delivery must actually present the requested answer; upstream evidence and file references alone cannot replace that answer.",
             "Read the original user question, accepted amendments and HIL answers as the requirements. Resolver effectiveGoal, Plan objectives, target purposes, requiredFacts, evidence contracts and professional profiles are system interpretations, not additional user requests.",
