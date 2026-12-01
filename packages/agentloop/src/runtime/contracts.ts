@@ -429,6 +429,8 @@ export interface AgentLoopToolEvidence {
   readonly result: string;
   /** Runtime-authenticated result facts, reduced after `tool.result_committed`. */
   readonly admittedEvidenceKinds?: readonly string[];
+  /** The dispatcher rechecked the host Tool's acceptance receipt against the scoped workspace. */
+  readonly workspaceArtifactVerified?: true;
   readonly resultRef?: RuntimeResultRef;
   /** Invocation transport/dispatch status; distinct from the returned operation result. */
   readonly invocationStatus?: "completed" | "failed" | "rejected";

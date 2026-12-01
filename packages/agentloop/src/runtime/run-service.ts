@@ -35,6 +35,7 @@ import type {
   ConversationTurnRelation,
   ConversationTurnInputMode,
   ConversationTurnResolution,
+  RequiredCapabilityReference,
   ConversationEvidenceStrategy,
   ConversationSourceBinding,
   ConversationWorkingSet,
@@ -428,6 +429,7 @@ interface PlanningRecoveryContext {
   readonly sourceIds: readonly string[];
   readonly sourceVersions: readonly { readonly id: string; readonly sha256: string }[];
   readonly connectorConnectionIds: readonly string[];
+  readonly hostRequiredCapabilities?: readonly RequiredCapabilityReference[];
   readonly allowedToolNames?: readonly string[];
   readonly allowedSkillIds?: readonly string[];
   readonly skillVersions?: readonly { readonly id: string; readonly contentHash: string; readonly packageHash?: string }[];
@@ -450,6 +452,12 @@ export interface RecoveryDetail {
  */
 export interface RunStartPersistence {
   persist(run: { readonly id: string; readonly ownerUserId: string; readonly conversationId?: string }): Promise<void>;
+}
+
+export interface RunStartHostOptions {
+  /** Explicit selections validated by the embedding host. They require use and grant no access. */
+  readonly requiredCapabilities?: readonly RequiredCapabilityReference[];
+  readonly persist?: RunStartPersistence["persist"];
 }
 
 export interface RuntimeToolCapability {
@@ -799,9 +807,9 @@ export class RunService {
     actorUserId: string,
     inputValue: unknown,
     optionsValue?: unknown,
-    persistence?: RunStartPersistence,
+    host?: RunStartHostOptions,
   ): Promise<RunRecord> {
-    return this.startInternal(actorUserId, inputValue, optionsValue, true, persistence);
+    return this.startInternal(actorUserId, inputValue, optionsValue, true, host);
   }
 
   /** Process-local execution liveness, separate from persisted/human-paused status. */
@@ -829,7 +837,7 @@ export class RunService {
     inputValue: unknown,
     optionsValue: unknown,
     conversationEntry: boolean,
-    persistence?: RunStartPersistence,
+    host?: RunStartHostOptions,
   ): Promise<RunRecord> {
     const input = requireString(inputValue, "input", { max: 200_000 });
     const options = parseExecuteOptions(optionsValue);
@@ -850,7 +858,7 @@ export class RunService {
           resolve(run);
         },
         undefined,
-        persistence,
+        host,
       ).catch((error) => {
         if (!returned) reject(error);
         else if (process.env.AGENTLOOP_DEBUG_ERRORS === "1") console.error(error);
@@ -2141,7 +2149,7 @@ export class RunService {
     conversationEntry: boolean,
     onRunStarted?: (run: RunRecord) => void,
     continuation?: ContinuationOptions,
-    persistence?: RunStartPersistence,
+    host?: RunStartHostOptions,
     resumePlanning?: { readonly runId: string; readonly context: PlanningRecoveryContext; readonly leaseToken: string },
   ): Promise<RunRecord> {
     const runId = resumePlanning?.runId ?? randomUUID();
@@ -2150,7 +2158,7 @@ export class RunService {
       try {
         return await runtimePerformanceSpan("run.total", { category: "run" }, async () =>
           await this.executeInternalWithDiagnostics(
-            actorUserId, input, executeOptions, conversationEntry, onRunStarted, continuation, persistence, resumePlanning, runId,
+            actorUserId, input, executeOptions, conversationEntry, onRunStarted, continuation, host, resumePlanning, runId,
           ));
       } finally {
         await this.eventBatchQueue?.release(runId);
@@ -2177,11 +2185,15 @@ export class RunService {
     conversationEntry: boolean,
     onRunStarted?: (run: RunRecord) => void,
     continuation?: ContinuationOptions,
-    persistence?: RunStartPersistence,
+    host?: RunStartHostOptions,
     resumePlanning?: { readonly runId: string; readonly context: PlanningRecoveryContext; readonly leaseToken: string },
     assignedRunId?: string,
   ): Promise<RunRecord> {
     const runId = resumePlanning?.runId ?? assignedRunId ?? randomUUID();
+    const hostRequiredCapabilities = parseRequiredCapabilityReferences(
+      resumePlanning?.context.hostRequiredCapabilities ?? host?.requiredCapabilities,
+    );
+    if (hostRequiredCapabilities === undefined) throw new AppError("BAD_REQUEST", "Invalid host-required capabilities", 400);
     const runController = new AbortController();
     const modelKey = this.resolveRunModelKey(executeOptions.modelKey);
     const requestedVisibleDirectories = await resolveVisibleDirectories(executeOptions.visibleDirectories);
@@ -2248,9 +2260,10 @@ export class RunService {
         sourceIds: availableSources.map((source) => source.id),
         sourceVersions: availableSources.map((source) => ({ id: source.id, sha256: source.sha256 })),
         connectorConnectionIds: executeOptions.connectorConnectionIds,
+        ...(hostRequiredCapabilities.length === 0 ? {} : { hostRequiredCapabilities }),
       };
       await this.planningRecovery.create(runId, planningRecoveryContext, createdAt);
-      await persistence?.persist({ id: runId, ownerUserId: actorUserId, conversationId });
+      await host?.persist?.({ id: runId, ownerUserId: actorUserId, conversationId });
     });
     // A newly inserted Run has an empty event ledger. Seed the durable event
     // journal so its first accepted event does not make a remote MAX(seq)
@@ -2414,6 +2427,23 @@ export class RunService {
             },
             runController.signal,
           );
+          if (hostRequiredCapabilities.length > 0) {
+            const references = new Map(
+              [...(turnResolution.requiredCapabilityReferences ?? []), ...hostRequiredCapabilities]
+                .map(requirement => [`${requirement.kind}:${requirement.reference}`, requirement]),
+            );
+            const requirements = parseRequiredCapabilityReferences([...references.values()]);
+            if (requirements === undefined) throw new AppError("BAD_REQUEST", "Too many required capabilities in this Run", 400);
+            turnResolution = {
+              ...turnResolution,
+              requiredCapabilityReferences: requirements,
+              ...(turnResolution.mode !== "reply" ? {} : {
+                mode: "execute",
+                taskIntent: { ...turnResolution.taskIntent, requiresExecution: true },
+                source: "model_guarded",
+              }),
+            };
+          }
         } catch (error) {
           if (error instanceof AppError && error.code === "PLANNING_ERROR") {
             await emit({

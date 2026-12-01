@@ -784,7 +784,7 @@ function collectMatchingArtifactAcceptanceKinds(
     readonly failed: Set<string>;
   }>();
   for (const [evidenceIndex, item] of evidence.entries()) {
-    if (item.isError || item.toolName !== "verify_artifact_acceptance") continue;
+    if (item.isError || (item.toolName !== "verify_artifact_acceptance" && !item.workspaceArtifactVerified)) continue;
     for (const record of runtimeEvidenceRecordsFromToolResult(item.result)) {
       const receipt = asRecord(record.artifactReceipt);
       const artifactRecord = artifactRecordsFromResult(record)[0]

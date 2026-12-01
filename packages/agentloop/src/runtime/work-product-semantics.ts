@@ -298,6 +298,7 @@ function deriveReceiptSelections(input: {
   for (const observation of input.facts.observations) {
     if (observation.operationStatus !== "succeeded" || observation.deliveryTargetId === undefined
       || !((observation.basis === "receipt" && (DELIVERY_RECEIPT_TOOLS.has(observation.source.toolName) || ["computer_run_command", "bind_delivery_target"].includes(observation.source.toolName)))
+        || observation.basis === "host_workspace_artifact"
         || (observation.basis === "file_change" && observation.source.toolName === "computer_run_command"))) continue;
     const target = input.targets.find((target) => target.targetId === observation.deliveryTargetId);
     if (target === undefined) continue;
@@ -315,7 +316,9 @@ function deriveReceiptSelections(input: {
       targetId: target.targetId, deliveryTargetId: target.deliveryTargetId ?? target.targetId,
       path: object!.path, versionId: version.id, bytes: version.bytes!, sha256: version.sha256,
       declarationId: `runtime:receipt-target:${digest(JSON.stringify([input.goalId, target.targetId, observation.source.seq, object!.path, version.id])).slice(0, 20)}`,
-      observedByToolCallId: firstObservation.source.toolCallId, bindingAuthority: ["computer_run_command", "bind_delivery_target"].includes(observation.source.toolName) ? "runtime" : "model",
+      observedByToolCallId: firstObservation.source.toolCallId,
+      bindingAuthority: observation.basis === "host_workspace_artifact"
+        || ["computer_run_command", "bind_delivery_target"].includes(observation.source.toolName) ? "runtime" : "model",
     });
   }
   return selected;

@@ -5,6 +5,7 @@ import { decisionContextEvidenceReferences, decisionContextReferenceBindings } f
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import { AppError } from "../shared/errors.ts";
+import { ComputerExecutor } from "../computer/computer-executor.ts";
 import { isArtifactAcceptanceKind } from "../acceptance/artifact-acceptance.ts";
 import { OrderedExecutionScheduler } from "../shared/concurrency.ts";
 import { buildSkillReferenceMap } from "../skills/skill-identity.ts";
@@ -222,6 +223,7 @@ interface ToolOutcome {
   readonly isError: boolean;
   readonly failurePhase?: "prepare" | "execute" | "operation" | "runtime";
   readonly resultRef?: RuntimeResultRef;
+  readonly workspaceArtifactVerified?: true;
 }
 
 interface ToolCallNormalization {
@@ -398,6 +400,7 @@ function toolEvidenceFromOutcome(
     isError: outcome.isError,
     ...(outcome.failurePhase === undefined ? {} : { failurePhase: outcome.failurePhase }),
     ...(outcome.resultRef === undefined ? {} : { resultRef: outcome.resultRef }),
+    ...(outcome.workspaceArtifactVerified === undefined ? {} : { workspaceArtifactVerified: outcome.workspaceArtifactVerified }),
   };
   const admittedEvidenceKinds = admittedEvidenceKindsForCommittedResult({ evidence: base, policy });
   return {
@@ -3712,7 +3715,14 @@ async function executePrepared(
       type: "tool.dispatched",
       data: { step, toolCallId: call.id, toolName: call.name, replaySafe: tool.replaySafe },
     });
-    const execute = async (): Promise<unknown> => entry.value.execute({ grant, signal });
+    let workspaceArtifact: Awaited<ReturnType<typeof inspectPublishedWorkspaceArtifact>> | undefined;
+    const execute = async (): Promise<unknown> => {
+      const value = await entry.value.execute({ grant, signal });
+      if (tool.publishesWorkspaceArtifact && classifyToolOperationOutcome(value).status === "succeeded") {
+        workspaceArtifact = await inspectPublishedWorkspaceArtifact(value, grant);
+      }
+      return value;
+    };
     const tracked = actionTracker === undefined
       ? { value: await execute() }
       : await actionTracker.executeToolCall({
@@ -3777,6 +3787,7 @@ async function executePrepared(
         toolCallId: call.id,
         toolName: call.name,
         result: canonicalContent,
+        ...(workspaceArtifact === undefined ? {} : { workspaceArtifact }),
         ...(skillActivation === undefined ? {} : { skillActivation }),
         ...(tracked.resultRef === undefined ? {} : { resultRef: tracked.resultRef }),
         invocationStatus: "completed",
@@ -3796,6 +3807,7 @@ async function executePrepared(
       isError: operationFailed,
       ...(operationFailed ? { failurePhase: "operation" as const } : {}),
       ...(tracked.resultRef === undefined ? {} : { resultRef: tracked.resultRef }),
+      ...(workspaceArtifact === undefined ? {} : { workspaceArtifactVerified: true }),
     };
   } catch (error) {
     const content = publicErrorMessage(error);
@@ -3821,6 +3833,25 @@ async function executePrepared(
       failurePhase: "execute",
     };
   }
+}
+
+async function inspectPublishedWorkspaceArtifact(value: unknown, grant: CapabilityGrant) {
+  const artifact = isPlainRecord(value) && isPlainRecord(value.artifact) ? value.artifact : undefined;
+  if (!isPlainRecord(value) || value.schema !== "agentloop.artifactAcceptance/v1" || value.verdict !== "accepted"
+    || typeof artifact?.path !== "string" || typeof artifact.sha256 !== "string"
+    || typeof artifact.bytes !== "number" || artifact.bytes < 1 || grant.workspaceRoot === undefined) {
+    throw new AppError("TOOL_POLICY_DENIED", "The host Tool must return an accepted workspace artifact", 422);
+  }
+  const actual = await new ComputerExecutor(grant.workspaceRoot).inspectFile(artifact.path);
+  if (actual.sha256 !== artifact.sha256 || actual.bytes !== artifact.bytes) {
+    throw new AppError("TOOL_POLICY_DENIED", "The workspace artifact changed after acceptance", 422);
+  }
+  const checks = Array.isArray(value.checks) ? value.checks.flatMap(check =>
+    isPlainRecord(check) && typeof check.id === "string" && typeof check.status === "string"
+      ? [{ id: check.id, status: check.status }] : []) : [];
+  const targetId = grant.artifactTargetIds?.length === 1 ? grant.artifactTargetIds[0] : undefined;
+  return { path: actual.path, sha256: actual.sha256, bytes: actual.bytes, checks,
+    ...(targetId === undefined ? {} : { deliveryTargetId: targetId }) };
 }
 
 function skillNameFromArguments(value: unknown): string | undefined {

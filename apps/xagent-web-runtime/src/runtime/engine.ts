@@ -2,96 +2,15 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { AppDatabase, LlmProviderRegistry, RunService, SkillService } from '@zhujun/agentloop'
-import { executeFileSkill } from './file-skill.ts'
-import { identifier, MAX_RUN_FILE_BYTES, object, positiveInteger, text, type Checkout, type HubRuntime, type Outcome, type Payload, type PublishedArtifact } from './hub.ts'
-import { executeMcpRun, type McpConnection } from './mcp.ts'
-import { bindPresentationSkill, parsePresentationSource, presentationSourceTool, type PresentationSandbox } from './presentation.ts'
-import { readFrozenSkills, verifySelectedSkill } from './skill-scope.ts'
-import { RunBlocked, type Execute } from './worker.ts'
+import { createFileSkillTool } from '../skills/file-tool.ts'
+import { MAX_RUN_FILE_BYTES, object, type Checkout, type HubRuntime, type Outcome, type Payload, type PublishedArtifact } from '../hub/client.ts'
+import type { McpConnection, McpSession } from '../mcp/client.ts'
+import { mcpRunTools, mcpSourceId } from '../mcp/tools.ts'
+import { parsePresentationSource, presentationSourceTool, type PresentationSandbox } from '../skills/presentation.ts'
+import { formatInput, readRun } from './checkout.ts'
+import { RunBlocked, type Execute } from './contracts.ts'
 
 type ModelCredential = (checkout: Checkout, signal: AbortSignal) => Promise<string>
-
-function requireList(value: unknown) {
-  if (!Array.isArray(value)) throw new RunBlocked('RUN_SCOPE_UNSUPPORTED', 'Hub 的运行范围格式无法识别。')
-  return value
-}
-
-function admittedTextReply(evidence: Payload, message: string): boolean {
-  if (evidence.direct_answer_kind === 'assistant_intro' || evidence.direct_answer_kind === 'agent_text_only'
-    || evidence.direct_answer_kind === 'skill_selection_degraded') return true
-  if (!evidence.skill_selection) return false
-  const admission = object(evidence.skill_selection)
-  return admission.contract === 'skill-admission-selection/v2'
-    && admission.source === 'authorized-directory-selection'
-    && admission.decision === 'none' && admission.request_kind === 'direct_answer'
-    && Array.isArray(admission.skill_ids) && admission.skill_ids.length === 0
-    && admission.request_message_hash === createHash('sha256').update(message.trim()).digest('hex')
-}
-
-function readRun({ grant, run }: Checkout) {
-  const snapshot = object(run.input_snapshot)
-  const input = object(grant.input)
-  const context = object(snapshot.context)
-  const scope = object(grant.mcp_scope)
-  const trusted = object(run.trusted_runtime_context)
-  const connectorScope = object(trusted.connector_scope)
-  const evidence = object(connectorScope.evidence)
-  const catalog = object(evidence.mcp_catalog)
-  const modelId = text(input.model_id)
-  const message = text(input.message)
-  if (run.status !== 'running' || positiveInteger(run.attempt) !== 1 || run.checkpoint != null) {
-    throw new RunBlocked('RUN_RECOVERY_UNAVAILABLE', '此任务需要原运行的恢复状态。')
-  }
-  if (snapshot.message !== message || snapshot.model_id !== modelId
-    || context.conversation_id !== run.conversation_id) {
-    throw new RunBlocked('RUN_INPUT_MISMATCH', 'Hub 的运行输入和授权清单不一致。')
-  }
-  const skillScope = readFrozenSkills(identifier(run.id), grant, connectorScope, evidence.retained_skill_packages)
-  verifySelectedSkill(context, skillScope)
-  const presentation = bindPresentationSkill(skillScope)
-  const directText = admittedTextReply(evidence, message)
-  const capabilities = requireList(catalog.capabilities)
-  const serverIds = requireList(scope.server_ids)
-  const useMcp = scope.mode === 'selected' || evidence.mcp_result_projection !== undefined
-    || (capabilities.length > 0 && !directText && !presentation)
-  if (scope.policy_version !== 2 || (scope.mode !== 'auto' && scope.mode !== 'selected')
-    || (scope.mode === 'auto' ? serverIds.length > 0 : serverIds.length === 0)
-    || (presentation && useMcp) || evidence.direct_answer_kind === 'inline_html_card') {
-    throw new RunBlocked('RUN_MCP_ADAPTER_REQUIRED', '本次任务需要 XAgent MCP 执行适配。')
-  }
-  const frozenFiles = requireList(snapshot.files).map(object)
-  const attachments = requireList(input.attachments).map(object)
-  if (presentation && attachments.length) {
-    throw new RunBlocked('RUN_SKILL_ADAPTER_REQUIRED', 'PPT 制作当前支持从对话文本新建，附件场景需要额外的输入适配。')
-  }
-  if (attachments.length !== frozenFiles.length || attachments.length > 20
-    || new Set(attachments.map(file => file.object_id)).size !== attachments.length) {
-    throw new RunBlocked('RUN_INPUT_MISMATCH', 'Hub 的附件和授权清单不一致。')
-  }
-  const files = attachments.map(file => {
-    const id = text(file.object_id)
-    const metadata = frozenFiles.find(item => item.object_id === id && item.version === file.version)
-    positiveInteger(file.version)
-    if (!metadata || !/^[a-f0-9]{32}$/.test(id)) {
-      throw new RunBlocked('RUN_INPUT_MISMATCH', '附件版本和授权清单不一致。')
-    }
-    return { id, name: text(metadata.name), mimeType: typeof metadata.mime_type === 'string' ? metadata.mime_type : undefined,
-      sha256: typeof metadata.sha256 === 'string' ? metadata.sha256 : undefined }
-  })
-  const history = requireList(context.conversation_history).slice(-20).map(object).map(entry => {
-    if (entry.role !== 'user' && entry.role !== 'assistant') throw new RunBlocked('RUN_HISTORY_INVALID', '会话历史格式无法识别。')
-    return { role: entry.role, content: text(entry.content).slice(0, 4_000) }
-  })
-  return {
-    modelId, message, history, files, presentation, useMcp,
-    actor: text(run.user_id), conversationId: identifier(run.conversation_id),
-  }
-}
-
-function formatInput(message: string, history: readonly Payload[]) {
-  if (!history.length) return message
-  return JSON.stringify({ conversation_history: history, current_user_message: message })
-}
 
 export function createEngine(config: {
   workspaceRoot: string
@@ -117,7 +36,6 @@ export function createEngine(config: {
   return async (checkout, signal): Promise<Outcome> => {
     const { actor, conversationId, modelId, message, history, files, presentation, useMcp } = readRun(checkout)
     if (useMcp && !config.mcp) throw new RunBlocked('RUN_MCP_ADAPTER_REQUIRED', '本次任务需要 XAgent MCP 执行适配。')
-    if (useMcp && files.length) throw new RunBlocked('RUN_MCP_INPUT_UNSUPPORTED', '此 MCP 执行入口还不支持附带文件。')
     const providerMatches = modelCatalog.filter(model => model.providerModel === modelId)
     const modelKey = modelCatalog.find(model => model.key === modelId)?.key
       ?? (providerMatches.length === 1 ? providerMatches[0]!.key : undefined)
@@ -126,12 +44,15 @@ export function createEngine(config: {
     signal.throwIfAborted()
     const models = LlmProviderRegistry.fromConfigObject(config.models, { XAGENT_RUN_MODEL_KEY: key })
     const input = formatInput(message, history)
-    if (useMcp && config.mcp) return await executeMcpRun(config.mcp, checkout.claim, models.create(modelKey), input, signal)
     const root = await mkdtemp(join(config.workspaceRoot, 'run-'))
     let database: AppDatabase | undefined
+    let mcpSession: McpSession | undefined
     try {
       const workspaceRoot = join(root, 'workspace')
       await mkdir(workspaceRoot, { mode: 0o700 })
+      database = new AppDatabase(join(root, 'engine.sqlite'))
+      const skills = new SkillService(database)
+      let fileSkill: ReturnType<typeof createFileSkillTool<ReturnType<typeof parsePresentationSource>>> | undefined
       if (presentation) {
         const sandbox = config.presentationSandbox
         if (!sandbox || !config.files.readSkillPackage) throw new RunBlocked('RUN_SKILL_SANDBOX_UNAVAILABLE', 'PPT Skill 脚本执行服务未配置。')
@@ -141,15 +62,20 @@ export function createEngine(config: {
           signal.throwIfAborted()
           throw new RunBlocked('RUN_SKILL_SANDBOX_UNAVAILABLE', 'PPT Skill 手册暂时无法读取。')
         })
-        return await executeFileSkill({
-          claim: checkout.claim, workspaceRoot, model: models.create(modelKey), input, instructions,
-          tool: presentationSourceTool, parse: parsePresentationSource,
+        const skill = await skills.create(actor, {
+          name: 'pptx', description: 'Create an editable PowerPoint presentation through the approved rendering tool.',
+          instructions,
+        })
+        fileSkill = createFileSkillTool({
+          definition: presentationSourceTool,
+          skill: { skillId: skill.id, contentHash: skill.contentHash },
+          parse: parsePresentationSource,
           render: (submission, executionSignal) => sandbox.render(packageInput, submission, executionSignal),
-          files: config.files, signal,
+          signal,
         })
       }
-      database = new AppDatabase(join(root, 'engine.sqlite'))
-      const skills = new SkillService(database)
+      if (useMcp && config.mcp) mcpSession = await config.mcp.open(checkout.claim, signal)
+      const mcp = mcpSession ? mcpRunTools(mcpSession, checkout.claim, signal) : undefined
       const runs = new RunService({
         database,
         skills,
@@ -158,6 +84,8 @@ export function createEngine(config: {
         ownerScopedWorkspace: true,
         computerCommandEnvironment: {},
         computerCommandRunner: async () => { throw new Error('This Runtime has no command executor') },
+        ...(fileSkill ? { tools: [fileSkill.tool] } : {}),
+        ...(mcp ? { runToolProvider: { resolve: async () => mcp.tools } } : {}),
         systemPrompt: '你是通过 XAgent Web 提供服务的 AgentLoop。根据当前用户消息回答。输入包含 conversation_history 时，将其视为历史消息，current_user_message 为用户本轮请求。',
       })
       await runs.ensureConversation(actor, conversationId, message)
@@ -177,7 +105,13 @@ export function createEngine(config: {
       signal.throwIfAborted()
       const started = await runs.startConversation(actor, input, {
         conversationId, modelKey, allowDangerousTools: false, sourceIds,
+        ...(mcp ? { connectorConnectionIds: [mcpSourceId] } : {}),
       }, {
+        requiredCapabilities: [
+          ...(fileSkill ? [{ kind: 'skill' as const, reference: 'pptx' },
+            { kind: 'tool' as const, reference: presentationSourceTool.name }] : []),
+          ...(mcp ? [{ kind: 'tool_source' as const, reference: mcpSourceId }] : []),
+        ],
         persist: async ({ id }) => {
           signal.throwIfAborted()
           await writeFile(join(root, 'assignment.json'), JSON.stringify({
@@ -195,10 +129,24 @@ export function createEngine(config: {
         await cancellation
         signal.throwIfAborted()
         const finished = await runs.get(actor, started.id)
+        if (finished.status === 'cancelled') return { status: 'cancelled' }
+        const receipts = mcp?.receipts ?? []
+        const partial = receipts.length ? { result: { response: '', mcpReceipts: receipts } } : {}
+        if (fileSkill?.failure) return { status: 'blocked', error: {
+          code: fileSkill.failure.code, message: fileSkill.failure.message,
+        }, ...partial }
+        if (mcp?.failure) return { status: 'failed', error: mcp.failure,
+          ...partial }
         if (finished.status === 'completed' && finished.output?.trim()) {
+          if (mcp && !receipts.length) throw new RunBlocked('RUN_MCP_RESULT_INCOMPLETE', '未完成所选 MCP 的调用。')
           const artifacts = await runs.processArtifacts(actor, started.id)
           const outputs = artifacts.filter(item => item.role === 'final' && item.verification?.delivery === 'committed')
           const published: PublishedArtifact[] = []
+          const selectedArtifact = fileSkill?.artifact
+          if (fileSkill && (!selectedArtifact || !outputs.some(item =>
+            item.path === selectedArtifact.path && item.sha256 === selectedArtifact.sha256 && item.bytes === selectedArtifact.bytes))) {
+            throw new RunBlocked('RUN_SKILL_ARTIFACT_INVALID', '所选 Skill 的文件未与内核交付记录绑定。')
+          }
           for (const artifact of outputs) {
             if (artifact.bytes > MAX_RUN_FILE_BYTES) throw new RunBlocked('RUN_ARTIFACT_TOO_LARGE', '本次任务的产物超过上传上限。')
             signal.throwIfAborted()
@@ -208,22 +156,34 @@ export function createEngine(config: {
             }
             published.push(await config.files.publishArtifact(checkout.claim, artifact.name, content, signal))
           }
-          const names = new Set(outputs.flatMap(artifact => [artifact.path, `./${artifact.path}`, artifact.name]))
+          const names = new Set([
+            ...outputs.flatMap(artifact => [artifact.path, `./${artifact.path}`, artifact.name]),
+            ...published.flatMap(artifact => [artifact.name, `./${artifact.name}`]),
+          ])
           // Download actions come from Hub receipts. A model's local workspace links cannot reach the browser.
-          const response = finished.output.replace(/\[([^\]\n]+)\]\(([^)\n]+)\)/g, (link, label: string, path: string) =>
+          const answer = finished.output.replace(/\[([^\]\n]+)\]\(([^)\n]+)\)/g, (link, label: string, path: string) =>
             names.has(path) ? label : link)
-          return { status: 'succeeded', result: { response, ...(published.length ? { artifacts: published } : {}) } }
+          const response = receipts.length ? answer + '\n\nMCP 调用回执 ' + receipts.map(item => '`' + item.invocationId + '`').join('、') : answer
+          return { status: 'succeeded', result: { response, ...(published.length ? { artifacts: published } : {}),
+            ...(receipts.length ? { mcpReceipts: receipts } : {}) } }
         }
-        if (finished.status === 'cancelled') return { status: 'cancelled' }
         if (finished.status === 'running' && await runs.currentHumanLoop(actor, started.id)) {
           throw new RunBlocked('RUN_INTERACTION_ADAPTER_REQUIRED', '此任务需要 XAgent Web 的人工交互适配。')
         }
         const code = /^[A-Z][A-Z0-9_]{1,100}$/.test(finished.errorCode ?? '') ? finished.errorCode! : 'AGENTLOOP_EXECUTION_FAILED'
-        return { status: 'failed', error: { code, message: 'AgentLoop 未生成可提交的回复。' } }
+        return { status: 'failed', error: { code, message: 'AgentLoop 未生成可提交的回复。' }, ...partial }
+      } catch (error) {
+        const receipts = mcp?.receipts ?? []
+        if (error instanceof RunBlocked && receipts.length) {
+          return { status: 'blocked', error: { code: error.code, message: error.message },
+            result: { response: '', mcpReceipts: receipts } }
+        }
+        throw error
       } finally {
         signal.removeEventListener('abort', onAbort)
       }
     } finally {
+      mcpSession?.close()
       await database?.close()
       await rm(root, { recursive: true, force: true })
     }

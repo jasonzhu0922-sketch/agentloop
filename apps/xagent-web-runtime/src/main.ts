@@ -1,11 +1,11 @@
 import { mkdir, readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { createEngine } from './engine.ts'
-import { modelCredentialResolver } from './credentials.ts'
-import { HubError, HubRuntime, object, positiveInteger } from './hub.ts'
-import { XAgentMcp } from './mcp.ts'
-import { PresentationSandbox } from './presentation.ts'
-import { runWorker } from './worker.ts'
+import { createEngine } from './runtime/engine.ts'
+import { modelCredentialResolver } from './hub/credentials.ts'
+import { HubError, HubRuntime, object, positiveInteger } from './hub/client.ts'
+import { XAgentMcp } from './mcp/client.ts'
+import { PresentationSandbox } from './skills/presentation.ts'
+import { runWorker } from './runtime/worker.ts'
 
 function required(name: string): string {
   const value = process.env[name]?.trim()

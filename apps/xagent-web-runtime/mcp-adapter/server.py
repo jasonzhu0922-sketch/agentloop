@@ -132,7 +132,8 @@ async def handle(reader, writer, resources, http, hub, credential):
                     return {descriptor.name: (descriptor, description) for descriptor, description in entries}
 
                 def tools(visible):
-                    return [{"name": name, "input_schema": descriptor.input_schema, "description": description}
+                    return [{"name": name, "input_schema": descriptor.input_schema, "description": description,
+                             "server_id": descriptor.provider_id, "read_only": descriptor.risk_level == "low"}
                             for name, (descriptor, description) in visible.items()]
 
                 visible = snapshot()
@@ -144,7 +145,7 @@ async def handle(reader, writer, resources, http, hub, credential):
                     if (set(frame) != {"op", "name", "parameters", "call_id"} or frame["op"] != "invoke"
                             or not isinstance(frame["parameters"], dict) or not isinstance(frame["name"], str)
                             or frame["name"] not in visible or not isinstance(frame["call_id"], str)
-                            or not re.fullmatch(r"agentloop-mcp-[1-8]-[1-9][0-9]?", frame["call_id"])):
+                            or not re.fullmatch(r"agentloop-mcp-(?:[0-9a-f]{64}|[1-8]-[1-9][0-9]?)", frame["call_id"])):
                         raise Rejected("MCP_TOOL_DENIED")
                     await checkout(http, hub, credential, claim)
                     name = frame["name"]

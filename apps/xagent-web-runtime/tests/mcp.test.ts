@@ -1,41 +1,97 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
-import type { ModelAdapter, ModelInvocation } from '@zhujun/agentloop'
-import type { Claim } from '../src/hub.ts'
-import { executeMcpRun, type McpConnection } from '../src/mcp.ts'
+import { createCapabilityGrant } from '@zhujun/agentloop'
+import { createEngine } from '../src/runtime/engine.ts'
+import type { Checkout, Claim } from '../src/hub/client.ts'
+import { searchTool, type McpSession } from '../src/mcp/client.ts'
+import { mcpRunTools } from '../src/mcp/tools.ts'
+import { replyText, replyTool } from './model-fixture.ts'
 
 const claim: Claim = {
   runId: 'a'.repeat(32), snapshotRef: 'b'.repeat(64), expiresAt: Date.now() + 60_000,
   holder: { runtime_instance_id: 'runtime-loop-fixture', runtime_generation: 1, worker_id: 'worker', fencing_token: 2 },
 }
-const tool = { name: 'mcp_time_service_get_current_datetime', description: 'Time service', inputSchema: { type: 'object' } }
+const tool = { name: 'mcp_time_service_get_current_datetime', description: 'Time service', inputSchema: { type: 'object' }, readOnly: true }
 const invocationId = 'mcp-' + 'c'.repeat(64)
+const subject = '请告诉我上海今天的具体时间。'
 
-test('publishes the authorized MCP result and the native receipt together', async () => {
-  const requests: ModelInvocation[] = []
-  const signal = new AbortController().signal
-  const model: ModelAdapter = {
-    limits: { contextWindowTokens: 10000, maxOutputTokens: 1000 },
-    async complete(request) {
-      requests.push(request)
-      if (requests.length === 1) return { content: '', finishReason: 'tool_calls', toolCalls: [
-        { id: 'native-model-call', name: tool.name, arguments: { timezone: 'Asia/Shanghai' } },
-      ] }
-      assert.match(JSON.stringify(request.messages), /2026-12-01T12:30:00/)
-      return { content: '上海时间 12:30。', toolCalls: [], finishReason: 'stop' }
-    },
+test('Web-selected MCP executes inside a kernel Run and delivers the native receipt', async t => {
+  const calls: string[] = []
+  const model = createServer(async (request, response) => {
+    let body = ''
+    for await (const chunk of request) body += chunk
+    const input = JSON.parse(body)
+    const names: string[] = (input.tools ?? []).map((definition: { function: { name: string } }) => definition.function.name)
+    const name = input.tool_choice?.function?.name
+    if (name === 'resolve_conversation_turn') {
+      calls.push(name)
+      return replyTool(response, input, name, {
+        mode: 'reply', relation: 'new_goal', inputMode: 'none', effectiveGoal: subject,
+        taskIntent: { schema: 'agentloop.conversationTaskIntent/v1', operation: 'answer', requiresExecution: false,
+          deliverables: [{ targetId: 'answer', purpose: subject, expectedArtifactCount: 1,
+            action: 'none', kind: 'none', surface: 'conversation' }] },
+        evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] },
+        userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
+      })
+    }
+    if (name === 'submit_outcome_plan') {
+      calls.push(name)
+      return replyTool(response, input, name, {
+        schema: 'agentloop.outcomePlan/v2', goal: subject, shape: 'single_leaf', roundScope: null,
+        selectedSkillRoles: [], leaves: [{ id: 'query', objective: subject, role: 'produce', dependsOn: [],
+          requiredFacts: [], skillIds: [], requiredCapabilities: ['xagent.mcp.invoke'],
+          sourceConstraint: null, evidenceContract: { requiredKinds: ['source_summary'], caveatPolicy: 'strict_fail_on_missing_source' },
+          targetIds: ['answer'], resultRequirements: [] }],
+      })
+    }
+    if (name === 'submit_assessment' || names.includes('submit_assessment')) {
+      return replyTool(response, input, 'submit_assessment', { criteria: ['query-core-result', 'requested_goal', 'delivery_target:answer'].map(criterionId => ({
+        criterionId, satisfied: true, rationale: '使用工具取得实际时间。',
+        evidenceRefs: ['candidateOutput'], contractCheck: { status: 'valid', rationale: '时间来自所选服务。' },
+      })), skills: [], claimDependencies: [], concernResolutions: [], feedback: '', failedBoundary: null })
+    }
+    if (names.includes(tool.name) && !JSON.stringify(input.messages).includes('2026-12-01T12:30:00')) {
+      calls.push(tool.name)
+      return replyTool(response, input, tool.name, { timezone: 'Asia/Shanghai' })
+    }
+    return replyText(response, input, '上海当前时间是 12:30。')
+  })
+  await new Promise<void>(resolve => model.listen(0, '127.0.0.1', resolve))
+  const root = await mkdtemp(join(tmpdir(), 'agentloop-mcp-kernel-'))
+  t.after(async () => { model.closeAllConnections(); model.close(); await rm(root, { recursive: true, force: true }) })
+  const address = model.address()
+  assert.ok(address && typeof address === 'object')
+  const checkout: Checkout = {
+    claim,
+    grant: { input: { model_id: 'model', message: subject, attachments: [] },
+      skills: { schema_version: 2, active_skill_ids: [], skills: [] }, skill_packages: [],
+      mcp_scope: { mode: 'selected', policy_version: 2, server_ids: ['managed-time-service'] } },
+    run: { id: claim.runId, status: 'running', attempt: 1, user_id: 'actor', conversation_id: 'conversation',
+      input_snapshot: { message: subject, model_id: 'model', files: [], context: {
+        conversation_id: 'conversation', conversation_history: [],
+      } },
+      trusted_runtime_context: { connector_scope: { evidence: { mcp_catalog: { capabilities: [] } } } } },
   }
   let closed = false
-  const mcp: McpConnection = {
-    async open(run, executionSignal) {
+  const execute = createEngine({
+    workspaceRoot: root, resolveKey: async () => 'fixture-key',
+    models: { providers: { fixture: { kind: 'openai-compatible', protocol: 'chat-completions',
+      baseUrl: `http://127.0.0.1:${address.port}/v1`, apiKeyEnv: 'XAGENT_RUN_MODEL_KEY',
+      defaultModel: 'model', contextWindowTokens: 131072, maxOutputTokens: 2048, maxAttempts: 1 } },
+      defaultProvider: 'fixture', defaultModelKey: 'model', models: { model: { providerKey: 'fixture', providerModel: 'model' } } },
+    files: { readInput: async () => assert.fail('no input'), publishArtifact: async () => assert.fail('no upload') },
+    mcp: { async open(run) {
       assert.equal(run, claim)
-      assert.equal(executionSignal, signal)
       return {
         tools: [tool],
         async invoke(name, args, callId) {
           assert.equal(name, tool.name)
           assert.deepEqual(args, { timezone: 'Asia/Shanghai' })
-          assert.equal(callId, 'agentloop-mcp-1-1')
+          assert.match(callId, /^agentloop-mcp-[a-f0-9]{64}$/)
           return { status: 'succeeded', tools: [tool], value: {
             invocation_id: invocationId, outcome: 'succeeded', receipt_status: 'recorded',
             mcp_result: { structuredContent: { datetime: '2026-12-01T12:30:00+08:00' } },
@@ -43,40 +99,36 @@ test('publishes the authorized MCP result and the native receipt together', asyn
         },
         close() { closed = true },
       }
-    },
-  }
-  const reply = await executeMcpRun(mcp, claim, model, '查询上海时间', signal)
-  assert.equal(reply.status, 'succeeded')
-  assert.match(reply.result!.response, new RegExp(invocationId))
-  assert.deepEqual(reply.result?.mcpReceipts, [{
-    invocationId, toolName: tool.name, outcome: 'succeeded', receiptStatus: 'recorded',
-  }])
+    } },
+  })
+  const outcome = await execute(checkout, new AbortController().signal)
+  assert.equal(outcome.status, 'succeeded', JSON.stringify({ calls, outcome }))
+  assert.deepEqual(calls, ['resolve_conversation_turn', 'submit_outcome_plan', tool.name])
+  assert.match(outcome.result!.response, /12:30/)
+  assert.deepEqual(outcome.result?.mcpReceipts, [{ invocationId, toolName: tool.name, outcome: 'succeeded', receiptStatus: 'recorded' }])
   assert.equal(closed, true)
 })
 
-test('halts after an uncertain MCP result and preserves the invocation acknowledgement state', async () => {
-  let calls = 0
-  const model: ModelAdapter = {
-    limits: { contextWindowTokens: 10000, maxOutputTokens: 1000 },
-    async complete() {
-      ++calls
-      return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'first', name: tool.name, arguments: {} }] }
-    },
-  }
-  const mcp: McpConnection = { async open() {
-    return {
-      tools: [tool],
-      async invoke() {
-        return { status: 'failed', tools: [tool], value: {
-          invocation_id: invocationId, outcome: 'unknown', receipt_status: 'recorded',
-        } }
-      },
-      close() {},
-    }
+test('accepts only discovered tools and never redispatches an uncertain effect', async () => {
+  const search = { name: searchTool, description: 'Search for MCP tools', inputSchema: { type: 'object' } }
+  const calls: string[] = []
+  const session: McpSession = { tools: [search], close() {}, async invoke(name, _args) {
+    calls.push(name)
+    return name === searchTool
+      ? { status: 'succeeded', tools: [search, tool], value: {} }
+      : { status: 'failed', tools: [tool], value: { invocation_id: invocationId, outcome: 'unknown', receipt_status: 'recorded' } }
   } }
-  const reply = await executeMcpRun(mcp, claim, model, '查询上海时间', new AbortController().signal)
-  assert.equal(reply.status, 'failed')
-  assert.equal(reply.error?.code, 'RUN_MCP_EXECUTION_UNKNOWN')
-  assert.equal(reply.result?.mcpReceipts?.[0]?.invocationId, invocationId)
-  assert.equal(calls, 1)
+  const mcp = mcpRunTools(session, claim, new AbortController().signal)
+  const grant = createCapabilityGrant({ runId: 'kernel-run', actorUserId: 'actor', depth: 0,
+    allowedToolNames: mcp.tools.map(item => item.name), allowedSkillIds: [] })
+  const discovery = mcp.tools.find(item => item.name === searchTool)!
+  const invoke = mcp.tools.find(item => item.name === 'mcp_invoke_discovered')!
+  const input = { name: tool.name, arguments: {} }
+  await assert.rejects(invoke.execute({ grant, toolCallId: 'early' }, input), /no longer visible/)
+  await discovery.execute({ grant, toolCallId: 'search' }, { query: 'time' })
+  await assert.rejects(invoke.execute({ grant, toolCallId: 'invoke' }, input), /结果未知/)
+  await assert.rejects(invoke.execute({ grant, toolCallId: 'retry' }, input), /结果未知/)
+  assert.deepEqual(calls, [searchTool, tool.name])
+  assert.equal(mcp.failure?.code, 'RUN_MCP_EXECUTION_UNKNOWN')
+  assert.equal(mcp.receipts[0]?.invocationId, invocationId)
 })

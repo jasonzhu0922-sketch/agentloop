@@ -30,7 +30,7 @@ for (const folder of folders) {
 }
 
 const hostPaths = [
-  "apps/xagent-web-runtime/src/engine.ts",
+  "apps/xagent-web-runtime/src/runtime/engine.ts",
 ];
 const hosts = [];
 for (const path of hostPaths) {

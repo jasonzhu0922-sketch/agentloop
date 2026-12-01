@@ -1,4 +1,4 @@
-import { hubBase, LOOP_AGENT_CODE } from './hub.ts'
+import { hubBase, LOOP_AGENT_CODE } from './hub/client.ts'
 
 const url = process.env.XAGENT_HUB_URL
 if (!url) throw new Error('Set XAGENT_HUB_URL to the target Hub')

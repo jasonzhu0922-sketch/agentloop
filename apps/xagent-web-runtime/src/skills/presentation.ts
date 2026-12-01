@@ -1,9 +1,9 @@
 import { request } from 'node:http'
 import type { ArtifactAcceptanceProvider, ModelToolDefinition } from '@zhujun/agentloop'
-import { MAX_RUN_FILE_BYTES, object, text, type Payload } from './hub.ts'
-import { SkillSourceRejected, type SkillFile } from './file-skill.ts'
-import type { FrozenSkills, SkillPackageRef } from './skill-scope.ts'
-import { RunBlocked } from './worker.ts'
+import { MAX_RUN_FILE_BYTES, object, text, type Payload } from '../hub/client.ts'
+import { SkillSourceRejected, type SkillFile } from './file-tool.ts'
+import type { FrozenSkills, SkillPackageRef } from './scope.ts'
+import { RunBlocked } from '../runtime/contracts.ts'
 
 type SandboxInput = { content: Buffer; binding: SkillPackageRef }
 const renderPath = 'scripts/render_pptx.py'

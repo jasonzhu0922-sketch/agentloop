@@ -314,7 +314,7 @@ export function acceptedArtifactVersions(
 ): ReadonlyMap<string, string> {
   const acceptances = new Map<string, string>();
   for (const [index, item] of evidence.entries()) {
-    if (item.isError || item.toolName !== "verify_artifact_acceptance") continue;
+    if (item.isError || (item.toolName !== "verify_artifact_acceptance" && !item.workspaceArtifactVerified)) continue;
     for (const result of runtimeEvidenceRecordsFromToolResult(item.result)) {
       if (result.schema !== "agentloop.artifactAcceptance/v1") continue;
       const artifact = isPlainRecord(result.artifact) ? result.artifact : undefined;
@@ -327,7 +327,8 @@ export function acceptedArtifactVersions(
           const object = observations.objects.find(object => object.path === binding.path);
           const version = object?.versions.find(version => version.id === binding.versionId);
           return observations.observations.some(observation => observation.source.toolCallId === item.toolCallId
-            && observation.source.toolName === "verify_artifact_acceptance"
+            && (observation.source.toolName === "verify_artifact_acceptance"
+              || observation.basis === "host_workspace_artifact")
             && observation.kind === "observed" && observation.sha256 === binding.sha256
             && version?.observationIds.includes(observation.id));
         }
@@ -335,7 +336,7 @@ export function acceptedArtifactVersions(
         // Legacy receipts carry path/hash. Bind them only after the committed
         // producer of this incarnation, never to an identical-byte later write.
         const producerIndex = evidence.findIndex((entry) => entry.toolCallId === binding.observedByToolCallId);
-        return producerIndex >= 0 && producerIndex < index;
+        return producerIndex >= 0 && (producerIndex < index || (producerIndex === index && item.workspaceArtifactVerified));
       })) continue;
       acceptances.set(`${path}\u0000${sha256}`, item.toolCallId);
     }

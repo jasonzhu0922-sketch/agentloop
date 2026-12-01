@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
-import { identifier, object, text, type Payload } from './hub.ts'
-import { RunBlocked } from './worker.ts'
+import { identifier, object, text, type Payload } from '../hub/client.ts'
+import { RunBlocked } from '../runtime/contracts.ts'
 
 export type SkillPackageRef = { skillId: string; versionId: string; sha256: string; version: string }
 

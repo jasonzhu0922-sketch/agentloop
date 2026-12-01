@@ -1,4 +1,4 @@
-import { hubBase, HubError, object, text, type Checkout } from './hub.ts'
+import { hubBase, HubError, object, text, type Checkout } from './client.ts'
 
 export function modelCredentialResolver(config: {
   url: string

@@ -13,6 +13,14 @@ export interface WorkProductToolEvent {
   readonly sequenceScope?: string;
   readonly origin?: { readonly stepId: string; readonly eventSeq: number; readonly sequence?: unknown };
   readonly evidence: AgentLoopToolEvidence;
+  /** Physically rechecked by the kernel for a registered host Tool before this event committed. */
+  readonly workspaceArtifact?: {
+    readonly path: string;
+    readonly bytes: number;
+    readonly sha256: string;
+    readonly deliveryTargetId?: string;
+    readonly checks: WorkProductObservation["checks"];
+  };
 }
 
 export interface WorkProductSource {
@@ -34,7 +42,7 @@ export interface WorkProductObservation {
   readonly objectId: string;
   readonly path: string;
   readonly kind: "created" | "modified" | "deleted" | "observed" | "referenced";
-  readonly basis: "file_change" | "file_metadata" | "receipt";
+  readonly basis: "file_change" | "file_metadata" | "receipt" | "host_workspace_artifact";
   readonly bytes?: number;
   readonly sha256?: string;
   readonly operationStatus: "succeeded" | "failed" | "unknown";
@@ -127,7 +135,10 @@ export function normalizeWorkProductObservations(event: WorkProductToolEvent): {
       contentRefs.push({ path: ref.path, sha256: hash(ref.sha256)!, ...size(ref.bytes) });
     }
   }
-  const outputBindings = ["computer_run_command", "bind_delivery_target"].includes(evidence.toolName) && Array.isArray(root?.outputBindings)
+  const verifiedArtifact = status === "succeeded" ? event.workspaceArtifact : undefined;
+  const outputBindings = verifiedArtifact?.deliveryTargetId !== undefined
+    ? [{ targetId: verifiedArtifact.deliveryTargetId, path: verifiedArtifact.path }]
+    : ["computer_run_command", "bind_delivery_target"].includes(evidence.toolName) && Array.isArray(root?.outputBindings)
     ? root.outputBindings.flatMap((entry) => {
       const value = record(entry);
       return typeof value?.targetId === "string" && typeof value?.path === "string"
@@ -167,6 +178,9 @@ export function normalizeWorkProductObservations(event: WorkProductToolEvent): {
       operationStatus: status, source: location, checks,
     });
   };
+  if (verifiedArtifact !== undefined) {
+    add(verifiedArtifact, "/artifact", "observed", "host_workspace_artifact", verifiedArtifact.checks);
+  }
 
   // This list is a transport-format adapter, not a business/extension classifier.
   // fileChanges are Runtime-observed side effects even when the operation failed.
@@ -221,6 +235,7 @@ export function normalizeWorkProductObservations(event: WorkProductToolEvent): {
   // observed the file. In particular, never upgrade arbitrary command stdout.
   const receipts = [[root, ""], [record(root.artifactReceipt), "/artifactReceipt"]] as const;
   for (const [receipt, pointer] of receipts) {
+    if (verifiedArtifact !== undefined && pointer === "") continue;
     if (receipt === undefined || !["agentloop.artifactReceipt/v1", "agentloop.artifactAcceptance/v1"].includes(String(receipt.schema))) continue;
     const artifact = record(receipt.artifact);
     if (artifact === undefined) continue;

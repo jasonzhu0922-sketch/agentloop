@@ -5,11 +5,12 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { HubRuntime, type Checkout } from '../src/hub.ts'
-import { createEngine } from '../src/engine.ts'
-import { bindPresentationSkill, parsePresentationSource, PresentationSandbox } from '../src/presentation.ts'
+import { HubRuntime, type Checkout } from '../src/hub/client.ts'
+import { createEngine } from '../src/runtime/engine.ts'
+import { bindPresentationSkill, parsePresentationSource, PresentationSandbox } from '../src/skills/presentation.ts'
 import { ArtifactAcceptanceService, ComputerExecutor } from '@zhujun/agentloop'
-import { readFrozenSkills } from '../src/skill-scope.ts'
+import { readFrozenSkills } from '../src/skills/scope.ts'
+import { replyText, replyTool } from './model-fixture.ts'
 
 const sha256 = 'a'.repeat(64)
 const runId = 'test-run'
@@ -37,11 +38,16 @@ test('a Web-selected file Skill publishes a verified file from an ordinary task 
   const packageHash = createHash('sha256').update(archive).digest('hex')
   const file = Buffer.from('sandbox-verified presentation')
   const fileHash = createHash('sha256').update(file).digest('hex')
-  const message = '请用 PPT制作 做一页介绍办公节能的演示文稿。'
+  const message = '做一页介绍办公节能的演示文稿。'
+  const clockTool = { name: 'clock_now', description: 'Read the current time', readOnly: true,
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false } }
+  const clockValue = '2026-12-01T14:00:00+08:00'
+  const invocationId = 'mcp-' + 'a'.repeat(64)
   const calls: string[] = []
   let renderDigest = fileHash
   let rejectNextSource = false
   let sawRepairFeedback = false
+  let planSkillId = ''
   const sandbox = createServer(async (request, response) => {
     let body = ''
     for await (const chunk of request) body += chunk
@@ -69,22 +75,62 @@ test('a Web-selected file Skill publishes a verified file from an ordinary task 
     let body = ''
     for await (const chunk of request) body += chunk
     const input = JSON.parse(body)
-    const names = input.tools.map((tool: { function: { name: string } }) => tool.function.name)
-    calls.push(...names)
-    const name = names[0]
-    const feedback = input.messages.find((entry: { role: string }) => entry.role === 'tool')
-    if (feedback) {
-      assert.match(JSON.stringify(feedback), /INVALID_SOURCE_FORMAT/)
-      assert.match(JSON.stringify(feedback), /\/pages\/0\/slots/)
-      sawRepairFeedback = true
-    }
+    const names: string[] = (input.tools ?? []).map((tool: { function: { name: string } }) => tool.function.name)
+    const name = input.tool_choice?.function?.name as string | undefined
+    const messages = JSON.stringify(input.messages)
+    if (messages.includes('INVALID_SOURCE_FORMAT') && messages.includes('/pages/0/slots')) sawRepairFeedback = true
     const args = { output: 'office.pptx', mode: 'general', source: {
       title: '办公节能', expectedPages: 1, pages: [{ layout: 'cover', slots: { title: '办公节能' } }],
     } }
-    const toolCalls = [{ id: 'call-author', type: 'function', function: { name, arguments: JSON.stringify(args) } }]
-    response.setHeader('Content-Type', 'application/json')
-    response.end(JSON.stringify({ id: 'model-1', model: 'model', created: 1, object: 'chat.completion',
-      choices: [{ index: 0, message: { role: 'assistant', content: null, tool_calls: toolCalls }, finish_reason: 'tool_calls' }] }))
+    if (name === 'resolve_conversation_turn') {
+      calls.push(name)
+      return replyTool(response, input, name, {
+        mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: message,
+        taskIntent: { schema: 'agentloop.conversationTaskIntent/v1', operation: 'create_artifact', requiresExecution: true,
+          deliverables: [{ targetId: 'deck', purpose: '办公节能演示文稿', expectedArtifactCount: 1,
+            action: 'create', kind: 'presentation', format: 'pptx', surface: 'workspace_artifact' }] },
+        evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] },
+        userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
+      })
+    }
+    if (name === 'submit_outcome_plan') {
+      calls.push(name)
+      const text = input.messages.map((entry: { content?: string }) => entry.content ?? '').join('\n').replaceAll('\\"', '"')
+      const skillId = /"skillId"\s*:\s*"([0-9a-f-]{36})"/.exec(text)?.[1]
+      assert.ok(skillId, text.slice(-9000))
+      planSkillId = skillId
+      return replyTool(response, input, name, {
+        schema: 'agentloop.outcomePlan/v2', goal: message, shape: 'single_leaf', roundScope: null,
+        selectedSkillRoles: [{ skillId, role: 'primary_builder', reason: 'The user selected the PPT Skill.' }],
+        leaves: [{ id: 'create', objective: message, role: 'produce', dependsOn: [], requiredFacts: [],
+          skillIds: [skillId], requiredCapabilities: ['xagent.skill.render', ...(messages.includes(clockTool.name) ? ['xagent.mcp.invoke'] : [])], sourceConstraint: null,
+          evidenceContract: null, targetIds: ['deck'], resultRequirements: [] }],
+      })
+    }
+    if (name === 'submit_assessment' || names.includes('submit_assessment')) {
+      calls.push('submit_assessment')
+      // The Runtime checks the committed file evidence independently of this fixture judgment.
+      return replyTool(response, input, 'submit_assessment', { criteria: [
+        'requested_goal', 'delivery_target:deck', 'delivered', 'artifact_path', 'artifact_non_empty',
+      ].map(criterionId => ({
+        criterionId, satisfied: true, rationale: '文件已生成。',
+        evidenceRefs: ['candidateOutput'], contractCheck: { status: 'valid', rationale: '文件已生成。' },
+      })), skills: [{ skillId: planSkillId, status: 'followed', followed: true, violations: [], evidenceRefs: ['candidateOutput'], rationale: '按选择执行。' }],
+      claimDependencies: [], concernResolutions: [], feedback: '', failedBoundary: null })
+    }
+    if (names.includes('load_skill') && !messages.includes('使用封面版式')) {
+      calls.push('load_skill')
+      return replyTool(response, input, 'load_skill', { name: 'pptx' })
+    }
+    if (names.includes(clockTool.name) && !messages.includes(clockValue)) {
+      calls.push(clockTool.name)
+      return replyTool(response, input, clockTool.name, {})
+    }
+    if (names.includes('submit_presentation_source') && !messages.includes('artifactAcceptance')) {
+      calls.push('submit_presentation_source')
+      return replyTool(response, input, 'submit_presentation_source', args)
+    }
+    return replyText(response, input, '已制作办公节能演示文稿。')
   })
   await Promise.all([
     new Promise<void>(resolve => sandbox.listen(sock, resolve)),
@@ -119,9 +165,20 @@ test('a Web-selected file Skill publishes a verified file from an ordinary task 
     workspaceRoot: root, presentationSandbox: new PresentationSandbox(sock),
     models: { providers: { fixture: { kind: 'openai-compatible', protocol: 'chat-completions',
       baseUrl: `http://127.0.0.1:${address.port}/v1`, apiKeyEnv: 'XAGENT_RUN_MODEL_KEY',
-      defaultModel: 'model', contextWindowTokens: 32768, maxOutputTokens: 2048, maxAttempts: 1 } },
+      defaultModel: 'model', contextWindowTokens: 131072, maxOutputTokens: 2048, maxAttempts: 1 } },
       defaultProvider: 'fixture', defaultModelKey: 'model', models: { model: { providerKey: 'fixture', providerModel: 'model' } } },
     resolveKey: async () => 'fixture-key',
+    mcp: { open: async (claim) => {
+      assert.equal(claim, checkout.claim)
+      return { tools: [clockTool], close() {}, invoke: async (name, args, callId) => {
+        assert.equal(name, clockTool.name)
+        assert.deepEqual(args, {})
+        assert.match(callId, /^agentloop-mcp-[a-f0-9]{64}$/)
+        return { status: 'succeeded', tools: [clockTool], value: {
+          invocation_id: invocationId, outcome: 'succeeded', receipt_status: 'recorded', mcp_result: { now: clockValue },
+        } }
+      } }
+    } },
     files: {
       readInput: async () => assert.fail('no input file expected'),
       readSkillPackage: async () => archive,
@@ -138,16 +195,20 @@ test('a Web-selected file Skill publishes a verified file from an ordinary task 
   const outcome = await engine(checkout, signal)
   assert.equal(outcome.status, 'succeeded', JSON.stringify({ calls, outcome }))
   assert.deepEqual(outcome.result?.artifacts, [receipt])
-  assert.deepEqual(calls, ['/instructions', 'submit_presentation_source', '/render'])
+  assert.ok(calls.includes('resolve_conversation_turn'), 'Web-selected Skills must enter the same kernel Run as text')
+  assert.equal(calls.filter(call => call === '/render').length, 1)
 
   const snapshot = checkout.run.input_snapshot as { context: Record<string, unknown> }
+  const countBeforeMismatch = calls.length
   snapshot.context.selected_tool_id = 'unknown-skill'
   await assert.rejects(engine(checkout, signal), { code: 'RUN_SKILL_SCOPE_MISMATCH' })
-  assert.equal(calls.length, 3)
+  assert.equal(calls.length, countBeforeMismatch)
 
   snapshot.context.selected_tool_id = 'pptx'
   renderDigest = '0'.repeat(64)
-  await assert.rejects(engine(checkout, signal), { code: 'RUN_SKILL_ARTIFACT_INVALID' })
+  const invalid = await engine(checkout, signal)
+  assert.equal(invalid.status, 'blocked')
+  assert.equal(invalid.error?.code, 'RUN_SKILL_ARTIFACT_INVALID')
   assert.equal(publications, 1)
 
   renderDigest = fileHash
@@ -155,9 +216,29 @@ test('a Web-selected file Skill publishes a verified file from an ordinary task 
   calls.length = 0
   const corrected = await engine(checkout, signal)
   assert.equal(corrected.status, 'succeeded')
-  assert.deepEqual(calls, ['/instructions', 'submit_presentation_source', '/render', 'submit_presentation_source', '/render'])
+  assert.equal(calls.filter(call => call === '/render').length, 2)
   assert.equal(sawRepairFeedback, true)
   assert.equal(publications, 2)
+
+  calls.length = 0
+  const combinedCheckout = { ...checkout, grant: { ...checkout.grant,
+    mcp_scope: { mode: 'selected', policy_version: 2, server_ids: ['clock'] },
+  } }
+  const combined = await engine(combinedCheckout, signal)
+  assert.equal(combined.status, 'succeeded', JSON.stringify({ calls, outcome: combined }))
+  assert.equal(calls.filter(call => call === 'resolve_conversation_turn').length, 1)
+  assert.equal(calls.filter(call => call === clockTool.name).length, 1)
+  assert.equal(calls.filter(call => call === '/render').length, 1)
+  assert.deepEqual(combined.result?.artifacts, [receipt])
+  const mcpReceipts = [{ invocationId, toolName: clockTool.name, outcome: 'succeeded', receiptStatus: 'recorded' }]
+  assert.deepEqual(combined.result?.mcpReceipts, mcpReceipts)
+
+  renderDigest = '0'.repeat(64)
+  const blockedCombined = await engine(combinedCheckout, signal)
+  assert.equal(blockedCombined.status, 'blocked')
+  assert.equal(blockedCombined.error?.code, 'RUN_SKILL_ARTIFACT_INVALID')
+  assert.deepEqual(blockedCombined.result?.mcpReceipts, mcpReceipts)
+  assert.equal(publications, 3)
 })
 
 test('retains the expected output page count when a source page expands', () => {

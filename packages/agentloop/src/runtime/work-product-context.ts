@@ -102,8 +102,10 @@ export class WorkProductContext {
       const sequence = { seq: this.events.length + 1, sequenceKind: "loop_observation" as const, sequenceScope: this.options.goalId };
       if (committed) {
         const origin = data.workProductOrigin as WorkProductToolEvent["origin"];
+        const workspaceArtifact = data.workspaceArtifact as WorkProductToolEvent["workspaceArtifact"];
         this.events.push({ runId: this.runId, workspaceId: this.options.workspaceId, ...sequence,
-          ...(origin === undefined ? {} : { origin }), evidence });
+          ...(origin === undefined ? {} : { origin }),
+          ...(workspaceArtifact === undefined ? {} : { workspaceArtifact }), evidence });
         this.cached = undefined;
       }
       return { ...event, data: { ...data, workProductSequence: sequence } };

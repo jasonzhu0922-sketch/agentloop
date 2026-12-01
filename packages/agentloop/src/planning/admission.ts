@@ -200,7 +200,9 @@ export function admitPlan(input: {
     selectedRoleBySkillId.set(skill?.id ?? selection.skillId, selection.role);
   }
   const boundSkillIds = new Set<string>();
-  const canProduceFiles = hasFileProducer(input.availableToolNames);
+  const canProduceFiles = hasFileProducer(input.availableToolNames) || input.availableTools?.some(tool =>
+    input.availableToolNames.has(tool.name) && tool.effect === "write"
+      && tool.source?.capabilities.some(capability => capability.producesEvidenceKinds?.includes("artifact_path"))) === true;
   const availableCapabilities = input.availableCapabilities
     ?? (input.availableTools === undefined
       ? planningCapabilitiesFromToolNames([...input.availableToolNames])

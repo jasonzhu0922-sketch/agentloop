@@ -14,6 +14,8 @@ import { activationMatchesGrant, type SkillActivation, type SkillIdentity } from
 export interface ToolExecutionContext {
   readonly grant: CapabilityGrant;
   readonly signal?: AbortSignal;
+  /** Identity of the admitted call from the kernel transcript. */
+  readonly toolCallId?: string;
   /** Current Runtime-selected file realizations, resolved immediately before execution. */
   readonly artifactBindings?: readonly {
     readonly targetId: string;
@@ -100,6 +102,8 @@ export interface RuntimeTool<TInput = unknown> {
    * but must not mint a second Result identity for that observation.
    */
   readonly publishesRuntimeResult?: boolean;
+  /** The host Tool returns an acceptance receipt for a file it wrote in this Run's workspace. */
+  readonly publishesWorkspaceArtifact?: boolean;
   /** Upper bound for one Tool execution, used by the Runtime Action deadline. */
   readonly timeoutMs?: number;
   /**
@@ -250,7 +254,8 @@ export class ToolRegistry {
             preparedContentTargets.add(key);
           }
         }
-        const execute = async (context: ToolExecutionContext): Promise<unknown> => {
+        const execute = async (incoming: ToolExecutionContext): Promise<unknown> => {
+          const context = { ...incoming, toolCallId: call.id };
           const assertCurrentActivation = (): void => {
             if (!context.grant.allowedToolNames.has(tool.name)
               || tool.executionDelegate && !context.grant.allowedToolNames.has(operation.name)

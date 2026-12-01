@@ -1,22 +1,13 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import { HubError, type Checkout, type Claim, type HubRuntime, type Outcome } from './hub.ts'
+import { HubError, type Claim, type HubRuntime, type Outcome } from '../hub/client.ts'
+import { RunBlocked, type Execute } from './contracts.ts'
 
-export type Execute = (checkout: Checkout, signal: AbortSignal) => Promise<Outcome>
 type Timing = { heartbeatMs: number; renewalMs: number; pollMs: number }
 const timing: Timing = { heartbeatMs: 5_000, renewalMs: 3_000, pollMs: 1_000 }
 const cancelled: Outcome = { status: 'cancelled' }
 
 function isHubTransportError(error: unknown) {
   return error instanceof HubError && error.code === 'HUB_TRANSPORT_UNAVAILABLE'
-}
-
-export class RunBlocked extends Error {
-  readonly code: string
-
-  constructor(code: string, message: string) {
-    super(message)
-    this.code = code
-  }
 }
 
 export async function executeClaim(
