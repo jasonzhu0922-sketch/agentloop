@@ -1,6 +1,8 @@
 # AgentLoop Web Runtime
 
-本服务通过 XAgent Hub 的 Runtime v1 协议认领 `loop`（AgentLoop）的 Run。`web` 由 XAgent Runtime 处理。文本、PPT Skill 和 MCP 由同一个内核 `RunService` 执行。Runtime 把 Hub 冻结的选择、历史、附件和模型凭据装配到本轮。PPT制作支持在 Web 明确选中 `pptx` 后从对话文本新建演示文稿。
+本服务通过 XAgent Hub 的 Runtime v1 协议认领 `loop`（AgentLoop）的 Run。`web` 由 XAgent Runtime 处理。文本、Skill 和 MCP 由同一个内核 `RunService` 执行。Runtime 把 Hub 冻结的选择、历史、附件和模型凭据装配到本轮。
+
+只含手册和资源的市场 Skill 可以在 Web 选中后直接使用。Runtime 读取本轮冻结的 `plain-zip-v1` 包，内核加载手册后开放 `skill_resource_list` 和 `skill_resource_read`。工具只读该包内的 UTF-8 文本资源，支持相对路径和 `skill://` 地址以及分页。该路径支持本轮一个普通 Skill。
 
 PPT制作根据 Hub 冻结的选择校验版本、ZIP 摘要及 `scripts/render_pptx.py` 执行资格。内核激活对应 Skill 后调度渲染工具。Runtime 通过私有 Unix socket 调用无网络的脚本容器，核对产物回执和实际文件。内核复查工作区文件并绑定到当前交付目标，Runtime 只向 Hub 上传已提交的文件版本。用户在 Web 选择技能后只需描述演示文稿内容。
 
@@ -52,6 +54,7 @@ npm ci
 npm run build:kernel
 npm run build --workspace xagent-web-runtime
 npm test --workspace xagent-web-runtime
+python3 -B -m unittest discover -s apps/xagent-web-runtime/tests -p '*_test.py'
 ```
 
 集成测试通过模拟 Hub 和模型端点走真实 AgentLoop 内核。真实 Hub 路由探测与业务验收分别记录。

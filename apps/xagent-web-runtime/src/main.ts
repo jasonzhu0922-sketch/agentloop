@@ -38,7 +38,7 @@ async function main() {
   })
   const execute = createEngine({
     workspaceRoot, models: config, files: hub,
-    ...(skillSocket ? { presentationSandbox: new PresentationSandbox(skillSocket) } : {}),
+    ...(skillSocket ? { presentationSandbox: new PresentationSandbox(skillSocket), skillResourceSocket: skillSocket } : {}),
     ...(mcpSocket ? { mcp: new XAgentMcp(mcpSocket) } : {}),
     resolveKey: modelCredentialResolver({
       url, localDocker, serviceToken: await secret('XAGENT_RUNTIME_GATEWAY_SERVICE_TOKEN'),

@@ -1,12 +1,13 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
-import { AppDatabase, LlmProviderRegistry, RunService, SkillService } from '@zhujun/agentloop'
+import { AppDatabase, LlmProviderRegistry, RunService, SkillService, type RuntimeTool } from '@zhujun/agentloop'
 import { createFileSkillTool } from '../skills/file-tool.ts'
 import { MAX_RUN_FILE_BYTES, object, type Checkout, type HubRuntime, type Outcome, type Payload, type PublishedArtifact } from '../hub/client.ts'
 import type { McpConnection, McpSession } from '../mcp/client.ts'
 import { mcpRunTools, mcpSourceId } from '../mcp/tools.ts'
 import { parsePresentationSource, presentationSourceTool, type PresentationSandbox } from '../skills/presentation.ts'
+import { openSkillResources } from '../skills/resources.ts'
 import { formatInput, readRun } from './checkout.ts'
 import { RunBlocked, type Execute } from './contracts.ts'
 
@@ -18,6 +19,7 @@ export function createEngine(config: {
   resolveKey: ModelCredential
   files: Pick<HubRuntime, 'readInput' | 'publishArtifact'> & Partial<Pick<HubRuntime, 'readSkillPackage'>>
   presentationSandbox?: Pick<PresentationSandbox, 'instructions' | 'render'>
+  skillResourceSocket?: string
   mcp?: McpConnection
 }): Execute {
   // Only the per-Run credential is made available to the model registry.
@@ -34,7 +36,7 @@ export function createEngine(config: {
   const available = LlmProviderRegistry.fromConfigObject(config.models, {})
   const modelCatalog = available.modelCatalog()
   return async (checkout, signal): Promise<Outcome> => {
-    const { actor, conversationId, modelId, message, history, files, presentation, useMcp } = readRun(checkout)
+    const { actor, conversationId, modelId, message, history, files, presentation, resourceSkill, useMcp } = readRun(checkout)
     if (useMcp && !config.mcp) throw new RunBlocked('RUN_MCP_ADAPTER_REQUIRED', '本次任务需要 XAgent MCP 执行适配。')
     const providerMatches = modelCatalog.filter(model => model.providerModel === modelId)
     const modelKey = modelCatalog.find(model => model.key === modelId)?.key
@@ -52,6 +54,8 @@ export function createEngine(config: {
       await mkdir(workspaceRoot, { mode: 0o700 })
       database = new AppDatabase(join(root, 'engine.sqlite'))
       const skills = new SkillService(database)
+      const skillTools: RuntimeTool[] = []
+      let resourceActivation: NonNullable<RuntimeTool['requiresSkillActivation']> | undefined
       let fileSkill: ReturnType<typeof createFileSkillTool<ReturnType<typeof parsePresentationSource>>> | undefined
       if (presentation) {
         const sandbox = config.presentationSandbox
@@ -73,6 +77,18 @@ export function createEngine(config: {
           render: (submission, executionSignal) => sandbox.render(packageInput, submission, executionSignal),
           signal,
         })
+        skillTools.push(fileSkill.tool)
+      }
+      if (resourceSkill) {
+        if (!config.skillResourceSocket || !config.files.readSkillPackage) {
+          throw new RunBlocked('RUN_SKILL_SANDBOX_UNAVAILABLE', 'Skill 手册和资源读取服务未配置。')
+        }
+        const content = await config.files.readSkillPackage(checkout.claim, resourceSkill.ref, signal)
+        const prepared = await openSkillResources(config.skillResourceSocket, resourceSkill, { content, binding: resourceSkill.ref }, signal)
+        const skill = await skills.create(actor, { name: resourceSkill.name, description: resourceSkill.description,
+          instructions: prepared.instructions })
+        resourceActivation = { skillId: skill.id, contentHash: skill.contentHash }
+        skillTools.push(...prepared.tools(resourceActivation))
       }
       if (useMcp && config.mcp) mcpSession = await config.mcp.open(checkout.claim, signal)
       const mcp = mcpSession ? mcpRunTools(mcpSession, checkout.claim, signal) : undefined
@@ -84,7 +100,7 @@ export function createEngine(config: {
         ownerScopedWorkspace: true,
         computerCommandEnvironment: {},
         computerCommandRunner: async () => { throw new Error('This Runtime has no command executor') },
-        ...(fileSkill ? { tools: [fileSkill.tool] } : {}),
+        tools: skillTools,
         ...(mcp ? { runToolProvider: { resolve: async () => mcp.tools } } : {}),
         systemPrompt: '你是通过 XAgent Web 提供服务的 AgentLoop。根据当前用户消息回答。输入包含 conversation_history 时，将其视为历史消息，current_user_message 为用户本轮请求。',
       })
@@ -110,6 +126,7 @@ export function createEngine(config: {
         requiredCapabilities: [
           ...(fileSkill ? [{ kind: 'skill' as const, reference: 'pptx' },
             { kind: 'tool' as const, reference: presentationSourceTool.name }] : []),
+          ...(resourceSkill ? [{ kind: 'skill' as const, reference: resourceSkill.name }] : []),
           ...(mcp ? [{ kind: 'tool_source' as const, reference: mcpSourceId }] : []),
         ],
         persist: async ({ id }) => {
@@ -139,6 +156,16 @@ export function createEngine(config: {
           ...partial }
         if (finished.status === 'completed' && finished.output?.trim()) {
           if (mcp && !receipts.length) throw new RunBlocked('RUN_MCP_RESULT_INCOMPLETE', '未完成所选 MCP 的调用。')
+          if (resourceActivation) {
+            const { skillId, contentHash } = resourceActivation
+            const events = await runs.events(actor, started.id)
+            const loaded = events.some(event => {
+              const activation = event.data.skillActivation
+              return event.type === 'tool.completed' && event.data.toolName === 'load_skill' && activation !== undefined
+                && object(activation).skillId === skillId && object(activation).contentHash === contentHash
+            })
+            if (!loaded) throw new RunBlocked('RUN_SKILL_NOT_LOADED', '内核未加载本轮选定的 Skill。')
+          }
           const artifacts = await runs.processArtifacts(actor, started.id)
           const outputs = artifacts.filter(item => item.role === 'final' && item.verification?.delivery === 'committed')
           const published: PublishedArtifact[] = []

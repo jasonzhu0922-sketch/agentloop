@@ -19,6 +19,12 @@ MAX_PACKAGE = 50 * 1024**2
 MAX_EXPANDED = 300 * 1024**2
 MAX_ARTIFACT = 32 * 1024**2
 MAX_REQUEST = 4 * ((MAX_PACKAGE + 2) // 3) + 1024**2
+MAX_TEXT_RESOURCE = 2 * 1024**2
+MAX_TEXT_RESOURCES = 512
+MAX_RESOURCE_PAGE = 16_000
+REFERENCE_SUFFIXES = {'.md', '.markdown', '.txt'}
+DATA_SUFFIXES = {'.json', '.yaml', '.yml'}
+TEXT_SUFFIXES = REFERENCE_SUFFIXES | DATA_SUFFIXES | {'.csv', '.tsv', '.xml', '.html', '.htm'}
 ENTRYPOINT = 'scripts/render_pptx.py'
 SCRIPT_UID = 65534
 
@@ -30,13 +36,13 @@ def open_archive(request):
     return zipfile.ZipFile(io.BytesIO(content))
 
 
-def entries(archive):
+def entries(archive, wrapper='pptx'):
     seen = set()
     expanded = 0
     infos = archive.infolist()
     if not 0 < len(infos) <= 30_000:
         raise ValueError('invalid package entry count')
-    wrapped = all(PurePosixPath(info.orig_filename).parts[:1] == ('pptx',) for info in infos)
+    wrapped = all(PurePosixPath(info.orig_filename).parts[:1] == (wrapper,) for info in infos)
     for info in infos:
         name = info.orig_filename
         path = PurePosixPath(name)
@@ -68,6 +74,69 @@ def instructions(archive):
             raise ValueError('missing presentation instructions')
         result.append(archive.read(info).decode('utf-8'))
     return {'instructions': '\n\n'.join(result)}
+
+
+def manual_paths(archive, skill_id):
+    if not isinstance(skill_id, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}', skill_id):
+        raise ValueError('invalid Skill identifier')
+    paths = dict(entries(archive, wrapper=skill_id))
+    metadata = paths.get(PurePosixPath('skill.yaml'))
+    if metadata is None or metadata.is_dir() or metadata.file_size > MAX_TEXT_RESOURCE:
+        raise ValueError('missing Skill governance manifest')
+    governance = json.loads(archive.read(metadata).decode('utf-8'))
+    if (not isinstance(governance, dict) or governance.get('id') != skill_id
+            or any(governance.get(key, []) != [] for key in ('scripts', 'connectors', 'members'))):
+        raise ValueError('invalid manual Skill governance')
+    return paths
+
+
+def text_resources(paths):
+    resources = {}
+    for path, info in sorted(paths.items()):
+        name = path.as_posix()
+        if (info.is_dir() or info.file_size > MAX_TEXT_RESOURCE or len(name.encode('utf-16-le')) > 1024
+                or path.suffix.lower() not in TEXT_SUFFIXES or name.casefold() in ('skill.md', 'skill.yaml')
+                or path.parts[0].casefold() in ('skills', 'scripts')
+                or any(part.startswith('.') or part == '__pycache__' for part in path.parts)
+                or any(ord(character) == 127 for character in name)):
+            continue
+        resources[name] = info
+    if len(resources) > MAX_TEXT_RESOURCES:
+        raise ValueError('too many Skill text resources')
+    return resources
+
+
+def manual(archive, request):
+    paths = manual_paths(archive, request['skill_ename'])
+    entry = paths.get(PurePosixPath('SKILL.md'))
+    if entry is None or entry.is_dir() or not 0 < entry.file_size <= 65_536:
+        raise ValueError('missing Skill manual')
+    content = archive.read(entry).decode('utf-8-sig')
+    content = re.sub(r'\A---[ \t]*\r?\n.*?\r?\n---[ \t]*(?:\r?\n|$)', '', content, count=1, flags=re.DOTALL).strip()
+    if not content:
+        raise ValueError('empty Skill manual')
+    resources = []
+    for name, info in text_resources(paths).items():
+        suffix = PurePosixPath(name).suffix.lower()
+        kind = 'reference' if suffix in REFERENCE_SUFFIXES else 'data' if suffix in DATA_SUFFIXES else 'asset'
+        resources.append({'path': name, 'size': info.file_size, 'kind': kind})
+    return {'instructions': content, 'resources': resources}
+
+
+def resource(archive, request):
+    resources = text_resources(manual_paths(archive, request['skill_ename']))
+    name, start, limit = request['path'], request['start_char'], request['max_chars']
+    if (not isinstance(name, str) or name not in resources or type(start) is not int or type(limit) is not int
+            or not 0 <= start <= resources[name].file_size or not 1 <= limit <= MAX_RESOURCE_PAGE):
+        raise ValueError('invalid Skill resource page')
+    info = resources[name]
+    content = archive.read(info).decode('utf-8')
+    if start > len(content):
+        raise ValueError('Skill resource offset is beyond text')
+    end = min(len(content), start + limit)
+    has_more = end < len(content)
+    return {'path': name, 'size': info.file_size, 'content': content[start:end], 'start_char': start,
+            'end_char': end, 'next_start_char': end if has_more else None, 'truncated': has_more, 'eof': not has_more}
 
 
 def render(archive, request):
@@ -150,14 +219,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.connection.settimeout(15)
         try:
             length = int(self.headers.get('Content-Length', '0'))
-            if self.path not in ('/instructions', '/render') or not 0 < length <= MAX_REQUEST:
+            if self.path not in ('/instructions', '/render', '/manual', '/resource') or not 0 < length <= MAX_REQUEST:
                 self.reply(400, {'error': 'invalid request'})
                 return
             request = json.loads(self.rfile.read(length))
             with open_archive(request) as archive:
-                result = instructions(archive) if self.path == '/instructions' else render(archive, request)
+                if self.path == '/instructions':
+                    result = instructions(archive)
+                else:
+                    result = {'/render': render, '/manual': manual, '/resource': resource}[self.path](archive, request)
             self.reply(422 if result.get('success') is False else 200, result)
-        except (ValueError, zipfile.BadZipFile, KeyError, OSError, TypeError):
+        except (ValueError, zipfile.BadZipFile, KeyError, OSError, TypeError, RuntimeError):
             self.reply(400, {'error': 'skill sandbox request rejected'})
 
     def reply(self, status, result):

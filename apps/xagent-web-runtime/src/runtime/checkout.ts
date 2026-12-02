@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { identifier, object, positiveInteger, text, type Checkout, type Payload } from '../hub/client.ts'
 import { bindPresentationSkill } from '../skills/presentation.ts'
+import { bindResourceSkill } from '../skills/resources.ts'
 import { readFrozenSkills, verifySelectedSkill } from '../skills/scope.ts'
 import { RunBlocked } from './contracts.ts'
 
@@ -41,12 +42,13 @@ export function readRun({ grant, run }: Checkout) {
   }
   const skillScope = readFrozenSkills(identifier(run.id), grant, connectorScope, evidence.retained_skill_packages)
   verifySelectedSkill(context, skillScope)
-  const presentation = bindPresentationSkill(skillScope)
+  const presentation = skillScope.skills.some(skill => skill.id === 'pptx') ? bindPresentationSkill(skillScope) : undefined
+  const resourceSkill = presentation ? undefined : bindResourceSkill(skillScope)
   const directText = admittedTextReply(evidence, message)
   const capabilities = requireList(catalog.capabilities)
   const serverIds = requireList(scope.server_ids)
   const useMcp = scope.mode === 'selected' || evidence.mcp_result_projection !== undefined
-    || (capabilities.length > 0 && !directText && !presentation)
+    || (capabilities.length > 0 && !directText && !presentation && !resourceSkill)
   if (scope.policy_version !== 2 || (scope.mode !== 'auto' && scope.mode !== 'selected')
     || (scope.mode === 'auto' ? serverIds.length > 0 : serverIds.length === 0)
     || evidence.direct_answer_kind === 'inline_html_card') {
@@ -76,7 +78,7 @@ export function readRun({ grant, run }: Checkout) {
     return { role: entry.role, content: text(entry.content).slice(0, 4_000) }
   })
   return {
-    modelId, message, history, files, presentation, useMcp,
+    modelId, message, history, files, presentation, resourceSkill, useMcp,
     actor: text(run.user_id), conversationId: identifier(run.conversation_id),
   }
 }
