@@ -30,14 +30,16 @@ export function freezeStepReview(view: CurrentDecisionView, reason: string, inte
 
 export function executionStallBoundary(snapshot: StepReviewSnapshot, refs: readonly string[],
   rejectedCallIds: readonly string[] = []): FailedBoundary {
+  const rejectedBeforeExecution = snapshot.reason === "repeated_prepare_rejection";
   return {
     stepId: snapshot.identity.stepId, missingEvidenceKinds: snapshot.gap.receipts.missingToolEvidenceKinds,
     violatedSkillRequirements: [], reusableEvidenceRefs: [...new Set(refs)],
-    suggestedRepairShape: "repair_leaf", repairPrerequisite: "existing_evidence",
-    unmetCriteria: [{ criterionId: snapshot.reason === "repeated_prepare_rejection" ? "valid_tool_invocation" : "execution_progress", status: "unverified",
-      evidenceRefs: snapshot.reason === "repeated_prepare_rejection" ? [...rejectedCallIds] : [...new Set(refs)],
+    suggestedRepairShape: "repair_leaf",
+    repairPrerequisite: rejectedBeforeExecution && refs.length === 0 ? "new_observation" : "existing_evidence",
+    unmetCriteria: [{ criterionId: rejectedBeforeExecution ? "valid_tool_invocation" : "execution_progress", status: "unverified",
+      evidenceRefs: rejectedBeforeExecution ? [...rejectedCallIds] : [...new Set(refs)],
       rationale: `Execution stalled (${snapshot.reason}). Review the current inputs, source binding and work before selecting a changed strategy.`,
-      contractIssue: snapshot.reason === "repeated_prepare_rejection"
+      contractIssue: rejectedBeforeExecution
         ? "The required operation never executed because its arguments failed Tool schema validation."
         : "Runtime execution diagnostic; no semantic assessment of the current deliverable was performed." }],
   };

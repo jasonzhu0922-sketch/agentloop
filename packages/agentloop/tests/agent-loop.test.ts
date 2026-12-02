@@ -267,6 +267,7 @@ test("ModelPlanner emits a strict Responses schema with every leaf property requ
             schema: "agentloop.outcomePlan/v2",
             goal: "Answer the question.",
             shape: "single_leaf",
+            roundScope: null,
             selectedSkillRoles: [],
             leaves: [{
               id: "answer",
@@ -278,6 +279,8 @@ test("ModelPlanner emits a strict Responses schema with every leaf property requ
               sourceConstraint: null,
               evidenceContract: null,
               targetIds: [],
+              requiredFacts: [],
+              resultRequirements: [],
             }],
           },
         }],
@@ -301,9 +304,12 @@ test("ModelPlanner emits a strict Responses schema with every leaf property requ
   const leafSchema = ((capturedSchema?.properties as Record<string, unknown>).leaves as Record<string, unknown>)
     .items as Record<string, unknown>;
   assert.equal(leafSchema.additionalProperties, false);
-  assert.deepEqual(leafSchema.required, Object.keys(leafSchema.properties as Record<string, unknown>));
   const leafProperties = leafSchema.properties as Record<string, unknown>;
-  assert.deepEqual(leafProperties.targetIds, {
+  assert.ok(Array.isArray(leafSchema.required));
+  assert.deepEqual([...leafSchema.required].sort(), Object.keys(leafProperties).sort());
+  const { description, ...targetIds } = leafProperties.targetIds as Record<string, unknown>;
+  assert.match(String(description), /Runtime-owned and immutable/);
+  assert.deepEqual(targetIds, {
     type: "array", maxItems: 0, items: { type: "string" },
   });
 });

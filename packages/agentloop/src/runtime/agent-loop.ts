@@ -829,9 +829,18 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     ]));
     const requiredToolCallIds = workProductFacts?.observations.observations.filter(observation => requiredObservationIds.has(observation.id))
       .map(observation => observation.source.toolCallId) ?? [];
+    const canonicalResults = new Map(context.toolEvidence.map(item => [item.toolCallId, item.result]));
+    const projectedResults = new Map(context.projectedToolEvidence
+      .filter(item => item.result !== canonicalResults.get(item.toolCallId))
+      .map(item => [item.toolCallId, item.result]));
+    const selectedEvidence = contextAssembler.selectAssessmentEvidence(context.toolEvidence,
+      [...requiredToolCallIds, ...projectedResults.keys()]);
     const assessmentContext: CandidateCompletionContext = {
       ...context,
-      projectedToolEvidence: contextAssembler.selectAssessmentEvidence(context.toolEvidence, requiredToolCallIds),
+      projectedToolEvidence: selectedEvidence.map(item => {
+        const result = projectedResults.get(item.toolCallId);
+        return result === undefined || result === item.result ? item : { ...item, result };
+      }),
       decisionBasisDigest,
       currentDecisionView,
       decisionWorkingSet: contextAssembler.decisionWorkingSet,
@@ -1133,9 +1142,15 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         repairCheckpoint: { turnsWithoutDeliveryProgress: 1, failedToolCallIds: [],
           observedToolCallIds: [], warning: true, assessmentRequired: true } });
     }
-    const refs = toolEvidence.filter(item => !item.isError).map(item => item.resultRef?.resultId ?? item.toolCallId);
+    const refs = toolEvidence
+      .filter(item => !item.isError && (reason !== "repeated_prepare_rejection" || item.operationStatus === "succeeded"))
+      .map(item => item.resultRef?.resultId ?? item.toolCallId);
     const failedBoundary = executionStallBoundary(snapshot, refs, consecutivePrepareRejectedToolCallIds);
-    throw new AppError("STEP_NOT_COMPLETED", "Execution stopped making progress; Runtime recovery must resolve the recorded boundary.", 422, {
+    const feedback = "Execution stopped making progress; Runtime recovery must resolve the recorded boundary.";
+    if (reason === "repeated_prepare_rejection") {
+      await options.onLocalRepairExhausted?.({ reason, feedback, failedBoundary, toolEvidence, modelSteps: step });
+    }
+    throw new AppError("STEP_NOT_COMPLETED", feedback, 422, {
       reason, origin: "execution_diagnostic", repairExhausted: true, reviewSnapshot: snapshot, failedBoundary,
     });
   };
@@ -2463,6 +2478,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
             continue;
           }
           const stepId = options.grant.stepId;
+          if (stepId === undefined) break;
           const reusableEvidenceRefs = [...new Set(toolEvidence
             .filter((item) => !item.isError && item.operationStatus === "succeeded")
             .map((item) => item.resultRef?.resultId ?? item.toolCallId))];
@@ -2471,7 +2487,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
             "The rejected operation had no external effect. Preserve committed Results and let Runtime recovery replace the exhausted local execution strategy.",
             ...outcomes.map((outcome) => `${outcome.call.name}: ${outcome.content}`),
           ].join(" ");
-          const failedBoundary = stepId === undefined ? undefined : {
+          const failedBoundary = {
             stepId,
             missingEvidenceKinds: [],
             violatedSkillRequirements: [],
@@ -2486,15 +2502,13 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
               contractIssue: "The required operation never executed because its arguments failed Tool schema validation.",
             }],
           };
-          if (failedBoundary !== undefined) {
-            await options.onLocalRepairExhausted?.({
-              reason: "repeated_prepare_rejection",
-              feedback,
-              failedBoundary,
-              toolEvidence,
-              modelSteps: step,
-            });
-          }
+          await options.onLocalRepairExhausted?.({
+            reason: "repeated_prepare_rejection",
+            feedback,
+            failedBoundary,
+            toolEvidence,
+            modelSteps: step,
+          });
           throw await completionFailure(new AppError(
             "STEP_NOT_COMPLETED",
             feedback,
@@ -2504,10 +2518,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
               reason: "repeated_prepare_rejection",
               repairExhausted: true,
               rejectedToolCallIds: [...consecutivePrepareRejectedToolCallIds],
-              ...(failedBoundary === undefined ? {} : { failedBoundary }),
+              failedBoundary,
             },
-          ), step, "", { approved: false, feedback, requiresEvidenceProgress: true,
-            ...(failedBoundary === undefined ? {} : { failedBoundary }) });
+          ), step, "", { approved: false, feedback, requiresEvidenceProgress: true, failedBoundary });
         }
       }
       contextAssembler.setRuntimeDirective(prepareRejectionRepairDirective({
