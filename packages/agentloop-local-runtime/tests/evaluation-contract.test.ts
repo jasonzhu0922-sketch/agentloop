@@ -56,6 +56,7 @@ test("Factory records file facts and persists unavailable Skill checks without b
   const definition = { id: "local", displayName: "Local", storageKey: "default", isDefault: true };
   const configuration = { customSkillDirectories: [], mcpServers: [], integrationEnvironment: { WEB_SEARCH_DISABLED: "1",
     AGENTLOOP_GOAL_EVALUATION_CONTRACT_ENABLED: "true",
+    AGENTLOOP_STEP_ASSESSMENT_MODE: "model",
     AGENTLOOP_BROWSER_EXECUTABLE_PATH: join(root, "unused-browser-path") } };
   const factory = new LocalRuntimeFactory({ databasePath: join(root, "runtime.db"), skillPackageStoreRoot: join(root, "packages"), models: modelPort(model),
     environment: { AGENTLOOP_BUNDLED_SKILL_DIRECTORIES: skills } });
@@ -83,5 +84,6 @@ test("Factory records file facts and persists unavailable Skill checks without b
   const restored = await new PlanRepository(runtime.runtimeState ?? runtime.database).getByRun(run.id);
   assert.equal(restored!.steps[0]!.executionBinding.evaluationContract!.digest, contract.digest);
   assert.equal((await new CanonicalRunStateRepository(runtime.runtimeState ?? runtime.database).get(run.id)).evaluationContractVersion, contract.schema);
+  assert.equal((await new CanonicalRunStateRepository(runtime.runtimeState ?? runtime.database).get(run.id)).assessmentMode, "model");
   assert.deepEqual(await runtime.runs.events("owner", run.id), events);
 });

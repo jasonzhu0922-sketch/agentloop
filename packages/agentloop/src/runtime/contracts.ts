@@ -437,6 +437,17 @@ export interface AgentLoopToolEvidence {
   readonly exitCode?: number | null;
   readonly isError: boolean;
   readonly failurePhase?: "prepare" | "execute" | "operation" | "runtime";
+  /** Runtime execution-failure identity retained across context and Plan recovery. */
+  readonly executionFailure?: {
+    readonly schema: "agentloop.executionFailure/v1";
+    readonly operationFingerprint: string;
+    readonly failureFamilyFingerprint: string;
+    readonly failureClass: import("./execution-failure-guard.ts").ExecutionFailureClass;
+    readonly gapId?: string;
+    readonly state: import("./execution-failure-guard.ts").ExecutionCircuitState;
+    readonly decision: import("./execution-failure-guard.ts").ExecutionGuardDecision;
+    readonly materialProgress: boolean;
+  };
 }
 
 export interface CandidateCompletionContext {

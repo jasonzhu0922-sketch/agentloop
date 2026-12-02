@@ -15,6 +15,14 @@ Chromium executable; launch failure is unavailable capability, not a defective
 artifact. The public single-runtime facade currently has no dedicated option
 for this preview.
 
+## Completion assessment mode
+
+New Runs default to `auto_approve`: the Runtime records an approved assessment
+without a second model call, while terminal artifact, evidence, and delivery
+checks remain enforced. Set `AGENTLOOP_STEP_ASSESSMENT_MODE=model` to restore
+model assessment for newly created Runs. The selected mode is pinned in the
+Canonical Run State; legacy Runs without it continue using model assessment.
+
 Factory tests cover unavailable Chromium and, with
 `AGENTLOOP_TEST_BROWSER_EXECUTABLE_PATH` set, actual rendering, final delivery
 and identical contract/event restoration after reopen. These tests do not

@@ -84,9 +84,13 @@ for (const stop of ["budget", "no_progress"] as const) {
       emit: (event) => { events.push(event); },
     }), (error: unknown) => {
       assert.ok(error instanceof AppError);
-      assert.equal(error.code, "RUN_LIMIT_EXCEEDED");
+      assert.equal(error.code, stop === "budget" ? "RUN_LIMIT_EXCEEDED" : "STEP_NOT_COMPLETED");
       assert.match(String(error.details?.partialOutput), /3540.*3590/);
-      if (stop === "no_progress") assert.equal(error.details?.stalled, true);
+      if (stop === "no_progress") {
+        assert.equal(events.some(event => event.type === "loop.no_progress" && event.data.stalled === true), true);
+        assert.equal(error.details?.reason, "repeated_prepare_rejection");
+        assert.equal(error.details?.repairExhausted, true);
+      }
       return true;
     });
     assert.equal(reports, 1);
@@ -203,6 +207,7 @@ test("failed Run persists its report in both snapshot and Outcome, never a deliv
     let reports = 0;
     const runs = new RunService({
       database, skills: new SkillService(database), plannerFactory: singleStepTestPlanner,
+      assessmentMode: "model",
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         if ((request.runtimeContext?.content ?? "").includes("<runtime_failure_report>")) {
           reports += 1;

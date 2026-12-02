@@ -181,6 +181,7 @@ export class ContextAssembler {
   private readonly currentSkillInstructions?: () => readonly ActiveSkillInstructions[];
   private skillInstructions: readonly ActiveSkillInstructions[] = [];
   private readonly currentSkillReloads?: () => readonly SkillReloadRequirement[];
+  private readonly onCompactionCommitted?: (contextEpoch: number) => void | Promise<void>;
   private skillReloads: readonly SkillReloadRequirement[] = [];
   private decisionView?: CurrentDecisionView;
   private workingSet?: DecisionWorkingSet;
@@ -223,6 +224,8 @@ export class ContextAssembler {
     /** Same current identity projection that owns the callable action catalog. */
     currentSkillInstructions?: () => readonly ActiveSkillInstructions[];
     currentSkillReloads?: () => readonly SkillReloadRequirement[];
+    /** Runtime-owned progress guards observe accepted compaction without resetting their state. */
+    onCompactionCommitted?: (contextEpoch: number) => void | Promise<void>;
   }) {
     this.runId = options.runId;
     this.systemPrompt = options.systemPrompt;
@@ -232,6 +235,7 @@ export class ContextAssembler {
     this.decisionEvents = options.decisionEvents;
     this.currentSkillInstructions = options.currentSkillInstructions;
     this.currentSkillReloads = options.currentSkillReloads;
+    this.onCompactionCommitted = options.onCompactionCommitted;
     this.policy = resolvePolicy(options.model, options.policy);
   }
 
@@ -1064,6 +1068,7 @@ export class ContextAssembler {
         usage: summaryResult.usage,
       },
     });
+    await this.onCompactionCommitted?.(this.contextEpoch);
     return true;
   }
 

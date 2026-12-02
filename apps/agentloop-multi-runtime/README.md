@@ -64,6 +64,10 @@ Host 装配浏览器验证器时探测实际 Chromium 启动路径。
 实现范围、真实 Run、已确认语义漏判及发布缺口见
 [本轮实施与验证记录](../../docs/GOAL-EVALUATION-CONTRACT-IMPLEMENTATION-20261128.md)。
 
+## 完成评估模式
+
+新 Run 默认使用 `auto_approve`：Runtime 写入自动通过的 assessment，不再为终态前的语义评估额外调用模型；TerminalCommitter 的当前产物、证据、交付绑定和 evaluation contract 校验仍会执行。设置 `AGENTLOOP_STEP_ASSESSMENT_MODE=model` 可让新 Run 恢复模型评估。模式会持久化在 Canonical Run State；缺少该字段的历史 Run 继续走模型评估。
+
 ## 本地启动
 
 Multi Runtime 的 Host 默认使用原生 Redis 执行状态。Router PostgreSQL 是 Web 会话历史权威，保存输入、最终回复和调度状态；Runtime 的完整历史投影写入同一个数据库中的独立 `runtime_history_objects` 表。`RUNTIME_HISTORY_DATABASE_URL` 支持 PostgreSQL（`postgresql://`）和 TiDB（`mysql://` 或 `tidb://`）；未单独设置时，启动器和 Compose 从 `AGENTLOOP_ROUTER_STATE_DATABASE_URL`（兼容 `AGENTLOOP_STATE_DATABASE_URL`）继承同一连接串。源码本地既未配置 Router SQL URL 时使用本机 TiDB 的既有 Multi Runtime Router 库 `mysql://root@127.0.0.1:4000/agentloop_router`，因此先运行 `npm run start:multi-runtime:tidb-local-db` 或设置 PostgreSQL 地址。旧 `RUNTIME_HISTORY_TIDB_URL` 与 `RUNTIME_SUMMARY_TIDB_URL` 仍可用作 TiDB 兼容别名。启动器在创建状态和安装工具前检查 URL 形状，缺失或无效时明确退出，不切换后端。已有忽略的 `.env` 不会自动获得模板新增变量。

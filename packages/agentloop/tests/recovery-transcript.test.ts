@@ -3,6 +3,7 @@ import test from "node:test";
 import { reconstructRecoveryTranscript, selectRecoveryExchanges } from "../src/runtime/recovery-transcript.ts";
 import type { RecoveryEvent } from "../src/runtime/recovery-transcript.ts";
 import { createDecisionCommit } from "../src/runtime/decision-ledger.ts";
+import { ExecutionFailureGuard } from "../src/runtime/execution-failure-guard.ts";
 
 function events(...items: Array<[string, Record<string, unknown>]>): RecoveryEvent[] {
   return items.map(([type, data], index) => ({ seq: index + 1, type, data }));
@@ -94,6 +95,30 @@ test("recovery reconstructs early-dispatched tool calls whose turn never committ
     { toolCallId: "call-1", toolName: "read_file", result: "hello", isError: false },
   ]);
   assert.deepEqual(transcript.facts.unfinishedToolCalls, []);
+});
+
+test("recovery preserves execution failure budgets and progress markers", () => {
+  const transcript = reconstructRecoveryTranscript({
+    userInput: "Build the artifact",
+    stepId: "build",
+    events: events(
+      ["plan.step.started", { stepId: "build" }],
+      ["assistant.committed", { content: "", toolCalls: [
+        { id: "build-1", name: "computer_run_command", arguments: { command: "python3 build.py" } },
+        { id: "fix", name: "computer_write_file", arguments: { path: "build.py" } },
+      ] }],
+      ["tool.completed", { toolCallId: "build-1", toolName: "computer_run_command", result: '{"exitCode":1}', exitCode: 1, isError: true, operationStatus: "failed", failurePhase: "operation" }],
+      ["execution.failure_observed", { toolCallId: "build-1", operationFingerprint: "fp-build", failureFamilyFingerprint: "fp-exit-1", failureClass: "nonzero_exit", gapId: "gap-1", state: "closed", decision: "continue", materialProgress: false }],
+      ["tool.completed", { toolCallId: "fix", toolName: "computer_write_file", result: '{"fileChanges":[{"path":"build.py"}]}', isError: false, operationStatus: "succeeded" }],
+      ["execution.failure_circuit_recovered", { toolCallId: "fix", operationFingerprint: "fp-fix", failureFamilyFingerprint: "fp-fix", failureClass: "unknown", gapId: "gap-1", state: "closed", decision: "continue", materialProgress: true }],
+    ),
+  });
+  assert.equal(transcript.toolEvidence.find(item => item.toolCallId === "build-1")?.executionFailure?.failureClass, "nonzero_exit");
+  assert.equal(transcript.toolEvidence.find(item => item.toolCallId === "fix")?.executionFailure?.materialProgress, true);
+  const guard = new ExecutionFailureGuard();
+  for (const evidence of transcript.toolEvidence) guard.restoreEvidence(evidence, "repair");
+  assert.equal(guard.summary("gap-1").totalFailures, 0);
+  assert.equal(guard.summary("gap-1").state, "closed");
 });
 
 test("recovery preserves returned command operation failure separately from invocation completion", () => {

@@ -429,6 +429,50 @@ export class RuleBasedStepAssessor implements StepAssessor {
   }
 }
 
+/**
+ * Records the deployment-selected fast path without asking a second model to
+ * restate the completion candidate. This record deliberately does not invoke
+ * the ordinary assessment classifier: artifact receipts and delivery binding
+ * are TerminalCommitter's authority in this mode, not an earlier veto.
+ */
+export class AutoApprovedStepAssessor implements StepAssessor {
+  async assess(input: StepAssessmentInput): Promise<SkillComplianceAssessment> {
+    const evidenceRefs = [
+      "candidateOutput",
+      ...input.evidence.toolCalls.filter((toolCall) => !toolCall.isError).map((toolCall) => toolCall.toolCallId),
+    ];
+    const criteria: CriterionAssessment[] = input.step.successCriteria.map((criterion) => ({
+      criterionId: criterion.id,
+      ...(criterion.targetId === undefined ? {} : { targetId: criterion.targetId }),
+      satisfied: true,
+      rationale: "Completion was automatically approved by the Run-pinned assessment mode.",
+      evidenceRefs,
+    }));
+    const skills: SkillAssessment[] = input.skills.map((skill) => ({
+      skillId: skill.id,
+      status: "not_assessed",
+      followed: false,
+      rationale: "Automatic approval does not perform additional Skill QA.",
+      evidenceRefs: [`skill:${skill.id}:${skill.contentHash}`],
+    }));
+    return {
+      id: randomUUID(),
+      ...(input.step.executionBinding.evaluationContract === undefined ? {} : { evaluationContractDigest: input.step.executionBinding.evaluationContract.digest }),
+      planId: input.planId,
+      stepId: input.step.id,
+      attempt: input.attempt,
+      assessmentProfile: input.assessmentProfile ?? "deterministic",
+      assessmentMethod: "rule",
+      approved: true,
+      criteria,
+      skills,
+      evidenceDigest: evidenceDigest(input.evidence),
+      feedback: "",
+      createdAt: Date.now(),
+    };
+  }
+}
+
 export class ProfiledRuleStepAssessor implements StepAssessor {
   private readonly profile: AssessmentProfileId;
 

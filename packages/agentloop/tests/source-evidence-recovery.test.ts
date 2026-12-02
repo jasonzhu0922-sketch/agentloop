@@ -333,6 +333,7 @@ test("source receipts and non-empty fabricated claims cannot bypass semantic ass
   try {
     const base = singleStepTestPlanner();
     const runs = new RunService({
+      assessmentMode: "model",
       database, skills: new SkillService(database),
       plannerFactory: () => ({ plan: async (task) => {
         const proposal = await base.plan(task);

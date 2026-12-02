@@ -90,6 +90,22 @@ export type {
 } from "./tools/index.ts";
 export { runAgentLoop } from "./runtime/agent-loop.ts";
 export {
+  ExecutionFailureGuard,
+  DEFAULT_EXECUTION_FAILURE_GUARD_POLICY,
+  classifyExecutionFailure,
+  operationFingerprint,
+  failureFamilyFingerprint,
+} from "./runtime/execution-failure-guard.ts";
+export type {
+  ExecutionCircuitState,
+  ExecutionFailureClass,
+  ExecutionFailureGuardPolicy,
+  ExecutionFailureGuardState,
+  ExecutionFailureSummary,
+  ExecutionGuardDecision,
+  ExecutionGuardResult,
+} from "./runtime/execution-failure-guard.ts";
+export {
   createRuntimeCapabilitySnapshot,
   createRuntimeCapabilitySnapshotFromSources,
   freezeRuntimeCapabilitySnapshot,
@@ -228,6 +244,7 @@ export {
   startCanonicalStep,
 } from "./runtime/canonical-run-state.ts";
 export type {
+  AssessmentMode,
   CanonicalGoalGap,
   CanonicalRunPhase,
   CanonicalRunState,
@@ -381,7 +398,7 @@ export type { SourceChunkRow, SourceRow } from "./storage/repositories/source-re
 export { admitPlan } from "./planning/admission.ts";
 export { DEFAULT_MAX_PLANNING_TURNS, MAX_SUPPORTED_PLANNING_TURNS, ModelPlanner } from "./planning/planner.ts";
 export type { ModelPlannerOptions } from "./planning/planner.ts";
-export { ModelStepAssessor, ProfiledRuleStepAssessor, RuleBasedStepAssessor } from "./planning/assessor.ts";
+export { AutoApprovedStepAssessor, ModelStepAssessor, ProfiledRuleStepAssessor, RuleBasedStepAssessor } from "./planning/assessor.ts";
 export type { AssessmentReadSource, AssessmentEvidenceReferenceAudit } from "./planning/assessment-evidence-references.ts";
 export { DependencyScheduler } from "./planning/scheduler.ts";
 export { PlanRepository } from "./planning/plan-repository.ts";

@@ -637,6 +637,17 @@ export interface ToolEvidence {
   readonly result: string;
   /** Runtime-authenticated result facts, persisted with the Step evidence. */
   readonly admittedEvidenceKinds?: readonly string[];
+  /** Runtime execution-failure identity retained across context and Plan recovery. */
+  readonly executionFailure?: {
+    readonly schema: "agentloop.executionFailure/v1";
+    readonly operationFingerprint: string;
+    readonly failureFamilyFingerprint: string;
+    readonly failureClass: import("../runtime/execution-failure-guard.ts").ExecutionFailureClass;
+    readonly gapId?: string;
+    readonly state: import("../runtime/execution-failure-guard.ts").ExecutionCircuitState;
+    readonly decision: import("../runtime/execution-failure-guard.ts").ExecutionGuardDecision;
+    readonly materialProgress: boolean;
+  };
 }
 
 export interface StepEvidence {

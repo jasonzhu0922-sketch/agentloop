@@ -502,7 +502,7 @@ for (const goal of ["你有什么能力？", "你能帮我做些什么？", "Tel
     try {
       const skills = new SkillService(database);
       const skill = await skills.create("owner", { name: "archive-notes", description: "Summarize archive notes", instructions: "PRIVATE WORKFLOW BODY" });
-      const runs = new RunService({ database, skills,
+      const runs = new RunService({ assessmentMode: "model", database, skills,
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
           if (request.runId.startsWith("conversation-turn:")) return resolution("reply", goal);
           if (request.phase === "assessment") {

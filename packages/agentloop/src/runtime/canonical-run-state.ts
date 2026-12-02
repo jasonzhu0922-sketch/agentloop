@@ -17,6 +17,13 @@ export type CanonicalRunPhase =
   | "failed"
   | "cancelled";
 
+/**
+ * Completion assessment policy is fixed when a Run starts.  An automatic
+ * approval still records an assessment for the terminal/result contract; it
+ * only avoids asking the model to adjudicate the already-produced candidate.
+ */
+export type AssessmentMode = "auto_approve" | "model";
+
 export type CanonicalStepStatus = "pending" | "running" | "satisfied" | "repairable" | "blocked" | "retired";
 
 export interface CanonicalRunStateRef {
@@ -104,6 +111,8 @@ export interface CanonicalDeliveryTarget {
 export interface CanonicalRunState {
   /** Absent only on persisted legacy Runs; never inferred from a new host. */
   readonly evaluationContractVersion?: "agentloop.goalEvaluationContract/v1";
+  /** Absent only on legacy Runs, which retain the historical model assessment. */
+  readonly assessmentMode?: AssessmentMode;
   readonly schema: "agentloop.canonicalRunState/v1";
   readonly stateId: string;
   readonly runId: string;
@@ -140,6 +149,8 @@ export interface CanonicalRunState {
 
 export function createCanonicalRunState(input: {
   readonly enableGoalEvaluationContract?: boolean;
+  /** New Runs default to a recorded automatic approval before terminal commit. */
+  readonly assessmentMode?: AssessmentMode;
   readonly runId: string;
   readonly userInput: string;
   readonly runtimeClock?: RuntimeClock;
@@ -176,6 +187,7 @@ export function createCanonicalRunState(input: {
   }));
   const state: CanonicalRunState = Object.freeze({
     ...(input.enableGoalEvaluationContract === true ? { evaluationContractVersion: "agentloop.goalEvaluationContract/v1" as const } : {}),
+    assessmentMode: input.assessmentMode ?? "auto_approve",
     schema: "agentloop.canonicalRunState/v1",
     stateId: randomUUID(),
     runId: input.runId,

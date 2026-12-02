@@ -21,7 +21,7 @@ import { ArtifactAcceptanceService } from "../acceptance/artifact-acceptance.ts"
 import { assertCurrentArtifactBytes } from "../planning/evaluation-contract.ts";
 import type { ArtifactAcceptanceProvider } from "../acceptance/artifact-acceptance-provider.ts";
 import { admitPlan, bindRequiredSkillCompanions, reusableSourceEvidenceKindsForTurn } from "../planning/admission.ts";
-import { enforceAdmittedAssessment, ModelStepAssessor, ProfiledRuleStepAssessor } from "../planning/assessor.ts";
+import { AutoApprovedStepAssessor, enforceAdmittedAssessment, ModelStepAssessor, ProfiledRuleStepAssessor } from "../planning/assessor.ts";
 import { AssessmentEvidenceBundleVerifier } from "../planning/runtime-evidence-bundle.ts";
 import { parseRequiredCapabilityReferences, resolveCapabilityRequirements, unavailableCapabilityOutput } from "../planning/capability-requirements.ts";
 import type {
@@ -175,6 +175,7 @@ import {
   type RunRecoveryState,
 } from "./recovery-repository.ts";
 import { reconstructRecoveryTranscript, selectRecoveryExchanges } from "./recovery-transcript.ts";
+import { reconstructExecutionFailureGuardState } from "./execution-failure-guard.ts";
 import { parseOutputBudgetState } from "./tool-content-budget.ts";
 import { assessDecisionBindings, decisionCommitsFromEvents, type RuntimeDecisionCommit } from "./decision-ledger.ts";
 import { buildUserAuthorityContext, USER_AUTHORITY_INSTRUCTION, USER_DELIVERY_SCOPE_INSTRUCTION, type RuntimeUserAuthorityContext } from "./user-authority.ts";
@@ -222,6 +223,7 @@ import {
   type CanonicalGoalGap,
   canonicalGapRepairAttempts,
   type CanonicalRunState,
+  type AssessmentMode,
 } from "./canonical-run-state.ts";
 import { CanonicalRunStateRepository } from "./canonical-run-state-repository.ts";
 import type { AgentLoopMemoryPlugin, CurrentTurnMemoryCommitState, ExplicitMemoryCommitResult, InteractionMemoryProjection, MemoryIntentCandidate, PlanningMemoryProjection } from "./memory-plugin.ts";
@@ -533,10 +535,13 @@ export class RunService {
   private readonly practiceProfileCatalog?: PracticeProfileCatalog;
   private readonly memory?: AgentLoopMemoryPlugin;
   private readonly enableGoalEvaluationContract: boolean;
+  private readonly assessmentMode: AssessmentMode;
 
   constructor(options: {
     /** Controlled rollout for newly created Runs; persisted Runs retain their version. */
     enableGoalEvaluationContract?: boolean;
+    /** New Runs default to auto approval; set model to retain model adjudication. */
+    assessmentMode?: AssessmentMode;
     database: RuntimePersistenceInput;
     /** Stable deployment partition. Control commands must reach the persisted executor; no automatic takeover. */
     executionRuntimeId?: string;
@@ -612,6 +617,10 @@ export class RunService {
     this.defaultModelKey = options.defaultModelKey;
     this.requireExplicitModel = options.requireExplicitModel === true;
     this.enableGoalEvaluationContract = options.enableGoalEvaluationContract === true;
+    if (options.assessmentMode !== undefined && options.assessmentMode !== "auto_approve" && options.assessmentMode !== "model") {
+      throw new TypeError("assessmentMode must be auto_approve or model");
+    }
+    this.assessmentMode = options.assessmentMode ?? "auto_approve";
     this.allowedModelKeys = options.modelKeys === undefined ? undefined : new Set(options.modelKeys);
     const skillReadOnlyRoots = [
       ...options.skills.skillDirectories,
@@ -2633,6 +2642,7 @@ export class RunService {
       });
       let canonicalState = existingCanonicalState ?? await this.canonicalStates.create(createCanonicalRunState({
         enableGoalEvaluationContract: this.enableGoalEvaluationContract,
+        assessmentMode: this.assessmentMode,
         runId,
         userInput: input,
         runtimeClock,
@@ -4033,8 +4043,22 @@ export class RunService {
       await input.emit({ type: "runtime.bound_results.prepared", data: { ...boundResultInputs, entries: boundResultInputs.entries.map(({ windows, ...entry }) => ({ ...entry, windows: windows.map(({ content, ...window }) => window) })) } });
       let lastBoundAssessment: SkillComplianceAssessment["boundResultAssessment"];
       let lastReviewSnapshot: import("./step-lifecycle.ts").StepReviewSnapshot | undefined;
+      const failureScopeGap = canonicalState.gaps.find(gap => gap.status === "open"
+        && (gap.stepId === activeStep.id || gap.repairStepIds?.includes(activeStep.id) === true
+          || gap.repairScopeStepIds?.includes(activeStep.id) === true));
+      // Repair leaves inherit the same failure budget even when the failed
+      // Tool evidence itself is not part of the new Step's input selection.
+      const executionFailureGuardState = failureScopeGap === undefined ? undefined : reconstructExecutionFailureGuardState(
+        await this.runtimeEvents(input.runId),
+        {
+          gapId: failureScopeGap.id,
+          stepIds: [failureScopeGap.stepId, ...(failureScopeGap.repairStepIds ?? []), ...(failureScopeGap.repairScopeStepIds ?? [])]
+            .filter((stepId): stepId is string => stepId !== undefined),
+        },
+      );
       const result = await runAgentLoop({
         runId: input.runId,
+        ...(executionFailureGuardState === undefined ? {} : { initialExecutionFailureGuardState: executionFailureGuardState }),
         currentDecisionContext: () => ({
           canonicalState,
           stepId: activeStep.id,
@@ -4327,9 +4351,10 @@ export class RunService {
         deferFailureReport: true,
         failureReportContext: () => this.latestFailureReportContext(input.runId),
         evaluateCandidate: async (candidate) => {
+          const useAutomaticApproval = canonicalState.assessmentMode === "auto_approve";
           lastReviewSnapshot = candidate.reviewSnapshot;
           await new RunInputRepository(this.database).checkpoint(input.runId);
-          if (candidate.reviewSnapshot !== undefined) {
+          if (!useAutomaticApproval && candidate.reviewSnapshot !== undefined) {
             const unknown = await this.unresolvedUnsafeEffects(input.runId, plan.id, activeStep.id);
             if (unknown.length > 0) throw new AppError("STEP_NOT_COMPLETED", "An unresolved external effect must be reconciled before reviewing delivery", 422, {
               origin: "execution_diagnostic", reason: "unresolved_action_effect", repairExhausted: true,
@@ -4372,9 +4397,16 @@ export class RunService {
           const openEvidenceConcerns = canonicalState.gaps.filter((gap) => gap.status === "open" && gap.stepId !== undefined
             && (gap.stepId === activeStep.id || gap.repairScopeStepIds?.includes(activeStep.id)) && (gap.evidenceConcerns?.length ?? 0) > 0)
             .map((gap) => ({ gapId: gap.id, evidenceConcerns: gap.evidenceConcerns }));
-          const useProfiledRuleAssessor = candidate.reviewSnapshot === undefined && temporalScopeGap === undefined && input.defaultAssessmentPolicyEnabled
+          // Legacy states predate the pinned policy and keep their original
+          // model-assessment semantics after a host upgrade.
+          const assessmentMode = canonicalState.assessmentMode;
+          // The old profile shortcut is retained only for an unpinned legacy
+          // state. An explicit `model` mode must actually invoke the model.
+          const useProfiledRuleAssessor = assessmentMode === undefined && candidate.reviewSnapshot === undefined && temporalScopeGap === undefined && input.defaultAssessmentPolicyEnabled
             && boundResultEvidence.entries.length === 0 && openEvidenceConcerns.length === 0 && isProfiledRuleAssessmentProfile(assessmentProfile);
-          const assessor = useProfiledRuleAssessor
+          const assessor = useAutomaticApproval
+            ? new AutoApprovedStepAssessor()
+            : useProfiledRuleAssessor
             ? new ProfiledRuleStepAssessor(assessmentProfile)
             : input.assessor;
           const modelEvidence: StepEvidence = {
@@ -4492,8 +4524,10 @@ export class RunService {
             await bindAssessmentRead(action.metadata.arguments);
           }
           const assessmentInput = {
-            ...(candidate.reviewSnapshot === undefined ? {} : { reviewSnapshot: candidate.reviewSnapshot,
-              reviewContents: await this.reviewArtifactContents(input.actorUserId, input.runId, candidate.reviewSnapshot) }),
+            ...(!useAutomaticApproval && candidate.reviewSnapshot !== undefined ? {
+              reviewSnapshot: candidate.reviewSnapshot,
+              reviewContents: await this.reviewArtifactContents(input.actorUserId, input.runId, candidate.reviewSnapshot),
+            } : {}),
             runId: input.runId,
             planId: plan.id,
             step: activeStep,
@@ -4563,7 +4597,7 @@ export class RunService {
             userAuthority,
             workflowEvidenceActions,
           };
-          if (candidate.reviewSnapshot !== undefined && candidate.reviewSnapshot.targets.some(target =>
+          if (!useAutomaticApproval && candidate.reviewSnapshot !== undefined && candidate.reviewSnapshot.targets.some(target =>
             !(assessmentInput.reviewContents ?? []).some(content => content.path === target.path
               && content.sha256 === target.sha256 && content.content.length > 0))) {
             throw new AppError("STEP_NOT_COMPLETED", "Current artifact content is unavailable for Runtime-scheduled semantic review", 422, {
@@ -4590,15 +4624,20 @@ export class RunService {
             && boundResultInputs.bindingDigest === boundResultEvidence.bindingDigest
             && boundResultInputs.entries.every(entry => entry.integrity === "verified"
               && boundResultEvidence.entries.some(source => source.result.resultId === entry.result.resultId && source.version === entry.version));
-          const checked = consumptionValid ? assessed : { ...assessed, approved: false,
+          const checked = useAutomaticApproval || consumptionValid ? assessed : { ...assessed, approved: false,
             feedback: "Current authorized Result evidence is unavailable or changed since execution input preparation. " + assessed.feedback,
             criteria: [...assessed.criteria, { criterionId: "bound_result_evidence", satisfied: false, blocking: true,
               rationale: "Every admitted dependency must provide at least one current authorized, integrity-checked evidence window before publication.", evidenceRefs: [] }] };
           const boundResultAssessment = { schema: "agentloop.boundResultAssessment/v1" as const, execution: boundResultInputs,
             evidence: boundResultEvidence, candidateDigest: createHash("sha256").update(candidate.output).digest("hex") };
           lastBoundAssessment = boundResultAssessment;
-          const admittedAssessment = enforceAdmittedAssessment(assessmentInput, { ...checked, boundResultAssessment });
-          const judgedAssessment = assessDecisionBindings({ assessment: admittedAssessment, planId: plan.id, stepId: activeStep.id, ledger: decisionLedger, evidence: evidence.toolCalls });
+          // Automatic approval does not semantically judge the bound Result,
+          // but publication must retain its server-prepared authorization and
+          // version receipt for the next Step's formal input boundary.
+          const admittedAssessment = useAutomaticApproval
+            ? { ...checked, boundResultAssessment }
+            : enforceAdmittedAssessment(assessmentInput, { ...checked, boundResultAssessment });
+          const judgedAssessment = useAutomaticApproval ? admittedAssessment : assessDecisionBindings({ assessment: admittedAssessment, planId: plan.id, stepId: activeStep.id, ledger: decisionLedger, evidence: evidence.toolCalls });
           const assessment = candidate.reviewSnapshot === undefined ? judgedAssessment : { ...judgedAssessment,
             reviewBinding: { snapshot: candidate.reviewSnapshot, candidateDigest: createHash("sha256").update(candidate.output).digest("hex") } };
           assessedCandidates.set(assessmentSignature, assessment);

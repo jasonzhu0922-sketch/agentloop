@@ -58,6 +58,9 @@ export class CanonicalRunStateRepository {
       if (previous.evaluationContractVersion !== input.state.evaluationContractVersion) {
         throw new AppError("CONFLICT", "An active Run cannot change its evaluation contract version", 409);
       }
+      if (previous.assessmentMode !== input.state.assessmentMode) {
+        throw new AppError("CONFLICT", "An active Run cannot change its completion assessment mode", 409);
+      }
       const changes = await this.connection.records.update("canonical_run_states", {
         run_id: input.state.runId, state_id: input.state.stateId, intent_id: input.state.intent.id, revision: input.expectedRevision,
       }, () => ({ revision: input.state.revision, state_json: JSON.stringify(input.state), updated_at: input.state.updatedAt }));
@@ -84,6 +87,7 @@ function parseState(row: CanonicalRunStateRow): CanonicalRunState {
   if (
     parsed.schema !== "agentloop.canonicalRunState/v1"
     || (parsed.evaluationContractVersion !== undefined && parsed.evaluationContractVersion !== "agentloop.goalEvaluationContract/v1")
+    || (parsed.assessmentMode !== undefined && parsed.assessmentMode !== "auto_approve" && parsed.assessmentMode !== "model")
     || parsed.runId !== row.run_id
     || parsed.stateId !== row.state_id
     || parsed.intent?.id !== row.intent_id

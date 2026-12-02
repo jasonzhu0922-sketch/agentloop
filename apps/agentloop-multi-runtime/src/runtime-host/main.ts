@@ -51,6 +51,7 @@ const stepMaxTurns = boundedPositiveInteger(
   MAX_SUPPORTED_STEP_TURNS,
   "STEP_MAX_TURNS",
 );
+const assessmentMode = configuredAssessmentMode(process.env.AGENTLOOP_STEP_ASSESSMENT_MODE);
 const heartbeatIntervalMs = positiveInteger(process.env.HEARTBEAT_INTERVAL_MS, 5_000);
 const logColorOptions = terminalLogColorOptions();
 const runtimeLogLabel = colorizeTerminalLogLabel(`[${runtimeId}]`, runtimeId, logColorOptions);
@@ -105,6 +106,7 @@ const planTemplateObserver = await loadOptionalPlanTemplateObserver({
 });
 const runs = new RunService({
   enableGoalEvaluationContract: process.env.AGENTLOOP_GOAL_EVALUATION_CONTRACT_ENABLED === "true",
+  ...(assessmentMode === undefined ? {} : { assessmentMode }),
   executionRuntimeId: runtimeId,
   requireExplicitModel: true,
   database: runtimeState,
@@ -214,6 +216,12 @@ function integer(value: string | undefined, fallback: number): number {
   const parsed = Number(value);
   if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 65_535) throw new Error("PORT must be a valid TCP port");
   return parsed;
+}
+
+function configuredAssessmentMode(value: string | undefined): "auto_approve" | "model" | undefined {
+  if (value === undefined || value === "") return undefined;
+  if (value === "auto_approve" || value === "model") return value;
+  throw new TypeError("AGENTLOOP_STEP_ASSESSMENT_MODE must be auto_approve or model");
 }
 
 function requiredEnv(name: string): string {

@@ -42,6 +42,12 @@ import {
   type ToolOperationStatus,
 } from "./tool-operation-outcome.ts";
 import {
+  ExecutionFailureGuard,
+  type ExecutionFailureGuardState,
+  type ExecutionGuardResult,
+} from "./execution-failure-guard.ts";
+import { materialProgressFromToolEvidence } from "./execution-progress.ts";
+import {
   DefaultStepExecutionStrategy,
   projectLoopStepFrameForPrompt,
   type StepExecutionDecision,
@@ -91,6 +97,8 @@ export interface AgentLoopOptions {
   /** Committed same-leaf events or explicitly selected recovery observations, restored without replaying effects. */
   readonly initialWorkProductEvents?: readonly RuntimeEvent[];
   readonly initialToolEvidence?: readonly AgentLoopToolEvidence[];
+  /** Optional persisted failure-guard state; evidence metadata remains the fallback for legacy Runs. */
+  readonly initialExecutionFailureGuardState?: ExecutionFailureGuardState;
   /** Prior attempts retain their quotas even when their content is outside this leaf's input scope. */
   readonly initialToolCallUsage?: readonly Pick<AgentLoopToolEvidence, "toolCallId" | "toolName">[];
   readonly initialOutputBudgetState?: OutputBudgetState;
@@ -211,7 +219,8 @@ export interface ToolStepConvergenceDecision {
 
 type PreparedEntry =
   | { readonly kind: "ready"; readonly value: PreparedToolCall }
-  | { readonly kind: "rejected"; readonly call: ModelToolCall; readonly message: string; readonly diagnostics?: Readonly<Record<string, unknown>> };
+  | { readonly kind: "rejected"; readonly call: ModelToolCall; readonly message: string; readonly diagnostics?: Readonly<Record<string, unknown>> }
+  | { readonly kind: "blocked"; readonly call: ModelToolCall; readonly message: string; readonly guard: ExecutionGuardResult };
 
 interface ToolOutcome {
   readonly call: ModelToolCall;
@@ -222,6 +231,7 @@ interface ToolOutcome {
   readonly isError: boolean;
   readonly failurePhase?: "prepare" | "execute" | "operation" | "runtime";
   readonly resultRef?: RuntimeResultRef;
+  readonly executionGuard?: ExecutionGuardResult;
 }
 
 interface ToolCallNormalization {
@@ -386,6 +396,7 @@ function toolEvidenceFromOutcome(
   outcome: ToolOutcome,
   policy?: RuntimeToolProgressPolicy,
   operationName = outcome.call.name,
+  executionFailure?: ExecutionGuardResult,
 ): AgentLoopToolEvidence {
   const base: AgentLoopToolEvidence = {
     toolCallId: outcome.call.id,
@@ -398,6 +409,18 @@ function toolEvidenceFromOutcome(
     isError: outcome.isError,
     ...(outcome.failurePhase === undefined ? {} : { failurePhase: outcome.failurePhase }),
     ...(outcome.resultRef === undefined ? {} : { resultRef: outcome.resultRef }),
+    ...(executionFailure === undefined ? {} : {
+      executionFailure: {
+        schema: "agentloop.executionFailure/v1" as const,
+        operationFingerprint: executionFailure.operationFingerprint,
+        failureFamilyFingerprint: executionFailure.failureFamilyFingerprint,
+        failureClass: executionFailure.failureClass,
+        ...(executionFailure.summary.gapId === undefined ? {} : { gapId: executionFailure.summary.gapId }),
+        state: executionFailure.state,
+        decision: executionFailure.decision,
+        materialProgress: executionFailure.materialProgress,
+      },
+    }),
   };
   const admittedEvidenceKinds = admittedEvidenceKindsForCommittedResult({ evidence: base, policy });
   return {
@@ -631,6 +654,38 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       : options.initialMessages),
   ];
   const toolEvidence: AgentLoopToolEvidence[] = [...(options.initialToolEvidence ?? [])];
+  const executionFailureGuard = new ExecutionFailureGuard({ state: options.initialExecutionFailureGuardState });
+  if (options.initialExecutionFailureGuardState === undefined) {
+    for (const evidence of toolEvidence) executionFailureGuard.restoreEvidence(evidence, options.grant.stepId);
+  }
+  const executionGuardScope = (): { readonly gapId?: string; readonly stepId?: string } => {
+    const context = options.currentDecisionContext?.();
+    const stepId = context?.stepId ?? options.grant.stepId;
+    const gap = context?.canonicalState.gaps.find(item => item.status === "open"
+      && (item.stepId === undefined || item.stepId === stepId
+        || (stepId !== undefined && (item.repairStepIds?.includes(stepId) === true
+          || item.repairScopeStepIds?.includes(stepId) === true))));
+    return { stepId, ...(gap?.id === undefined ? {} : { gapId: gap.id }) };
+  };
+  const executionGuardCall = (call: ModelToolCall) => {
+    const scope = executionGuardScope();
+    const args = call.arguments !== null && typeof call.arguments === "object" && !Array.isArray(call.arguments)
+      ? call.arguments as Record<string, unknown> : undefined;
+    const candidate = {
+      toolCallId: call.id, toolName: call.name, ...scope,
+      ...(args?.command === undefined ? {} : { command: args.command }),
+      ...(args?.cwd === undefined ? {} : { cwd: args.cwd }),
+      ...(args?.args === undefined ? { args } : { args: args.args }),
+      ...(args?.computationInputs === undefined ? {} : { computationInputs: args.computationInputs }),
+      ...(args?.outputBindings === undefined ? {} : { outputBindings: args.outputBindings }),
+      ...(typeof args?.inputVersion !== "string" ? {} : { inputVersion: args.inputVersion }),
+    };
+    // Guard decisions are deterministic: an exact quarantined operation is
+    // blocked; any other operation is allowed. "Strategy quality" is not
+    // assessed from a fingerprint diff.
+    return candidate;
+  };
+  const guardBeforeExecute = (call: ModelToolCall): ExecutionGuardResult => executionFailureGuard.beforeExecute(executionGuardCall(call));
   const artifactDeliveryTargetsEnabled = (options.workProductContext?.deliveryTargets?.length ?? 0) > 0;
   const buildDeliveryCandidate = (
     input: Omit<Parameters<typeof buildRuntimeDeliveryCandidate>[0], "expectedArtifactKind" | "expectedArtifactFormat" | "deliveryTargets" | "artifactBindings" | "artifactTargets">,
@@ -687,6 +742,10 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     policy: options.contextPolicy,
     currentSkillInstructions: () => skillLifecycle().instructions,
     currentSkillReloads: () => skillLifecycle().reloadRequired,
+    onCompactionCommitted: () => {
+      const scope = executionGuardScope();
+      executionFailureGuard.recordCompaction(scope.gapId, scope.stepId);
+    },
     ...(options.initialMessages === undefined || options.initialWorkProductEvents !== undefined
       ? { decisionEvents: () => committedDecisionEvents } : {}),
     emit,
@@ -1561,6 +1620,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           options.signal,
           maxToolResultCharacters,
           options.actionTracker,
+          guardBeforeExecute,
         );
         if (outcome.failurePhase === "prepare") {
           const signature = allPrepareRejectionSignature([outcome])!;
@@ -1571,7 +1631,20 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
               { reason: "repeated_prepare_rejection", repairExhausted: true, attempts, prerequisite: outcome.content });
           }
         }
-        const evidence = toolEvidenceFromOutcome(outcome, options.progressPolicy, options.tools.operationNameOf(outcome.call.name));
+        const provisionalEvidence = toolEvidenceFromOutcome(outcome, options.progressPolicy, options.tools.operationNameOf(outcome.call.name));
+        const guardResult = outcome.executionGuard ?? (options.signal?.aborted === true || outcome.failurePhase === "prepare" || outcome.failurePhase === "runtime" ? undefined : executionFailureGuard.observe({
+          ...executionGuardCall(outcome.call),
+          invocationStatus: outcome.invocationStatus,
+          failurePhase: outcome.failurePhase,
+          operationStatus: outcome.operationStatus,
+          exitCode: outcome.exitCode,
+          result: outcome.content,
+          ...(outcome.resultRef === undefined ? {} : { resultRef: outcome.resultRef.resultId }),
+          userCancelled: false,
+          materialProgress: materialProgressFromToolEvidence(provisionalEvidence),
+        }));
+        await emitExecutionGuardObservation(emit, step, outcome, guardResult);
+        const evidence = toolEvidenceFromOutcome(outcome, options.progressPolicy, options.tools.operationNameOf(outcome.call.name), guardResult);
         toolEvidence.push(evidence);
         await emitCommittedEvidenceFacts(emit, step, evidence);
         messages.push({ role: "assistant", content: "", toolCalls: [automaticAcceptance.call] });
@@ -1697,6 +1770,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         // execution and completion preparation. Do not discard a valid read
         // and spend another model turn requesting it again.
         allowEarlyDispatch: true,
+        beforeExecute: guardBeforeExecute,
       }, earlyOutcomes);
       await options.checkpoint?.();
       if (
@@ -2146,6 +2220,34 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         admittedToolCalls.set(call.name, admittedCalls + 1);
         try {
           const normalizedCall = await normalizeToolCall(call);
+          const guard = guardBeforeExecute(normalizedCall);
+          if (guard.decision !== "continue") {
+            await emit({
+              type: "tool.rejected",
+              data: {
+                step,
+                toolCallId: normalizedCall.id,
+                toolName: normalizedCall.name,
+                reason: guard.reason,
+                invocationStatus: "rejected",
+                operationStatus: "unknown",
+                isError: true,
+                failurePhase: "runtime",
+                executionFailure: {
+                  schema: "agentloop.executionFailure/v1",
+                  operationFingerprint: guard.operationFingerprint,
+                  failureFamilyFingerprint: guard.failureFamilyFingerprint,
+                  failureClass: guard.failureClass,
+                  state: guard.state,
+                  decision: guard.decision,
+                  gapId: guard.summary.gapId,
+                  materialProgress: guard.materialProgress,
+                },
+              },
+            });
+            prepared.push({ kind: "blocked", call: normalizedCall, message: guard.reason, guard });
+            continue;
+          }
           const value = prepareForModelStep(normalizedCall);
           await emit({
             type: "tool.planned",
@@ -2191,6 +2293,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         maxToolResultCharacters,
         maxParallelToolCalls,
         options.actionTracker,
+        guardBeforeExecute,
       );
       let lateIndex = 0;
       outcomes = response.toolCalls.map((call) => {
@@ -2226,8 +2329,23 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     // Provider protocol requires tool results in source call order even when the
     // actual effects complete out of order.
     const latestToolEvidence: AgentLoopToolEvidence[] = [];
+    const latestExecutionGuardResults: ExecutionGuardResult[] = [];
     for (const outcome of outcomes) {
-      const evidence = toolEvidenceFromOutcome(outcome, options.progressPolicy, options.tools.operationNameOf(outcome.call.name));
+      const provisionalEvidence = toolEvidenceFromOutcome(outcome, options.progressPolicy, options.tools.operationNameOf(outcome.call.name));
+      const guardResult = outcome.executionGuard ?? (options.signal?.aborted === true || outcome.failurePhase === "prepare" || outcome.failurePhase === "runtime" ? undefined : executionFailureGuard.observe({
+        ...executionGuardCall(outcome.call),
+        invocationStatus: outcome.invocationStatus,
+        failurePhase: outcome.failurePhase,
+        operationStatus: outcome.operationStatus,
+        exitCode: outcome.exitCode,
+        result: outcome.content,
+        ...(outcome.resultRef === undefined ? {} : { resultRef: outcome.resultRef.resultId }),
+        userCancelled: false,
+        materialProgress: materialProgressFromToolEvidence(provisionalEvidence),
+      }));
+      if (guardResult !== undefined) latestExecutionGuardResults.push(guardResult);
+      await emitExecutionGuardObservation(emit, step, outcome, guardResult);
+      const evidence = toolEvidenceFromOutcome(outcome, options.progressPolicy, options.tools.operationNameOf(outcome.call.name), guardResult);
       toolEvidence.push(evidence);
       latestToolEvidence.push(evidence);
       await emitCommittedEvidenceFacts(emit, step, evidence);
@@ -2342,6 +2460,25 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         })),
       },
     });
+
+    const guardReview = latestExecutionGuardResults.find(result => result.shouldReview);
+    const guardStrategyChange = latestExecutionGuardResults.find(result => result.requireStrategyChange);
+    if (guardReview !== undefined || guardStrategyChange !== undefined) {
+      const selected = guardReview ?? guardStrategyChange!;
+      if (guardReview !== undefined) {
+        if (options.currentDecisionContext !== undefined) {
+          const completion = await reviewStalledWork(step, guardReview.reason.includes("quarantined") ? "repeated_execution_failure" : "execution_failure_circuit_open");
+          if (completion !== undefined) return completion;
+          continue;
+        }
+        throw new AppError("STEP_NOT_COMPLETED", guardReview.reason, 422, {
+          reason: "execution_failure_circuit_open",
+          repairExhausted: true,
+          executionFailure: guardReview.summary,
+        });
+      }
+      contextAssembler.setRuntimeDirective(executionFailureDirective(selected));
+    }
 
     // A formal Skill slot is an explicit publication boundary. Verify its
     // committed current file set through the existing independent acceptance
@@ -2801,13 +2938,13 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       }
     }
     if (!convergenceQueued) {
-      contextAssembler.setRuntimeDirective(executionFeedbackDirective({
+      contextAssembler.setRuntimeDirective([executionFeedbackDirective({
         suppressLegacyWorkProductProjection: workProducts !== undefined,
         latestToolEvidence,
         toolEvidence,
         progressPolicy: options.progressPolicy,
         progressHint,
-      }));
+      }), ...(guardStrategyChange === undefined ? [] : [executionFailureDirective(guardStrategyChange)])].join("\n"));
     }
   }
 
@@ -3363,6 +3500,57 @@ function executionFeedbackDirective(input: {
   return lines.join("\n");
 }
 
+function executionFailureDirective(result: ExecutionGuardResult): string {
+  const summary = result.summary;
+  return [
+    "<runtime_execution_failure_guard>",
+    `Current execution state: ${result.state.toUpperCase()}`,
+    ...(summary.gapId === undefined ? [] : [`Current gap: ${summary.gapId}`]),
+    `Total command failures: ${summary.totalFailures}`,
+    `Same operation failures: ${summary.sameOperationFailures}`,
+    `Same failure family count: ${summary.sameFailureFamilyCount}`,
+    `Failure class: ${result.failureClass}`,
+    ...(summary.quarantinedOperationFingerprints.length === 0 ? [] : [`Quarantined operations: ${summary.quarantinedOperationFingerprints.join(", ")}`]),
+    "Do not repeat a quarantined operation. Inspect the committed Result and any file changes, then change the actual execution approach or submit an honest incomplete candidate.",
+    "Runtime blocks only an exact repeat of a quarantined operation; any different operation is allowed. A renamed script or changed arguments does not reset the failure budget by itself, and an unrelated successful command does not either.",
+    `Reason: ${result.reason}`,
+    "</runtime_execution_failure_guard>",
+  ].join("\n");
+}
+
+async function emitExecutionGuardObservation(
+  emit: RuntimeEventSink,
+  step: number,
+  outcome: ToolOutcome,
+  guardResult: ExecutionGuardResult | undefined,
+): Promise<void> {
+  if (guardResult === undefined || outcome.failurePhase === "runtime") return;
+  const failed = outcome.isError || outcome.operationStatus === "failed" || outcome.operationStatus === "unknown";
+  if (!failed && !(guardResult.materialProgress && guardResult.summary.failedToolCallIds.length > 0)) return;
+  const summary = guardResult.summary;
+  const data = {
+    schema: "agentloop.executionFailure/v1",
+    step,
+    toolCallId: outcome.call.id,
+    toolName: outcome.call.name,
+    ...(summary.stepId === undefined ? {} : { stepId: summary.stepId }),
+    ...(summary.gapId === undefined ? {} : { gapId: summary.gapId }),
+    state: guardResult.state,
+    decision: guardResult.decision,
+    operationFingerprint: guardResult.operationFingerprint,
+    failureFamilyFingerprint: guardResult.failureFamilyFingerprint,
+    failureClass: guardResult.failureClass,
+    materialProgress: guardResult.materialProgress,
+    sameOperationFailures: summary.sameOperationFailures,
+    sameFailureFamilyCount: summary.sameFailureFamilyCount,
+    totalFailures: summary.totalFailures,
+    failedToolCallIds: summary.failedToolCallIds,
+    compactionCountSinceLastProgress: summary.compactionCountSinceLastProgress,
+    reason: guardResult.reason,
+  };
+  await emit({ type: failed ? "execution.failure_observed" : "execution.failure_circuit_recovered", data });
+}
+
 function summarizeToolEvidenceForDirective(item: AgentLoopToolEvidence): string {
   const parsed = parseJsonRecord(item.result);
   const details: string[] = [];
@@ -3472,6 +3660,7 @@ interface StreamingDispatchContext {
   readonly toolCallLimits: ReadonlyMap<string, number>;
   readonly priorToolCallCounts: ReadonlyMap<string, number>;
   readonly allowEarlyDispatch: boolean;
+  readonly beforeExecute?: (call: ModelToolCall) => ExecutionGuardResult;
 }
 
 /**
@@ -3488,7 +3677,7 @@ async function completeWithStreamingAndDispatch(
   earlyOutcomes: Map<string, ToolOutcome>,
 ): Promise<ModelResponse> {
   const schedule = createPreparedToolScheduler(context.grant, context.step, context.emit, context.signal,
-    context.maxToolResultCharacters, context.maxParallelToolCalls, context.actionTracker);
+    context.maxToolResultCharacters, context.maxParallelToolCalls, context.actionTracker, context.beforeExecute);
   const dispatches: Array<Promise<void>> = [];
   // Normalize and prepare in source order, without blocking consumption of the
   // provider stream or waiting for earlier Tool effects to finish.
@@ -3538,6 +3727,32 @@ async function completeWithStreamingAndDispatch(
       let entry: PreparedEntry;
       try {
         const normalizedCall = await context.normalizeToolCall(call);
+        const guard = context.beforeExecute?.(normalizedCall);
+        if (guard !== undefined && guard.decision !== "continue") {
+          await context.emit({
+            type: "tool.rejected",
+            data: {
+              step: context.step,
+              toolCallId: normalizedCall.id,
+              toolName: normalizedCall.name,
+              reason: guard.reason,
+              invocationStatus: "rejected",
+              operationStatus: "unknown",
+              isError: true,
+              failurePhase: "runtime",
+              executionFailure: {
+                schema: "agentloop.executionFailure/v1",
+                operationFingerprint: guard.operationFingerprint,
+                failureFamilyFingerprint: guard.failureFamilyFingerprint,
+                state: guard.state,
+                decision: guard.decision,
+                gapId: guard.summary.gapId,
+              },
+            },
+          });
+          entry = { kind: "blocked", call: normalizedCall, message: guard.reason, guard };
+          return entry;
+        }
         const value = context.prepare(normalizedCall);
         await context.emit({
           type: "tool.planned",
@@ -3653,8 +3868,9 @@ async function executePreparedSchedule(
   maxCharacters: number,
   concurrency: number,
   actionTracker: AgentLoopOptions["actionTracker"],
+  beforeExecute?: (call: ModelToolCall) => ExecutionGuardResult,
 ): Promise<ToolOutcome[]> {
-  const schedule = createPreparedToolScheduler(grant, step, emit, signal, maxCharacters, concurrency, actionTracker);
+  const schedule = createPreparedToolScheduler(grant, step, emit, signal, maxCharacters, concurrency, actionTracker, beforeExecute);
   return settleToolDispatches(entries.map(schedule));
 }
 
@@ -3674,10 +3890,11 @@ function createPreparedToolScheduler(
   maxCharacters: number,
   concurrency: number,
   actionTracker: AgentLoopOptions["actionTracker"],
+  beforeExecute?: (call: ModelToolCall) => ExecutionGuardResult,
 ): (entry: PreparedEntry) => Promise<ToolOutcome> {
   const scheduler = new OrderedExecutionScheduler(Math.max(1, concurrency));
   return (entry) => scheduler.schedule(entry.kind === "ready" ? entry.value.tool.executionMode : "parallel", () =>
-    executePrepared(entry, grant, step, emit, signal, maxCharacters, actionTracker));
+    executePrepared(entry, grant, step, emit, signal, maxCharacters, actionTracker, beforeExecute));
 }
 
 async function executePrepared(
@@ -3688,6 +3905,7 @@ async function executePrepared(
   signal: AbortSignal | undefined,
   maxCharacters: number,
   actionTracker: AgentLoopOptions["actionTracker"],
+  beforeExecute?: (call: ModelToolCall) => ExecutionGuardResult,
 ): Promise<ToolOutcome> {
   if (entry.kind === "rejected") {
     return {
@@ -3699,8 +3917,42 @@ async function executePrepared(
       failurePhase: "prepare",
     };
   }
+  if (entry.kind === "blocked") {
+    await emit({
+      type: "execution.failure_circuit_opened",
+      data: {
+        schema: "agentloop.executionFailure/v1",
+        step,
+        toolCallId: entry.call.id,
+        toolName: entry.call.name,
+        state: entry.guard.state,
+        decision: entry.guard.decision,
+        failureClass: entry.guard.failureClass,
+        operationFingerprint: entry.guard.operationFingerprint,
+        sameOperationFailures: entry.guard.summary.sameOperationFailures,
+        sameFailureFamilyCount: entry.guard.summary.sameFailureFamilyCount,
+        totalFailures: entry.guard.summary.totalFailures,
+        failedToolCallIds: entry.guard.summary.failedToolCallIds,
+        reason: entry.guard.reason,
+        materialProgress: entry.guard.materialProgress,
+      },
+    });
+    return {
+      call: entry.call,
+      content: entry.message,
+      invocationStatus: "rejected",
+      operationStatus: "unknown",
+      isError: true,
+      failurePhase: "runtime",
+      executionGuard: entry.guard,
+    };
+  }
   const { call, tool, input } = entry.value;
   try {
+    const guard = beforeExecute?.(call);
+    if (guard !== undefined && guard.decision !== "continue") {
+      return executePrepared({ kind: "blocked", call, message: guard.reason, guard }, grant, step, emit, signal, maxCharacters, actionTracker, undefined);
+    }
     throwIfAborted(signal);
     // This is the observable side-effect boundary. The Tool still only
     // produces facts; Runtime action tracking owns dispatch and commit state.

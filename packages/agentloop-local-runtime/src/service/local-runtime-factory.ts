@@ -162,6 +162,7 @@ export class LocalRuntimeFactory {
       ...(this.input.integrationEnvironment ?? {}),
       ...configuration.integrationEnvironment,
     };
+    const assessmentMode = configuredAssessmentMode(integrationEnvironment.AGENTLOOP_STEP_ASSESSMENT_MODE);
     const activeWebSearch = integrationEnvironment.WEB_SEARCH_DISABLED === "1" ? undefined : configuration.webSearch ?? webToolsOptions;
     const webTools = activeWebSearch === undefined ? [] : createWebTools(activeWebSearch);
     const runtimeRoot = this.runtimeRootFor(definition) ?? dirname(this.input.databasePath);
@@ -316,6 +317,7 @@ export class LocalRuntimeFactory {
       );
       const runs = new RunService({
         enableGoalEvaluationContract: integrationEnvironment.AGENTLOOP_GOAL_EVALUATION_CONTRACT_ENABLED === "true",
+        ...(assessmentMode === undefined ? {} : { assessmentMode }),
         executionRuntimeId,
         skillLoadDiagnostics: configuration.skillDiagnostics,
         requireExplicitModel: true,
@@ -463,4 +465,10 @@ export class LocalRuntimeFactory {
       throw new LocalRuntimeSupervisorError(500, message);
     }
   }
+}
+
+function configuredAssessmentMode(value: string | undefined): "auto_approve" | "model" | undefined {
+  if (value === undefined || value === "") return undefined;
+  if (value === "auto_approve" || value === "model") return value;
+  throw new TypeError("AGENTLOOP_STEP_ASSESSMENT_MODE must be auto_approve or model");
 }

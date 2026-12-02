@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ModelPlanner } from "../src/planning/planner.ts";
 import { runAgentLoop } from "../src/runtime/agent-loop.ts";
+import { reconstructExecutionFailureGuardState } from "../src/runtime/execution-failure-guard.ts";
 import { buildRuntimeDeliveryCandidate, deliveryClaimsForCurrentTargetBindings } from "../src/runtime/delivery-candidate.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
@@ -49,6 +50,176 @@ test("authoring a helper does not declare a computation or discharge missing sou
   assert.equal(completed?.pendingComputation, undefined);
   assert.equal(deriveRuntimeStepEvidenceState({ policy: artifactProgressPolicyForTest(["artifact_path"], [{ id: "artifact", kind: "code", terminalRequired: true }]), evidence: [source] })?.pendingComputation, undefined);
   assert.equal(deriveRuntimeStepEvidenceState({ policy: artifactProgressPolicyForTest(["artifact_path"], [{ id: "artifact", kind: "document", format: "pdf", terminalRequired: true }]), evidence: [source] })?.pendingComputation, undefined);
+});
+
+test("execution failure guard stops repeated command failures before a third side effect", async () => {
+  let executions = 0;
+  let turns = 0;
+  const events: RuntimeEvent[] = [];
+  const tools: RuntimeTool<unknown>[] = [{
+    name: "computer_run_command",
+    description: "Run a command",
+    inputSchema: { type: "object" },
+    parse: value => value,
+    execute: async () => { executions += 1; return { exitCode: 1, stderr: "build failed" }; },
+  }];
+  const grant = makeGrant(["computer_run_command"]);
+  await assert.rejects(() => runAgentLoop({
+    runId: grant.runId,
+    systemPrompt: "Execute the requested command.",
+    input: "Run the build.",
+    model: {
+      limits: TEST_MODEL_LIMITS,
+      complete: async request => {
+        turns += 1;
+        assert.ok(request.runtimeContext?.content.includes("runtime_execution_feedback") || turns === 1);
+        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `build-${turns}`, name: "computer_run_command", arguments: { command: "python3 build.py", cwd: "/workspace", args: [] } }] };
+      },
+    },
+    tools: new ToolRegistry(tools),
+    grant,
+    maxSteps: 20,
+    emit: event => { events.push(event); },
+  }), error => {
+    assert.ok(error instanceof AppError);
+    assert.equal(error.code, "STEP_NOT_COMPLETED");
+    assert.equal(error.details?.reason, "execution_failure_circuit_open");
+    return true;
+  });
+  assert.equal(executions, 2);
+  assert.equal(events.some(event => event.type === "execution.failure_circuit_opened"), true);
+  const observed = events.filter(event => event.type === "execution.failure_observed");
+  assert.equal(observed.length > 0, true);
+  // Recovery rebuilds per-call failure identity from these events.
+  assert.equal(typeof observed[0]?.data.toolCallId, "string");
+  assert.equal(typeof observed[0]?.data.operationFingerprint, "string");
+  const reconstructed = reconstructExecutionFailureGuardState(events);
+  assert.equal(Object.values(reconstructed.scopes).some(scope => scope.totalFailures === 2), true);
+  assert.equal(Object.values(reconstructed.scopes).some(scope => scope.quarantinedOperationFingerprints.length === 1), true);
+});
+
+test("strategy-change advice lets a repaired operation complete after four same-family failures", async () => {
+  let turns = 0;
+  let executions = 0;
+  const events: RuntimeEvent[] = [];
+  const grant = makeGrant(["computer_run_command"]);
+  const result = await runAgentLoop({
+    runId: grant.runId, grant, systemPrompt: "Run the build.", input: "Build the output.", maxSteps: 12,
+    tools: new ToolRegistry([{
+      name: "computer_run_command", description: "Build", inputSchema: { type: "object" }, parse: value => value,
+      execute: async () => {
+        executions += 1;
+        return executions <= 4 ? { exitCode: 1, stderr: "build failed" }
+          : { exitCode: 0, fileChanges: [{ path: "dist/output.txt", changeType: "created" }] };
+      },
+    }]),
+    model: { limits: TEST_MODEL_LIMITS, complete: async request => {
+      turns += 1;
+      if (turns === 4 || turns === 5) {
+        assert.match(request.runtimeContext?.content ?? "", /runtime_execution_failure_guard/);
+      }
+      return turns <= 5
+        ? { content: "", finishReason: "tool_calls", toolCalls: [{ id: `build-${turns}`, name: "computer_run_command",
+          arguments: { command: `build-strategy-${turns}`, cwd: "/workspace" } }] }
+        : { content: "Build completed.", finishReason: "stop", toolCalls: [] };
+    } },
+    evaluateCandidate: async () => ({ approved: true, feedback: "The repaired operation produced the output." }),
+    emit: event => { events.push(event); },
+  });
+  assert.equal(result.output, "Build completed.");
+  assert.equal(executions, 5);
+  assert.equal(events.filter(event => event.type === "execution.failure_observed").length, 4);
+  assert.equal(events.some(event => event.type === "execution.failure_circuit_opened"), false);
+  assert.equal(events.some(event => event.type === "execution.failure_circuit_recovered" && event.data.materialProgress === true), true);
+});
+
+test("cancelling during failure repair stops model and Tool dispatch without a failure report", async () => {
+  const controller = new AbortController();
+  const events: RuntimeEvent[] = [];
+  let turns = 0;
+  let executions = 0;
+  const grant = makeGrant(["computer_run_command"]);
+  await assert.rejects(runAgentLoop({
+    runId: grant.runId, grant, systemPrompt: "Build", input: "Build", maxSteps: 20, signal: controller.signal,
+    tools: new ToolRegistry([{
+      name: "computer_run_command", description: "Build", inputSchema: { type: "object" }, parse: value => value,
+      execute: async () => { executions += 1; return { exitCode: 1, stderr: "build failed" }; },
+    }]),
+    model: { limits: TEST_MODEL_LIMITS, complete: async () => {
+      turns += 1;
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `build-${turns}`,
+        name: "computer_run_command", arguments: { command: "build", cwd: "/workspace" } }] };
+    } },
+    emit: event => {
+      events.push(event);
+      if (event.type === "execution.failure_observed" && event.data.totalFailures === 2) controller.abort();
+    },
+  }), error => error instanceof AppError && error.code === "CANCELLED");
+  assert.equal(turns, 2);
+  assert.equal(executions, 2);
+  assert.equal(events.filter(event => event.type === "execution.failure_observed").length, 2);
+  assert.equal(events.some(event => event.type === "failure_report.started" || event.type === "execution.failure_circuit_opened"), false);
+});
+
+test("a successful unrelated command does not reset the Gap failure budget", async () => {
+  let executions = 0;
+  let turns = 0;
+  const commands: string[] = [];
+  const tools: RuntimeTool<unknown>[] = [{
+    name: "computer_run_command",
+    description: "Run a command",
+    inputSchema: { type: "object" },
+    parse: value => value,
+    execute: async (_context, value) => {
+      const command = (value as { command: string }).command;
+      commands.push(command);
+      if (command === "ls") {
+        return {
+          exitCode: 0,
+          stdout: "",
+          executionReceipt: {
+            schema: "agentloop.commandExecutionReceipt/v1",
+            startState: "started",
+            completionState: "exited",
+            effectScope: "workspace",
+            workspaceFileChanges: { coverage: "complete", count: 0 },
+          },
+        };
+      }
+      executions += 1;
+      return { exitCode: 1, stderr: "build failed" };
+    },
+  }];
+  const grant = makeGrant(["computer_run_command"]);
+  const commandsByTurn = ["python3 build.py", "python3 build.py", "ls", "python3 build.py"];
+  await assert.rejects(() => runAgentLoop({
+    runId: grant.runId,
+    systemPrompt: "Execute the requested command.",
+    input: "Run the build.",
+    model: {
+      limits: TEST_MODEL_LIMITS,
+      complete: async () => {
+        turns += 1;
+        return {
+          content: "",
+          finishReason: "tool_calls",
+          toolCalls: [{ id: `call-${turns}`, name: "computer_run_command", arguments: { command: commandsByTurn[turns - 1], cwd: "/workspace", args: [] } }],
+        };
+      },
+    },
+    tools: new ToolRegistry(tools),
+    grant,
+    maxSteps: 20,
+    emit: () => {},
+  }), error => {
+    assert.ok(error instanceof AppError);
+    assert.equal(error.code, "STEP_NOT_COMPLETED");
+    return true;
+  });
+  // The exit-0 `ls` carried an executionReceipt but changed nothing, so the
+  // quarantined build command is still blocked before its third side effect.
+  assert.deepEqual(commands, ["python3 build.py", "python3 build.py", "ls"]);
+  assert.equal(executions, 2);
 });
 
 test("source-only step still needs source evidence after writing a helper", async () => {

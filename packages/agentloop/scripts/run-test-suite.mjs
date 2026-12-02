@@ -34,6 +34,7 @@ const suites = Object.freeze({
     "tests/memory-guidance.test.ts",
     "tests/memory-recall-tool.test.ts",
     "tests/repair-loop.test.ts",
+    "tests/execution-failure-guard.test.ts",
     "tests/practice-profiles.test.ts",
     "tests/process-artifacts.test.ts",
     "tests/step-execution-strategy.test.ts",
@@ -51,6 +52,7 @@ const suites = Object.freeze({
     "tests/runtime-workspace-service.test.ts",
   ],
   kernel: [
+    "tests/execution-failure-command.test.ts",
     "tests/skill-instruction-lifecycle.test.ts",
     "tests/skill-load-isolation.test.ts",
     "tests/skill-action-tools.test.ts",
