@@ -1,0 +1,147 @@
+[
+  {
+    "path": "docs/data-agent-context-observation-integration-20261204.md",
+    "new": true,
+    "sha256": "86011a40211741e4e6f702e27732cc52a79dbf10e97cc9e75211137fd8102dcc"
+  },
+  {
+    "path": "docs/kernel-context-observation-identity-20261204.md",
+    "new": true,
+    "sha256": "c4e63f4d2a9acaf0955f0b2a253ff0f3e9e16e0788f0b8e560cb792bb8232bc5"
+  },
+  {
+    "path": "packages/agentloop/examples/observation-producer/SKILL.md",
+    "new": true,
+    "sha256": "1e9cbb79b7ca07c6e8aff44c32558fb7db758d97753c22372fd36a0754e40504"
+  },
+  {
+    "path": "packages/agentloop/examples/observation-producer/agentloop.executors.json",
+    "new": true,
+    "sha256": "69e22233c01a5569f13dc956ab58b62139b989ae61141342f470988881f083df"
+  },
+  {
+    "path": "packages/agentloop/examples/observation-producer/scripts/observe.mjs",
+    "new": true,
+    "sha256": "bc9f7e64dfcb0262154cc8f990b92fa130296430e8f14a80400b786c6800b6cd"
+  },
+  {
+    "path": "packages/agentloop/scripts/run-test-suite.mjs",
+    "new": false,
+    "sha256": "270b890972632796ed626c7c900056a79c72552c0c8e30bf45ae0d4dd5429ae3"
+  },
+  {
+    "path": "packages/agentloop/src/computer/computer-executor.ts",
+    "new": false,
+    "sha256": "dcd54332a4448ea0dde44f4eb2b6c4f626bc99c82b19d061c4ce10d374761aed"
+  },
+  {
+    "path": "packages/agentloop/src/index.ts",
+    "new": false,
+    "sha256": "f3af062570d8da6e0d5c441fa06fcb60bd3029fe601182c7bae15549317ff409"
+  },
+  {
+    "path": "packages/agentloop/src/runtime/agent-loop.ts",
+    "new": false,
+    "sha256": "8c4b03d5632b43024dc6e042f2ab5f689ff7465bcbb5803a101faf17df0e3f18"
+  },
+  {
+    "path": "packages/agentloop/src/runtime/command-result-projection.ts",
+    "new": false,
+    "sha256": "15b7eca35fa89a5445cb396ea90247a73c44708ab1a7696a45ca1cb11d530da1"
+  },
+  {
+    "path": "packages/agentloop/src/runtime/committed-decision-records.ts",
+    "new": false,
+    "sha256": "e5675b4022065a738762767735444f8f1875481249608e08e363a784fa73c359"
+  },
+  {
+    "path": "packages/agentloop/src/runtime/context-assembler.ts",
+    "new": false,
+    "sha256": "479bdb90f11baf3ec571bfc7083d5798c846c2c6f9274e6fc766aa1d10a90ffe"
+  },
+  {
+    "path": "packages/agentloop/src/runtime/contracts.ts",
+    "new": false,
+    "sha256": "953cb1cc1efb3403150ad8953b51c68a5eb70dd5d7f821036546a3714adddbc1"
+  },
+  {
+    "path": "packages/agentloop/src/runtime/current-decision-view.ts",
+    "new": false,
+    "sha256": "1afcc7dcc3a7bcec00447c28f8f88520fdf82c0115eb760e44825346b3329b80"
+  },
+  {
+    "path": "packages/agentloop/src/runtime/current-evidence.ts",
+    "new": false,
+    "sha256": "f225bfcc8b1e91f268c9dde9de04871a5a9da2aa5504f652492e3a4a041bf455"
+  },
+  {
+    "path": "packages/agentloop/src/runtime/decision-evidence-projection.ts",
+    "new": false,
+    "sha256": "05be3ada77e6342728345cf9c616d42bc8a95bc19b4362f8d66b45c2ec41bb94"
+  },
+  {
+    "path": "packages/agentloop/src/runtime/decision-working-set.ts",
+    "new": false,
+    "sha256": "1670eb28c17da05532896fa3ca38de0b27c9b4c58cc2a25fed55ae1d9fe0ee53"
+  },
+  {
+    "path": "packages/agentloop/src/runtime/execution-progress.ts",
+    "new": false,
+    "sha256": "c690d32e097b4d25f9afff55cc660921422b5a4cd94f4cfc7de4fb89b416675b"
+  },
+  {
+    "path": "packages/agentloop/src/runtime/observation-identity.ts",
+    "new": true,
+    "sha256": "cc7ad16d66aa58bb942b37401b45dc75ec7d56df5082bab4045b4d7e7fc668ca"
+  },
+  {
+    "path": "packages/agentloop/src/runtime/recovery-transcript.ts",
+    "new": false,
+    "sha256": "aeb5aef080a190ca06c77af6396cc3e6fc0127cd18be535f8bc68b08b8a36ad6"
+  },
+  {
+    "path": "packages/agentloop/src/runtime/run-service.ts",
+    "new": false,
+    "sha256": "08dd37b4d901df60dd206250d402290412642c074486503f2dab002d81d4b5ec"
+  },
+  {
+    "path": "packages/agentloop/src/skills/skill-execution-manifest.ts",
+    "new": false,
+    "sha256": "a1a4ee3b4095b2fae1c381c2579f78911129b69d65a2ab3eec14cc9defab2da5"
+  },
+  {
+    "path": "packages/agentloop/src/tools/computer-tools.ts",
+    "new": false,
+    "sha256": "a113d4364c0747737286c9d46c9e51baa633f987cb66a7b90fd45869d8c6ff23"
+  },
+  {
+    "path": "packages/agentloop/src/tools/skill-action-tools.ts",
+    "new": false,
+    "sha256": "bef26b3de754e2e2a970499f3b8ff132ab3177e537a40091e7763f2b6d86e542"
+  },
+  {
+    "path": "packages/agentloop/src/tools/tool-registry.ts",
+    "new": false,
+    "sha256": "510aedfa49834d46593466e31b1bce8fb8c66a71c689066838ca016923374441"
+  },
+  {
+    "path": "packages/agentloop/tests/context-assembler.test.ts",
+    "new": false,
+    "sha256": "61a6652749c182f8af1d56e4328376ff751b58354821478ada43e365238bf437"
+  },
+  {
+    "path": "packages/agentloop/tests/context-observation-identity.test.ts",
+    "new": true,
+    "sha256": "2cfbec813beb2b0d9c769e8d0d3235e67ba52fac653bb5acc4f0cde4c2d37599"
+  },
+  {
+    "path": "packages/agentloop/tests/execution-failure-guard.test.ts",
+    "new": false,
+    "sha256": "740e434e26b26caef9590df96b8d8872df5f349d153577d8028cd03f1cc33be5"
+  },
+  {
+    "path": "packages/agentloop/tests/observation-producer-fixture.ts",
+    "new": true,
+    "sha256": "2165083874ce028dcb8a0fbaab4d240036120aa8bebf88c1be1f86d95bfd8cd5"
+  }
+]

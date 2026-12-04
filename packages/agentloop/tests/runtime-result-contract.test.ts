@@ -193,6 +193,19 @@ test("read_result distinguishes the persisted slice from continuation in the ori
       offset: 0, returned: 50, totalItems: 73, nextOffset: 50 });
     assert.deepEqual(read.sourceResultRef, ref);
     assert.match(tool.description, /offset.*persisted.*window/);
+    let suggested: Record<string, any> | undefined;
+    await assert.rejects(
+      () => tool.execute({ grant }, tool.parse({ resultId: ref!.resultId, pointer: "/rows", offset: 0, limit: 1 })),
+      (error: unknown) => {
+        if (!(error instanceof AppError)) return false;
+        assert.equal(error.details?.recoverableRead, true);
+        suggested = error.details?.suggestedRead as Record<string, any>;
+        return suggested?.name === "read_result" && suggested.arguments?.resultId === ref!.resultId;
+      },
+    );
+    assert.ok(suggested);
+    const corrected = await tool.execute({ grant }, tool.parse(suggested.arguments)) as Record<string, any>;
+    assert.deepEqual(corrected.value, [{ id: 0 }], "the diagnostic's correction remains authorized and bounded");
   } finally { await database.close(); }
 });
 
@@ -229,14 +242,23 @@ test("read_result diagnoses oversized objects and array elements with type-corre
     const reader = createResultTool(new RuntimeResultRepository(database));
     const grant = createCapabilityGrant({ actorUserId: ownerUserId, runId, planId, stepId, depth: 0,
       allowedToolNames: ["read_result"], allowedSkillIds: [] });
+    let suggested: Record<string, any> | undefined;
     await assert.rejects(
       () => reader.execute({ grant }, reader.parse({ resultId: ref!.resultId, pointer: "/rows/0", characterLimit: 12_000 })),
-      (error: unknown) => error instanceof AppError
-        && error.details?.selectedType === "object"
-        && Array.isArray(error.details.childPointers)
-        && error.details.childPointers.includes("/rows/0/payload")
-        && String(error.details.repair).includes("characterLimit applies only when the selected value is a string"),
+      (error: unknown) => {
+        if (!(error instanceof AppError)) return false;
+        suggested = error.details?.suggestedRead as Record<string, any>;
+        return error.details?.selectedType === "object"
+          && Array.isArray(error.details.childPointers)
+          && error.details.childPointers.includes("/rows/0/payload")
+          && error.details?.recoverableRead === true
+          && suggested?.name === "read_result"
+          && String(error.details.repair).includes("characterLimit applies only when the selected value is a string");
+      },
     );
+    assert.ok(suggested);
+    const corrected = await reader.execute({ grant }, reader.parse(suggested.arguments)) as Record<string, any>;
+    assert.equal(corrected.value, 1);
     const payload = await reader.execute({ grant }, reader.parse({ resultId: ref.resultId, pointer: "/rows/0/payload", characterLimit: 12_000 })) as Record<string, any>;
     assert.equal(payload.pointerApplied, true);
     assert.equal(payload.returnedCharacters, 12_000);
@@ -967,6 +989,7 @@ test("an assessed Step result becomes the next Step's formal readable input", as
     const runs = new RunService({
       database,
       skills,
+      assessmentMode: "model",
       plannerFactory: () => ({
         plan: async (task) => ({
           schema: "agentloop.outcomePlan/v2",
@@ -1077,7 +1100,7 @@ test("original command rows flow through assessed fact Result and ResultBinding 
     let commandResultId = "";
     let dependencyResultId = "";
     const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: workspace,
-      computerExecutableAliases: { "trusted-node": process.execPath }, maxSteps: 5,
+      computerExecutableAliases: { "trusted-node": process.execPath }, maxSteps: 5, assessmentMode: "model",
       plannerFactory: () => ({ async plan(task) { return {
         schema: "agentloop.outcomePlan/v2", shape: "fact_then_produce", goal: task.canonicalState.intent.userInput,
         selectedSkillIds: [], selectedSkillRoles: [], steps: [

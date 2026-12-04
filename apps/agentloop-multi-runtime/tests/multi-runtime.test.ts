@@ -881,7 +881,7 @@ test("shared Router-Host contracts preserve artifact identity without importing 
   assert.match(hostRunPort, /export interface RuntimeHostRunPort/);
   assert.match(hostAdapter, /class AgentLoopRuntimeRunPort implements RuntimeHostRunPort/,
     "the kernel integration belongs in a Host infrastructure adapter");
-  assert.match(hostMain, /new RuntimeHostService\(new AgentLoopRuntimeRunPort\(runs\)/,
+  assert.match(hostMain, /new RuntimeHostService\(new AgentLoopRuntimeRunPort\(runs(?:,|\))/,
     "deployment composition must inject the port adapter, not RunService directly");
 
   const artifact: RuntimeArtifact = {
@@ -2945,3 +2945,37 @@ function task(ownerUserId: string, clientMessageId: string, conversationId = `co
     requiredCapabilities: ["document"],
   };
 }
+
+test('registered Host snapshots supersede a same-ID legacy workspace catalog after source deletion', async () => {
+  const workspaceRoot = await mkdtemp(join(tmpdir(), 'agentloop-registered-router-'));
+  const database = new AppDatabase(':memory:');
+  const store = new ControlPlaneStore(database); await store.ready();
+  await store.seedRuntimes([{ ...runtime('runtime-registered'), endpoint: 'http://runtime-registered' }], 100);
+  await store.heartbeat({ runtimeId: 'runtime-registered', status: 'ready', activeRunCount: 0, queuedRunCount: 0, observedAt: 100 });
+  const catalog = new SharedWorkspaceArtifactCatalog(database, workspaceRoot);
+  const content = Buffer.from('registered snapshot');
+  const artifact = { id: 'same-legacy-id', runId: 'registered-run', path: 'report.txt', name: 'report.txt', bytes: content.length,
+    sha256: createHash('sha256').update(content).digest('hex'), mimeType: 'text/plain', role: 'process' as const, sourceTool: 'register_artifacts' as const,
+    previewable: true, registration: { status: 'registered' as const, versionId: 'version', registeredAt: 100, sourceRunId: 'registered-run' } };
+  let reads = 0;
+  const router = new RouterService({ store, artifactsCatalog: catalog, heartbeatTtlMs: 1000, now: () => 200,
+    endpointFactory: () => ({ dispatch: async () => ({ remoteRunId: 'registered-run' }), artifacts: async () => [artifact],
+      readArtifact: async () => { reads++; return { artifact, content }; },
+      previewArtifact: async () => ({ kind: 'text', text: content.toString(), name: artifact.name, mimeType: artifact.mimeType, truncated: false }),
+    }),
+  });
+  try {
+    const assignment = await router.submit(task('registered-user', 'registered-message'));
+    const root = join(workspaceRoot, 'conversations', assignment.conversationId); await mkdir(root, { recursive: true });
+    await writeFile(join(root, artifact.path), content);
+    const { registration: _registration, ...legacy } = artifact;
+    await catalog.capture({ assignmentId: assignment.id, tenantId: assignment.tenantId, ownerUserId: assignment.ownerUserId,
+      conversationId: assignment.conversationId, remoteRunId: assignment.remoteRunId, artifacts: [{ ...legacy, role: 'final', sourceTool: 'computer_write_file' }] });
+    await rm(join(root, artifact.path));
+    assert.equal((await router.artifacts(assignment.id))!.artifacts.length, 1);
+    assert.equal((await router.artifacts(assignment.id))!.artifacts[0]!.registration!.status, 'registered');
+    assert.deepEqual(Buffer.from((await router.readArtifact(assignment.id, artifact.id))!.content), content);
+    assert.equal(reads, 1);
+    assert.equal(((await router.previewArtifact(assignment.id, artifact.id))!.preview as any).text, 'registered snapshot');
+  } finally { await database.close(); await rm(workspaceRoot, { recursive: true, force: true }); }
+});

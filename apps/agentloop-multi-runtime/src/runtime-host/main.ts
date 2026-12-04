@@ -1,3 +1,4 @@
+import { RuntimeHistoryView } from "@zhujun/agentloop";
 import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -104,7 +105,9 @@ const planTemplateObserver = await loadOptionalPlanTemplateObserver({
     ? {}
     : { configPath: process.env.PLAN_TEMPLATE_CONFIG_PATH }),
 });
+const archiveStore = new FileRuntimeArchiveStore(resolve(appRoot, process.env.RUNTIME_ARCHIVE_ROOT ?? "./data/runtime-archives"));
 const runs = new RunService({
+  artifactArchiveStore: archiveStore,
   enableGoalEvaluationContract: process.env.AGENTLOOP_GOAL_EVALUATION_CONTRACT_ENABLED === "true",
   ...(assessmentMode === undefined ? {} : { assessmentMode }),
   executionRuntimeId: runtimeId,
@@ -125,7 +128,6 @@ const runs = new RunService({
   ...(planTemplateObserver === undefined ? {} : { planningExtensions: [planTemplateObserver.extension()] }),
   runEventLogSink: (line) => process.stdout.write(`${runtimeLogLabel} ${colorizeTerminalLogLine(line, logColorOptions)}\n`),
 });
-const archiveStore = new FileRuntimeArchiveStore(resolve(appRoot, process.env.RUNTIME_ARCHIVE_ROOT ?? "./data/runtime-archives"));
 const historyUrl = process.env.RUNTIME_HISTORY_DATABASE_URL ?? process.env.RUNTIME_HISTORY_TIDB_URL ?? process.env.RUNTIME_SUMMARY_TIDB_URL;
 const history = createRuntimeHistory({ state: runtimeState, namespace: stateConfig.backend === "redis" ? stateConfig.namespace : stateConfig.filename,
   ...(stateConfig.backend === "redis" && historyUrl ? { config: { url: historyUrl,
@@ -158,7 +160,7 @@ const reconcileOwnedRuns = async (): Promise<void> => {
   await runs.reconcileInterruptedRuns(await dispatchStore.ownedRunIds());
 };
 await reconcileOwnedRuns();
-const runtimeHost = new RuntimeHostService(new AgentLoopRuntimeRunPort(runs), new HttpResourceImporter(runs, routerAttachmentToken), {
+const runtimeHost = new RuntimeHostService(new AgentLoopRuntimeRunPort(runs, new RuntimeHistoryView(runtimeState, history.reader, runs, archiveStore)), new HttpResourceImporter(runs, routerAttachmentToken), {
   maxConcurrentRuns,
   activeRunCount: activeRunCount,
 }, dispatchStore);

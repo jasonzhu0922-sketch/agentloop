@@ -41,6 +41,19 @@ export type RuntimeHistoryStore = RuntimeHistoryReader & RuntimeHistorySink;
 
 /** This allowlist is the semantic commit trigger: streaming/events/Action observations never enqueue. */
 export function historyUpdates(table: string, identity: string, before: any, row: any): Omit<RuntimeHistoryUpdate, 'version' | 'updatedAt'>[] {
+  if (table === 'registered_artifacts') {
+    const source = row ?? before;
+    if (!source || JSON.stringify(before) === JSON.stringify(row)) return [];
+    const descriptor = JSON.parse(source.descriptor_json);
+    const legacy = descriptor.role === 'final' && descriptor.sourceTool !== 'register_artifacts';
+    // Preserve existing archive identity and payload exactly when converging an
+    // accepted legacy delivery. Adding a second incompatible descriptor would
+    // make the conservative history reader reject the old download.
+    const { registration: _registration, ...legacyDescriptor } = descriptor;
+    return [{ objectId: legacy ? `artifact:${source.run_id}:${source.artifact_id}:${descriptor.sha256}` : `artifact:${source.run_id}:${source.artifact_id}`, kind: 'artifacts', deleted: !row,
+      ownerId: source.owner_user_id, conversationId: source.conversation_id ?? '', runId: source.run_id, planId: '',
+      payload: row ? legacy ? { ...legacyDescriptor, type: descriptor.mimeType } : descriptor : {} }];
+  }
   if (!['conversations', 'runs', 'plans', 'plan_steps', 'plan_revision_snapshots', 'run_outcomes', 'run_round_results', 'run_input_messages', 'sources', 'run_sources'].includes(table)) return [];
   const source = row ?? before;
   if (!source || JSON.stringify(before) === JSON.stringify(row)) return [];

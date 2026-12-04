@@ -5,6 +5,7 @@ import type { CurrentDecisionView } from "./current-decision-view.ts";
 import { parseRuntimeResultRef, type RuntimeResultRef } from "./runtime-result.ts";
 import { decisionContextArgumentUpdates, decisionContextArgumentDecisions } from "./decision-context-transport.ts";
 import { deriveCurrentEvidence, type CurrentEvidence, type CurrentEvidenceInventoryEntry } from "./current-evidence.ts";
+import { successfulObservation, observationFact, observationBasis } from "./observation-identity.ts";
 
 /** Derived from the existing committed transcript, never an authority or database. */
 export interface DecisionContextItem {
@@ -28,6 +29,7 @@ export interface DecisionWorkingSet {
    * degraded compatibility projection and cannot authorize history release. */
   readonly semanticSource: "committed_events" | "legacy_messages";
   readonly semanticBasisDigest: string;
+  readonly observationBasisDigest?: string;
   readonly historicalItemCount: number;
   readonly absorbedExchangeCount: number;
   readonly retainedExchangeCount: number;
@@ -50,7 +52,7 @@ export interface DecisionWorkingSet {
     readonly source: { readonly toolCallId: string; readonly toolName: string; readonly identity: CurrentDecisionView["identity"]; readonly result?: RuntimeResultRef };
     readonly outcome: { readonly invocationStatus: string; readonly operationStatus: string; readonly receipt: "committed" | "missing" };
     /** Matching arguments are a navigation hint, never permission to skip/retry effects. */
-    readonly priorMatchingSuccess?: { readonly count: number; readonly toolCallId: string; readonly result?: RuntimeResultRef };
+    readonly priorMatchingSuccess?: { readonly count: number; readonly toolCallId: string; readonly result?: RuntimeResultRef; readonly identityIntegrity?: "verified" | "unknown" };
   };
   /** Other actions in the same decision batch; none is overwritten by a sibling. */
   readonly parallelDecisions?: readonly NonNullable<DecisionWorkingSet["currentDecision"]>[];
@@ -151,7 +153,8 @@ export function deriveDecisionWorkingSet(input: {
     if (!inScope(checkpoint.basis?.identity) || !checkpoint.basis || result.isError
       || result.executionOutcome?.invocationStatus !== "completed" || result.executionOutcome.operationStatus !== "succeeded") continue;
     const call = checkpoint.toolCalls.find(call => call.id === id)!;
-    const key = actionKey(call.name, call.arguments, checkpoint.basis);
+    const key = successfulObservation({ ...result, ...result.executionOutcome })?.requestKey;
+    if (key === undefined) continue;
     const entries = priorSuccesses.get(key) ?? [];
     entries.push({ availableAt: Math.max(checkpoint.position, result.position), result });
     priorSuccesses.set(key, entries);
@@ -202,8 +205,8 @@ export function deriveDecisionWorkingSet(input: {
       }
       unresolvedRejections.delete("action-decision");
       const sourceResult = byId.get(call.id)?.result;
-      const key = actionKey(call.name, call.arguments, basis);
-      const matching = priorSuccesses.get(key) ?? [];
+      const key = sourceResult ? successfulObservation({ ...sourceResult, ...sourceResult.executionOutcome })?.requestKey : undefined;
+      const matching = key === undefined ? [] : priorSuccesses.get(key) ?? [];
       let low = 0, high = matching.length;
       while (low < high) {
         const mid = (low + high) >>> 1;
@@ -224,6 +227,7 @@ export function deriveDecisionWorkingSet(input: {
         outcome: { invocationStatus: sourceResult?.executionOutcome?.invocationStatus ?? "unknown",
           operationStatus: sourceResult?.executionOutcome?.operationStatus ?? "unknown", receipt: sourceResult ? "committed" : "missing" },
         ...(previous ? { priorMatchingSuccess: { count: low, toolCallId: previous.toolCallId,
+          identityIntegrity: "verified",
           ...(observationRef(previous) ? { result: observationRef(previous) } : {}) } } : {}),
       });
     }
@@ -442,7 +446,7 @@ export function deriveDecisionWorkingSet(input: {
     const checkpoint = byId.get(result.toolCallId)?.checkpoint;
     const call = checkpoint?.toolCalls.find(candidate => candidate.id === result.toolCallId);
     return checkpoint && call && inScope(checkpoint.basis?.identity)
-      ? [[result.toolCallId, semanticObservationFact(call.name, call.arguments, result)] as const]
+      ? [[result.toolCallId, observationFact({ ...result, ...result.executionOutcome })] as const]
       : [];
   }));
   const evidenceFacts = exact.inventory.flatMap(entry => {
@@ -488,6 +492,11 @@ export function deriveDecisionWorkingSet(input: {
     })),
   };
   const semanticBasisDigest = semanticHash(semanticBasis).slice(0, 24);
+  // Historical/current membership, prose, call count and output publication
+  // cannot create a new observation for an evidence-dependent rejection.
+  const observationBasisDigest = observationBasis(records.observations.filter(result =>
+    inScope(byId.get(result.toolCallId)?.checkpoint.basis?.identity))
+    .map(result => ({ ...result, ...result.executionOutcome })));
   const referenceIdentity = input.currentView?.identity ?? latest?.basis?.identity;
   const evidenceReferenceScope = referenceIdentity?.planId && referenceIdentity.stepId ? {
     runId: input.runId, planId: referenceIdentity.planId, stepId: referenceIdentity.stepId,
@@ -501,7 +510,7 @@ export function deriveDecisionWorkingSet(input: {
     items: active, allItems: [...items.values()], rejections, archived,
     messages: input.messages.filter((_, index) => !omitted.has(index)),
     view: {
-      schema: "agentloop.decisionWorkingSet/v1" as const, items: active, semanticSource, semanticBasisDigest,
+      schema: "agentloop.decisionWorkingSet/v1" as const, items: active, semanticSource, semanticBasisDigest, observationBasisDigest,
       evidenceInventory: exact.inventory,
       historicalItemCount: acceptedUpdateCount - active.length, absorbedExchangeCount: releasable.length,
       retainedExchangeCount: batches.length - releasable.length, rejectionCount: rejections.length,
@@ -552,44 +561,10 @@ function semanticSet<T>(values: readonly T[]): readonly T[] {
   const unique = new Map(values.map(value => [semanticHash(value), value]));
   return [...unique.entries()].sort(([left], [right]) => left.localeCompare(right, "en")).map(([, value]) => value);
 }
-function semanticObservationFact(
-  toolName: string,
-  args: unknown,
-  result: CommittedDecisionRecords["observations"][number],
-): Record<string, unknown> {
-  const parsed = json(result.content);
-  const content = parsed === undefined ? result.content : (() => {
-    const { resultRef: _publicationIdentity, ...body } = parsed;
-    return body;
-  })();
-  return {
-    toolName,
-    argumentsSha256: semanticHash(stripContextArguments(args)),
-    resultSha256: semanticHash(content),
-    isError: result.isError === true,
-    invocationStatus: result.executionOutcome?.invocationStatus ?? "unknown",
-    operationStatus: result.executionOutcome?.operationStatus ?? "unknown",
-  };
-}
-function stripContextArguments(value: unknown): unknown {
-  const args = record(value);
-  if (args === undefined) return value;
-  const { _agentloopContext: _context, ...operation } = args;
-  return operation;
-}
 function record(value: unknown): Record<string, unknown> | undefined { return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined; }
 function json(value: string): Record<string, unknown> | undefined { try { return record(JSON.parse(value)); } catch { return undefined; } }
 function text(value: unknown, max: number): value is string { return typeof value === "string" && value.trim().length > 0 && value.length <= max; }
 function strings(value: unknown, max: number): value is string[] { return Array.isArray(value) && value.length <= max && value.every(id => text(id, 200)); }
 function observationRef(result: CommittedDecisionRecords["observations"][number]): RuntimeResultRef | undefined {
   return result.resultRef ?? parseRuntimeResultRef(json(result.content)?.resultRef);
-}
-function actionKey(name: string, args: unknown, basis: NonNullable<CommittedDecisionRecords["checkpoints"][number]["basis"]>): string {
-  const { _agentloopContext: _, ...operation } = record(args) ?? {};
-  const encoded = JSON.stringify([basis.identity.runId, basis.identity.planId, basis.identity.stepId, name,
-    basis.toolEffects[name], record(args) ? operation : args,
-    (basis.workProductVersions ?? []).map(({ path, versionId }) => ({ path, versionId })).sort((a, b) => a.path.localeCompare(b.path))], (_key, value) =>
-    value && typeof value === "object" && !Array.isArray(value)
-      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value);
-  return createHash("sha256").update(encoded).digest("hex");
 }

@@ -1,0 +1,18 @@
+✔ atomic admission, object coalescing, independent versions, no stream or Action observation tasks (149.502375ms)
+✔ terminal partial results, plans, revisions, artifacts and archive references enter history; no run_events SQL (61.096667ms)
+✔ lost SQL response, duplicate workers, stale acknowledgements and out-of-order projections are idempotent (32.217125ms)
+✔ delete tombstones defeat late results, late acknowledgement, and attempted resurrection (29.079458ms)
+✔ pending tasks, retry attempts and backoff persist across process restart and recover (138.084833ms)
+✔ stable cursor pages isolate owners and preserve ties (54.848584ms)
+✔ terminal process reads verified archive after Redis eviction/gaps; corruption is explicit (86.089333ms)
+✔ immutable metadata payload preserves nested empty arrays through Lua, retry and SQL (30.155125ms)
+✔ archive writer retains hash versions across maintenance restart with the same producer ID (92.558041ms)
+✔ registered batches commit to native Redis and history once, without terminal state or index-read dependence (92.871958ms)
+ℹ tests 10
+ℹ suites 0
+ℹ pass 10
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 987.427

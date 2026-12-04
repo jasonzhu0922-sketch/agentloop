@@ -278,18 +278,23 @@ export function deliveryClaimsForCurrentTargetBindings(
   const acceptances = acceptedArtifactVersions(evidence, bindings, observations);
   const accepted = bindings.flatMap((binding) => {
     const acceptanceToolCallId = acceptances.get(`${binding.path}\u0000${binding.sha256.toLowerCase()}`);
-    if (acceptanceToolCallId === undefined) return [];
+    const registrationToolCallId = evidence.find(item => !item.isError && item.toolName === "register_artifacts"
+      && runtimeEvidenceRecordsFromToolResult(item.result).some(record => record.schema === "agentloop.artifactRegistration/v1"
+        && Array.isArray(record.artifacts) && record.artifacts.some(artifact => isPlainRecord(artifact)
+          && artifact.path === binding.path && artifact.sha256 === binding.sha256 && artifact.bytes === binding.bytes)))?.toolCallId;
+    if (acceptanceToolCallId === undefined && registrationToolCallId === undefined) return [];
     return [{
       targetId: binding.deliveryTargetId,
       instanceId: binding.targetId,
-      evidenceRefs: [binding.observedByToolCallId, acceptanceToolCallId],
+      evidenceRefs: [binding.observedByToolCallId, (registrationToolCallId ?? acceptanceToolCallId)!],
       artifact: {
         path: binding.path,
         versionId: binding.versionId,
         sha256: binding.sha256,
         bytes: binding.bytes,
         observedByToolCallId: binding.observedByToolCallId,
-        acceptanceToolCallId,
+        acceptanceToolCallId: acceptanceToolCallId ?? "",
+        ...(registrationToolCallId === undefined ? {} : { registrationToolCallId }),
       },
     }];
   });

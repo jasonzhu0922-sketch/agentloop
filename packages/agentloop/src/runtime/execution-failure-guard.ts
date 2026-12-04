@@ -176,10 +176,14 @@ export interface ExecutionGuardObservation extends ExecutionGuardCall {
   readonly resultRef?: string;
   readonly materialProgress?: boolean;
   readonly userCancelled?: boolean;
+  /** A read_result diagnostic supplied an exact bounded correction call. It is
+   * still a Tool error, but must not consume the shared execution-failure
+   * budget before the model can apply that correction. */
+  readonly recoverableRead?: boolean;
 }
 
-export function classifyExecutionFailure(input: Pick<ExecutionGuardObservation, "operationStatus" | "exitCode" | "signal" | "reason" | "failurePhase" | "userCancelled"> & Partial<Pick<ExecutionGuardObservation, "invocationStatus">>): ExecutionFailureClass | undefined {
-  if (input.userCancelled || input.reason === "cancelled" || input.failurePhase === "prepare" || input.invocationStatus === "rejected" || input.operationStatus === "succeeded") return undefined;
+export function classifyExecutionFailure(input: Pick<ExecutionGuardObservation, "operationStatus" | "exitCode" | "signal" | "reason" | "failurePhase" | "userCancelled" | "recoverableRead"> & Partial<Pick<ExecutionGuardObservation, "invocationStatus">>): ExecutionFailureClass | undefined {
+  if (input.recoverableRead || input.userCancelled || input.reason === "cancelled" || input.failurePhase === "prepare" || input.invocationStatus === "rejected" || input.operationStatus === "succeeded") return undefined;
   const outcome = classifyToolOperationOutcome({
     ...(input.operationStatus === undefined ? {} : { operationStatus: input.operationStatus }),
     ...(input.exitCode === undefined ? {} : { exitCode: input.exitCode }),

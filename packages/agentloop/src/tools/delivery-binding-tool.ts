@@ -9,7 +9,7 @@ import type { RuntimeTool } from "./tool-registry.ts";
 export const DELIVERY_BINDING_CAPABILITY = Object.freeze({
   name: "bind_delivery_target", dangerous: false, effect: "read" as const,
   scope: "step" as const, availability: "admitted_artifact_targets" as const,
-  description: "Select the complete file set for an admitted delivery target from current observed path/versionId values. Replaces that target's whole prior set atomically. Does not regenerate files, approve acceptance, or finish the task.",
+  description: "Legacy assessment selection only; use register_artifacts to publish user files without target binding. Select the complete file set for an admitted delivery target from current observed path/versionId values. Replaces that target's whole prior set atomically. Does not regenerate files, approve acceptance, or finish the task.",
 });
 
 /** Selection of committed identities only: no file creation, new targets, or acceptance. */

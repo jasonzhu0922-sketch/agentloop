@@ -10,6 +10,7 @@ import type { RuntimeDecisionCommit } from "../runtime/decision-ledger.ts";
 import type { ToolExecutionPlugin } from "./tool-execution-plugin.ts";
 import { projectBoundedToolDefinition, type BoundedToolContent, type ToolContentBudget } from "../runtime/tool-content-budget.ts";
 import { activationMatchesGrant, type SkillActivation, type SkillIdentity } from "../runtime/skill-activation.ts";
+import { executeWithObservation, type ToolObservationAdapter, type ObservationDependency, type ObservationInputReference } from "../runtime/observation-identity.ts";
 
 export interface ToolExecutionContext {
   readonly grant: CapabilityGrant;
@@ -60,6 +61,10 @@ export interface ToolSourceDescriptor {
 }
 
 export interface RuntimeTool<TInput = unknown> {
+  /** Host registration only; never supplied in model arguments. */
+  readonly observation?: ToolObservationAdapter<TInput>;
+  /** Existing executor's authorized immutable-file capture, for composed tools. */
+  captureInputDependencies?(context: ToolExecutionContext, paths: readonly (string | ObservationInputReference)[]): Promise<readonly ObservationDependency[]>;
   readonly artifactVerification?: readonly import("../acceptance/verification-capabilities.ts").ArtifactVerificationCapability[];
   readonly name: string;
   /** Registration and Grant do not imply successful Skill loading. */
@@ -322,7 +327,7 @@ export class ToolRegistry {
           } catch (error) {
             throw markActionFailedBeforeEffect(error);
           }
-          return tool.execute(context, input);
+          return executeWithObservation({ adapter: tool.observation, context, input, execute: () => tool.execute(context, input) });
         };
         const guardedTool: RuntimeTool<unknown> = { ...tool, execute };
         return {

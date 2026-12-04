@@ -144,7 +144,7 @@ export function createResultTool(repository: RuntimeResultRepository, options?: 
         selected = resolveJsonPointer(document, input.pointer);
       } catch (error) {
         if (error instanceof Error && /pointer does not exist/u.test(error.message)) {
-          throw jsonResultPointerDiagnostic(document, input.pointer);
+          throw jsonResultPointerDiagnostic(document, input.pointer, input.resultId);
         }
         throw error;
       }
@@ -162,7 +162,7 @@ export function createResultTool(repository: RuntimeResultRepository, options?: 
         : selectedArray.slice(input.offset, input.offset + input.limit);
       const serialized = JSON.stringify(value);
       if (serialized.length > MAX_RESULT_WINDOW_CHARACTERS) {
-        throw oversizedJsonSelection(input.pointer, value, serialized.length);
+        throw oversizedJsonSelection(input.pointer, value, serialized.length, input.resultId);
       }
       return {
         schema: "agentloop.resultRead/v1",
@@ -199,7 +199,7 @@ export function createResultTool(repository: RuntimeResultRepository, options?: 
   } };
 }
 
-function oversizedJsonSelection(pointer: string, value: unknown, characters: number) {
+function oversizedJsonSelection(pointer: string, value: unknown, characters: number, resultId: string) {
   const type = Array.isArray(value) ? "array" : isRecord(value) ? "object" : value === null ? "null" : typeof value;
   const childPointers = isRecord(value)
     ? Object.keys(value).slice(0, 40).map((key) => `${pointer}/${escapePointerToken(key)}`)
@@ -222,6 +222,8 @@ function oversizedJsonSelection(pointer: string, value: unknown, characters: num
       childPointers,
       omittedChildPointers: Math.max(0, (Array.isArray(value) ? value.length : isRecord(value) ? Object.keys(value).length : 0) - childPointers.length),
       repair,
+      recoverableRead: true,
+      suggestedRead: boundedResultReadCall(value, pointer, resultId),
     },
   );
 }
@@ -296,20 +298,29 @@ function escapePointerToken(value: string): string {
  * persisted result envelope. Keep that distinction explicit instead of
  * silently translating arbitrary pointers.
  */
-function jsonResultPointerDiagnostic(document: unknown, pointer: string) {
+function jsonResultPointerDiagnostic(document: unknown, pointer: string, resultId: string) {
   if (!isRecord(document) || document.schema !== "agentloop.jsonRead/v1" || !Array.isArray(document.queries)) {
     return badRequest(`pointer does not exist: ${pointer}`);
   }
   const queries = document.queries.filter(isRecord);
   const pairs = queries.slice(0, 8).map((query, index) => {
-    const sourcePointer = typeof query.pointer === "string" ? query.pointer : "?";
+    const sourcePointer = typeof query.sourcePointer === "string" ? query.sourcePointer
+      : typeof query.pointer === "string" ? query.pointer : "?";
     return `${sourcePointer} -> /queries/${index}/value`;
   });
-  const matchingIndex = queries.findIndex((query) => query.pointer === pointer);
+  const matchingIndex = queries.findIndex((query) => query.pointer === pointer || query.sourcePointer === pointer);
   if (matchingIndex >= 0) {
+    const resultPointer = `/queries/${matchingIndex}/value`;
     return badRequest(
-      `pointer does not exist in the Runtime result envelope: ${pointer}; this is a sourcePointer. Use resultPointer /queries/${matchingIndex}/value with read_result, or use computer_read_file select.kind=json with a query for that sourcePointer`,
-      { namespace: "runtime_result_envelope", sourcePointer: pointer, resultPointer: `/queries/${matchingIndex}/value` },
+      `pointer does not exist in the Runtime result envelope: ${pointer}; this is a sourcePointer. Use the supplied suggestedRead (under resultPointer ${resultPointer}) with read_result, or use computer_read_file select.kind=json with a query for that sourcePointer`,
+      {
+        schema: "agentloop.resultReadDiagnostic/v1",
+        namespace: "runtime_result_envelope",
+        sourcePointer: pointer,
+        resultPointer,
+        recoverableRead: true,
+        suggestedRead: boundedResultReadCall(queries[matchingIndex]?.value, resultPointer, resultId),
+      },
     );
   }
   const singleQueryHint = queries.length === 1 && (pointer === "/value" || pointer === "/result")
@@ -317,8 +328,32 @@ function jsonResultPointerDiagnostic(document: unknown, pointer: string) {
     : "";
   return badRequest(
     `pointer does not exist in the Runtime result envelope: ${pointer}; read_result uses /queries/<index>/value, not the source JSON pointer.${singleQueryHint} Available sourcePointer -> resultPointer pairs: ${pairs.join("; ") || "none"}`,
-    { namespace: "runtime_result_envelope", availablePointers: pairs },
+    { schema: "agentloop.resultReadDiagnostic/v1", namespace: "runtime_result_envelope", availablePointers: pairs },
   );
+}
+
+/** Returns one bounded, executable descendant read, never a pointer rewrite. */
+function boundedResultReadCall(value: unknown, pointer: string, resultId: string): Record<string, unknown> | undefined {
+  if (typeof value === "string") {
+    return { name: RESULT_READER_NAME, arguments: { resultId, pointer, characterOffset: 0, characterLimit: Math.min(MAX_RESULT_WINDOW_CHARACTERS, Math.max(1, value.length)) } };
+  }
+  let characters: number;
+  try { characters = JSON.stringify(value).length; } catch { characters = Number.POSITIVE_INFINITY; }
+  if (characters <= MAX_RESULT_WINDOW_CHARACTERS) {
+    return { name: RESULT_READER_NAME, arguments: { resultId, pointer, ...(Array.isArray(value) ? { offset: 0, limit: 1 } : {}) } };
+  }
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index += 1) {
+      const nested = boundedResultReadCall(value[index], `${pointer}/${index}`, resultId);
+      if (nested !== undefined) return nested;
+    }
+  } else if (isRecord(value)) {
+    for (const [key, child] of Object.entries(value)) {
+      const nested = boundedResultReadCall(child, `${pointer}/${escapePointerToken(key)}`, resultId);
+      if (nested !== undefined) return nested;
+    }
+  }
+  return undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

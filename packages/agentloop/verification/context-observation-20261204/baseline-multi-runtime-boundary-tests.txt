@@ -1,0 +1,41 @@
+✔ HTTP task construction rejects every retired device input before resolving attachments (0.912958ms)
+✔ persistent Router denies device tasks before persistence and cloud tasks still dispatch once (8.111958ms)
+✖ retired registration, control and release routes cannot reach a device service (3.783458ms)
+✔ cloud Host rejects bypass attempts carrying a retired execution target or directory capability (0.2095ms)
+✖ Web exposes cloud controls only and does not inject a loopback Agent endpoint (7.850667ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 3
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 383.172792
+
+✖ failing tests:
+
+test at apps/agentloop-multi-runtime/tests/cloud-only-boundary.test.ts:56:1
+✖ retired registration, control and release routes cannot reach a device service (3.783458ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at apps/agentloop-multi-runtime/tests/cloud-only-boundary.test.ts:76:1
+✖ Web exposes cloud controls only and does not inject a loopback Agent endpoint (7.850667ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }

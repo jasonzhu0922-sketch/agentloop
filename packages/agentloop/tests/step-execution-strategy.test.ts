@@ -254,3 +254,21 @@ function state(input: {
     instruction: "Use the current-step semantic state.",
   };
 }
+
+
+test("legacy frames bound undeclared arbitrary producer diagnostics without changing evidence state", () => {
+  const evidenceState = state({ nextAction: "repair_command_contract", missingRequiredEvidenceKinds: [] });
+  const observation = { arbitraryFuturePayload: "raw data ".repeat(100000) };
+  (evidenceState as any).evidenceDecision = { assessmentBlockers: [], diagnostics: [{ toolCallId: "undeclared",
+    resultRef: { schema: "agentloop.resultRef/v1", resultId: "rr_11111111-1111-4111-8111-111111111111" },
+    kind: "missing_inputs", authentication: "unverified", applicability: "unknown", outputs: [], observation }] };
+  const original = JSON.stringify(evidenceState);
+  const decision = new DefaultStepExecutionStrategy().prepareModelStep({ modelStep: 2, maxSteps: 4, hardLimit: 4,
+    convergenceOnly: false, availableTools: tools(["read_result", "computer_run_command"]), priorToolEvidence: [], stepEvidenceState: evidenceState });
+  const shown: any = decision.loopStepFrame.currentEvidenceState!.evidenceDecision!.diagnostics[0];
+  assert.equal(shown.authentication, "unverified");
+  assert.equal(shown.observation.complete, false);
+  assert.equal(shown.observation.contentReference.pointer, "/computationObservation");
+  assert.ok(JSON.stringify(decision.loopStepFrame).length < 12000);
+  assert.equal(JSON.stringify(evidenceState), original);
+});

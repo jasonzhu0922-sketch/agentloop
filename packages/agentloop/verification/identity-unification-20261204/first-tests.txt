@@ -1,0 +1,303 @@
+COMMITTED_BASIS_60_PERCENT [{"steps":100,"executionCharacters":9212,"assessmentCharacters":2180,"assemblyAndReplayMs":6.081082999999978},{"steps":160,"executionCharacters":9216,"assessmentCharacters":2180,"assemblyAndReplayMs":8.754458}]
+✔ a committed proposal survives prepare rejection and an unfinished action independently of native encoding (12.6295ms)
+✔ early receipts, truncation, ambiguous identities and out-of-request evidence cannot create facts (1.229042ms)
+✔ rejected optional metadata is diagnostic, never a new authoritative task obligation (0.244667ms)
+✔ assessment materializes current source bodies and keeps unprocessed/unknown effects independently of Provider retention (0.46275ms)
+✔ semantic evidence membership and digest are identical across native and structured transport (0.181791ms)
+✖ semantic basis ignores journal identities and duplicate equal observations (0.579875ms)
+✔ semantic updates participate in the combined decision basis even when canonical and tool facts do not change (2.314333ms)
+✔ message-only compatibility is explicit and cannot release or prune evidence (0.6045ms)
+✔ native reasoning and uncertain writes are separate from semantic evidence selection (0.398333ms)
+✔ normal execution and restart preserve prepare-rejected semantics with no maintenance model turn or repeated effect (14.988625ms)
+✔ 100 to 160 resolved steps keep event-derived execution and assessment input bounded (18.085708ms)
+✔ cancellation of compaction does not memoize a permanent same-input budget failure (17.470875ms)
+✔ complete finite command values survive the actual compaction invocation despite a kinds-only receipt (5.441916ms)
+✔ named Skill -> command -> persisted Results -> events: output rename and 62 -> 65 unrelated versions share one request/observation (254.677ms)
+✔ explicit source values, selection boundaries and encoding preserve null/zero/empty/large integers and view gaps (441.575834ms)
+✔ actual bytes, arguments, scope, catalog version, format and columns invalidate; refresh lineage alone does not (708.550708ms)
+✔ dependency mutation during command keeps effects and Result but refuses a trusted input identity (60.158125ms)
+✔ v2 parser compatibility, malformed recipes and model-forged identities preserve conservative execution (5.891709ms)
+✖ actual execution shares exact observation views with Assessment and restart, without an extra maintenance turn (130.413125ms)
+✔ candidate repair: same-observation respects the declared repair prerequisite (124.500917ms)
+✔ candidate repair: changed-input respects the declared repair prerequisite (120.064417ms)
+✔ candidate repair: existing-evidence respects the declared repair prerequisite (63.276958ms)
+✖ unchanged acquisition while synthesis is pending transitions to review instead of unlimited new observations (171.648375ms)
+OBSERVATION_INPUT_ACCOUNTING [{"publications":10,"uniqueObservations":1,"originalCharacters":125140,"modelInputCharacters":17920,"estimatedInputTokens":4538,"selectedAssessmentCharacters":8806,"compactionCalls":0,"failedReductionCalls":0},{"publications":16,"uniqueObservations":1,"originalCharacters":203488,"modelInputCharacters":17925,"estimatedInputTokens":4540,"selectedAssessmentCharacters":8806,"compactionCalls":0,"failedReductionCalls":0}]
+✔ offline input accounting stays bounded as real cached publications grow by 60 percent (851.113042ms)
+✔ registered producer scope isolation and effect outcomes cannot be bypassed by identical values (0.62275ms)
+✔ an in-flight replacement restored to the same bytes is not certified, while a later identical-byte input retains content identity (168.933459ms)
+✖ a host-registered normalizer captures only consumed ranges, excludes call notes, and binds current source policy (99.68575ms)
+ACTION_DECISION_60_PERCENT [{"steps":100,"baselineCharacters":123316,"currentCharacters":13267},{"steps":160,"baselineCharacters":196456,"currentCharacters":13273}]
+✔ normal action schema carries current progress from the first decision; semantic changes remain optional (9.37425ms)
+✔ code: progress and next action are joined to committed outcome, not promoted to authority (3.151916ms)
+✔ research: progress and next action are joined to committed outcome, not promoted to authority (1.747917ms)
+✔ analysis: progress and next action are joined to committed outcome, not promoted to authority (1.669792ms)
+✔ artifact: progress and next action are joined to committed outcome, not promoted to authority (0.788ms)
+✔ request-bound references include decision dependencies even without semantic updates (0.225333ms)
+✔ parallel actions preserve both purposes, dependencies and distinct outcomes; an invalid sibling cannot retire detail (1.117417ms)
+✔ invalid foreign-step decision cannot release evidence or replace the preceding decision (0.491875ms)
+✔ invalid foreign-run decision cannot release evidence or replace the preceding decision (0.278291ms)
+✔ invalid future decision cannot release evidence or replace the preceding decision (0.304959ms)
+✔ invalid not-presented decision cannot release evidence or replace the preceding decision (0.137875ms)
+✔ invalid missing-purpose decision cannot release evidence or replace the preceding decision (0.094125ms)
+✔ invalid missing-disposition decision cannot release evidence or replace the preceding decision (0.116208ms)
+✔ invalid oversized decision cannot release evidence or replace the preceding decision (0.082542ms)
+✔ invalid ambiguous decision cannot release evidence or replace the preceding decision (0.072875ms)
+✖ repeated successful writes are locatable but remain separate effects and require no repair-only turn (0.251416ms)
+✔ partial and unknown effects retain honest progress and native continuation across restart and HIL (2.021833ms)
+✔ execution and assessment retain current decision dependencies even when their detail was carried (0.729792ms)
+✔ 100 to 160 solved observations keep the same progress, exact current sources, unresolved conflict and authority (16.322709ms)
+✔ an ordinary model turn consumes committed progress and returns the answer without a state-maintenance call or repeated effect (6.086666ms)
+✔ a completed action never closes a canonical assessment gap or changes a user amendment (0.314125ms)
+✔ bound Result consumption drives the same current decision before and after rejection or recovery (36.670084ms)
+✔ available prior Plan Results do not manufacture a dependency for an independent Step (1.949417ms)
+✔ a diagnostic bound to a superseded version is historical and cannot replace current nextAction (0.212958ms)
+✔ assessment bookkeeping changes audit identity but not the current decision basis (0.211667ms)
+✖ a newly committed generic tool fact changes the decision basis without counting duplicate calls (1.827292ms)
+✖ new publication IDs cannot masquerade as new evidence, but source identity and content remain material (0.920292ms)
+✔ writing auxiliary source preserves the assessed evidence gap without inventing a computation (1.697458ms)
+✔ canonical assessment gaps remain visible after receipt prerequisites are satisfied and after new observations (0.338333ms)
+✔ canonical gap direction distinguishes evidence, synthesis, plan revision and input without borrowing other steps' gaps (0.381042ms)
+✔ an admitted repair follows its current stage while the shared Gap stays open (0.534125ms)
+✔ code: empty semantic updates transfer exact content and provenance on the very next decision (14.588875ms)
+✔ research: empty semantic updates transfer exact content and provenance on the very next decision (1.324375ms)
+✔ analysis: empty semantic updates transfer exact content and provenance on the very next decision (0.42675ms)
+✔ document: empty semantic updates transfer exact content and provenance on the very next decision (0.410916ms)
+✖ 100 to 160 empty-update reads of one immutable selection remain bounded without model summaries (74.99825ms)
+✔ scope, windows, versions, failed conditions and distinct conflicts are never coalesced by value (0.631833ms)
+✖ current file hash retires consumed old reads, while a new unconsumed stale read remains explicit (1.503125ms)
+✔ unknown effects, reasoning, provider requirements and incomplete batch identities keep native protocol (1.604583ms)
+✔ oversized exact evidence remains native without a truncated state entry or fixed-prompt budget failure (0.755125ms)
+✔ an unconsumed effect retains its native call/result once, then releases without duplicating its receipt (1.305542ms)
+✔ one oversized batch member retains the entire native batch without duplicating a sibling (0.510875ms)
+✔ committed frontier distinguishes pre-action pending prose from completed and unknown effects (0.399916ms)
+✔ active semantic findings keep their exact source content; oversized dependencies stay native (0.823666ms)
+✖ 100 to 160 consumed obsolete file versions stay bounded while unresolved canonical issues survive (74.893ms)
+✔ restart including receipt-before-assistant reconstructs exact evidence and preserves HIL without replaying effects (5.033708ms)
+✔ a real loop consumes exact empty-update evidence with no maintenance turn or repeated tool effect (20.672584ms)
+✔ classifies execution failures without treating prepare rejection or cancellation as execution failure (1.937667ms)
+✔ a structured read_result correction remains visible without consuming the shared failure budget (1.4165ms)
+✔ quarantines the same operation after two actual failures and blocks the third before execution (0.236084ms)
+✔ counts different commands in the same failure family and opens the Gap at the configured limit (0.240542ms)
+✔ an open circuit allows a bounded HALF_OPEN probe and material progress closes it (0.187375ms)
+✔ an open circuit does not require a semantic strategy change before a different operation (0.109917ms)
+✔ a repeated failure family no longer blocks the most recent operation as a strategy gate (0.094458ms)
+✔ an exact quarantined operation is still blocked while the circuit is open (0.108791ms)
+✔ material progress lifts quarantine so a fixed command can be retried (0.140583ms)
+✔ material progress resets the Gap failure budget instead of carrying it into later repairs (1.574209ms)
+✔ a new Step in the same Gap keeps the failure budget and operation identity (0.11725ms)
+✔ restored evidence replays failures and progress without double counting blocked calls (0.157375ms)
+✔ fingerprints exclude ToolCall ID but preserve command identity (0.064042ms)
+✔ restored evidence keeps the same Gap budget across a Plan revision (0.0565ms)
+✔ durable execution events rebuild the same Gap budget for a repair Step (0.1525ms)
+✔ an unrelated successful command is not material progress (0.125416ms)
+✖ file product changes preserve progress while an undeclared evidence receipt alone cannot prove it (0.586583ms)
+✔ failed or blocked results never count as progress (0.029542ms)
+ℹ tests 92
+ℹ suites 0
+ℹ pass 81
+ℹ fail 11
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3542.641
+
+✖ failing tests:
+
+test at packages/agentloop/tests/committed-decision-basis.test.ts:130:1
+✖ semantic basis ignores journal identities and duplicate equal observations (0.579875ms)
+  AssertionError [ERR_ASSERTION]: changed observation content is evidence progress
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/committed-decision-basis.test.ts:136:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: '3601b8435f012c4d2c351e04',
+    expected: '3601b8435f012c4d2c351e04',
+    operator: 'notStrictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/context-observation-identity.test.ts:234:1
+✖ actual execution shares exact observation views with Assessment and restart, without an extra maintenance turn (130.413125ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  3 !== 2
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/context-observation-identity.test.ts:252:10)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 3,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/context-observation-identity.test.ts:312:1
+✖ unchanged acquisition while synthesis is pending transitions to review instead of unlimited new observations (171.648375ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  2 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/context-observation-identity.test.ts:324:10)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 2,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/context-observation-identity.test.ts:392:1
+✖ a host-registered normalizer captures only consumed ranges, excludes call notes, and binds current source policy (99.68575ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + '9df8eb59015bc90b76e917bd8c8f45885558483c4e5012a9d40b94ec5268bf70'
+  - 'b45dbfec89aabd4b74bc5ac87dc1178a375591790a3bf7000a9c297ce185fe54'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/context-observation-identity.test.ts:408:10)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '9df8eb59015bc90b76e917bd8c8f45885558483c4e5012a9d40b94ec5268bf70',
+    expected: 'b45dbfec89aabd4b74bc5ac87dc1178a375591790a3bf7000a9c297ce185fe54',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/current-action-decision.test.ts:128:1
+✖ repeated successful writes are locatable but remain separate effects and require no repair-only turn (0.251416ms)
+  TypeError: Cannot read properties of undefined (reading 'count')
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/current-action-decision.test.ts:132:67)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7)
+
+test at packages/agentloop/tests/current-decision-view.test.ts:113:1
+✖ a newly committed generic tool fact changes the decision basis without counting duplicate calls (1.827292ms)
+  AssertionError [ERR_ASSERTION]: Expected "actual" to be strictly unequal to:
+  
+  '0c10c697775219ce50983540ffbf0a1c579dc4a12508aed25554f3cdf0f875df'
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/current-decision-view.test.ts:126:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '0c10c697775219ce50983540ffbf0a1c579dc4a12508aed25554f3cdf0f875df',
+    expected: '0c10c697775219ce50983540ffbf0a1c579dc4a12508aed25554f3cdf0f875df',
+    operator: 'notStrictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/current-decision-view.test.ts:130:1
+✖ new publication IDs cannot masquerade as new evidence, but source identity and content remain material (0.920292ms)
+  AssertionError [ERR_ASSERTION]: Expected "actual" to be strictly unequal to:
+  
+  '0c10c697775219ce50983540ffbf0a1c579dc4a12508aed25554f3cdf0f875df'
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/current-decision-view.test.ts:139:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '0c10c697775219ce50983540ffbf0a1c579dc4a12508aed25554f3cdf0f875df',
+    expected: '0c10c697775219ce50983540ffbf0a1c579dc4a12508aed25554f3cdf0f875df',
+    operator: 'notStrictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/current-evidence.test.ts:80:1
+✖ 100 to 160 empty-update reads of one immutable selection remain bounded without model summaries (74.99825ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  100 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/current-evidence.test.ts:92:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 100,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/current-evidence.test.ts:120:1
+✖ current file hash retires consumed old reads, while a new unconsumed stale read remains explicit (1.503125ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    [
+  +   'source-1',
+      'source-2'
+    ]
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/current-evidence.test.ts:129:10)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ 'source-1', 'source-2' ],
+    expected: [ 'source-2' ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/current-evidence.test.ts:235:1
+✖ 100 to 160 consumed obsolete file versions stay bounded while unresolved canonical issues survive (74.893ms)
+  AssertionError [ERR_ASSERTION]: current version plus evidence pinned by the unresolved issue
+  
+  31 !== 2
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/current-evidence.test.ts:252:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 31,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/execution-failure-guard.test.ts:352:1
+✖ file product changes preserve progress while an undeclared evidence receipt alone cannot prove it (0.586583ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  false !== true
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/execution-failure-guard.test.ts:353:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

@@ -1,0 +1,4 @@
+{
+  "extends": "/Users/zhujun/coding/data-agent/tsconfig.json",
+  "compilerOptions": { "paths": { "@zhujun/agentloop": ["/Users/zhujun/coding/agentloop/packages/agentloop/dist/index.d.ts"] } }
+}

@@ -81,9 +81,15 @@ RunService 先核对已安装包完整性，只为当前步骤的 Skill 装配�
 
 `effect: read|write`、`replayPolicy: never|safe` 是包的显式声明，不能放宽底层工具边界。现有任意命令工具使用 write、exclusive、replaySafe=false，动作工具保持相同的保守执行语义，即使包声明 read/safe，也不会自动安全重放或并行。未知外部效果保持 unknown，不用结果结构推断无副作用。
 
-`evidenceInput: immutable_workspace_artifact` 只用于必须捕获的工作区数据文件，必须为 required 的 text string，且恰好映射一个 argv 元素。传值使用明确的 `@workspace/<relative-path>`。Runtime 将 argv 和证据捕获解析到同一 Run 文件，沿用 containment/symlink 检查、执行前后字节/校验和核对。包脚本不作为计算数据输入。
+`evidenceInput: immutable_workspace_artifact` 只用于必须捕获的工作区数据文件，必须为 required 的 text string，且恰好映射一个 argv 元素。传值使用明确的 `@workspace/<relative-path>`。Runtime 将 argv 和证据捕获解析到同一 Run 文件，沿用 containment/symlink 检查、执行前后字节/校验和核对。它只建立 workflow 来源溯源，不要求 stdout 使用计算 envelope，包脚本不作为计算数据输入。
+
+真正要发布 `agentloop.commandComputation/v1` 的动作必须在 action 上显式声明 `computationInputs`，例如 `"computationInputs":["source"]`。它只能引用唯一的 `evidenceInput` 名称；Runtime 才会把这些输入传给计算验证，并继续严格要求匹配的 `inputRefs` 与非空 `facts`。省略该字段的普通动作仍可发布自己的领域 `evidenceReceipt`，但不会产生 computation receipt 或 computation repair 义务。
 
 `producesEvidenceKinds` 沿用原 workflow receipt 契约。Runtime 根据可信动作身份核对现有 Grant，保留生产者原始 stdout/stderr、领域回执、exitCode、timedOut、文件变更、计算来源与 workflow 证据。不会解析任意 stdout 猜领域业务状态。
+
+需要精确描述请求与观察的生产者使用 `agentloop.skillExecutors/v3`，在 action 上提供 `observation`。输入按 `semanticInputs`、`dependencyInputs`、`publicationInputs` 分配角色，结果通过 `selections` 从已保存输出选择实际值；字符串 JSON 必须显式指定 `encoding: json-string`。`argumentSelections` 和 `dependencySelections` 可声明中立 JSON 范围。此声明属于 Tool/Skill 的生产者契约，Agent 和应用宿主不维护身份 key 或注册领域规范化回调。完整字段、责任边界和示例见 [统一请求与观察治理](kernel-context-observation-identity-20261204.md)。
+
+治理默认生效。v2 和未声明生产者继续原协议执行，身份明确未知，不再回退到全工作区版本或结果 envelope 哈希；未知身份不会使普通 `evidenceInput` 变成计算 envelope 要求，也不会授予复用或副作用重放权限。
 
 持久化的工具生命周期事件与执行证据使用底层 `toolName`，并以 `invokedToolName` 记录模型调用名；Provider 消息和 assistant checkpoint 保留模型原名。`tool.planned.arguments` 保存解析后的标准命令，`invocationArguments` 保存领域参数。Result 的 `skillAction` 保存 skillId/packageHash/executorId/actionId。领域参数只经一个执行、一个 Result 提交，不建立第二条证据发布链。
 

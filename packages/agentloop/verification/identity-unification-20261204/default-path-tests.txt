@@ -1,0 +1,77 @@
+✔ cancellation of compaction does not memoize a permanent same-input budget failure (12.106375ms)
+✔ complete finite command values survive the actual compaction invocation despite a kinds-only receipt (3.602541ms)
+✔ named Skill -> command -> persisted Results -> events: output rename and 62 -> 65 unrelated versions share one request/observation (154.584208ms)
+✔ explicit source values, selection boundaries and encoding preserve null/zero/empty/large integers and view gaps (475.360833ms)
+✔ actual bytes, arguments, scope, catalog version, format and columns invalidate; refresh lineage alone does not (616.294542ms)
+✔ dependency mutation during command keeps effects and Result but refuses a trusted input identity (52.8815ms)
+✔ v2 parser compatibility, malformed recipes and model-forged identities preserve conservative execution (6.005542ms)
+OBSERVATION_ACTUAL_PATH {"invocations":4,"observations":2,"uniqueObservations":1,"sourceAcquisitions":1,"assessmentObservations":1,"compactionCalls":1}
+✔ actual execution shares exact observation views with Assessment and restart, without an extra maintenance turn (123.303167ms)
+✔ candidate repair: same-observation respects the declared repair prerequisite (115.619083ms)
+✔ candidate repair: changed-input respects the declared repair prerequisite (114.535708ms)
+✔ candidate repair: existing-evidence respects the declared repair prerequisite (62.187875ms)
+✔ unchanged acquisition while synthesis is pending transitions to review instead of unlimited new observations (161.2755ms)
+OBSERVATION_INPUT_ACCOUNTING [{"publications":10,"uniqueObservations":1,"originalCharacters":125140,"modelInputCharacters":17753,"estimatedInputTokens":4497,"selectedAssessmentCharacters":8806,"compactionCalls":0,"failedReductionCalls":0},{"publications":16,"uniqueObservations":1,"originalCharacters":203488,"modelInputCharacters":17758,"estimatedInputTokens":4498,"selectedAssessmentCharacters":8806,"compactionCalls":0,"failedReductionCalls":0}]
+✔ offline input accounting stays bounded as real cached publications grow by 60 percent (884.463833ms)
+✔ registered producer scope isolation and effect outcomes cannot be bypassed by identical values (0.498834ms)
+✔ an in-flight replacement restored to the same bytes is not certified, while a later identical-byte input retains content identity (173.207042ms)
+✔ producer declarations select consumed ranges and exclude call notes without any Agent-host callback (193.302625ms)
+✔ every undeclared producer is governed conservatively without an envelope hash or workspace fallback (5.315584ms)
+✔ kernel file-reader contracts capture exact inputs automatically with no application registration (11.446ms)
+✔ real command failure circuit: repeated (114.278375ms)
+✔ real command failure circuit: different (268.030958ms)
+✔ real command failure circuit: repaired (213.037916ms)
+✔ model frame omits only exact duplicated guidance and retains the complete strategy decision (1.409875ms)
+✔ convergence keeps its unique policy (view=false) (0.190333ms)
+✔ convergence keeps its unique policy (view=true) (0.060417ms)
+✔ a frame without a current decision preserves its first action guidance (0.05825ms)
+✔ a frame without a current decision preserves its prior observations guidance (0.067625ms)
+✔ a frame without a current decision preserves its work product guidance (0.042667ms)
+✔ a frame without a current decision preserves its legacy evidence view guidance (0.0815ms)
+✔ custom frame instructions and distinct projection policies are preserved exactly (0.1385ms)
+✔ restored strategy decisions retain exact identities, gaps and evidence in the projected frame (0.301166ms)
+✔ formal loop serializes the projected frame and one independent policy (context=false) (21.36725ms)
+✔ formal loop serializes the projected frame and one independent policy (context=true) (2.091625ms)
+✔ formal tool loop preserves the committed result and unique convergence policy (stream=false) (3.72675ms)
+✔ formal tool loop preserves the committed result and unique convergence policy (stream=true) (1.057208ms)
+✔ real PNG character read observes physical identity, then binds and verifies without rewriting (13.452167ms)
+✔ all text selectors share a physical version, windows carry separate digests and stale pins reject (11.686417ms)
+✔ historical #697 cannot downgrade #461 identity or its version-bound checks (0.499959ms)
+✔ recovery carries selected observations and provenance, rechecks disk (unchanged), persists across reopen (22.693375ms)
+✔ recovery carries selected observations and provenance, rechecks disk (modified), persists across reopen (13.986958ms)
+✔ recovery carries selected observations and provenance, rechecks disk (deleted), persists across reopen (12.997083ms)
+✔ catalog discovery grants no scope; host plugin enable/disable, unknown tools and foreign scopes fail closed (6.84825ms)
+✔ accepted image plus recovered computation retains precise source gap and bounds duplicate checking (2.064166ms)
+✔ changing progress envelopes and argument order cannot evade three identical prepare rejections (14.269083ms)
+✖ full RunService recovery reuses an accepted PNG, reads the bound producing Result and never regenerates (85.332584ms)
+✔ Assessment receives generated/checked status and the actual source gap after bounded redundant reads (26.486166ms)
+✔ text identity rejects changes during observation rather than attaching a mismatched hash (3.703708ms)
+✔ a second recovery preserves delete/recreate order instead of replaying an older refresh last (1.272084ms)
+ℹ tests 47
+ℹ suites 0
+ℹ pass 46
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3409.290666
+
+✖ failing tests:
+
+test at packages/agentloop/tests/run-9f15bb4f-kernel.test.ts:174:1
+✖ full RunService recovery reuses an accepted PNG, reads the bound producing Result and never regenerates (85.332584ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  false !== true
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/run-9f15bb4f-kernel.test.ts:236:37)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

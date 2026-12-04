@@ -83,7 +83,9 @@ export interface RuntimeDeliveryArtifact {
   readonly sha256: string;
   readonly bytes: number;
   readonly observedByToolCallId: string;
+  /** Legacy verifier identity; empty when a registration supplies the file evidence. */
   readonly acceptanceToolCallId: string;
+  readonly registrationToolCallId?: string;
 }
 
 export interface ModelToolCall {
@@ -107,6 +109,7 @@ export type ModelMessage =
     }
   | {
       readonly role: "tool";
+      readonly runtimeObservation?: import("./observation-identity.ts").RuntimeObservation;
       readonly toolCallId: string;
       readonly name: string;
       readonly content: string;
@@ -422,6 +425,7 @@ export interface RuntimeCompletionCaveat {
 }
 
 export interface AgentLoopToolEvidence {
+  readonly runtimeObservation?: import("./observation-identity.ts").RuntimeObservation;
   readonly toolCallId: string;
   readonly toolName: string;
   /** Model-facing interface, when different from the canonical execution operation. */
@@ -466,9 +470,13 @@ export interface CandidateCompletionContext {
   readonly activatedSkillNames: readonly string[];
   /** Runtime-derived basis of the current admitted Step, excluding assessment bookkeeping. */
   readonly decisionBasisDigest?: string;
+  /** Observation membership only; interpretation/publication cannot satisfy new_observation. */
+  readonly observationBasisDigest?: string;
   readonly contextSummary?: string;
   readonly decisionWorkingSet?: import("./decision-working-set.ts").DecisionWorkingSet;
   readonly currentDecisionView?: import("./current-decision-view.ts").CurrentDecisionViewProjection;
+  /** Complete Runtime facts for validation; never derived from the prompt projection. */
+  readonly fullDecisionView?: import("./current-decision-view.ts").CurrentDecisionView;
 }
 
 export interface CandidateCompletionEvaluation {

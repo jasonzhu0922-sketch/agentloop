@@ -7,6 +7,7 @@ import type { CurrentDecisionView } from "./current-decision-view.ts";
 import { createHash } from "node:crypto";
 import { EXECUTION_HISTORY_POLICY, executionHistoryContext, projectExecutionHistory } from "./execution-history-projection.ts";
 import { AppError } from "../shared/errors.ts";
+import { unknownObservation, type RuntimeObservation } from "./observation-identity.ts";
 import { projectCommandResult } from "./command-result-projection.ts";
 import { ARTIFACT_RECEIPT_SCHEMA, CONTEXT_ARTIFACT_PROJECTION_SCHEMA } from "./artifact-receipt.ts";
 import { CONTENT_REFERENCE_READ_INSTRUCTION, CONTENT_REFERENCE_WINDOW_CHARACTERS } from "./content-reference.ts";
@@ -196,6 +197,7 @@ export class ContextAssembler {
   private firstKeptMessageIndex = 0;
   private contextEpoch = 0;
   private compactionAttempt = 0;
+  private failedCompaction?: { readonly key: string; readonly error: unknown };
   private contextRevision = 0;
   private runtimeDirective?: string;
   private authoringContext?: string;
@@ -825,7 +827,7 @@ export class ContextAssembler {
         || this.prunedToolResults.has(message.toolCallId)
       ) continue;
       const structuredEvidence = preserveResultRef(
-        structuredToolResultProjection(message.name, message.content),
+        structuredToolResultProjection(message.name, message.content, message.runtimeObservation ?? unknownObservation()),
         message.content,
       );
       if (structuredEvidence !== undefined) {
@@ -916,7 +918,7 @@ export class ContextAssembler {
         || this.prunedToolResults.has(message.toolCallId)
       ) continue;
       const structuredEvidence = preserveResultRef(
-        structuredToolResultProjection(message.name, message.content),
+        structuredToolResultProjection(message.name, message.content, message.runtimeObservation ?? unknownObservation()),
         message.content,
       );
       if (structuredEvidence === undefined) continue;
@@ -947,7 +949,7 @@ export class ContextAssembler {
         || this.prunedToolResults.has(message.toolCallId)
       ) continue;
       const structuredEvidence = preserveResultRef(
-        structuredToolEvidenceProjection(message.content),
+        structuredToolEvidenceProjection(message.content, message.runtimeObservation ?? unknownObservation()),
         message.content,
       );
       if (structuredEvidence === undefined) continue;
@@ -1002,6 +1004,12 @@ export class ContextAssembler {
       targetTokens: Math.min(this.policy.summaryTargetTokens, maxTokens),
       maxTokens,
     };
+    const attemptKey = digest(JSON.stringify({ messagesToSummarize, summary: this.summary, budget,
+      inputLimit: this.policy.contextWindowTokens, outputLimit: this.policy.summaryMaxOutputTokens }));
+    if (this.failedCompaction?.key === attemptKey) {
+      await this.emitEvent({ type: "context.compaction.skipped", data: { reason: "unchanged_failed_input_and_budget", attemptKey } });
+      throw this.failedCompaction.error;
+    }
     await this.emitEvent({
       type: "context.compaction.started",
       data: {
@@ -1019,6 +1027,9 @@ export class ContextAssembler {
       },
     });
     const summaryResult = await this.generateSummary(messagesToSummarize, budget, signal).catch(async (error) => {
+      // Provider outages, cancellation and Steer are resumable conditions,
+      // not deterministic failures of this input/output budget.
+      if (error instanceof ContextBudgetError) this.failedCompaction = { key: attemptKey, error };
       await this.emitEvent({ type: "context.compaction.failed", data: {
         contextEpoch: this.contextEpoch + 1, ...errorEventDetails(error),
       } });
@@ -1029,13 +1040,16 @@ export class ContextAssembler {
     if (estimatedTokensAfter > usableInputTokens || estimatedTokensAfter >= estimatedTokensBefore) {
       const details = { estimatedTokensBefore, estimatedTokensAfter, usableInputTokens };
       await this.emitEvent({ type: "context.compaction.rejected", data: { contextEpoch: this.contextEpoch + 1, ...details } });
-      throw contextBudgetError("Context compaction did not produce a smaller usable projection", details);
+      const error = contextBudgetError("Context compaction did not produce a smaller usable projection", details);
+      this.failedCompaction = { key: attemptKey, error };
+      throw error;
     }
     // Commit only after admission. Rejected attempts never advance the source
     // boundary, replace the accepted summary, or expire active Skill bodies.
     this.firstKeptMessageIndex = tailStart;
     this.contextEpoch += 1;
     this.summary = summaryResult.summary;
+    this.failedCompaction = undefined;
     this.invalidateSnapshot();
     const activeAfter = this.activeSkillNames(canonicalMessages);
     const expiredSkillNames = [...activeBefore].filter((name) => !activeAfter.has(name));
@@ -1179,8 +1193,7 @@ export class ContextAssembler {
           reason: "incomplete_or_unstructured_summary", finishReason: response.finishReason,
           toolCallCount: response.toolCalls.length,
         } });
-        const retryableSummaryResponse = response.finishReason === "length"
-          || (response.finishReason === "stop" && response.toolCalls.length === 0);
+        const retryableSummaryResponse = response.finishReason === "stop" && response.toolCalls.length === 0;
         if (!retryableSummaryResponse || attempt === 1) {
           throw contextBudgetError("Context summarizer did not return a complete structured summary", {
             finishReason: response.finishReason,
@@ -1251,7 +1264,7 @@ export class ContextAssembler {
           requestId, reason: "incomplete_or_unstructured_reduction", finishReason: response.finishReason,
           toolCallCount: response.toolCalls.length,
         } });
-        continue;
+        break;
       }
       const candidate = response.content.trim();
       if (estimateTextTokens(candidate) >= estimateTextTokens(summary)) {
@@ -1259,7 +1272,7 @@ export class ContextAssembler {
           requestId, reason: "reduction_did_not_shrink", estimatedSummaryTokens: estimateTextTokens(summary),
           estimatedCandidateTokens: estimateTextTokens(candidate),
         } });
-        continue;
+        break;
       }
       summary = candidate;
     }
@@ -1596,15 +1609,22 @@ function serializeForSummary(message: ModelMessage, toolResultLimit: number): st
   if (message.name === "load_skill") {
     return `[Tool result load_skill id=${message.toolCallId}]: Exact Skill body omitted from compaction input; the summary cannot authorize it; current Runtime-protected instructions or a successful reload are required; sha256=${digest(message.content)}; characters=${message.content.length}`;
   }
+  // The summarizer has no tools. Give it the same exact finite values as
+  // execution, before considering a navigation-only evidence ledger.
+  const commandView = projectCommandResult(parseJsonRecord(message.content), message.runtimeObservation ?? unknownObservation());
+  if (commandView !== undefined) return `[Tool result ${message.name} id=${message.toolCallId}]: ${JSON.stringify(commandView)}`;
+  if (message.content.length <= CONTENT_REFERENCE_WINDOW_CHARACTERS) {
+    return `[Tool ${message.isError ? "error" : "result"} ${message.name} id=${message.toolCallId}]: ${message.content}`;
+  }
   const structuredEvidence = preserveResultRef(
-    structuredToolEvidenceProjection(message.content),
+    structuredToolEvidenceProjection(message.content, message.runtimeObservation ?? unknownObservation()),
     message.content,
   );
   if (structuredEvidence !== undefined) {
-    return `[Tool evidence receipt ${message.name} id=${message.toolCallId}]: ${structuredToolEvidenceLedger(message.content) ?? structuredEvidence}`;
+    return `[Tool evidence receipt ${message.name} id=${message.toolCallId}]: ${preserveResultRef(structuredToolEvidenceLedger(message.content), message.content) ?? structuredEvidence}`;
   }
   const structuredResult = preserveResultRef(
-    structuredToolResultProjection(message.name, message.content),
+    structuredToolResultProjection(message.name, message.content, message.runtimeObservation ?? unknownObservation()),
     message.content,
   );
   if (structuredResult !== undefined) {
@@ -1687,10 +1707,10 @@ function prunedToolMarker(record: PrunedToolResult): string {
   return [record.preview, ref, marker].filter((value) => value !== undefined).join("\n\n");
 }
 
-function structuredToolEvidenceProjection(content: string): string | undefined {
+function structuredToolEvidenceProjection(content: string, identity: RuntimeObservation): string | undefined {
   const value = parseJsonRecord(content);
   if (value === undefined) return undefined;
-  const commandView = projectCommandResult(value);
+  const commandView = projectCommandResult(value, identity);
   if (commandView !== undefined) return JSON.stringify(commandView);
   if (value.schema === "agentloop.contextCommandResult/v1") return undefined;
   // Neutral table receipts preserve the bounded observed data plus scoped coverage.
@@ -1967,10 +1987,10 @@ function uploadedSourceProjection(value: Record<string, unknown>): unknown {
   });
 }
 
-function structuredToolResultProjection(toolName: string, content: string): string | undefined {
+function structuredToolResultProjection(toolName: string, content: string, identity: RuntimeObservation): string | undefined {
   const value = parseJsonRecord(content);
   if (value === undefined) return undefined;
-  const commandView = projectCommandResult(value);
+  const commandView = projectCommandResult(value, identity);
   if (commandView !== undefined) return JSON.stringify(commandView);
   const stdoutRecord = parseJsonRecord(value.stdout);
   if (stdoutRecord !== undefined && stringValue(stdoutRecord.schema) === "agentloop.artifactAcceptance/v1") {
@@ -2043,7 +2063,8 @@ function structuredToolResultProjection(toolName: string, content: string): stri
       queries,
       caveats: value.caveats,
       valuesOmitted: queries?.some(query => query?.valueOmitted === true) ?? false,
-      instruction: "Use retained values directly. For omitted stored values, use read_result with this resultId and resultPointer. Copy query.nextRead to continue the original file. Consume bound cross-step Results with read_result before use.",
+      projection: value.projection,
+      instruction: "Use retained values directly. For omitted stored values, copy query.continuation.result.calls into read_result; its pointer is a resultPointer in the Runtime result envelope. To continue or reread the source file, copy query.continuation.source.nextRead or source.calls into computer_read_file; those use sourcePointer plus the exact expectedSha256. Do not pass a sourcePointer to read_result, and do not treat a source read as Result access. A query with valueOmitted=true is not model-complete even when sourceComplete=true. Consume bound cross-step Results with read_result before use.",
     }));
   }
   if (schema === "agentloop.artifactAcceptance/v1") {
@@ -2410,6 +2431,7 @@ function structuredToolEvidenceLedger(content: string): string | undefined {
   const sourceRefLimit = sourceRefLedgerLimit(sourceType, stringValue(value.schema));
   const ledger = {
     schema: "agentloop.contextEvidenceLedger/v1",
+    representation: "reference_only",
     contentLocation: commandOutputContentLocationProjection(value),
     contentSummary: recordValue(value.contentSummary),
     outputReferences: commandOutputReferences(value),
@@ -2429,7 +2451,7 @@ function structuredToolEvidenceLedger(content: string): string | undefined {
       caveats: caveats.slice(0, 12),
       evidenceKinds: recordValue(receipt.evidenceKinds),
     },
-    instruction: "Carry this receipt ledger forward without rewriting raw source facts. Use receiptId/sourceRefs to request exact rereads only when needed.",
+    instruction: "Reference-only navigation and lifecycle metadata. Counts describe receipt entries, not business rows or whether data was acquired. Values omitted here are unavailable to this tool-less summarizer; preserve that gap. Exact facts remain in the original Result; this ledger cannot replace necessary observations.",
   };
   return JSON.stringify(omitUndefinedDeep(ledger));
 }
@@ -2960,7 +2982,11 @@ function escapeXmlAttribute(value: string): string {
 }
 
 function contextBudgetError(message: string, details?: Readonly<Record<string, unknown>>): AppError {
-  return new AppError("MODEL_ERROR", message, 502, details);
+  return new ContextBudgetError(message, details);
+}
+
+class ContextBudgetError extends AppError {
+  constructor(message: string, details?: Readonly<Record<string, unknown>>) { super("MODEL_ERROR", message, 502, details); }
 }
 
 function errorEventDetails(error: unknown): Record<string, unknown> {

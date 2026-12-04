@@ -1,3 +1,7 @@
+import { assessmentArtifactFacts } from "./artifact-reference.ts";
+import { ArtifactRegistrationService } from "./artifact-registration.ts";
+import { createArtifactRegistrationTool } from "../tools/artifact-registration-tool.ts";
+import { FileRuntimeArchiveStore, type RuntimeArchiveStore } from "../storage/runtime-record-maintenance.ts";
 import { selectRecoveryResultInputs } from "./recovery-result-selection.ts";
 import { uploadedSourceObservation } from "./source-evidence.ts";
 import { executionStallBoundary } from "./step-lifecycle.ts";
@@ -176,6 +180,7 @@ import {
 } from "./recovery-repository.ts";
 import { reconstructRecoveryTranscript, selectRecoveryExchanges } from "./recovery-transcript.ts";
 import { reconstructExecutionFailureGuardState } from "./execution-failure-guard.ts";
+import { inlineChartPresentationWarning, validateInlineCharts } from "./inline-chart-contract.ts";
 import { parseOutputBudgetState } from "./tool-content-budget.ts";
 import { assessDecisionBindings, decisionCommitsFromEvents, type RuntimeDecisionCommit } from "./decision-ledger.ts";
 import { buildUserAuthorityContext, USER_AUTHORITY_INSTRUCTION, USER_DELIVERY_SCOPE_INSTRUCTION, type RuntimeUserAuthorityContext } from "./user-authority.ts";
@@ -265,7 +270,7 @@ export type RunEventLogSink = (line: string) => void;
  * every run. It cannot be overridden by Run inputs.
  */
 export const DEFAULT_RUNNER_SYSTEM_PROMPT =
-  "你是一个严谨、可靠的智能助手。默认使用简体中文与用户沟通；除非用户明确要求使用其他语言，用户可见的自然语言回复应优先使用简体中文，代码、命令、路径、API 字段和专有名词保持原样。根据当前用户请求选择必要能力；在形成可核验的结果之前，不要宣称完成。";
+  "你是一个严谨、可靠的智能助手。默认使用简体中文与用户沟通；除非用户明确要求使用其他语言，用户可见的自然语言回复应优先使用简体中文，代码、命令、路径、API 字段和专有名词保持原样。根据当前用户请求选择必要能力；在形成可核验的结果之前，不要宣称完成。生成或选择要交给用户的文件后，调用 register_artifacts({files:[{path,title?}]}) 保存并交付该版本，不需要先增加文件目标、观察、绑定或验收。登记不证明业务正确或任务完成；保留 Skill 要求的内容与渲染检查。内部证据和临时文件不应自动登记。";
 
 export function interactionMemoryPromptAugmentation(projection: InteractionMemoryProjection): RuntimePromptAugmentation {
   return {
@@ -510,6 +515,7 @@ export class RunService {
   private readonly recovery: RecoveryRepository;
   private readonly humanLoops: HumanLoopRepository;
   private readonly artifactQueries: RuntimeArtifactQueryService;
+  private readonly artifactRegistrations: ArtifactRegistrationService;
   private readonly commandOutputQueries: RuntimeCommandOutputQueryService;
   private readonly toolArgumentsQueries: RuntimeToolArgumentsQueryService;
   private readonly conversationWorkingSets: RuntimeConversationWorkingSetQueryService;
@@ -562,6 +568,8 @@ export class RunService {
     ownerScopedWorkspace?: boolean;
     computerDriver?: ComputerDriver;
     acceptanceProviders?: readonly ArtifactAcceptanceProvider[];
+    /** Shared with RuntimeHistoryView/maintenance; acknowledged snapshots must be immediately readable. */
+    artifactArchiveStore?: RuntimeArchiveStore;
     computerExecutableAliases?: Readonly<Record<string, string>>;
     computerCommandEnvironment?: Readonly<Record<string, string>>;
     computerCommandRunner?: import("../computer/computer-executor.ts").HostCommandRunner;
@@ -671,6 +679,8 @@ export class RunService {
     this.results = new RuntimeResultRepository(options.database);
     this.assessmentEvidenceBundles = new AssessmentEvidenceBundleVerifier(this.results);
     this.outcomeQueries = new RuntimeOutcomeQueryService(options.database, this.results);
+    this.artifactRegistrations = new ArtifactRegistrationService(options.database,
+      options.artifactArchiveStore ?? new FileRuntimeArchiveStore(resolve(this.workspaceRoot, ".agentloop", "artifact-archive")), this.clock);
     this.coreTools = createCoreTools({
       executor: computerExecutor,
       driver: options.computerDriver,
@@ -678,11 +688,15 @@ export class RunService {
       results: this.results,
       executionInsights: options.memory !== undefined,
       ...(options.memory ? { memoryRecall: { memory: options.memory, authorizeRun: async (actorUserId: string, runId: string) => { await this.get(actorUserId, runId); } } } : {}),
-      pluginTools: options.tools,
+      pluginTools: [createArtifactRegistrationTool(this.artifactRegistrations, async (owner, runId) => {
+        const run = await this.get(owner, runId);
+        return { workspaceRoot: this.runWorkspaceRoot(run) };
+      }), ...(options.tools ?? [])],
     });
     this.sourceIntake = new SourceIntakeService(this.sources, this.sourceStorageRoot, { ownerScopedStorage: this.ownerScopedWorkspace });
     this.humanLoops = new HumanLoopRepository(options.database);
     this.artifactQueries = new RuntimeArtifactQueryService({
+      registrations: this.artifactRegistrations,
       canonicalState: (runId) => this.canonicalStates.getOptional(runId),
       run: (actorUserId, runId) => this.get(actorUserId, runId),
       events: (actorUserId, runId) => this.events(actorUserId, runId),
@@ -738,12 +752,19 @@ export class RunService {
         if (run === undefined) throw new AppError("NOT_FOUND", "Run missing at artifact commit", 404);
         const executor = new ComputerExecutor(this.runWorkspaceRoot({ ownerUserId: run.owner_user_id,
           ...(run.conversation_id === null ? {} : { conversationId: run.conversation_id }) }));
+        const snapshots = await this.artifactRegistrations.list(run.owner_user_id, run.id);
+        const registeredSnapshot = async (identity: { path: string; sha256: string; bytes: number }) => {
+          const artifact = snapshots.find(saved => saved.path === identity.path && saved.sha256 === identity.sha256 && saved.bytes === identity.bytes);
+          if (!artifact) return undefined;
+          await this.artifactRegistrations.read(artifact);
+          return { path: artifact.path, sha256: artifact.sha256!, bytes: artifact.bytes };
+        };
         for (const step of plan.steps) if (step.retiredAt === undefined && step.executionBinding.evaluationContract !== undefined && step.evidence !== undefined) {
-          await assertCurrentArtifactBytes(step.executionBinding.evaluationContract, step.evidence, executor);
+          await assertCurrentArtifactBytes(step.executionBinding.evaluationContract, step.evidence, executor, async artifact => await registeredSnapshot(artifact) !== undefined);
         }
         for (const step of plan.steps) if (step.retiredAt === undefined && step.evidence?.reviewSnapshot) {
           for (const target of step.evidence.reviewSnapshot.targets) {
-            const current = await executor.inspectFile(target.path);
+            const current = await registeredSnapshot(target) ?? await executor.inspectFile(target.path);
             if (current.sha256 !== target.sha256 || current.bytes !== target.bytes) {
               throw new AppError("ASSESSMENT_ERROR", "Reviewed artifact changed before terminal delivery", 409);
             }
@@ -4056,6 +4077,7 @@ export class RunService {
             .filter((stepId): stepId is string => stepId !== undefined),
         },
       );
+      const finalConversationDelivery = !activeLeafSteps(plan).some((step) => step.dependencies.includes(activeStep.id));
       const result = await runAgentLoop({
         runId: input.runId,
         ...(executionFailureGuardState === undefined ? {} : { initialExecutionFailureGuardState: executionFailureGuardState }),
@@ -4163,7 +4185,7 @@ export class RunService {
           this.systemPrompt,
           stepTaskProfile,
           turnResolution?.mode === "clarify",
-          !activeLeafSteps(plan).some((step) => step.dependencies.includes(activeStep.id)),
+          finalConversationDelivery,
         ),
         stepSemanticFrame,
         ...(requiresSourceBackedSynthesis ? { requireStructuredCandidateSynthesis: true } : {}),
@@ -4351,6 +4373,17 @@ export class RunService {
         deferFailureReport: true,
         failureReportContext: () => this.latestFailureReportContext(input.runId),
         evaluateCandidate: async (candidate) => {
+          if (finalConversationDelivery) {
+            const chartWarning = inlineChartPresentationWarning(validateInlineCharts(candidate.output));
+            if (chartWarning !== undefined) {
+              await input.emit({ type: "candidate.presentation_warning", data: {
+                step: candidate.modelSteps,
+                output: candidate.output,
+                message: chartWarning,
+                surface: "inline_chart",
+              } });
+            }
+          }
           const useAutomaticApproval = canonicalState.assessmentMode === "auto_approve";
           lastReviewSnapshot = candidate.reviewSnapshot;
           await new RunInputRepository(this.database).checkpoint(input.runId);
@@ -4540,6 +4573,8 @@ export class RunService {
             modelEvidence,
             decisionWorkingSet: candidate.decisionWorkingSet,
             currentDecisionView: candidate.currentDecisionView,
+            artifactFacts: assessmentArtifactFacts(input.runId, candidate.fullDecisionView,
+              await this.artifactRegistrations.assessmentSnapshots(input.actorUserId, input.runId)),
             ...(candidate.decisionWorkingSet?.history === undefined && boundResultEvidence.entries.length === 0 && assessmentReadSources.length === 0 ? {} : {
               contextReads: {
                 sources: assessmentReadSources,
@@ -4809,7 +4844,7 @@ export class RunService {
           evidenceRefs: Array.isArray(error.details?.evidenceRefs) ? error.details.evidenceRefs as string[] : [],
           proposal: proposal ?? error.details?.rejectedProposal,
           correction: recoveryRevisionCorrection(input.currentPlan, input.failedBoundary,
-            stringField(error.details, "feedback") ?? error.message),
+            stringField(error.details, "feedback") ?? error.message, catalog.canonicalState),
         };
         feedback.push(diagnostic);
         await this.appendRunEvent(input.run.id, { type: "recovery.proposal_rejected", data: {
@@ -4912,6 +4947,15 @@ export class RunService {
       availableVisibleDirectoryIds: visibleDirectories.map((directory) => directory.id),
       canonicalState,
     });
+    // Admission has accepted the Plan shape, but that does not confer Result
+    // access. Verify every recovery-selected opaque ref while its original
+    // producer is still available; malformed, foreign, failed or stale
+    // producers fail closed before the revision can reach execution.
+    for (const resultId of [...new Set(planRevision.steps.flatMap(step => (step.inputResultRefs ?? []).map(ref => ref.resultId)))]) {
+      const checked = await this.results.validateRecoveryHandoff({ runId: input.run.id, ownerUserId: input.actorUserId, resultId });
+      if (!checked.result) throw new AppError("PLAN_NOT_ADMITTED", `Recovery Result ${resultId} cannot be inherited: ${checked.reason}`,
+        422, { recoveryStage: "result_handoff_admission", resultId, reason: checked.reason });
+    }
     const proposedIds = new Set(admitted.steps.map((step) => step.id));
     const retiredStepIds = input.currentPlan.steps
       .filter((step) => step.retiredAt === undefined && !proposedIds.has(step.id))
@@ -4934,6 +4978,10 @@ export class RunService {
       throw new AppError("PLAN_NOT_ADMITTED", "A GoalGap revision must replace its failed Step and bind an admitted continuation", 422);
     }
     const revisionEvents = await this.eventQueries.storedForRun(input.run.id);
+    const assessmentHandoffs = await this.resolveRecoveryHandoffAudit({
+      runId: input.run.id, ownerUserId: input.actorUserId, proposal: admitted, retiredStepIds,
+      replacementStepIds: admitted.steps.filter(step => !input.currentPlan!.steps.some(existing => existing.id === step.id)).map(step => step.id),
+    });
     const assessment = await this.planRevisionAssessorFactory(input.model).assess({
       runId: input.run.id,
       userInput: input.run.input,
@@ -4944,6 +4992,7 @@ export class RunService {
       // persisted retained Steps, rather than a lossy model proposal.
       proposal: { ...planRevision, steps: admitted.steps },
       retiredStepIds,
+      recoveryResultHandoffs: assessmentHandoffs,
       evidenceTimeline: persistedEvidenceTimeline(
         revisionEvents,
         boundaryEvidenceCallIds(revisionEvents, repairGap),
@@ -4968,7 +5017,43 @@ export class RunService {
         recoveryStage: "assessment", feedback: assessment.feedback, evidenceRefs: assessment.evidenceRefs,
       });
     }
-    return { ...input.catalog, planRevision, repairGap, admitted, retiredStepIds, continuationIds };
+    return { ...input.catalog, planRevision, repairGap, admitted, retiredStepIds, continuationIds, assessmentHandoffs };
+  }
+
+  private async resolveRecoveryHandoffAudit(input: { runId: string; ownerUserId: string; proposal: ExecutionPlan; retiredStepIds: readonly string[]; replacementStepIds: readonly string[] }) {
+    const entries: { stepId: string; resultId: string; sourcePlanId: string; sourceStepId: string; sourceActionId?: string; payloadSha256: string }[] = [];
+    const replacementStepIds = new Set(input.replacementStepIds);
+    for (const step of input.proposal.steps.filter(candidate => replacementStepIds.has(candidate.id))) for (const ref of step.executionBinding.inputResultRefs ?? []) {
+      const checked = await this.results.validateRecoveryHandoff({ runId: input.runId, ownerUserId: input.ownerUserId, resultId: ref.resultId });
+      if (!checked.result) throw new AppError("PLAN_NOT_ADMITTED", `Recovery Result ${ref.resultId} cannot be inherited: ${checked.reason}`,
+        422, { recoveryStage: "result_handoff_admission", resultId: ref.resultId, reason: checked.reason });
+      const sourceStepId = checked.result.producer.stepId;
+      if (!sourceStepId) {
+        throw new AppError("PLAN_NOT_ADMITTED", `Recovery Result ${ref.resultId} has no source Step scope`,
+          422, { recoveryStage: "result_handoff_admission", resultId: ref.resultId, reason: "source_step_missing" });
+      }
+      const dependencyClosure = new Set<string>();
+      const visit = (stepId: string) => {
+        for (const dependency of input.proposal.steps.find(candidate => candidate.id === stepId)?.dependencies ?? []) {
+          if (dependencyClosure.has(dependency)) continue;
+          dependencyClosure.add(dependency); visit(dependency);
+        }
+      };
+      visit(step.id);
+      // Same-branch prerequisite Results remain available through the normal
+      // dependency contract. A cross-branch Result is allowed only from an
+      // actually replaced Step in this repair scope; an arbitrary Result from
+      // a sibling leaf cannot be smuggled in through inputResultRefs.
+      if (!input.retiredStepIds.includes(sourceStepId) && !dependencyClosure.has(sourceStepId)) {
+        throw new AppError("PLAN_NOT_ADMITTED", `Recovery Result ${ref.resultId} is not produced by the replaced recovery scope`,
+          422, { recoveryStage: "result_handoff_admission", resultId: ref.resultId, reason: "source_step_unrelated" });
+      }
+      if (!input.retiredStepIds.includes(sourceStepId)) continue;
+      entries.push({ stepId: step.id, resultId: ref.resultId, sourcePlanId: checked.result.producer.planId!,
+        sourceStepId: checked.result.producer.stepId!, payloadSha256: checked.result.payload.sha256,
+        ...(checked.result.producer.actionId === undefined ? {} : { sourceActionId: checked.result.producer.actionId }) });
+    }
+    return entries;
   }
 
   private async applyPlanRevisionRecovery(input: {
@@ -4982,7 +5067,7 @@ export class RunService {
     setActionStep?: (stepId: string | undefined) => void;
   }): Promise<void> {
     const { privateSkills, visibleDirectories, sources, allTools, canonicalState, availableToolNames,
-      planRevision, repairGap, admitted, retiredStepIds, continuationIds } = input.prepared;
+      planRevision, repairGap, admitted, retiredStepIds, continuationIds, assessmentHandoffs } = input.prepared;
     const committedEvents: { seq: number; event: RuntimeEvent; createdAt: number }[] = [];
     const recordEvent = async (event: RuntimeEvent) => {
       const createdAt = Date.now();
@@ -4998,6 +5083,29 @@ export class RunService {
         planId: input.currentPlan!.id, proposal: admitted, retiredStepIds,
         reason: input.decision.rationale, actionId: input.action.id,
       });
+      const recoveryBindings = revised.steps
+        .filter(step => !input.currentPlan!.steps.some(existing => existing.id === step.id) && step.retiredAt === undefined)
+        .flatMap(step => assessmentHandoffs.filter(binding => binding.stepId === step.id)
+          .map(binding => ({ stepId: step.id, resultId: binding.resultId })));
+      const authorizedHandoffs = await this.results.authorizeRecoveryHandoffs({
+        runId: input.run.id, planId: revised.id, planVersion: revised.version, ownerUserId: input.actorUserId,
+        recoveryActionId: input.action.id, bindings: recoveryBindings,
+      });
+      // These bindings originated in the retired/replacement recovery scope,
+      // so every one receives a durable leaf-local authorization. Do this
+      // before Canonical State/event commit; no repair Model turn can observe
+      // a merely textual old rr_* reference.
+      // Check the whole admitted input set of every new continuation leaf,
+      // not merely the subset that required a cross-branch handoff.  A
+      // generated dependent replacement can retain a same-branch prerequisite
+      // as well as a retired-branch input; both must be readable before any
+      // repair execution context or assessor evidence bundle can be prepared.
+      const continuationInputStepIds = revised.steps
+        .filter(step => !input.currentPlan!.steps.some(existing => existing.id === step.id)
+          && step.retiredAt === undefined && (step.executionBinding.inputResultRefs?.length ?? 0) > 0)
+        .map(step => step.id);
+      await this.results.assertRecoveryInputsAuthorized({ runId: input.run.id, planId: revised.id,
+        actorUserId: input.actorUserId, stepIds: continuationInputStepIds });
       const revisedCanonicalState = await this.canonicalStates.commit({
         expectedRevision: canonicalState.revision,
         state: reviseCanonicalPlan(canonicalState, revised, Date.now(), repairGap === undefined ? []
@@ -5017,6 +5125,7 @@ export class RunService {
           ...(repairGap === undefined ? {} : { canonicalGapId: repairGap.id, repairScopeStepIds: continuationIds }),
           inputResultBindings: revised.steps.filter(step => step.retiredAt === undefined && (step.executionBinding.inputResultRefs?.length ?? 0) > 0)
             .map(step => ({ stepId: step.id, resultRefs: step.executionBinding.inputResultRefs })),
+          recoveryResultHandoffs: authorizedHandoffs,
           preservedTargetIds: Object.values(revisedCanonicalState.targets).filter((target) => acceptedCanonicalDelivery(target) !== undefined).map((target) => target.targetId),
         },
       });
@@ -5777,6 +5886,7 @@ const TERMINAL_EVENT_TYPES = new Set([
   "tool.rejected",
   "candidate.approved",
   "candidate.rejected",
+  "candidate.presentation_warning",
   "candidate.evidence_boundary_accepted",
   "candidate.validation_deferred",
   "assessment.turn.completed",
@@ -5997,6 +6107,7 @@ function terminalEventDetails(type: string, data: Readonly<Record<string, unknow
   }
   if (
     type === "candidate.rejected"
+    || type === "candidate.presentation_warning"
     || type === "candidate.evidence_boundary_accepted"
     || type === "candidate.validation_deferred"
     || type === "run.recovery_required"
@@ -6007,6 +6118,7 @@ function terminalEventDetails(type: string, data: Readonly<Record<string, unknow
   ) {
     if (
       type === "candidate.rejected"
+      || type === "candidate.presentation_warning"
       || type === "candidate.evidence_boundary_accepted"
       || type === "candidate.validation_deferred"
     ) {
@@ -9180,7 +9292,7 @@ export function buildStepSystemPrompt(
       "Your response without tool calls is only a completion candidate and may be rejected with repair feedback.",
       ...(finalDelivery && !clarificationOnly ? [
         "This step produces the final user-facing summary. Its completion candidate must be non-empty, self-contained, and fulfill the user's requested content and scope. Lead with the answer and scale detail to the question; a simple factual lookup normally needs one or two sentences. Consider richer Markdown expression (tables or charts) only in that final completion candidate, when useful for the user's needs; keep tool-call commentary and progress updates concise. Give complex analyses the depth requested and do not replace their substance with an execution-status summary. For a workspace artifact, a concise delivery summary is sufficient. Keep claims grounded in concrete evidence or tool results, with concise user-meaningful source attribution where needed. Internal traceability does not require displaying execution receipts, internal identifiers, hashes, SQL, or an audit narrative; provide those details when the user requests provenance, audit, or debugging. State limitations that materially affect the answer, without adding boilerplate caveat sections.",
-        'Conversation Markdown supports inline charts using a fenced chart block containing JSON: {"type":"line|bar|pie","title":"...","xLabel":"...","yLabel":"...","labels":["..."],"series":[{"name":"...","values":[1]}]}. Use one actual type value. Every series must align with labels; line values may be null for missing observations. Pie requires one series of nonnegative values with a positive total. Supported limits: 48 labels, 6 series, 120 characters per label or axis/series name, 160 per title. Use only observed or reproducibly computed data and retain units, scope, missing values, and source references in accompanying text. Put the chart block directly in the final completion candidate; describing a chart or linking a JSON file does not display it. Do not use Mermaid, HTML, or JavaScript for these statistical charts.',
+        'Conversation Markdown supports inline charts using a fenced chart block containing JSON: {"type":"line|bar|pie","title":"...","xLabel":"...","yLabel":"...","labels":["..."],"series":[{"name":"...","values":[1]}]}. Use one actual type value. Every series must align with labels; line values may be null for missing observations. Pie requires one series of nonnegative values with a positive total. For reliable visual rendering, prefer no more than 48 labels, 6 series, 120 characters per label or axis/series name, and 160 per title; when the chart is denser, retain all observed data and prefer a table or multiple charts. Rendering limits are presentation guidance and must not cause data to be dropped or the answer to be withheld. Use only observed or reproducibly computed data and retain units, scope, missing values, and source references in accompanying text. Put the chart block directly in the final completion candidate; describing a chart or linking a JSON file does not display it. Do not use Mermaid, HTML, or JavaScript for these statistical charts.',
       ] : [
         "A completion candidate must be non-empty: summarize the current step's completed work concisely and cite the concrete evidence or tool results used. Preserve reusable facts for downstream steps. Do not add presentation charts or elaborate formatting to intermediate step summaries; richer expression is considered only in the final user-facing summary.",
       ]),

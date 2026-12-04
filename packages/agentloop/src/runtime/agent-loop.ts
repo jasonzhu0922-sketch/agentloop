@@ -1,3 +1,4 @@
+import { runtimeEvidenceRecordsFromToolResult } from "./tool-result-evidence.ts";
 import type { CurrentDecisionView } from "./current-decision-view.ts";
 import { freezeStepReview, executionStallBoundary, reviewDeliveryText, type StepReviewSnapshot } from "./step-lifecycle.ts";
 import { isDecisionRecordEvent } from "./committed-decision-records.ts";
@@ -47,6 +48,7 @@ import {
   type ExecutionGuardResult,
 } from "./execution-failure-guard.ts";
 import { materialProgressFromToolEvidence } from "./execution-progress.ts";
+import { parseRuntimeObservation, successfulObservation, observationBasis, unknownObservation } from "./observation-identity.ts";
 import {
   DefaultStepExecutionStrategy,
   projectLoopStepFrameForPrompt,
@@ -142,7 +144,7 @@ export interface AgentLoopOptions {
   /** Source-backed facts and delivery require Agent synthesis within their owned scope. */
   readonly requireStructuredCandidateSynthesis?: boolean;
   /** Durable rejection decisions for this same Step, restored on recovery. */
-  readonly initialCandidateRejections?: readonly { readonly output: string; readonly feedback: string; readonly decisionBasisDigest?: string }[];
+  readonly initialCandidateRejections?: readonly { readonly output: string; readonly feedback: string; readonly decisionBasisDigest?: string; readonly observationBasisDigest?: string }[];
   readonly convergencePrompt?: string;
   readonly convergenceMaxOutputTokens?: number;
   readonly shouldConvergeAfterToolStep?: (
@@ -223,6 +225,7 @@ type PreparedEntry =
   | { readonly kind: "blocked"; readonly call: ModelToolCall; readonly message: string; readonly guard: ExecutionGuardResult };
 
 interface ToolOutcome {
+  readonly runtimeObservation?: AgentLoopToolEvidence["runtimeObservation"];
   readonly call: ModelToolCall;
   readonly content: string;
   readonly invocationStatus: ToolInvocationStatus;
@@ -232,6 +235,7 @@ interface ToolOutcome {
   readonly failurePhase?: "prepare" | "execute" | "operation" | "runtime";
   readonly resultRef?: RuntimeResultRef;
   readonly executionGuard?: ExecutionGuardResult;
+  readonly recoverableReadError?: boolean;
 }
 
 interface ToolCallNormalization {
@@ -399,6 +403,7 @@ function toolEvidenceFromOutcome(
   executionFailure?: ExecutionGuardResult,
 ): AgentLoopToolEvidence {
   const base: AgentLoopToolEvidence = {
+    runtimeObservation: outcome.runtimeObservation ?? unknownObservation(),
     toolCallId: outcome.call.id,
     toolName: operationName,
     ...(operationName === outcome.call.name ? {} : { invokedToolName: outcome.call.name }),
@@ -433,7 +438,19 @@ async function emitCommittedEvidenceFacts(
   emit: RuntimeEventSink,
   step: number,
   evidence: AgentLoopToolEvidence,
+  previous: readonly AgentLoopToolEvidence[] = [],
 ): Promise<void> {
+  const identity = successfulObservation(evidence);
+  if (identity) {
+    const original = identity.acquisition?.kind !== "reuse" ? undefined : previous.find(item => item.toolCallId !== evidence.toolCallId
+      && successfulObservation(item)?.signature === identity.signature
+      && item.runtimeObservation?.acquisition?.origin === identity.acquisition?.origin);
+    await emit({ type: "runtime.observation_lineage", data: {
+      schema: "agentloop.observationLineage/v1", step, toolCallId: evidence.toolCallId, resultRef: evidence.resultRef,
+      requestKey: identity.requestKey, signature: identity.signature, acquisition: identity.acquisition, publication: identity.publication,
+      ...(original ? { reusedFrom: { toolCallId: original.toolCallId, resultRef: original.resultRef } } : {}),
+    } });
+  }
   if ((evidence.admittedEvidenceKinds?.length ?? 0) === 0) return;
   await emit({
     type: "runtime.evidence_facts_committed",
@@ -562,7 +579,7 @@ const INTERNAL_EVIDENCE_MARKUP_REPAIR_PROMPT = [
   "The previous completion candidate exposed internal Runtime evidence markup instead of a user-visible answer.",
   "After resolving any execution gap, return a complete standalone answer using canonical evidence.",
   "In the user-visible answer, do not include Runtime tags, server-provided evidence envelopes, JSON evidence records, tool-call records, or provider protocol markup.",
-  "If currentGap still requires binding, acceptance, or other evidence, execute that missing step using the available structured tools before answering. Use bind_delivery_target to select existing files; do not regenerate successful outputs just to bind them.",
+  "If currentGap still requires binding, acceptance, or other evidence, execute that missing step using the available structured tools before answering. Use register_artifacts to deliver selected existing files; do not regenerate successful outputs for registration. Target assessment remains independent.",
   "When no execution gap remains, return only the user-visible answer.",
   "</runtime_candidate_repair>",
 ].join("\n");
@@ -802,6 +819,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   let computationRewriteTurns = 0;
   let stalled = false;
   let requestedConvergenceReason: string | undefined;
+  let observationSynthesisBasis = [...(options.initialWorkProductEvents ?? [])].reverse()
+    .find(event => event.type === "runtime.observation_synthesis_requested")?.data.observationBasisDigest;
   const duplicateAcceptanceSteps = new Map<string, number>();
   const currentLimit = (): number =>
     currentHardLimit(options.maxSteps, graceSteps, grantedCandidateRepairGraceSteps, grantedFinalConvergenceGraceSteps);
@@ -826,7 +845,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   if (recoveredRejection !== undefined) {
     const context = options.currentDecisionContext?.();
     const gap = context?.canonicalState.gaps.find(gap => gap.status === "open" && gap.stepId === context.stepId);
-    rejectedEvidenceBasis = recoveredRejection.decisionBasisDigest;
+    rejectedEvidenceBasis = recoveredRejection.observationBasisDigest;
     evidenceProgressFeedback = recoveredRejection.feedback;
     if (gap?.stepId !== undefined) evidenceProgressBoundary = {
       stepId: gap.stepId, missingEvidenceKinds: gap.missingEvidenceKinds,
@@ -836,7 +855,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       ...(gap.unmetCriteria === undefined ? {} : { unmetCriteria: gap.unmetCriteria }),
       ...(gap.evidenceConcerns === undefined ? {} : { evidenceConcerns: gap.evidenceConcerns }),
     };
-    const repairingAdmittedScope = context !== undefined && deriveCurrentDecisionView({
+    const repairingAdmittedScope = context !== undefined && deriveCurrentDecisionView({ artifactRegistrationAvailable: options.tools.getTool("register_artifacts") !== undefined && options.grant.allowedToolNames.has("register_artifacts"),
       runId: options.runId, context,
     }).currentGap.repairInProgressGapIds.length > 0;
     setCandidateRepairDirective(candidateRepairDirective(
@@ -854,7 +873,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   ): Promise<CandidateCompletionEvaluation> => {
     const workProductFacts = await workProducts?.deriveForDecision();
     const decisionContext = options.currentDecisionContext?.();
-    const fullDecisionView = deriveCurrentDecisionView({
+    const fullDecisionView = deriveCurrentDecisionView({ artifactRegistrationAvailable: options.tools.getTool("register_artifacts") !== undefined && options.grant.allowedToolNames.has("register_artifacts"),
       runId: options.runId,
       resultBindings: options.runtimeContext?.resultBindings,
       ...(decisionContext === undefined ? {} : { context: decisionContext }),
@@ -889,7 +908,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       ...context,
       projectedToolEvidence: contextAssembler.selectAssessmentEvidence(context.toolEvidence, requiredToolCallIds),
       decisionBasisDigest,
+      observationBasisDigest: observationBasis(context.toolEvidence),
       currentDecisionView,
+      fullDecisionView,
       decisionWorkingSet: contextAssembler.decisionWorkingSet,
     };
     await emit({ type: "context.assessment_evidence_selected", data: {
@@ -906,7 +927,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     })).digest("hex");
     // A wording change can repair synthesis, but cannot supply a missing
     // observation. Only gate gaps that Assessment declared evidence-dependent.
-    if ((rejectedEvidenceBasis !== undefined && assessmentContext.decisionBasisDigest === rejectedEvidenceBasis)
+    if ((rejectedEvidenceBasis !== undefined && assessmentContext.observationBasisDigest === rejectedEvidenceBasis)
       || (rejectedCandidateIdentity !== undefined && candidateIdentity === rejectedCandidateIdentity)) {
       const feedback = evidenceProgressFeedback
         ?? "This gap requires a changed observation or condition. Rewriting the candidate cannot resolve it.";
@@ -950,7 +971,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       rejectedCandidateIdentity = candidateIdentity;
       rejectedEvidenceBasis = evaluation.failedBoundary?.repairPrerequisite === "new_observation"
         || (evaluation.failedBoundary?.missingEvidenceKinds.length ?? 0) > 0
-        ? assessmentContext.decisionBasisDigest : undefined;
+        ? assessmentContext.observationBasisDigest : undefined;
       evidenceProgressBoundary = evaluation.failedBoundary;
       evidenceProgressFeedback = evaluation.feedback;
     } else {
@@ -1102,7 +1123,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     await emit({
       type: evaluation.approved ? "candidate.approved" : "candidate.rejected",
       data: { step: input.step, output: input.output, feedback: evaluation.feedback,
-        ...(rejectedEvidenceBasis === undefined ? {} : { decisionBasisDigest: rejectedEvidenceBasis }) },
+        ...(rejectedEvidenceBasis === undefined ? {} : { observationBasisDigest: rejectedEvidenceBasis }) },
     });
     if (evaluation.approved) {
       await emit({ type: "loop.completed", data: { step: input.step, output: input.output } });
@@ -1120,12 +1141,12 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         activatedSkillNames: [...activatedSkillNames],
       };
     }
-    if (input.repairCheckpoint !== undefined) {
+    if (input.repairCheckpoint !== undefined || input.reviewSnapshot !== undefined) {
       // Obtain the failed boundary from the ordinary assessor; the progress
       // monitor cannot invent a semantic Gap or authorize a replacement plan.
       throw await completionFailure(new AppError("STEP_NOT_COMPLETED",
         "Local artifact repairs exhausted their progress window; Assessment must hand the unresolved boundary to Recovery.", 422,
-        { reason: "artifact_repair_no_progress", repairExhausted: true, feedback: evaluation.feedback,
+        { reason: input.repairCheckpoint ? "artifact_repair_no_progress" : input.reviewSnapshot!.reason, repairExhausted: true, feedback: evaluation.feedback,
           repairCheckpoint: input.repairCheckpoint,
           ...(evaluation.failedBoundary === undefined ? {} : { failedBoundary: evaluation.failedBoundary }) }),
       input.step, input.output, evaluation);
@@ -1169,11 +1190,11 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     ].join("\n"));
     return undefined;
   };
-  const reviewStalledWork = async (step: number, reason: string): Promise<AgentLoopResult | undefined> => {
+  const reviewStalledWork = async (step: number, reason: string, checkpoint?: ArtifactRepairCheckpoint): Promise<AgentLoopResult | undefined> => {
     await options.checkpoint?.();
     const current = options.currentDecisionContext?.();
     const facts = await workProducts?.deriveForDecision();
-    const view = deriveCurrentDecisionView({ runId: options.runId, context: current,
+    const view = deriveCurrentDecisionView({ artifactRegistrationAvailable: options.tools.getTool("register_artifacts") !== undefined && options.grant.allowedToolNames.has("register_artifacts"), runId: options.runId, context: current,
       resultBindings: options.runtimeContext?.resultBindings, stepSemanticFrame: options.stepSemanticFrame,
       evidence: deriveRuntimeStepEvidenceState({ policy: options.progressPolicy, evidence: toolEvidence }), toolEvidence,
       ...(facts === undefined ? {} : { workProducts: facts }) });
@@ -1181,13 +1202,20 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     const snapshot = freezeStepReview(view, reason, intent === undefined ? undefined : { id: intent.id, revision: intent.revision },
       (options.deliveryTargets ?? []).some(target => target.surface === "conversation"));
     await emit({ type: "runtime.review_snapshot.created", data: { step, snapshot } });
-    if (snapshot.purpose === "delivery_review" && options.evaluateCandidate !== undefined) {
-      return evaluateToolBackedCandidate({ step, output: reviewDeliveryText(snapshot, options.input),
+    const hasReviewableProduct = view.workProducts.objects.some(object => object.presence === "present"
+      && (object.role !== "unknown" || object.deliveryRelevant || object.checks.length > 0));
+    // Canonical delivery review requires an actual delivery snapshot. A
+    // diagnostic snapshot describes missing work and must enter Recovery,
+    // even when intermediate products exist. Standalone callers without a
+    // canonical context can still assess their current products/checkpoint.
+    if (options.evaluateCandidate !== undefined && (snapshot.purpose === "delivery_review"
+      || current === undefined && (checkpoint?.assessmentRequired || hasReviewableProduct))) {
+      return evaluateToolBackedCandidate({ step, output: snapshot.purpose === "delivery_review"
+        ? reviewDeliveryText(snapshot, options.input) : artifactRepairStatusCandidate(view),
         reviewSnapshot: snapshot, projectedToolEvidence: contextAssembler.projectToolEvidence(messages, toolEvidence),
         stepSemanticFrame: options.stepSemanticFrame,
         rejectionDirective: "Review the current semantic gap and repair that specific requirement.",
-        repairCheckpoint: { turnsWithoutDeliveryProgress: 1, failedToolCallIds: [],
-          observedToolCallIds: [], warning: true, assessmentRequired: true } });
+        ...(checkpoint ? { repairCheckpoint: checkpoint } : {}) });
     }
     const refs = toolEvidence.filter(item => !item.isError).map(item => item.resultRef?.resultId ?? item.toolCallId);
     const failedBoundary = executionStallBoundary(snapshot, refs, consecutivePrepareRejectedToolCallIds);
@@ -1217,7 +1245,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     });
     const workProductFacts = await workProducts?.deriveForDecision();
     const decisionContext = options.currentDecisionContext?.();
-    const currentDecisionView = deriveCurrentDecisionView({
+    const currentDecisionView = deriveCurrentDecisionView({ artifactRegistrationAvailable: options.tools.getTool("register_artifacts") !== undefined && options.grant.allowedToolNames.has("register_artifacts"),
       runId: options.runId,
       resultBindings: options.runtimeContext?.resultBindings,
       ...(decisionContext === undefined ? {} : { context: decisionContext }),
@@ -1249,20 +1277,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         setCandidateRepairDirective(feedback);
       }
       if (repairCheckpoint.assessmentRequired) {
-        if (options.currentDecisionContext !== undefined) {
-          const completion = await reviewStalledWork(Math.max(1, step - 1), "artifact_repair_no_progress");
-          if (completion !== undefined) return completion;
-          continue;
-        }
-        if (options.evaluateCandidate === undefined) throw new AppError("STEP_NOT_COMPLETED", feedback, 422, {
-          reason: "artifact_repair_no_progress", repairExhausted: true, repairCheckpoint,
-        });
-        const completion = await evaluateToolBackedCandidate({
-          step: Math.max(1, step - 1), output: artifactRepairStatusCandidate(currentDecisionView),
-          projectedToolEvidence: contextAssembler.projectToolEvidence(messages, toolEvidence),
-          stepSemanticFrame: options.stepSemanticFrame, rejectionDirective: feedback, repairCheckpoint,
-        });
+        const completion = await reviewStalledWork(Math.max(1, step - 1), "artifact_repair_no_progress", repairCheckpoint);
         if (completion !== undefined) return completion;
+        continue;
       }
       contextAssembler.setRuntimeDirective(feedback);
     }
@@ -1527,7 +1544,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       const checkedPaths = new Set<string>();
       while (true) {
         const facts = await workProducts?.deriveForDecision();
-        const view = deriveCurrentDecisionView({
+        const view = deriveCurrentDecisionView({ artifactRegistrationAvailable: options.tools.getTool("register_artifacts") !== undefined && options.grant.allowedToolNames.has("register_artifacts"),
           runId: options.runId,
           resultBindings: options.runtimeContext?.resultBindings,
           context: options.currentDecisionContext?.(),
@@ -1538,12 +1555,20 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         });
         if (view.candidateReadiness.blockedBy.some((reason) =>
           reason === "unread_results" || reason === "pending_computation" || reason === "recovery_decision")) break;
+        const registeredPaths = view.workProducts.deliveryTargets.filter(binding =>
+          acceptanceConfiguration(binding.path).requiredChecks.every(check => ["artifact_path", "artifact_non_empty", "artifact_integrity", "artifact_readable"].includes(check))
+          && toolEvidence.some(item => !item.isError && item.toolName === "register_artifacts"
+            && runtimeEvidenceRecordsFromToolResult(item.result).some(record => record.schema === "agentloop.artifactRegistration/v1"
+              && Array.isArray(record.artifacts) && record.artifacts.some(value => {
+                const artifact = value as { path?: string; sha256?: string; bytes?: number };
+                return artifact.path === binding.path && artifact.sha256 === binding.sha256 && artifact.bytes === binding.bytes;
+              })))).map(binding => binding.path);
         const automaticAcceptance = automaticArtifactAcceptanceCall({
           stepEvidenceState: view.evidence,
           convergenceOnly: false,
           availableToolNames: grantedMaterialized.definitions.map((tool) => tool.name),
           attemptedArtifactKeys: automaticArtifactAcceptanceAttempts,
-          checkedPaths,
+          checkedPaths: new Set([...checkedPaths, ...registeredPaths]),
           configurationKey: acceptanceDigest(acceptanceConfiguration()),
           alreadyAccepted: path => acceptedArtifactCheck(committedDecisionEvents, acceptanceIdentity({ artifactPath: path }),
             workProducts?.derive().observations ?? acceptanceObservations(options.runId, committedDecisionEvents)) !== undefined,
@@ -1640,19 +1665,21 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           exitCode: outcome.exitCode,
           result: outcome.content,
           ...(outcome.resultRef === undefined ? {} : { resultRef: outcome.resultRef.resultId }),
+          recoverableRead: outcome.recoverableReadError,
           userCancelled: false,
-          materialProgress: materialProgressFromToolEvidence(provisionalEvidence),
+          materialProgress: materialProgressFromToolEvidence(provisionalEvidence, toolEvidence),
         }));
         await emitExecutionGuardObservation(emit, step, outcome, guardResult);
         const evidence = toolEvidenceFromOutcome(outcome, options.progressPolicy, options.tools.operationNameOf(outcome.call.name), guardResult);
         toolEvidence.push(evidence);
-        await emitCommittedEvidenceFacts(emit, step, evidence);
+        await emitCommittedEvidenceFacts(emit, step, evidence, toolEvidence);
         messages.push({ role: "assistant", content: "", toolCalls: [automaticAcceptance.call] });
         messages.push({
           role: "tool",
           toolCallId: automaticAcceptance.call.id,
           name: automaticAcceptance.call.name,
           content: outcome.content,
+          ...(outcome.runtimeObservation === undefined ? {} : { runtimeObservation: outcome.runtimeObservation }),
           isError: outcome.isError,
         });
         await emit({
@@ -1685,7 +1712,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         policy: options.progressPolicy, evidence: toolEvidence, latestEvidence: toolEvidence.slice(evidenceBeforeAutomaticVerification), userInput: options.input,
       });
       const facts = await workProducts?.deriveForDecision();
-      const acceptanceView = deriveCurrentDecisionView({
+      const acceptanceView = deriveCurrentDecisionView({ artifactRegistrationAvailable: options.tools.getTool("register_artifacts") !== undefined && options.grant.allowedToolNames.has("register_artifacts"),
         runId: options.runId, resultBindings: options.runtimeContext?.resultBindings,
         context: options.currentDecisionContext?.(), stepSemanticFrame: options.stepSemanticFrame,
         evidence: deriveRuntimeStepEvidenceState({ policy: options.progressPolicy, evidence: toolEvidence }),
@@ -2059,7 +2086,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       await emit({
         type: evaluation.approved ? "candidate.approved" : "candidate.rejected",
         data: { step, output: response.content, feedback: evaluation.feedback,
-          ...(rejectedEvidenceBasis === undefined ? {} : { decisionBasisDigest: rejectedEvidenceBasis }) },
+          ...(rejectedEvidenceBasis === undefined ? {} : { observationBasisDigest: rejectedEvidenceBasis }) },
       });
       if (evaluation.approved) {
         await emit({ type: "loop.completed", data: { step, output: response.content } });
@@ -2340,21 +2367,23 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         exitCode: outcome.exitCode,
         result: outcome.content,
         ...(outcome.resultRef === undefined ? {} : { resultRef: outcome.resultRef.resultId }),
+        recoverableRead: outcome.recoverableReadError,
         userCancelled: false,
-        materialProgress: materialProgressFromToolEvidence(provisionalEvidence),
+        materialProgress: materialProgressFromToolEvidence(provisionalEvidence, toolEvidence),
       }));
       if (guardResult !== undefined) latestExecutionGuardResults.push(guardResult);
       await emitExecutionGuardObservation(emit, step, outcome, guardResult);
       const evidence = toolEvidenceFromOutcome(outcome, options.progressPolicy, options.tools.operationNameOf(outcome.call.name), guardResult);
       toolEvidence.push(evidence);
       latestToolEvidence.push(evidence);
-      await emitCommittedEvidenceFacts(emit, step, evidence);
+      await emitCommittedEvidenceFacts(emit, step, evidence, toolEvidence);
       if (replayableToolCallIds.has(outcome.call.id)) {
         messages.push({
           role: "tool",
           toolCallId: outcome.call.id,
           name: outcome.call.name,
           content: outcome.content,
+          ...(outcome.runtimeObservation === undefined ? {} : { runtimeObservation: outcome.runtimeObservation }),
           isError: outcome.isError,
           executionOutcome: { invocationStatus: evidence.invocationStatus, operationStatus: evidence.operationStatus,
             failurePhase: evidence.failurePhase, exitCode: evidence.exitCode },
@@ -2385,7 +2414,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     }
     if (reusedArtifactChecks.length > 0) {
       const facts = workProducts?.derive();
-      const view = deriveCurrentDecisionView({
+      const view = deriveCurrentDecisionView({ artifactRegistrationAvailable: options.tools.getTool("register_artifacts") !== undefined && options.grant.allowedToolNames.has("register_artifacts"),
         runId: options.runId, context: options.currentDecisionContext?.(), resultBindings: options.runtimeContext?.resultBindings,
         stepSemanticFrame: options.stepSemanticFrame,
         evidence: deriveRuntimeStepEvidenceState({ policy: options.progressPolicy, evidence: toolEvidence }), toolEvidence,
@@ -2478,6 +2507,33 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         });
       }
       contextAssembler.setRuntimeDirective(executionFailureDirective(selected));
+    }
+
+    const earlierEvidence = toolEvidence.slice(0, toolEvidence.length - latestToolEvidence.length);
+    const repeatedObservations = latestToolEvidence.length > 0 && latestToolEvidence.every(item => {
+      const identity = successfulObservation(item);
+      return !item.isError && item.operationStatus === "succeeded" && identity
+        && earlierEvidence.some(prior => successfulObservation(prior)?.signature === identity.signature)
+        && !materialProgressFromToolEvidence(item, earlierEvidence);
+    });
+    if (repeatedObservations) {
+      const basis = observationBasis(toolEvidence);
+      const originals = latestToolEvidence.map(item => earlierEvidence.find(prior =>
+        successfulObservation(prior)?.signature === successfulObservation(item)?.signature)!)
+        .map(item => ({ toolCallId: item.toolCallId, resultRef: item.resultRef }));
+      if (observationSynthesisBasis === basis) {
+        const completion = await reviewStalledWork(step, "unchanged_observation_after_synthesis_request");
+        if (completion !== undefined) return completion;
+        continue;
+      }
+      observationSynthesisBasis = basis;
+      requestedConvergenceReason = "unchanged_observation_requires_synthesis";
+      await emit({ type: "runtime.observation_synthesis_requested", data: { step, observationBasisDigest: basis, originalObservations: originals } });
+      contextAssembler.setRuntimeDirective([
+        "The latest calls published the same scoped observations already available from these committed Results:", JSON.stringify(originals),
+        "Use their exact values to synthesize or correct the interpretation and submit it for Assessment. Empty values remain valid observations.",
+        "Reusing an observation or publishing another file is not independent proof or a changed evidence basis. Address the actual current gap; if it needs changed inputs, scope or a temporal proof, declare that concrete change through the producer contract. Do not repeat unchanged acquisition to obtain a different receipt.",
+      ].join("\n"));
     }
 
     // A formal Skill slot is an explicit publication boundary. Verify its
@@ -3524,7 +3580,7 @@ async function emitExecutionGuardObservation(
   outcome: ToolOutcome,
   guardResult: ExecutionGuardResult | undefined,
 ): Promise<void> {
-  if (guardResult === undefined || outcome.failurePhase === "runtime") return;
+  if (guardResult === undefined || outcome.failurePhase === "runtime" || outcome.recoverableReadError) return;
   const failed = outcome.isError || outcome.operationStatus === "failed" || outcome.operationStatus === "unknown";
   if (!failed && !(guardResult.materialProgress && guardResult.summary.failedToolCallIds.length > 0)) return;
   const summary = guardResult.summary;
@@ -3570,6 +3626,8 @@ function summarizeToolEvidenceForDirective(item: AgentLoopToolEvidence): string 
     if (stderr !== undefined) details.push(`stderr="${stderr}"`);
     const computationEvidenceError = shortStringField(parsed, "computationEvidenceError");
     if (computationEvidenceError !== undefined) details.push(`computationEvidenceError="${computationEvidenceError}"`);
+    const workflowEvidenceError = shortStringField(parsed, "workflowEvidenceError");
+    if (workflowEvidenceError !== undefined) details.push(`workflowEvidenceError="${workflowEvidenceError}"`);
     const computationObservation = isPlainRecord(parsed.computationObservation) ? parsed.computationObservation : undefined;
     const binding = computationObservation !== undefined && isPlainRecord(computationObservation.binding)
       ? computationObservation.binding
@@ -3976,6 +4034,8 @@ async function executePrepared(
         timeoutMs: tool.executionTimeoutMs?.(input) ?? tool.timeoutMs,
       }, execute);
     const value = tracked.value;
+    const runtimeObservation = (tool.observation === undefined || value === null || typeof value !== "object"
+      ? undefined : parseRuntimeObservation((value as Record<string, unknown>).runtimeObservation)) ?? unknownObservation();
     const operationOutcome = classifyToolOperationOutcome(value);
     const loadedSkill = operationOutcome.status === "succeeded" && !signal?.aborted
       ? tool.loadedSkillIdentity?.(input) : undefined;
@@ -4009,6 +4069,7 @@ async function executePrepared(
     await emit({
       type: "tool.result_committed",
       data: {
+        ...(runtimeObservation === undefined ? {} : { runtimeObservation }),
         step,
         toolCallId: call.id,
         toolName: call.name,
@@ -4025,6 +4086,7 @@ async function executePrepared(
     await emit({
       type: "tool.completed",
       data: {
+        ...(runtimeObservation === undefined ? {} : { runtimeObservation }),
         step,
         toolCallId: call.id,
         toolName: call.name,
@@ -4042,6 +4104,7 @@ async function executePrepared(
     return {
       call,
       content,
+      ...(runtimeObservation === undefined ? {} : { runtimeObservation }),
       invocationStatus: "completed",
       operationStatus: operationOutcome.status,
       ...(operationOutcome.exitCode === undefined ? {} : { exitCode: operationOutcome.exitCode }),
@@ -4051,6 +4114,10 @@ async function executePrepared(
     };
   } catch (error) {
     const content = publicErrorMessage(error);
+    const recoverableReadError = call.name === "read_result"
+      && error instanceof AppError
+      && error.code === "BAD_REQUEST"
+      && error.details?.recoverableRead === true;
     await emit({
       type: "tool.failed",
       data: {
@@ -4062,6 +4129,7 @@ async function executePrepared(
         operationStatus: "unknown",
         isError: true,
         failurePhase: "execute",
+        ...(recoverableReadError ? { recoverableRead: true } : {}),
       },
     });
     return {
@@ -4071,6 +4139,7 @@ async function executePrepared(
       operationStatus: "unknown",
       isError: true,
       failurePhase: "execute",
+      ...(recoverableReadError ? { recoverableReadError: true } : {}),
     };
   }
 }
@@ -4403,6 +4472,15 @@ function serializeToolResult(value: unknown, maximum: number, resultRef?: Runtim
     serialized = "Tool returned a value that could not be serialized";
   }
   if (serialized === undefined) serialized = "null";
+  // JSON file receipts have a stricter transport contract than ordinary
+  // structured output: a ContextAssembler may later omit values at 12k even
+  // when this Tool's broader result budget has not been crossed. Normalize
+  // them before either boundary so every later projection sees the pointer
+  // mapping, truthful omission state, and executable continuations.
+  if (serialized.length > JSON_READ_PROJECTION_VALUE_BUDGET && isPlainRecord(visibleValue)) {
+    const jsonReadProjection = compactOversizedJsonReadResult(visibleValue);
+    if (jsonReadProjection !== undefined && jsonReadProjection.length <= maximum) return jsonReadProjection;
+  }
   if (serialized.length <= maximum) return serialized;
   const compact = compactOversizedStructuredToolResult(visibleValue, serialized, maximum);
   if (compact !== undefined) return compact;
@@ -4422,6 +4500,8 @@ function serializeToolResult(value: unknown, maximum: number, resultRef?: Runtim
  */
 function compactOversizedStructuredToolResult(value: unknown, serialized: string, maximum: number): string | undefined {
   if (!isPlainRecord(value)) return undefined;
+  const jsonReadProjection = compactOversizedJsonReadResult(value);
+  if (jsonReadProjection !== undefined) return jsonReadProjection;
   const evidenceReceipt = isPlainRecord(value.evidenceReceipt) ? value.evidenceReceipt : undefined;
   const artifactReceipt = isPlainRecord(value.artifactReceipt) ? value.artifactReceipt : undefined;
   const digest = createHash("sha256").update(serialized).digest("hex");
@@ -4485,6 +4565,183 @@ function compactOversizedStructuredToolResult(value: unknown, serialized: string
     sha256: digest,
   });
   return terminalProjection.length <= maximum ? terminalProjection : "0";
+}
+
+const JSON_READ_PROJECTION_VALUE_BUDGET = 12_000;
+const JSON_READ_PROJECTION_CALLS_PER_QUERY = 3;
+
+/**
+ * A JSON file receipt has two pointer namespaces.  Unlike a generic large
+ * result, its query routing metadata is executable protocol: dropping it
+ * leaves the model with a Result id but no valid way to continue.  Keep the
+ * neutral receipt contract here, at the first lossy model-transport boundary.
+ */
+function compactOversizedJsonReadResult(value: Record<string, unknown>): string | undefined {
+  if (value.schema !== "agentloop.jsonRead/v1" || !Array.isArray(value.queries)) return undefined;
+  const resultId = runtimeResultId(value.resultRef);
+  const queries = value.queries.map(item => isPlainRecord(item) ? item : undefined);
+  const candidates = queries.flatMap((query, index) => {
+    if (query === undefined || (!Object.hasOwn(query, "value") && !Object.hasOwn(query, "values"))) return [];
+    return [{ index, characters: JSON.stringify({ value: query.value, values: query.values }).length }];
+  });
+  // Preserve small mixed-query facts, but never let an oversized selection
+  // evict every other query's exact value from the model handoff.
+  let remaining = JSON_READ_PROJECTION_VALUE_BUDGET;
+  const retainedValues = new Set<number>();
+  for (const candidate of candidates.sort((left, right) => left.characters - right.characters || left.index - right.index)) {
+    if (candidate.characters > remaining) continue;
+    retainedValues.add(candidate.index);
+    remaining -= candidate.characters;
+  }
+  const projectedQueries = queries.map((query, index) => {
+    if (query === undefined) return undefined;
+    const hasValue = Object.hasOwn(query, "value") || Object.hasOwn(query, "values");
+    const valueOmitted = hasValue && !retainedValues.has(index);
+    const sourcePointer = typeof query.sourcePointer === "string"
+      ? query.sourcePointer : typeof query.pointer === "string" ? query.pointer : undefined;
+    const resultPointer = typeof query.resultPointer === "string" ? query.resultPointer : `/queries/${index}/value`;
+    const safeReads = valueOmitted && resultId !== undefined
+      ? boundedJsonReadCalls(query.value, resultPointer, resultId, JSON_READ_PROJECTION_CALLS_PER_QUERY)
+      : [];
+    const sourceReads = valueOmitted && sourcePointer !== undefined
+      ? sourceReadCalls(query.value, sourcePointer, query.offset, value.path, value.sha256, valueOmitted, JSON_READ_PROJECTION_CALLS_PER_QUERY)
+      : [];
+    return omitUndefinedRecord({
+      pointer: typeof query.pointer === "string" ? query.pointer : sourcePointer,
+      sourcePointer,
+      resultPointer,
+      found: typeof query.found === "boolean" ? query.found : undefined,
+      summary: compactStructuredValue(query.summary),
+      sourceRange: typeof query.sourceRange === "string" ? query.sourceRange : undefined,
+      offset: integerValue(query.offset),
+      limit: integerValue(query.limit),
+      returned: integerValue(query.returned),
+      totalItems: integerValue(query.totalItems),
+      nextOffset: query.nextOffset === null || integerValue(query.nextOffset) !== undefined ? query.nextOffset : undefined,
+      // `complete` describes the model-visible value. `sourceComplete` keeps
+      // the distinct source-window fact without falsely calling an omitted
+      // value complete.
+      complete: hasValue ? !valueOmitted && query.complete === true : query.complete === true,
+      sourceComplete: query.complete === true,
+      value: !valueOmitted ? query.value : undefined,
+      values: !valueOmitted ? query.values : undefined,
+      valueOmitted: valueOmitted || query.valueOmitted === true ? true : undefined,
+      valueOmissionReason: valueOmitted ? "model_projection_limit" : undefined,
+      nextRead: query.nextRead,
+      continuation: valueOmitted ? {
+        result: resultId === undefined ? undefined : {
+          toolName: "read_result",
+          resultId,
+          pointerNamespace: "Runtime result envelope",
+          calls: safeReads,
+        },
+        source: {
+          toolName: "computer_read_file",
+          pointerNamespace: "source file",
+          exactVersion: typeof value.sha256 === "string" ? value.sha256 : undefined,
+          nextRead: query.nextRead,
+          calls: sourceReads,
+        },
+      } : undefined,
+    });
+  });
+  const projected = omitUndefinedRecord({
+    schema: "agentloop.jsonRead/v1",
+    path: typeof value.path === "string" ? value.path : undefined,
+    requestedPath: typeof value.requestedPath === "string" ? value.requestedPath : undefined,
+    revisionId: typeof value.revisionId === "string" ? value.revisionId : undefined,
+    bytes: integerValue(value.bytes),
+    sha256: typeof value.sha256 === "string" ? value.sha256 : undefined,
+    root: compactStructuredValue(value.root),
+    resultRef: value.resultRef,
+    queries: projectedQueries,
+    caveats: Array.isArray(value.caveats) ? value.caveats : undefined,
+    valuesOmitted: projectedQueries.some(query => query?.valueOmitted === true),
+    projection: {
+      schema: "agentloop.jsonReadProjection/v1",
+      valuesComplete: !projectedQueries.some(query => query?.valueOmitted === true),
+      instruction: "For stored data use only continuation.result.calls with read_result and its resultPointer. For the original file use continuation.source.nextRead or continuation.source.calls with computer_read_file; those calls keep the source pointer and exact file sha256. Do not substitute one pointer namespace for the other.",
+    },
+  });
+  return JSON.stringify(projected);
+}
+
+function runtimeResultId(value: unknown): string | undefined {
+  return isPlainRecord(value) && typeof value.resultId === "string" ? value.resultId : undefined;
+}
+
+function boundedJsonReadCalls(value: unknown, pointer: string, resultId: string, maximum: number): Array<Record<string, unknown>> {
+  return boundedJsonPointers(value, pointer, maximum).map(candidate => ({
+    name: "read_result",
+    arguments: {
+      resultId,
+      pointer: candidate.pointer,
+      ...(candidate.characterLimit === undefined ? {} : { characterOffset: 0, characterLimit: candidate.characterLimit }),
+      ...(candidate.limit === undefined ? {} : { offset: 0, limit: candidate.limit }),
+    },
+  }));
+}
+
+function sourceReadCalls(value: unknown, sourcePointer: string, offset: unknown, path: unknown, expectedSha256: unknown, valueOmitted: boolean, maximum: number): Array<Record<string, unknown>> {
+  if (!valueOmitted || typeof path !== "string" || typeof expectedSha256 !== "string") return [];
+  const sourceOffset = integerValue(offset) ?? 0;
+  const array = Array.isArray(value);
+  return boundedJsonPointers(value, "", maximum)
+    .filter(candidate => candidate.characterLimit === undefined)
+    .map(candidate => {
+      const suffix = candidate.pointer;
+      const sourceSuffix = array && /^\/[0-9]+(?:\/|$)/u.test(suffix)
+        ? suffix.replace(/^\/([0-9]+)/u, (_match, index: string) => `/${sourceOffset + Number(index)}`)
+        : suffix;
+      const sourceArrayOffset = candidate.limit === undefined ? undefined
+        : array && suffix.length === 0 ? sourceOffset : 0;
+      return {
+        name: "computer_read_file",
+        arguments: {
+          path,
+          expectedSha256,
+          select: { kind: "json", queries: [omitUndefinedRecord({ pointer: joinJsonPointer(sourcePointer, sourceSuffix),
+            itemOffset: sourceArrayOffset, itemCount: sourceArrayOffset === undefined ? undefined : 1 })] },
+        },
+      };
+    });
+}
+
+function boundedJsonPointers(value: unknown, pointer: string, maximum: number, output: Array<{ pointer: string; characterLimit?: number; limit?: number }> = []): Array<{ pointer: string; characterLimit?: number; limit?: number }> {
+  if (output.length >= maximum) return output;
+  const characters = jsonCharacters(value);
+  if (typeof value === "string") {
+    output.push(value.length <= 12_000 ? { pointer } : { pointer, characterLimit: 12_000 });
+    return output;
+  }
+  if (characters <= 12_000) {
+    output.push(Array.isArray(value) ? { pointer, limit: 1 } : { pointer });
+    return output;
+  }
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length && output.length < maximum; index += 1) {
+      boundedJsonPointers(value[index], `${pointer}/${index}`, maximum, output);
+    }
+  } else if (isPlainRecord(value)) {
+    for (const [key, child] of Object.entries(value)) {
+      if (output.length >= maximum) break;
+      boundedJsonPointers(child, `${pointer}/${escapeJsonPointerToken(key)}`, maximum, output);
+    }
+  }
+  return output;
+}
+
+function jsonCharacters(value: unknown): number {
+  try { return JSON.stringify(value).length; } catch { return Number.POSITIVE_INFINITY; }
+}
+
+function joinJsonPointer(base: string, suffix: string): string {
+  if (suffix.length === 0) return base;
+  return `${base}${suffix}`;
+}
+
+function escapeJsonPointerToken(value: string): string {
+  return value.replace(/~/gu, "~0").replace(/\//gu, "~1");
 }
 
 /**

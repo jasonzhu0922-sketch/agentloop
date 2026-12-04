@@ -1,0 +1,26 @@
+✔ cancellation of compaction does not memoize a permanent same-input budget failure (10.544584ms)
+✔ complete finite command values survive the actual compaction invocation despite a kinds-only receipt (3.063417ms)
+✔ named Skill -> command -> persisted Results -> events: output rename and 62 -> 65 unrelated versions share one request/observation (136.887708ms)
+✔ explicit source values, selection boundaries and encoding preserve null/zero/empty/large integers and view gaps (428.047166ms)
+✔ actual bytes, arguments, scope, catalog version, format and columns invalidate; refresh lineage alone does not (659.354542ms)
+✔ dependency mutation during command keeps effects and Result but refuses a trusted input identity (57.290292ms)
+✔ v2 parser compatibility, malformed recipes and model-forged identities preserve conservative execution (5.103542ms)
+OBSERVATION_ACTUAL_PATH {"invocations":4,"observations":2,"uniqueObservations":1,"sourceAcquisitions":1,"assessmentObservations":1,"compactionCalls":1}
+✔ actual execution shares exact observation views with Assessment and restart, without an extra maintenance turn (141.687292ms)
+✔ candidate repair: same-observation respects the declared repair prerequisite (125.16225ms)
+✔ candidate repair: changed-input respects the declared repair prerequisite (122.445667ms)
+✔ candidate repair: existing-evidence respects the declared repair prerequisite (65.173917ms)
+✔ unchanged acquisition while synthesis is pending transitions to review instead of unlimited new observations (174.427042ms)
+OBSERVATION_INPUT_ACCOUNTING [{"publications":10,"uniqueObservations":1,"originalCharacters":125480,"modelInputCharacters":17934,"estimatedInputTokens":4541,"selectedAssessmentCharacters":8820,"compactionCalls":0,"failedReductionCalls":0},{"publications":16,"uniqueObservations":1,"originalCharacters":204032,"modelInputCharacters":17939,"estimatedInputTokens":4543,"selectedAssessmentCharacters":8820,"compactionCalls":0,"failedReductionCalls":0}]
+✔ offline input accounting stays bounded as real cached publications grow by 60 percent (868.492042ms)
+✔ registered producer scope isolation and effect outcomes cannot be bypassed by identical values (0.457708ms)
+✔ an in-flight replacement restored to the same bytes is not certified, while a later identical-byte input retains content identity (164.784459ms)
+✔ a host-registered normalizer captures only consumed ranges, excludes call notes, and binds current source policy (204.663125ms)
+ℹ tests 16
+ℹ suites 0
+ℹ pass 16
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3364.358125

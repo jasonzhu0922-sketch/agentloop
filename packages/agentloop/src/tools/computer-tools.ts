@@ -15,6 +15,7 @@ import { ComputerExecutor, type CommandRootMount } from "../computer/computer-ex
 import type { PatchFileInput, WriteFileMode } from "../computer/computer-executor.ts";
 import { validateSkillInput } from "../skills/skill-input-schema.ts";
 import { CONTENT_REFERENCE_WINDOW_CHARACTERS } from "../runtime/content-reference.ts";
+import type { ObservationSelection } from "../runtime/observation-identity.ts";
 
 const MAX_COMMAND_ARGUMENTS = 200;
 const MAX_COMMAND_ARGUMENT_CHARACTERS = 4_096;
@@ -52,6 +53,8 @@ const JSON_READ_MAX_BYTES = 8_000_000;
 const JSON_READ_MAX_QUERIES = 20;
 const JSON_READ_MAX_POINTER_LENGTH = 1_000;
 const JSON_READ_MAX_ARRAY_LIMIT = 500;
+// Leave room for routing and summaries below the 12k model-value boundary.
+const JSON_READ_ARRAY_WINDOW_CHARACTERS = 8_000;
 const MAX_WRITE_CONTENT_CHARACTERS = 48_000;
 
 interface FileReadInput {
@@ -205,6 +208,22 @@ export function createComputerTools(
       executionMode: "parallel",
       replaySafe: true,
       parse: parseFileRead,
+      observation: {
+        capture: async (context, value) => {
+          const input = value as FileReadInput;
+          return { capability: "agentloop.file.read", recipeVersion: "file-read/v1", implementationVersion: "file-read/v1",
+            arguments: input, dependencies: await executorForContext(executor, context).captureInputDependencies([input.path]),
+            sourceScope: { kind: "authorized_file" } };
+        },
+        selections: (_input, result) => {
+          const record = result as Record<string, unknown>;
+          // This reader owns its protocol: operation/revision/receipt IDs stay
+          // in the saved Result, outside observation equivalence.
+          const keys = ["queries", "content", "root", "sheets", "bytes", "decoding", "truncated", "totalLines", "offset", "returnedLines", "characterOffset", "returnedCharacters", "nextOffset", "nextCharacterOffset"];
+          return keys.filter(key => record[key] !== undefined).map(key => ({ pointer: `/${key}`,
+            role: ["truncated", "nextOffset", "nextCharacterOffset", "totalLines"].includes(key) ? "completeness" : "value" } as ObservationSelection));
+        },
+      },
       execute: async (context, value) => {
         const input = value as FileReadInput;
         const scoped = executorForContext(executor, context);
@@ -440,7 +459,7 @@ export function createComputerTools(
         "Do not pass a hash or derive a version from any tool-result hash. If the revision is stale, reread the file and use its new revisionId.",
         "A failed patch may return patchRecovery with bounded current content, exact anchor candidates, and current.revisionId. Review that content and form new hunks; do not replay old hunks by swapping their revision. Read only missing target ranges if recovery content is insufficient. Successful patches return the next revisionId.",
         "When this patch advances the final instance of one Runtime-admitted delivery target, pass its deliveryTargetId; omit it for process/support files.",
-        "The result includes schema agentloop.filePatch/v2, before/after sha256 and byte counts, hunk line metadata, final inspection, and a standard artifactReceipt. After patching a deliverable, call verify_artifact_acceptance for the patched artifact.",
+        "The result includes schema agentloop.filePatch/v2, before/after sha256 and byte counts, hunk line metadata, final inspection, and a standard artifactReceipt. To deliver the patched version, call register_artifacts. Run any content or render checks required by the task or Skill independently.",
       ].join(" "),
       inputSchema: objectSchema(["path", "hunks", "baseRevisionId"], {
         path: { type: "string" },
@@ -534,6 +553,7 @@ export function createComputerTools(
       executionMode: "exclusive",
       replaySafe: false,
       executionTimeoutMs: (value) => (value as { timeoutMs: number }).timeoutMs,
+      captureInputDependencies: (context, paths) => executorForContext(executor, context).captureInputDependencies(paths),
       preflight: async (context, value) => executorForContext(executor, context).preflightRunCommand(
         withWorkflowEvidenceBinding(context, value as { command: string; args: string[]; cwd: string; timeoutMs: number; computationInputs?: Array<{ path: string }> }),
       ),
@@ -689,7 +709,7 @@ function annotateCommandOutputBindings(
 function withWorkflowEvidenceBinding(
   context: ToolExecutionContext,
   value: { command: string; args: string[]; cwd: string; timeoutMs: number; computationInputs?: Array<{ path: string }>; skillActionBinding?: { skillId: string; packageHash: string; executorId: string; actionId: string } },
-): typeof value & { workflowEvidenceBinding?: { skillId: string; skillName: string; executorId: string; actionId: string; producesEvidenceKinds: readonly string[] } } {
+): typeof value & { workflowEvidenceInputs?: Array<{ path: string }>; workflowEvidenceBinding?: { skillId: string; skillName: string; executorId: string; actionId: string; producesEvidenceKinds: readonly string[] } } {
   const matches = (context.grant.workflowEvidenceBindings ?? []).filter((candidate) => {
     const action = value.skillActionBinding;
     if (action !== undefined && (candidate.skillId !== action.skillId || candidate.packageHash !== action.packageHash
@@ -705,11 +725,11 @@ function withWorkflowEvidenceBinding(
       variables.set(template, value.args[index]!);
       return index > 0;
     })) return false;
-    const boundInputPaths = candidate.evidenceInputArgumentIndexes.map((index) => value.args[index]!);
-    if (boundInputPaths.length === 0) return value.computationInputs === undefined;
+    const computationPaths = candidate.computationInputArgumentIndexes.map((index) => value.args[index]!);
+    if (computationPaths.length === 0) return value.computationInputs === undefined;
     return value.computationInputs !== undefined
-      && boundInputPaths.length === value.computationInputs.length
-      && boundInputPaths.every((path, index) => path === value.computationInputs![index]!.path);
+      && computationPaths.length === value.computationInputs.length
+      && computationPaths.every((path, index) => path === value.computationInputs![index]!.path);
   });
   if (matches.length > 1) throw badRequest("Command matches multiple package actions; invoke the named Skill action tool", {
     code: "invalid_tool_argument", phase: "prepare", path: "/args", keyword: "ambiguous_package_action",
@@ -718,6 +738,7 @@ function withWorkflowEvidenceBinding(
   const binding = matches[0];
   return binding === undefined ? value : {
     ...value,
+    workflowEvidenceInputs: binding.evidenceInputArgumentIndexes.map(index => ({ path: value.args[index]! })),
     workflowEvidenceBinding: {
       skillId: binding.skillId,
       skillName: binding.skillName,
@@ -831,12 +852,21 @@ function readJsonPointer(document: unknown, query: JsonReadQuery, caveats: strin
   if (Array.isArray(value)) {
     const offset = query.offset ?? 0;
     const limit = query.limit ?? 50;
-    const window = value.slice(offset, offset + limit);
+    const window: unknown[] = [];
+    let characters = 2;
+    for (const item of value.slice(offset, offset + limit)) {
+      const itemCharacters = JSON.stringify(item).length + (window.length === 0 ? 0 : 1);
+      // One large item still advances. Projection provides exact child reads;
+      // individual records are never split or replaced by summaries.
+      if (window.length > 0 && characters + itemCharacters > JSON_READ_ARRAY_WINDOW_CHARACTERS) break;
+      window.push(item);
+      characters += itemCharacters;
+    }
     const nextOffset = offset + window.length < value.length ? offset + window.length : null;
     if (window.length < value.length) {
       caveats.push(`Query ${query.pointer || "/"} returned ${window.length} of ${value.length} array items at offset ${offset}; ${nextOffset === null
         ? "no later source items remain. Earlier items are outside this window."
-        : `copy nextRead to continue this file version at itemOffset ${nextOffset}.`}`);
+        : `copy nextRead to continue this file version at itemOffset ${nextOffset} only when those missing rows affect the requested answer. A partial page supports only its observed rows; use an authorized computation tool on the pinned source for whole-table counts or grouping rather than reading every row.`}`);
     }
     return {
       pointer: query.pointer,
@@ -854,20 +884,16 @@ function readJsonPointer(document: unknown, query: JsonReadQuery, caveats: strin
       sourceRange: `${query.pointer || "/"}[${offset}:${offset + window.length}]`,
     };
   }
-  // A small selected object is content, regardless of nesting depth. The old
-  // depth reducer turned legitimate leaf values into type summaries even when
-  // the whole selection fit one normal Result read window.
-  const caveatStart = caveats.length;
-  const selectedValue = JSON.stringify(value).length <= CONTENT_REFERENCE_WINDOW_CHARACTERS
-    ? value : boundJsonValue(value, caveats, query.pointer || "/");
+  // Persist exact selected values. Model projection can omit large content
+  // with continuations; read_result must still address the original leaves.
   return {
     pointer: query.pointer,
     sourcePointer: query.pointer,
     resultPointer,
     found: true,
     summary: summarizeJsonValue(value),
-    value: selectedValue,
-    complete: caveats.length === caveatStart,
+    value,
+    complete: true,
     sourceRange: query.pointer || "/",
   };
 }
@@ -919,30 +945,6 @@ function summarizeJsonValue(value: unknown, depth = 0): JsonValueSummary {
     };
   }
   return { type: value === null ? "null" : typeof value };
-}
-
-function boundJsonValue(value: unknown, caveats: string[], pointer: string, depth = 0): unknown {
-  if (typeof value === "string") {
-    if (value.length <= 4_000) return value;
-    caveats.push(`String at ${pointer} was truncated to 4000 characters.`);
-    return `${value.slice(0, 4_000)}...`;
-  }
-  if (Array.isArray(value)) {
-    const maxItems = 50;
-    if (value.length > maxItems) caveats.push(`Array at ${pointer} was truncated to ${maxItems} of ${value.length} items.`);
-    return value.slice(0, maxItems).map((item, index) => boundJsonValue(item, caveats, `${pointer}/${index}`, depth + 1));
-  }
-  if (typeof value === "object" && value !== null) {
-    if (depth >= 4) {
-      caveats.push(`Object at ${pointer} was summarized after depth 4.`);
-      return summarizeJsonValue(value, depth);
-    }
-    const entries = Object.entries(value as Record<string, unknown>);
-    const maxKeys = 80;
-    if (entries.length > maxKeys) caveats.push(`Object at ${pointer} was truncated to ${maxKeys} of ${entries.length} keys.`);
-    return Object.fromEntries(entries.slice(0, maxKeys).map(([key, child]) => [key, boundJsonValue(child, caveats, `${pointer}/${key}`, depth + 1)]));
-  }
-  return value;
 }
 
 const MAX_ACCEPTANCE_CHECKS = 50;

@@ -1,0 +1,68 @@
+{
+  "kernelBuild": "passed",
+  "localRuntimeBuild": "passed",
+  "desktopBuild": "passed",
+  "multiRuntimeTypecheck": "passed",
+  "dataAgentTypecheckAgainstNewKernel": "passed",
+  "hrAgentTypecheckAgainstNewKernel": "passed",
+  "reportAgentTypecheckAgainstNewKernel": "passed",
+  "focusedContracts": {
+    "tests": 133,
+    "pass": 133,
+    "fail": 0,
+    "skipped": 0
+  },
+  "finalChangedContracts": {
+    "tests": 44,
+    "pass": 44,
+    "fail": 0,
+    "skipped": 0
+  },
+  "desktopAndMultiPresentation": {
+    "tests": 49,
+    "pass": 49,
+    "fail": 0,
+    "skipped": 0
+  },
+  "dataAgentBundleAndHandoff": {
+    "tests": 11,
+    "pass": 11,
+    "fail": 0,
+    "skipped": 0
+  },
+  "nativePersistenceAndHistory": {
+    "originalCombinedSuite": 66,
+    "registryHistorySuite": 10,
+    "status": "passed"
+  },
+  "fullUnit": {
+    "tests": 570,
+    "pass": 545,
+    "fail": 25,
+    "skipped": 0
+  },
+  "fullKernelFinal": {
+    "tests": 989,
+    "pass": 943,
+    "fail": 44,
+    "skipped": 2
+  },
+  "unitFailuresNotReproducedInHead": [],
+  "kernelFailuresNotReproducedInHead": [],
+  "baselineLimit": "HEAD package source archive with the current local dependency installation; extra connector sources restored for conversation-read-tools. Baseline path lacks some unrelated assets, so compare matching failure cases rather than aggregate counts.",
+  "implementation": true,
+  "packagedInstalled": false,
+  "existingServiceRestarted": false,
+  "realModelRun": false,
+  "userAcceptance": false,
+  "multiRuntimeRouterFocused": {
+    "tests": 3,
+    "pass": 3
+  },
+  "multiRuntimeFullInitial": {
+    "tests": 125,
+    "pass": 123,
+    "fail": 2,
+    "note": "Adapter construction assertion updated and passed focused tests; pre-existing round-limit wording assertion remains; full suite not rerun after that assertion update."
+  }
+}

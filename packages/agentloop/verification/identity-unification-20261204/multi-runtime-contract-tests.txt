@@ -1,0 +1,53 @@
+npm warn Unknown builtin config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> agentloop-monorepo@0.1.0 test:multi-runtime:contracts
+> npm run test:contracts --workspace agentloop-multi-runtime
+
+npm warn Unknown builtin config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "electron-mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> agentloop-multi-runtime@0.1.9 test:contracts
+> node --test --test-isolation=process --test-name-pattern='^(shared state configuration switches between SQLite, PostgreSQL, and role-specific TiDB without changing Host code|cloud Runtime Host enables PlanTemplate only through its deployment switch|Docker Compose shares Router SQL with native Redis Runtime history|Router state never initializes Runtime kernel tables, while Runtime state does|role migrations record an immutable checksum and fail closed on history drift|PostgreSQL migration ledger stores millisecond timestamps without integer overflow|Runtime Host validates deployment-required commands before accepting Runs|persistent Router depends on control-plane and artifact ports, not their adapters|shared Router-Host contracts preserve artifact identity without importing Runtime kernel types|Multi Runtime TiDB DDL is owned by Router and Host persistence, not the AgentLoop kernel|local launcher gives Router and Runtime Hosts the same shared workspace mount)$' tests/multi-runtime.test.ts && node --test tests/cloud-only-boundary.test.ts && node --test tests/local-deployment-paths.test.mjs
+
+✔ shared state configuration switches between SQLite, PostgreSQL, and role-specific TiDB without changing Host code (1.632459ms)
+✔ cloud Runtime Host enables PlanTemplate only through its deployment switch (13.839292ms)
+✔ Docker Compose shares Router SQL with native Redis Runtime history (1.028708ms)
+✔ Router state never initializes Runtime kernel tables, while Runtime state does (13.443583ms)
+✔ role migrations record an immutable checksum and fail closed on history drift (4.5345ms)
+✔ PostgreSQL migration ledger stores millisecond timestamps without integer overflow (0.063375ms)
+✔ Runtime Host validates deployment-required commands before accepting Runs (145.720292ms)
+✔ persistent Router depends on control-plane and artifact ports, not their adapters (1.111958ms)
+✔ shared Router-Host contracts preserve artifact identity without importing Runtime kernel types (0.616042ms)
+✔ Multi Runtime TiDB DDL is owned by Router and Host persistence, not the AgentLoop kernel (0.674834ms)
+✔ local launcher gives Router and Runtime Hosts the same shared workspace mount (0.770917ms)
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 549.877
+✔ HTTP task construction rejects every retired device input before resolving attachments (0.977625ms)
+✔ persistent Router denies device tasks before persistence and cloud tasks still dispatch once (7.961583ms)
+✔ retired registration, control and release routes cannot reach a device service (22.280667ms)
+✔ cloud Host rejects bypass attempts carrying a retired execution target or directory capability (0.2765ms)
+✔ Web exposes cloud controls only and does not inject a loopback Agent endpoint (7.142375ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 366.426208
+✔ launcher preserves existing default Host data and isolates all files under an explicit root (1.306333ms)
+✔ Redis startup requires explicit history configuration without silently switching backend (0.318375ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 69.541625

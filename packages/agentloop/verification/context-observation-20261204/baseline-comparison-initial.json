@@ -1,0 +1,34 @@
+{
+  "unit": {
+    "baseline": [
+      "ℹ tests 579",
+      "ℹ pass 554",
+      "ℹ fail 25"
+    ],
+    "modified": [
+      "ℹ tests 579",
+      "ℹ pass 553",
+      "ℹ fail 26"
+    ],
+    "introduced": [
+      "observed file changes and authored receipts count as material progress"
+    ],
+    "baseline_only": [],
+    "common_failures": 25
+  },
+  "kernel": {
+    "baseline": [
+      "ℹ tests 919",
+      "ℹ pass 871",
+      "ℹ fail 48"
+    ],
+    "modified": [
+      "ℹ tests 930",
+      "ℹ pass 882",
+      "ℹ fail 48"
+    ],
+    "introduced": [],
+    "baseline_only": [],
+    "common_failures": 48
+  }
+}

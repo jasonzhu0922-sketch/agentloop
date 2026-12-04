@@ -15,9 +15,11 @@ import type { RuntimeHostRun, RuntimeHostRunPort, RuntimeRunCheckpoint } from ".
 /** Infrastructure adapter from the AgentLoop kernel to the Host application port. */
 export class AgentLoopRuntimeRunPort implements RuntimeHostRunPort {
   private readonly runs: RunService;
+  private readonly artifacts: Pick<RunService, "processArtifacts" | "readProcessArtifact" | "previewProcessArtifact">;
 
-  constructor(runs: RunService) {
+  constructor(runs: RunService, artifacts?: AgentLoopRuntimeRunPort["artifacts"]) {
     this.runs = runs;
+    this.artifacts = artifacts ?? runs;
   }
 
   async ensureConversation(actorUserId: string, conversationId: string, input: string): Promise<void> {
@@ -71,15 +73,15 @@ export class AgentLoopRuntimeRunPort implements RuntimeHostRunPort {
   }
 
   async processArtifacts(actorUserId: string, runId: string): Promise<readonly RuntimeArtifact[]> {
-    return await this.runs.processArtifacts(actorUserId, runId);
+    return await this.artifacts.processArtifacts(actorUserId, runId);
   }
 
   async readProcessArtifact(actorUserId: string, runId: string, artifactId: string): Promise<{ readonly artifact: RuntimeArtifact; readonly content: Uint8Array }> {
-    return await this.runs.readProcessArtifact(actorUserId, runId, artifactId);
+    return await this.artifacts.readProcessArtifact(actorUserId, runId, artifactId);
   }
 
   async previewProcessArtifact(actorUserId: string, runId: string, artifactId: string): Promise<RuntimeArtifactPreview> {
-    return await this.runs.previewProcessArtifact(actorUserId, runId, artifactId);
+    return await this.artifacts.previewProcessArtifact(actorUserId, runId, artifactId);
   }
 
   async readCommandOutput(actorUserId: string, runId: string, toolCallId: string, stream: "stdout" | "stderr"): Promise<RuntimeCommandOutput> {

@@ -3,6 +3,7 @@ import { resolve, sep } from "node:path";
 import type { JsonSchema } from "../runtime/contracts.ts";
 import { assertSkillInputSchema } from "./skill-input-schema.ts";
 import { AppError } from "../shared/errors.ts";
+import { assertSelections, validSelector, type SkillObservationRecipe, type ObservationSelector, type ObservationSelection } from "../runtime/observation-identity.ts";
 
 export const SKILL_EXECUTION_MANIFEST_FILE = "agentloop.executors.json";
 
@@ -27,6 +28,7 @@ export interface SkillExecutionDecisionBinding {
 }
 
 export interface SkillExecutionAction {
+  readonly observation?: SkillObservationRecipe;
   readonly id: string;
   readonly description: string;
   readonly inputs: readonly SkillExecutionInput[];
@@ -41,6 +43,12 @@ export interface SkillExecutionAction {
    * this declaration to order a bound workflow before a dependent delivery.
    */
   readonly producesEvidenceKinds: readonly string[];
+  /**
+   * Opt-in command-computation inputs.  These names must refer to declared
+   * immutable evidence inputs; provenance alone never makes an action a
+   * command computation.
+   */
+  readonly computationInputs?: readonly string[];
   readonly decisionBinding?: SkillExecutionDecisionBinding;
   /** Each slot is a complete formal file set; other files remain support material. */
   readonly deliveryOutputs?: readonly { readonly id: string; readonly pathInputs: readonly string[] }[];
@@ -80,16 +88,16 @@ export async function readSkillExecutionManifest(packageRoot: string): Promise<r
 
 function parseManifest(value: unknown): readonly SkillExecutionEntrypoint[] {
   const root = record(value, "Skill execution manifest");
-  if (root.schema !== "agentloop.skillExecutors/v2") throw new AppError("SKILL_PACKAGE_INVALID", "Skill execution manifest requires agentloop.skillExecutors/v2; migrate inputs to explicit schema/serialization and declare effect/replayPolicy (no legacy execution)", 422,
+  if (root.schema !== "agentloop.skillExecutors/v2" && root.schema !== "agentloop.skillExecutors/v3") throw new AppError("SKILL_PACKAGE_INVALID", "Skill execution manifest requires agentloop.skillExecutors/v2 or v3; migrate inputs to explicit schema/serialization and declare effect/replayPolicy (no legacy execution)", 422,
     { reason: "skill_execution_manifest_version_unsupported", expectedSchema: "agentloop.skillExecutors/v2", ...(typeof root.schema === "string" ? { actualSchema: root.schema } : {}) });
   assertKeys(root, ["schema", "executors"], "Skill execution manifest");
   const executors = array(root.executors, "Skill execution manifest executors", 1, 16);
-  const parsed = executors.map((entry) => parseEntrypoint(entry));
+  const parsed = executors.map((entry) => parseEntrypoint(entry, root.schema === "agentloop.skillExecutors/v3"));
   if (new Set(parsed.map(entry => entry.id)).size !== parsed.length) throw new Error("Skill executor ids must be unique");
   return parsed;
 }
 
-function parseEntrypoint(value: unknown): SkillExecutionEntrypoint {
+function parseEntrypoint(value: unknown, observationEnabled: boolean): SkillExecutionEntrypoint {
   const entry = record(value, "Skill executor");
   assertKeys(entry, ["id", "description", "command", "script", "actions"], "Skill executor");
   const id = identifier(entry.id, "Skill executor id");
@@ -97,14 +105,14 @@ function parseEntrypoint(value: unknown): SkillExecutionEntrypoint {
   const command = text(entry.command, "Skill executor command", 120);
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._+-]*$/u.test(command)) throw new Error("Skill executor command must be a bare executable name");
   const script = relativePath(entry.script, "Skill executor script");
-  const actions = array(entry.actions, "Skill executor actions", 1, 32).map((action) => parseAction(action));
+  const actions = array(entry.actions, "Skill executor actions", 1, 32).map((action) => parseAction(action, observationEnabled));
   if (new Set(actions.map((action) => action.id)).size !== actions.length) throw new Error("Skill executor action ids must be unique");
   return { id, description, command, script, actions };
 }
 
-function parseAction(value: unknown): SkillExecutionAction {
+function parseAction(value: unknown, observationEnabled: boolean): SkillExecutionAction {
   const action = record(value, "Skill executor action");
-  assertKeys(action, ["id", "description", "inputs", "args", "result", "producesEvidenceKinds", "decisionBinding", "deliveryOutputs", "effect", "replayPolicy", "timeoutMs"], "Skill executor action");
+  assertKeys(action, ["id", "description", "inputs", "args", "result", "producesEvidenceKinds", "computationInputs", "decisionBinding", "deliveryOutputs", "effect", "replayPolicy", "timeoutMs", ...(observationEnabled ? ["observation"] : [])], "Skill executor action");
   const id = identifier(action.id, "Skill executor action id");
   const description = text(action.description, "Skill executor action description", 500);
   const inputs = array(action.inputs, "Skill executor action inputs", 0, 16).map((input) => parseInput(input));
@@ -145,6 +153,13 @@ function parseAction(value: unknown): SkillExecutionAction {
   if (action.replayPolicy !== "never" && action.replayPolicy !== "safe") throw new Error(`Skill executor action ${id} must declare replayPolicy never/safe`);
   if (action.timeoutMs !== undefined && (!Number.isSafeInteger(action.timeoutMs) || (action.timeoutMs as number) < 100 || (action.timeoutMs as number) > 300_000)) throw new Error(`Skill executor action ${id} timeoutMs must be an integer between 100 and 300000`);
   const producesEvidenceKinds = optionalEvidenceKinds(action.producesEvidenceKinds, id);
+  const computationInputs = action.computationInputs === undefined ? undefined
+    : array(action.computationInputs, `Skill executor action ${id} computationInputs`, 1, 16)
+      .map(name => identifier(name, `Skill executor action ${id} computation input`));
+  if (computationInputs !== undefined && (new Set(computationInputs).size !== computationInputs.length
+    || computationInputs.some(name => !inputs.some(input => input.name === name && input.evidenceInput !== undefined)))) {
+    throw new Error(`Skill executor action ${id} computationInputs must be unique declared evidenceInput names`);
+  }
   const decisionBinding = parseDecisionBinding(action.decisionBinding, inputs, id);
   const deliveryOutputs = action.deliveryOutputs === undefined ? undefined
     : array(action.deliveryOutputs, "deliveryOutputs", 1, 16).map(value => {
@@ -172,9 +187,61 @@ function parseAction(value: unknown): SkillExecutionAction {
     replayPolicy: action.replayPolicy,
     ...(action.timeoutMs === undefined ? {} : { timeoutMs: action.timeoutMs as number }),
     producesEvidenceKinds,
+    ...(action.observation === undefined ? {} : { observation: parseObservationRecipe(action.observation, inputs) }),
+    ...(computationInputs === undefined ? {} : { computationInputs }),
     ...(decisionBinding === undefined ? {} : { decisionBinding }),
     ...(deliveryOutputs === undefined ? {} : { deliveryOutputs }),
   };
+}
+
+function parseObservationRecipe(value: unknown, inputs: readonly SkillExecutionInput[]): SkillObservationRecipe {
+  const recipe = record(value, "observation recipe");
+  assertKeys(recipe, ["schema", "capability", "source", "semanticInputs", "dependencyInputs", "publicationInputs", "selections", "acquisition", "argumentSelections", "dependencySelections"], "observation recipe");
+  if (recipe.schema !== "agentloop.observationRecipe/v1") throw new Error("Unsupported observation recipe version");
+  const names = (key: string) => array(recipe[key], key, 0, 16).map(name => identifier(name, key));
+  const semanticInputs = names("semanticInputs"), dependencyInputs = names("dependencyInputs"), publicationInputs = names("publicationInputs");
+  const all = [...semanticInputs, ...dependencyInputs, ...publicationInputs];
+  if (new Set(all).size !== all.length || all.length !== inputs.length || all.some(name => !inputs.some(input => input.name === name))) {
+    throw new Error("Observation recipe must assign every declared input exactly one role");
+  }
+  if (dependencyInputs.some(name => !inputs.some(input => input.name === name && input.required && input.serialization === "text"))) {
+    throw new Error("Observation dependency inputs must be required text paths");
+  }
+  const source = record(recipe.source, "observation source");
+  assertKeys(source, ["id", "version"], "observation source");
+  const selector = (value: unknown, role: boolean): ObservationSelector => {
+    const item = record(value, "observation selector");
+    assertKeys(item, ["pointer", "encoding", "select", ...(role ? ["role"] : [])], "observation selector");
+    if (!validSelector(item)) throw new Error("Invalid observation selector; decoding a JSON string must be explicit");
+    return { pointer: item.pointer, ...(item.encoding ? { encoding: item.encoding } : {}), ...(item.select === undefined ? {} : { select: item.select as string }) };
+  };
+  const selections = array(recipe.selections, "observation selections", 1, 32).map(value => {
+    const item = record(value, "observation selection");
+    return { ...selector(value, true), role: item.role } as ObservationSelection;
+  });
+  assertSelections(selections);
+  const inputSelections = (key: string, allowed: readonly string[]) => {
+    if (recipe[key] === undefined) return undefined;
+    const entries = array(recipe[key], key, 1, 16).map(value => {
+      const entry = record(value, key);
+      assertKeys(entry, ["input", "selectors"], key);
+      const name = identifier(entry.input, `${key}.input`);
+      if (!allowed.includes(name)) throw new Error(`${key} must select an input of the corresponding role`);
+      return { input: name, selectors: array(entry.selectors, `${key}.selectors`, 1, 32).map(value => selector(value, false)) };
+    });
+    if (new Set(entries.map(entry => entry.input)).size !== entries.length) throw new Error(`${key} input names must be unique`);
+    return entries;
+  };
+  const argumentSelections = inputSelections("argumentSelections", semanticInputs);
+  const dependencySelections = inputSelections("dependencySelections", dependencyInputs);
+  const acquisition = recipe.acquisition === undefined ? undefined : record(recipe.acquisition, "observation acquisition");
+  if (acquisition) assertKeys(acquisition, ["kind", "origin", "collectedAt"], "observation acquisition");
+  return { schema: "agentloop.observationRecipe/v1", capability: text(recipe.capability, "observation capability", 200),
+    source: { id: text(source.id, "observation source id", 200), version: text(source.version, "observation source version (use unknown if unavailable)", 200) },
+    semanticInputs, dependencyInputs, publicationInputs, selections,
+    ...(argumentSelections ? { argumentSelections } : {}), ...(dependencySelections ? { dependencySelections } : {}),
+    ...(acquisition ? { acquisition: { kind: selector(acquisition.kind, false), origin: selector(acquisition.origin, false),
+      ...(acquisition.collectedAt === undefined ? {} : { collectedAt: selector(acquisition.collectedAt, false) }) } } : {}) };
 }
 
 function optionalEvidenceKinds(value: unknown, actionId: string): readonly string[] {

@@ -40,6 +40,7 @@ export interface SkillWorkflowEvidenceBinding {
   readonly script: string;
   readonly argumentTemplates: readonly string[];
   readonly evidenceInputArgumentIndexes: readonly number[];
+  readonly computationInputArgumentIndexes: readonly number[];
   readonly optionalArgumentIndexes?: readonly number[];
   readonly producesEvidenceKinds: readonly string[];
 }
@@ -62,6 +63,8 @@ export function resolveSkillWorkflowEvidenceBindings(input: {
         const evidenceInputArgumentIndexes = action.inputs.flatMap((entry) => entry.evidenceInput === undefined
           ? []
           : action.args.map((argument, index) => argument === `{{${entry.name}}}` ? index + 1 : -1).filter((index) => index >= 0));
+        const computationInputArgumentIndexes = (action.computationInputs ?? []).flatMap((name) =>
+          action.args.map((argument, index) => argument === `{{${name}}}` ? index + 1 : -1).filter((index) => index >= 0));
         bindings.push(Object.freeze({
           schema: "agentloop.skillWorkflowEvidenceBinding/v1",
           skillId: skill.id,
@@ -74,6 +77,7 @@ export function resolveSkillWorkflowEvidenceBindings(input: {
           script: entrypoint.script,
           argumentTemplates: Object.freeze([entrypoint.script, ...action.args]),
           evidenceInputArgumentIndexes: Object.freeze(evidenceInputArgumentIndexes),
+          computationInputArgumentIndexes: Object.freeze(computationInputArgumentIndexes),
           optionalArgumentIndexes: Object.freeze(action.args.flatMap((argument, index) => action.inputs.some(entry => !entry.required && argument === `{{${entry.name}}}`) ? [index + 1] : [])),
           producesEvidenceKinds: Object.freeze([...action.producesEvidenceKinds]),
         }));

@@ -1,0 +1,219 @@
+{
+  "date": "2026-12-04",
+  "source_revision": "5ec7c21f24b2064514967f1313d118c0a23dcccd",
+  "includes_uncommitted_changes": true,
+  "original_dirty_work_preserved": true,
+  "baseline": {
+    "construction": "Task-start HEAD archive + original dirty patch + original untracked source/tests; primary checkout never reset",
+    "root": "/tmp/agentloop-context-baseline.g5Av0s",
+    "comparison": {
+      "unit": {
+        "baseline": {
+          "tests": 579,
+          "pass": 554,
+          "fail": 25,
+          "skipped": 0
+        },
+        "current": {
+          "tests": 579,
+          "pass": 554,
+          "fail": 25,
+          "skipped": 0
+        },
+        "introduced_failures": [],
+        "baseline_only": [],
+        "common_failures": 25
+      },
+      "kernel": {
+        "baseline": {
+          "tests": 919,
+          "pass": 871,
+          "fail": 48,
+          "skipped": 0
+        },
+        "current": {
+          "tests": 935,
+          "pass": 887,
+          "fail": 48,
+          "skipped": 0
+        },
+        "introduced_failures": [],
+        "baseline_only": [],
+        "common_failures": 48
+      }
+    }
+  },
+  "changed_source_files": 29,
+  "scope_inventory": "source-inventory.json",
+  "review_patch": {
+    "path": "/Users/zhujun/coding/agentloop/packages/agentloop/verification/context-observation-20261204/implementation.patch",
+    "sha256": "fa089224d5d46f5dc5385d8183361ac85ca3850fea57fe6ad80b1d2571d55e90",
+    "check": "git apply --check against task-start baseline"
+  },
+  "tests": {
+    "focused-tests": {
+      "tests": 180,
+      "pass": 180,
+      "fail": 0,
+      "skipped": 0
+    },
+    "identity-tests": {
+      "tests": 16,
+      "pass": 16,
+      "fail": 0,
+      "skipped": 0
+    },
+    "unit-tests": {
+      "tests": 579,
+      "pass": 554,
+      "fail": 25,
+      "skipped": 0
+    },
+    "kernel-tests": {
+      "tests": 935,
+      "pass": 887,
+      "fail": 48,
+      "skipped": 0
+    },
+    "os-sandbox-tests": {
+      "tests": 27,
+      "pass": 25,
+      "fail": 0,
+      "skipped": 2
+    },
+    "desktop-tests-unsandboxed": {
+      "tests": 228,
+      "pass": 228,
+      "fail": 0,
+      "skipped": 0
+    },
+    "local-runtime-tests-unsandboxed": {
+      "tests": 127,
+      "pass": 126,
+      "fail": 1,
+      "skipped": 0
+    },
+    "baseline-local-runtime-test": {
+      "tests": 11,
+      "pass": 10,
+      "fail": 1,
+      "skipped": 0
+    },
+    "data-agent-consumer-tests-isolated": {
+      "tests": 40,
+      "pass": 38,
+      "fail": 2,
+      "skipped": 0
+    },
+    "data-agent-skill-tests-unsandboxed": {
+      "tests": 3,
+      "pass": 1,
+      "fail": 2,
+      "skipped": 0
+    },
+    "baseline-data-agent-skill-tests": {
+      "tests": 3,
+      "pass": 1,
+      "fail": 2,
+      "skipped": 0
+    },
+    "baseline-multi-runtime-boundary-tests": {
+      "tests": 5,
+      "pass": 3,
+      "fail": 2,
+      "skipped": 0
+    },
+    "multi-runtime-local-deployment-tests": {
+      "tests": 2,
+      "pass": 2,
+      "fail": 0,
+      "skipped": 0
+    }
+  },
+  "checks": {
+    "kernel_typecheck": "passed",
+    "kernel_build": "passed",
+    "local_runtime_typecheck_and_build": "passed",
+    "desktop_typecheck_including_tests_and_build": "passed",
+    "multi_runtime_typecheck_build": "passed",
+    "data_agent_typecheck_new_kernel_declarations": "passed",
+    "hr_agent_typecheck_new_kernel_declarations": "passed",
+    "report_agent_typecheck_new_kernel_declarations": "passed",
+    "multi_runtime_shared_contracts": {
+      "tests": 11,
+      "pass": 11,
+      "fail": 0
+    }
+  },
+  "consumer_boundaries": {
+    "desktop": "228 tests passed with loopback listeners allowed",
+    "local_runtime": "1 remaining assertion about assessment also fails on task-start kernel",
+    "multi_runtime": "2 static cloud-boundary failures reproduced on task-start source; 11 shared contracts and 2 independent local-deployment tests pass",
+    "data_agent": "Temporary Node resolution override to new dist, isolated /tmp cwd, no installed node_modules writes. 38/40 selected tests pass; two Python-worker fixture failures repeat on task-start kernel. Two-wave actual host/context fixture passes. New v3 producer integration not performed.",
+    "hr_agent_and_report_agent": "New public declarations typecheck only; key application flows not executed"
+  },
+  "offline_metrics": [
+    {
+      "publications": 10,
+      "uniqueObservations": 1,
+      "originalCharacters": 125480,
+      "modelInputCharacters": 17934,
+      "estimatedInputTokens": 4541,
+      "selectedAssessmentCharacters": 8820,
+      "compactionCalls": 0,
+      "failedReductionCalls": 0
+    },
+    {
+      "publications": 16,
+      "uniqueObservations": 1,
+      "originalCharacters": 204032,
+      "modelInputCharacters": 17939,
+      "estimatedInputTokens": 4543,
+      "selectedAssessmentCharacters": 8820,
+      "compactionCalls": 0,
+      "failedReductionCalls": 0
+    }
+  ],
+  "actual_path_accounting": {
+    "business_model_calls": 4,
+    "observation_invocations": 2,
+    "unique_observations": 1,
+    "fresh_acquisitions": 1,
+    "assessment_observation_bodies": 1,
+    "independent_forced_compaction_calls": 1,
+    "extra_maintenance_model_calls": 0
+  },
+  "commands": [
+    "npm run test:unit --workspace @zhujun/agentloop",
+    "npm run test:kernel --workspace @zhujun/agentloop",
+    "npm run build:kernel",
+    "npx tsc -p packages/agentloop/tsconfig.json --noEmit",
+    "npm run typecheck --workspace @zhujun/agentloop-local-runtime",
+    "npm run build:local-runtime",
+    "npm run typecheck --workspace agentloop-desktop",
+    "npm run build:desktop",
+    "npm run build:multi-runtime",
+    "npm run test:desktop (outside outer sandbox)",
+    "npm run test:local-runtime (outside outer sandbox)",
+    "node --test packages/agentloop/tests/skill-action-tools.test.ts packages/agentloop/tests/command-sandbox.test.ts (outside outer sandbox)",
+    "node node_modules/typescript/bin/tsc -p <verification>/<consumer>.typecheck.json",
+    "node --import <verification>/data-agent-kernel-loader.mjs --test --test-isolation=process <data-agent>/tests/{skill-action-integration,json-file-read,result-reuse,pie-result-reuse,artifact-handoff,artifact-bundle,runtime-capabilities}.test.ts (isolated /tmp cwd with read symlinks)"
+  ],
+  "not_performed": [
+    "real model Run",
+    "business database access",
+    "Data Agent v3 producer integration",
+    "consumer installation",
+    "service restart",
+    "production rollout",
+    "user acceptance",
+    "tarball",
+    "git commit",
+    "git push"
+  ],
+  "documentation": [
+    "docs/kernel-context-observation-identity-20261204.md",
+    "docs/data-agent-context-observation-integration-20261204.md"
+  ],
+  "excluded_preexisting_untracked_document": "docs/kernel-artifact-registration-20261204.md"
+}

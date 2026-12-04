@@ -49,7 +49,9 @@ export function reconstructHistoryArtifacts(rows: readonly HistoryArtifactRow[],
     const payload = row.payload;
     if (!isDescriptor(row)) references.set(canonical(payload), payload);
     else if (!archived(payload, runId)) { report('invalid_archive', [row], ['descriptor']); continue; }
-    const key = canonical([payload.path ?? payload.storageRef, payload.sha256]);
+    const key = isDescriptor(row) && payload.registration?.status === 'registered'
+      ? canonical(['registered', payload.registration.sourceRunId, payload.id, payload.path, payload.sha256])
+      : canonical([payload.path ?? payload.storageRef, payload.sha256]);
     const group = groups.get(key) ?? []; group.push(row); groups.set(key, group);
   }
   for (const [, group] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {

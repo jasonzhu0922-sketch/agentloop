@@ -1,0 +1,26 @@
+{
+  "local_runtime": {
+    "baseline_failure_names": [
+      "standalone host executes and restores a Run and ordered events without Router or registration"
+    ],
+    "current_failure_names": [
+      "standalone host executes and restores a Run and ordered events without Router or registration"
+    ],
+    "introduced_failure_names": [],
+    "baseline_log": "packages/agentloop/verification/context-observation-20261204/baseline-local-runtime-test.txt",
+    "current_log": "packages/agentloop/verification/identity-unification-20261204/local-runtime-tests.txt"
+  },
+  "data_agent": {
+    "baseline_failure_names": [
+      "typed action enforces scenario and output policy",
+      "typed action enforces scenario and output policy after automatic package refresh"
+    ],
+    "current_failure_names": [
+      "typed action enforces scenario and output policy",
+      "typed action enforces scenario and output policy after automatic package refresh"
+    ],
+    "introduced_failure_names": [],
+    "baseline_log": "packages/agentloop/verification/context-observation-20261204/baseline-data-agent-skill-tests.txt",
+    "current_log": "packages/agentloop/verification/identity-unification-20261204/data-agent-consumer-tests.txt"
+  }
+}

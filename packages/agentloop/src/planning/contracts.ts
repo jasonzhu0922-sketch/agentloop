@@ -718,6 +718,8 @@ export interface ClaimDependencyAssessment {
   readonly versions: readonly {
     readonly path: string;
     readonly versionId: string;
+    readonly artifactRef?: string;
+    readonly identityKind?: "workspace_current" | "registered_snapshot";
   }[];
 }
 
@@ -833,6 +835,8 @@ export interface StepAssessmentInput {
   };
   readonly decisionWorkingSet?: import("../runtime/decision-working-set.ts").DecisionWorkingSet;
   readonly currentDecisionView?: import("../runtime/current-decision-view.ts").CurrentDecisionViewProjection;
+  /** Host-only complete, authorized artifact inventory. Prompt directories may be truncated. */
+  readonly artifactFacts?: import("../runtime/artifact-reference.ts").AssessmentArtifactFacts;
   /** Server-authored ordered lifecycle for the cited Tool evidence. A later
    * event can establish only later state; it never rewrites an earlier call's
    * prerequisites or outcome. */
@@ -886,6 +890,12 @@ export interface PlanRevisionAssessmentInput {
   readonly currentPlan: ExecutionPlan;
   readonly proposal: PlanProposal;
   readonly retiredStepIds: readonly string[];
+  /** Runtime-resolved branch-local Result reuse. The assessor must use these
+   * bindings rather than treating a prior branch's raw rr_* as executable. */
+  readonly recoveryResultHandoffs?: readonly Readonly<{
+    stepId: string; resultId: string; sourcePlanId: string; sourceStepId: string;
+    sourceActionId?: string; payloadSha256: string;
+  }>[],
   /** Ordered persisted evidence relevant to the failed boundary. */
   readonly evidenceTimeline?: readonly PersistedEvidenceTimelineEntry[];
   readonly recoveryAction: Readonly<{

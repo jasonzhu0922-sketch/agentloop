@@ -425,3 +425,13 @@ test('only artifact buttons bind the conversation preview action', async () => {
   assert.match(source, /button\.onclick = \(\) => onArtifact\(turn\.id, button\.dataset\.artifactId\)/);
   assert.doesNotMatch(source, /card\.(?:onclick|onkeydown)\s*=/);
 });
+
+for (const status of ['running', 'failed', 'cancelled']) test(`registered file card remains available during ${status} without claiming task success`, () => {
+  const turn = createTurn(run(status));
+  turn.artifacts = [{ id: 'registered', name: 'result.xlsx', title: '各组织人数', bytes: 123, role: 'process', registration: { status: 'registered' } }];
+  const markup = renderAssistant(turn);
+  assert.match(markup, /已登记文件/);
+  assert.match(markup, /各组织人数/);
+  assert.match(markup, /artifacts\/registered\/download/);
+  assert.doesNotMatch(markup, /最终产物/);
+});

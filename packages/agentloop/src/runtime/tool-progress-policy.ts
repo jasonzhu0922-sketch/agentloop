@@ -298,7 +298,10 @@ export function deriveRuntimeStepEvidenceState(input: {
   const workProduct = classifyWorkProduct(input.evidence, policy, evidenceKinds);
   const pendingComputation = pendingComputationExecution(input.evidence);
   const physicalCheckMissing = policy.artifactDeliveryRequired === true
-    && workProduct.status === "deliverable_available" && hasAnyTool(policy, ["verify_artifact_acceptance"]);
+    && workProduct.status === "deliverable_available" && hasAnyTool(policy, ["verify_artifact_acceptance"])
+    && !workProduct.deliverableArtifacts.every(artifact => input.evidence.some(item => !item.isError && item.toolName === "register_artifacts"
+      && runtimeEvidenceRecordsFromToolResult(item.result).some(record => record.schema === "agentloop.artifactRegistration/v1"
+        && Array.isArray(record.artifacts) && record.artifacts.some(value => asRecord(value)?.path === artifact.path && asRecord(value)?.sha256 === artifact.sha256))));
   const currentMissing = physicalCheckMissing ? uniqueStrings([...missingRequiredEvidenceKinds, "artifact_acceptance"]) : missingRequiredEvidenceKinds;
   const recentActionableDiagnostic = (currentMissing.some(kind => !CANDIDATE_CONTAINED_EVIDENCE_KINDS.has(kind)) || pendingComputation !== undefined)
     && hasRecentActionableDiagnostic(input.evidence);
@@ -745,7 +748,7 @@ function applyAdmittedEvidenceProducerBindings(
           && execution?.schema === "agentloop.commandExecutionReceipt/v1"
           && execution.startState === "started" && execution.completionState === "exited"
           && envelope?.exitCode === 0 && envelope.timedOut !== true && envelope.truncated !== true
-          && envelope.workflowEvidenceReceipt === undefined) {
+          && envelope.workflowEvidenceReceipt === undefined && envelope.workflowEvidenceFailure === undefined) {
           collectOneEvidenceKindFromRecord(asRecord(envelope.evidenceReceipt), kind, evidenceKinds);
         }
       }
@@ -1162,6 +1165,7 @@ function uniqueStrings(values: readonly string[]): string[] {
 }
 
 function artifactRecordsFromResult(record: Record<string, unknown>): readonly Record<string, unknown>[] {
+  if (record.schema === "agentloop.artifactRegistration/v1" && Array.isArray(record.artifacts)) return record.artifacts.map(asRecord).filter((item): item is Record<string, unknown> => item !== undefined);
   const records: Record<string, unknown>[] = [];
   const artifactReceipt = asRecord(record.artifactReceipt);
   const artifact = asRecord(record.artifact) ?? asRecord(artifactReceipt?.artifact);
@@ -1569,6 +1573,7 @@ function artifactAcceptanceRepairDirective(policy: RuntimeToolProgressPolicy): s
 }
 
 const WORK_PRODUCT_TOOL_NAMES = new Set([
+  "register_artifacts",
   "computer_write_file",
   "computer_patch_file",
   "computer_run_command",

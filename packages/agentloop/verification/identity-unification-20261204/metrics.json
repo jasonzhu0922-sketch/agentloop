@@ -1,0 +1,32 @@
+{
+  "offline_input_accounting": [
+    {
+      "publications": 10,
+      "uniqueObservations": 1,
+      "originalCharacters": 125140,
+      "modelInputCharacters": 17966,
+      "estimatedInputTokens": 4550,
+      "selectedAssessmentCharacters": 9053,
+      "compactionCalls": 0,
+      "failedReductionCalls": 0
+    },
+    {
+      "publications": 16,
+      "uniqueObservations": 1,
+      "originalCharacters": 203488,
+      "modelInputCharacters": 17971,
+      "estimatedInputTokens": 4551,
+      "selectedAssessmentCharacters": 9053,
+      "compactionCalls": 0,
+      "failedReductionCalls": 0
+    }
+  ],
+  "actual_named_producer_path": {
+    "invocations": 4,
+    "observations": 2,
+    "uniqueObservations": 1,
+    "sourceAcquisitions": 1,
+    "assessmentObservations": 1,
+    "compactionCalls": 1
+  }
+}

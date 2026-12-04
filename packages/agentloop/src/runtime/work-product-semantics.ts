@@ -81,6 +81,7 @@ export interface WorkProductDeliveryBinding {
   readonly declarationId: string;
   readonly observedByToolCallId: string;
   readonly bindingAuthority: "model" | "runtime";
+  readonly registrationToolCallId?: string;
   readonly observedResultRef?: string;
 }
 
@@ -237,7 +238,7 @@ export function deriveWorkProductSemantics(input: {
       && (selection.selectedPaths === undefined || selection.selectedPaths.length === selection.bindings.length)
       && selection.bindings.every((binding) => {
         const object = facts.objects.find((object) => object.path === binding.path);
-        return object?.presence === "present" && object.currentVersionId === binding.versionId
+        return (binding.registrationToolCallId !== undefined || object?.presence === "present" && object.currentVersionId === binding.versionId)
           && artifactMatchesExpectedTarget({ path: binding.path }, target.kind, target.format)
           && owners.get(`${binding.path}\u0000${binding.versionId}`)?.size === 1;
       });
@@ -295,9 +296,14 @@ function deriveReceiptSelections(input: {
   }
   // Select from ALL committed incarnations first, then validate currentness.
   // Filtering to present files first would resurrect an old version after deletion.
-  for (const observation of input.facts.observations) {
+  for (const original of input.facts.observations) {
+    // Registration is an explicit user-file selection. It may supply evidence
+    // to one unambiguous admitted target; it never accepts that target.
+    const compatible = original.source.toolName === "register_artifacts"
+      ? input.targets.filter(target => artifactMatchesExpectedTarget({ path: original.path }, target.kind, target.format)) : [];
+    const observation = compatible.length === 1 ? { ...original, deliveryTargetId: compatible[0]!.targetId } : original;
     if (observation.operationStatus !== "succeeded" || observation.deliveryTargetId === undefined
-      || !((observation.basis === "receipt" && (DELIVERY_RECEIPT_TOOLS.has(observation.source.toolName) || ["computer_run_command", "bind_delivery_target"].includes(observation.source.toolName)))
+      || !((observation.basis === "receipt" && (DELIVERY_RECEIPT_TOOLS.has(observation.source.toolName) || ["computer_run_command", "bind_delivery_target", "register_artifacts"].includes(observation.source.toolName)))
         || (observation.basis === "file_change" && observation.source.toolName === "computer_run_command"))) continue;
     const target = input.targets.find((target) => target.targetId === observation.deliveryTargetId);
     if (target === undefined) continue;
@@ -308,14 +314,15 @@ function deriveReceiptSelections(input: {
     const selection = previous?.throughSeq === observation.source.seq ? previous
       : { targetId: target.targetId, throughSeq: observation.source.seq, bindings: [] as WorkProductDeliveryBinding[] };
     selected.set(target.targetId, selection);
-    if (version?.sha256 === undefined || (version.bytes ?? 0) <= 0 || observation.kind === "deleted") continue;
+    if (version?.sha256 === undefined || (version.bytes ?? -1) < 0 || observation.kind === "deleted") continue;
     if (selection.bindings.some((binding) => binding.path === object!.path && binding.versionId === version.id)) continue;
     const firstObservation = input.facts.observations.find(item => item.id === version.observationIds[0])!;
     selection.bindings.push({
       targetId: target.targetId, deliveryTargetId: target.deliveryTargetId ?? target.targetId,
       path: object!.path, versionId: version.id, bytes: version.bytes!, sha256: version.sha256,
       declarationId: `runtime:receipt-target:${digest(JSON.stringify([input.goalId, target.targetId, observation.source.seq, object!.path, version.id])).slice(0, 20)}`,
-      observedByToolCallId: firstObservation.source.toolCallId, bindingAuthority: ["computer_run_command", "bind_delivery_target"].includes(observation.source.toolName) ? "runtime" : "model",
+      ...(observation.source.toolName === "register_artifacts" ? { registrationToolCallId: observation.source.toolCallId } : {}),
+      observedByToolCallId: firstObservation.source.toolCallId, bindingAuthority: ["computer_run_command", "bind_delivery_target", "register_artifacts"].includes(observation.source.toolName) ? "runtime" : "model",
     });
   }
   return selected;

@@ -1,0 +1,353 @@
+{
+  "date": "2026-12-04",
+  "source_revision": "5ec7c21f24b2064514967f1313d118c0a23dcccd",
+  "includes_uncommitted_changes": true,
+  "task_start_baseline": "/tmp/agentloop-context-baseline.g5Av0s",
+  "baseline_construction": "HEAD archive + task-start dirty patch + original untracked source/tests; original checkout never reset",
+  "original_unrelated_work_preserved": true,
+  "baseline_comparison": {
+    "unit": {
+      "baseline": {
+        "tests": 579,
+        "pass": 554,
+        "fail": 25,
+        "skipped": 0
+      },
+      "current": {
+        "tests": 579,
+        "pass": 554,
+        "fail": 25,
+        "skipped": 0
+      },
+      "introduced_failures": [],
+      "baseline_only": [],
+      "common_failures": [
+        "Run reviews current files when model never returns a candidate; outcome=approve",
+        "Run reviews current files when model never returns a candidate; outcome=mutate",
+        "Run reviews current files when model never returns a candidate; outcome=reject",
+        "Run reviews current files when model never returns a candidate; outcome=unavailable",
+        "a canonical synthesis gap allows a corrected answer from unchanged observations",
+        "a matching reply reaches terminal delivery while an extra Plan proof stays an unsatisfied advisory",
+        "a repair changes construction capabilities and consumes the original committed upload without reacquisition",
+        "all model phases use one persisted clock across midnight; derived bounds remain separate from user constraints",
+        "an accepted file receipt cannot route a requested content property through rule-only assessment",
+        "an acknowledged assessment read is rehydrated from its durable Action without another read or business execution",
+        "an invalid Recovery response commits a stopped Outcome and retains the open Gap",
+        "canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=false)",
+        "canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=true)",
+        "first artifact publishes with honest optional observations and persists (csv, failed=false)",
+        "first artifact publishes with honest optional observations and persists (html, failed=false)",
+        "first artifact publishes with honest optional observations and persists (html, failed=true)",
+        "first artifact publishes with honest optional observations and persists (txt, failed=false)",
+        "native RunService assessment reads keep formal producer provenance: producer_exchange",
+        "native RunService assessment reads keep formal producer provenance: result",
+        "native RunService assessment reads keep formal producer provenance: step_history_then_exchange",
+        "production-shaped repair publishes bounded authorized evidence (contradictory=false, assessment tail read=false)",
+        "production-shaped repair publishes bounded authorized evidence (contradictory=false, assessment tail read=true)",
+        "production-shaped repair publishes bounded authorized evidence (contradictory=true, assessment tail read=false)",
+        "the production exact-reply scenario reaches persisted assessment, formal Result and terminal delivery with the new contract",
+        "tidb profile migration replaces only the profile constraint and is idempotent"
+      ]
+    },
+    "kernel": {
+      "baseline": {
+        "tests": 919,
+        "pass": 871,
+        "fail": 48,
+        "skipped": 0
+      },
+      "current": {
+        "tests": 939,
+        "pass": 891,
+        "fail": 48,
+        "skipped": 0
+      },
+      "introduced_failures": [],
+      "baseline_only": [],
+      "common_failures": [
+        "126 Mail remains callable in reply after a plan revision",
+        "Run delivery persists every target and repairs only the unresolved surface (figure)",
+        "Run delivery persists every target and repairs only the unresolved surface (figure, direct recovery)",
+        "Run delivery persists every target and repairs only the unresolved surface (findings)",
+        "Run delivery persists every target and repairs only the unresolved surface (findings, direct recovery)",
+        "RunService preserves provider release capability through action and interrupt wrappers for a non-file task",
+        "a Recovery Planner cannot turn an unverified result into a user approval",
+        "a blocked source follows the canonical Recovery chain with its failed Result: alternate",
+        "a blocked source follows the canonical Recovery chain with its failed Result: stop",
+        "a question about a prior artifact remains a direct reply despite an over-eager resolver",
+        "a recovery exception reports later committed receipts rather than the original leaf's stale draft",
+        "a reply reads a bound prior Result exactly and publishes its provenance without resolver repair",
+        "a resource-free artifact conversation turn fails closed after using the canonical Resolver contract",
+        "a response cannot pass assessment with a false Memory receipt when the commit was not saved",
+        "a second failed repair corrects illegal parent and rewritten Step drafts before completing from the original Result",
+        "accepted selection, form and confirmation survive resume, independent assessment and replacement repair steps",
+        "an OS-sandboxed Skill action never invokes the configured Host transport",
+        "an assessment gap cannot become a Recovery approval even when it carries extensive evidence",
+        "an unknown unsafe Action does not create a Recovery approval",
+        "api inventory comparison delivers the user goal after exact Result consumption and assessment",
+        "api role lookup delivers the user goal after exact Result consumption and assessment",
+        "automatic repair reuses committed Results and keeps one bounded GoalGap (approve=false)",
+        "automatic repair reuses committed Results and keeps one bounded GoalGap (approve=true)",
+        "fact acquisition synthesizes its owned facts before a delivery Step consumes the assessed Result",
+        "full RunService recovery reuses an accepted PNG, reads the bound producing Result and never regenerates",
+        "independent accepted artifact targets and unique final links survive completion (recovery=true)",
+        "local_script inventory comparison delivers the user goal after exact Result consumption and assessment",
+        "local_script role lookup delivers the user goal after exact Result consumption and assessment",
+        "ordinary relevance does not force an independent HR provider beside a selected sales workflow",
+        "recovery revision admission: preserves the goal, diagnoses candidates and commits consistently",
+        "recovery revision assessment-format: preserves the goal, diagnoses candidates and commits consistently",
+        "recovery revision assessment: preserves the goal, diagnoses candidates and commits consistently",
+        "recovery revision cancel: preserves the goal, diagnoses candidates and commits consistently",
+        "recovery revision commit: preserves the goal, diagnoses candidates and commits consistently",
+        "recovery revision exhaustion: preserves the goal, diagnoses candidates and commits consistently",
+        "recovery revision parse: preserves the goal, diagnoses candidates and commits consistently",
+        "recovery revision stale: preserves the goal, diagnoses candidates and commits consistently",
+        "reply can select a generic service reader and then a visible file without becoming execute",
+        "resumed Human-in-the-Loop artifact delivery updates canonical targets before terminal commit",
+        "revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can complete",
+        "revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can stop",
+        "same-Run recovery preserves an evidence conflict until a repaired observation resolves it",
+        "tests/command-sandbox.test.ts",
+        "tests/runtime-history.test.ts",
+        "tests/runtime-records-contract.test.ts",
+        "the real data-analysis package owns regional sales acquisition and passes first-turn Planner and final Admission without an HR source",
+        "unverified source-boundary prose enters canonical recovery instead of Result publication (repair=false)",
+        "unverified source-boundary prose enters canonical recovery instead of Result publication (repair=true)"
+      ]
+    }
+  },
+  "consumer_baseline_comparison": {
+    "local_runtime": {
+      "baseline_failure_names": [
+        "standalone host executes and restores a Run and ordered events without Router or registration"
+      ],
+      "current_failure_names": [
+        "standalone host executes and restores a Run and ordered events without Router or registration"
+      ],
+      "introduced_failure_names": [],
+      "baseline_log": "packages/agentloop/verification/context-observation-20261204/baseline-local-runtime-test.txt",
+      "current_log": "packages/agentloop/verification/identity-unification-20261204/local-runtime-tests.txt"
+    },
+    "data_agent": {
+      "baseline_failure_names": [
+        "typed action enforces scenario and output policy",
+        "typed action enforces scenario and output policy after automatic package refresh"
+      ],
+      "current_failure_names": [
+        "typed action enforces scenario and output policy",
+        "typed action enforces scenario and output policy after automatic package refresh"
+      ],
+      "introduced_failure_names": [],
+      "baseline_log": "packages/agentloop/verification/context-observation-20261204/baseline-data-agent-skill-tests.txt",
+      "current_log": "packages/agentloop/verification/identity-unification-20261204/data-agent-consumer-tests.txt"
+    }
+  },
+  "changed_source_and_document_files": 36,
+  "scope_inventory": "source-inventory.json",
+  "review_patch": {
+    "path": "/Users/zhujun/coding/agentloop/packages/agentloop/verification/identity-unification-20261204/implementation.patch",
+    "sha256": "8bb076169bb49d861664dca98cd40008b8a5de94d5ff929f8ca462211c46a66a",
+    "base": "task-start complete workspace, not bare HEAD",
+    "check": "passed: git apply --check against task-start complete workspace"
+  },
+  "tests": {
+    "unit-tests": {
+      "tests": 579,
+      "pass": 554,
+      "fail": 25,
+      "skipped": 0
+    },
+    "kernel-tests": {
+      "tests": 939,
+      "pass": 891,
+      "fail": 48,
+      "skipped": 0
+    },
+    "contract-tests": {
+      "tests": 221,
+      "pass": 221,
+      "fail": 0,
+      "skipped": 0
+    },
+    "final-review-tests": {
+      "tests": 50,
+      "pass": 44,
+      "fail": 6,
+      "skipped": 0
+    },
+    "desktop-tests": {
+      "tests": 228,
+      "pass": 228,
+      "fail": 0,
+      "skipped": 0
+    },
+    "local-runtime-tests": {
+      "tests": 127,
+      "pass": 126,
+      "fail": 1,
+      "skipped": 0
+    },
+    "data-agent-consumer-tests": {
+      "tests": 40,
+      "pass": 38,
+      "fail": 2,
+      "skipped": 0
+    },
+    "os-sandbox-tests": {
+      "tests": 27,
+      "pass": 25,
+      "fail": 0,
+      "skipped": 2
+    },
+    "multi-runtime-contract-tests": {
+      "tests": 18,
+      "pass": 18,
+      "fail": 0,
+      "skipped": 0
+    },
+    "multi-runtime-local-deployment-tests": {
+      "tests": 2,
+      "pass": 2,
+      "fail": 0,
+      "skipped": 0
+    }
+  },
+  "checks": {
+    "kernel-typecheck": "passed",
+    "kernel-build": "passed",
+    "local-runtime-typecheck": "passed",
+    "local-runtime-build": "passed",
+    "desktop-typecheck": "passed",
+    "desktop-build": "passed",
+    "multi-runtime-build": "passed",
+    "data-agent-typecheck": "passed",
+    "hr-agent-typecheck": "passed",
+    "report-agent-typecheck": "passed",
+    "git_diff_check": "passed"
+  },
+  "removed_source_symbols": [
+    "actionKey",
+    "semanticObservationFact",
+    "decisionResultContent",
+    "withoutResultRef",
+    "SkillObservationAdapterRegistration",
+    "skillObservationAdapters",
+    "readObservationInput"
+  ],
+  "remaining_workProductVersions_usage": "existing model provenance/version checks only; absent from request and observation identity",
+  "offline_metrics": [
+    {
+      "publications": 10,
+      "uniqueObservations": 1,
+      "originalCharacters": 125140,
+      "modelInputCharacters": 17966,
+      "estimatedInputTokens": 4550,
+      "selectedAssessmentCharacters": 9053,
+      "compactionCalls": 0,
+      "failedReductionCalls": 0
+    },
+    {
+      "publications": 16,
+      "uniqueObservations": 1,
+      "originalCharacters": 203488,
+      "modelInputCharacters": 17971,
+      "estimatedInputTokens": 4551,
+      "selectedAssessmentCharacters": 9053,
+      "compactionCalls": 0,
+      "failedReductionCalls": 0
+    }
+  ],
+  "actual_path_accounting": {
+    "invocations": 4,
+    "observations": 2,
+    "uniqueObservations": 1,
+    "sourceAcquisitions": 1,
+    "assessmentObservations": 1,
+    "compactionCalls": 1
+  },
+  "consumer_boundaries": {
+    "desktop": "228/228 on final source/dist with local test sockets permitted",
+    "local_runtime": "126/127; remaining assessment assertion reproduced on task-start kernel",
+    "multi_runtime": "official contracts entry 18/18; shared 11, cloud boundary 5, local deployment 2. Earlier loopback EPERM disappears outside outer sandbox.",
+    "data_agent": "Temporary import loader and /tmp cwd, current dist; 38/40 selected tests. Same 2 Python-worker fixture failures on task-start kernel. No installed application writes or producer migration.",
+    "hr_agent_and_report_agent": "Typecheck against current public declarations only; actual runtime flows not executed"
+  },
+  "compatibility": {
+    "existing_protocols": "v2 manifest and historical Result/events readable, effects and Result uniqueness retained",
+    "historical_identity": "unknown where genuine dependency/source identity was never captured; no migration rewrites",
+    "new_producer_contract": "v3 manifest or existing RuntimeTool.observation registration; no Agent-host normalization/identity callbacks",
+    "core_file_reader": "automatic producer contract in kernel tool; no consumer registration",
+    "authorization_and_replay": "existing per-attempt grant/effect protections unchanged; observation identity never grants reads or replay"
+  },
+  "not_performed": [
+    "consumer installation",
+    "service restart",
+    "real model Run",
+    "business database access",
+    "Data Agent producer declaration migration",
+    "HR/Report application runtime flows",
+    "production rollout",
+    "user acceptance",
+    "tarball",
+    "git commit",
+    "git push"
+  ],
+  "documentation": [
+    "docs/kernel-context-observation-identity-20261204.md",
+    "docs/data-agent-context-observation-integration-20261204.md",
+    "docs/SKILL-EXECUTION-MANIFEST-AUTHORING-GUIDE.md"
+  ],
+  "excluded_preexisting_work": [
+    "docs/kernel-artifact-registration-20261204.md",
+    "unrelated Desktop/Multi Runtime/artifact registration edits",
+    "macOS .DS_Store"
+  ],
+  "original_instruction": "/Users/zhujun/coding/data-agent/docs/kernel-context-observation-identity-instructions-20261204.md",
+  "commands": [
+    "npm run test:unit --workspace @zhujun/agentloop",
+    "npm run test:kernel --workspace @zhujun/agentloop",
+    "node --test packages/agentloop/tests/{context-observation-identity,context-assembler,context-compaction-persistence,current-action-decision,current-evidence,committed-decision-basis,current-decision-view,execution-failure-guard,execution-failure-command,execution-frame-projection,repair-loop,recovery-transcript,runtime-result-contract,artifact-registration,file-read-protocol}.test.ts",
+    "node --test packages/agentloop/tests/{candidate-recovery-chain,repair-loop,context-observation-identity,run-9f15bb4f-kernel}.test.ts",
+    "node node_modules/typescript/bin/tsc -p packages/agentloop/tsconfig.json --noEmit",
+    "npm run build:kernel",
+    "npm run typecheck --workspace @zhujun/agentloop-local-runtime",
+    "npm run build:local-runtime",
+    "npm run typecheck --workspace agentloop-desktop",
+    "npm run build:desktop",
+    "npm run build:multi-runtime",
+    "npm run test:desktop (temporary test sockets permitted)",
+    "npm run test:local-runtime (temporary test sockets permitted)",
+    "npm run test:multi-runtime:contracts (temporary test sockets permitted)",
+    "node --test packages/agentloop/tests/{skill-action-tools,command-sandbox}.test.ts (OS sandbox launch permitted)",
+    "node node_modules/typescript/bin/tsc -p /tmp/{data-agent,hr-agent,report-agent}-context-observation-typecheck.json (each separately)",
+    "node --import /tmp/data-agent-context-observation-loader.mjs --test --test-isolation=process tests/{skill-action-integration,json-file-read,result-reuse,pie-result-reuse,artifact-handoff,artifact-bundle,runtime-capabilities}.test.ts (isolated /tmp/data-agent-context-consumer cwd)",
+    "git apply --check <verification>/implementation.patch (task-start baseline cwd)",
+    "git diff --check"
+  ],
+  "log_sha256": {
+    "contract-tests.txt": "f2badf291e1ee2fc456707ce2128f7c07f7823c5618de85dbb44528eba2da15e",
+    "data-agent-consumer-tests.txt": "aa8daae0bacf8cfd8adbf1676b1ea4a80649fdf019d24fa5c49b6ddefbfb32ec",
+    "data-agent-typecheck.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "default-path-tests.txt": "90796f10b1a689752b8aa6ae68bdb3117ea344b83bede55d4c754711868aca0d",
+    "desktop-build.txt": "768238cb119d9f5fb23edd59e996633207efd273fabd7cbb7d579deb3a10a30d",
+    "desktop-tests.txt": "267bf96802b750050045a3c6cf6b28eae9efdc2c3fcb3bf9977f51a323880d37",
+    "desktop-typecheck.txt": "377e7cf54d4deac9974912db73ba06690dc58a212abfb28c3f3402123a5f843d",
+    "final-review-tests.txt": "a2dda27f6b08f7693579f1055af85ed2143b7d7870f1e4af09fc77bab1e1d073",
+    "first-tests.txt": "a7ae2f8cd1e53a83498037f9aacb313b609b69efb5ed8bd65acd5d2091a39a3a",
+    "focused-tests.txt": "a53173e8fa845863e82f7701db6568b492d755ad79a5fe797d59841e2e56d934",
+    "hr-agent-typecheck.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "kernel-build.txt": "4aa9a19c5ca3470c1dfaf52ddda072f6ebd960f67bb7dd3f1841a4df9deca0fa",
+    "kernel-tests.txt": "9fa375fdf875a63e718a4c630de0ab3c07d66b624cd810799411c36478f08d94",
+    "kernel-typecheck.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "local-runtime-build.txt": "d7706ece78b24aee7da9bb8709c65c6bd9d3f699435763bfa6aa8539ae05ee7d",
+    "local-runtime-tests.txt": "633ae2d08ef5c74f1a95dfdf8dcd323721898f5156dcd616c69eaa6ab079c778",
+    "local-runtime-typecheck.txt": "fb7287f56ba19f8a3eedacd73504c746ce90b82777082f464aaf04f66b8681f5",
+    "multi-runtime-build.txt": "8337ca82b5d4d9d749280d3154bdff2a12a34d45de0b9c9d6e3b88b1b6f6a19a",
+    "multi-runtime-contract-tests.txt": "46ef2bcde5c15dca33026bae560fb3c6acbfd560cad2fd6deb6c523a247904fe",
+    "multi-runtime-local-deployment-tests.txt": "4f32722621ae356c1e9b4497d1f48ad3dba56a1c03a36284663b0a0217a86cd6",
+    "os-sandbox-tests.txt": "8ca566fa426db43c33cf4d5ae36648e41393b0c872938f88ff00a4aacc16c029",
+    "report-agent-typecheck.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "review-tests.txt": "f7853761114b2c2057a9e442960968ec7227e38b9b2547b5053ed056d0031cd7",
+    "unit-tests.txt": "341a90aec36b3de83cb3f46bebcf6c125c4b38a785994aa0af8da66e4d65da57"
+  }
+}

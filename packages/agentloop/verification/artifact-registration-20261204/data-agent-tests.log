@@ -1,0 +1,19 @@
+✔ artifact bundle preserves all committed files via live scoped reader (11.629625ms)
+✔ artifact bundle preserves all committed files via history scoped reader (6.682959ms)
+✔ artifact bundle rejects incomplete, empty, changed and oversized deliveries (0.614375ms)
+✔ registered files bundle independently of Run running (2.156458ms)
+✔ registered files bundle independently of Run failed (1.95975ms)
+✔ registered files bundle independently of Run cancelled (1.021542ms)
+✔ stream artifact remains readable before terminal SQL projection and before archive projection (5.091792ms)
+✔ partial archive projection keeps remaining stream identities usable (0.858042ms)
+✔ archive corruption, version ambiguity and descriptor conflicts never use live content (2.633625ms)
+✔ pending artifacts require an owner-scoped Run and exact artifact identity (0.732041ms)
+✔ completed history row without artifact descriptors must not return Artifact 404 (0.441417ms)
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 375.857167

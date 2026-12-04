@@ -1,0 +1,2605 @@
+--- /dev/null
++++ b/docs/data-agent-context-observation-integration-20261204.md
+@@ -0,0 +1,167 @@
++# Data Agent 后续接入：上下文保真与观察身份
++
++本轮只修改 AgentLoop 源码；未修改 Data Agent 业务代码、安装包、历史 Run、连接或数据库配置。下面是后续应用接入任务，不代表已经安装或修复历史 Run `260019cb-7a4b-4334-a1e5-4d81c64f77fd`。
++
++## 当前内核提供的能力
++
++- 完整有限命令结果优先进入压缩输入，`evidenceReceipt` 只有 kinds 时不会把实际值替换成零事实 ledger。
++- `agentloop.skillExecutors/v2` 保持可用；v3 可在 action 上增加 `observation` 声明。
++- `RunService` 新增可选 `skillObservationAdapters`。宿主注册的适配器规范化有效参数、选择真实文件输入范围、绑定当前来源及权限；模型不能提交 key。
++- Runtime 在执行前捕获依赖，在执行后核对内容及文件变更 fence；只有可核对的选择才得到 `agentloop.observationIdentity/v1`。
++- 工作集、评估证据、进展、事件恢复使用同一观察签名及 `agentloop.observationView/v1`。调用 Result ID 始终独立，发布和采集 lineage 单独保留。
++- Runtime 不建立查询缓存或 TTL，不跳过命令，也不把观察签名当副作用幂等键。原查询生产者继续负责是否访问来源、复用旧结果及物化新文件。
++
++## 1. 安装顺序与兼容边界
++
++先接入新内核，再启用 manifest v3。旧内核的严格 parser 会拒绝 v3；不要提前只改 manifest。安装、重启和真实 Run 不在本轮范围内。
++
++保留 `execute` 的现有工具参数、执行器、Python Worker、场景与输出策略，以及 `effect: write` / `replayPolicy: never`。写入输出文件不等于可安全跳过或重放原命令。保留普通 `evidenceInput` 的溯源声明；不要为身份治理增加 `computationInputs` 或要求 SQL 查询伪造 `agentloop.commandComputation/v1`。
++
++迁移只影响新采集：旧事件、旧 payload 和 Result ID 不重写，也不补造旧依赖版本。旧 Run 可以读回和审计，但不能凭新代码推定旧观察身份已完整。
++
++## 2. execute 的参数角色
++
++当前应用的 action 为 `data-access/execute`，参数为 `scenario-id`、`request-json`、`query-plan`、`output`。将根 schema 升为 `agentloop.skillExecutors/v3`，在该 action 增加以下声明；其余 action 可暂时保持原协议、不声明观察身份。
++
++```json
++{
++  "schema": "agentloop.observationRecipe/v1",
++  "capability": "data-agent.readonly-execute",
++  "source": { "id": "data-agent.scenario-source", "version": "unknown" },
++  "semanticInputs": ["scenario-id", "request-json"],
++  "dependencyInputs": ["query-plan"],
++  "publicationInputs": ["output"],
++  "selections": [
++    { "role": "value", "pointer": "/stdout", "encoding": "json-string", "select": "/observation/dataset" },
++    { "role": "scope", "pointer": "/stdout", "encoding": "json-string", "select": "/observation/scope" },
++    { "role": "completeness", "pointer": "/stdout", "encoding": "json-string", "select": "/observation/completeness" },
++    { "role": "status", "pointer": "/stdout", "encoding": "json-string", "select": "/observation/status" },
++    { "role": "caveats", "pointer": "/stdout", "encoding": "json-string", "select": "/observation/caveats" }
++  ],
++  "acquisition": {
++    "kind": { "pointer": "/stdout", "encoding": "json-string", "select": "/observation/acquisition/kind" },
++    "origin": { "pointer": "/stdout", "encoding": "json-string", "select": "/observation/acquisition/origin" },
++    "collectedAt": { "pointer": "/stdout", "encoding": "json-string", "select": "/observation/acquisition/collectedAt" }
++  }
++}
++```
++
++`/observation/...` 是应用后续要产出的中立视图示例，不是当前 stdout 已有字段。不要直接将这份声明贴到旧生产者上；缺少选择时 Runtime 保留真实命令结果，但标为 `integrity: unknown`。
++
++每个 action input 必须恰好分配一个角色。字段名不产生任何特殊语义：只有这里显式声明的 `output` 被当作发布参数。导出格式、选列、LIMIT、期间、实体、筛选、来源与输出限制仍是有效输入。其他写工具的 `path` 不会被全局剔除。
++
++## 3. 注册领域规范化适配器
++
++在 `src/agent.ts` 已有 `new RunService({...})` 配置点增加 `skillObservationAdapters`。下面展示内核 API 的准确形状；`normalizeExecute` 和 `currentScenarioIdentity` 由 Data Agent 实现，不能把模型提供的摘要/key 直接传入。
++
++```ts
++import type { SkillObservationAdapterRegistration } from '@zhujun/agentloop';
++
++const executeObservation: SkillObservationAdapterRegistration = {
++  skillName: 'data-analysis',
++  executorId: 'data-access',
++  actionId: 'execute',
++  version: 'data-agent.execute-identity/v1',
++  async resolve({ context, parameters, readInput }) {
++    const requestArgument = String(parameters['request-json']);
++    const requestIsFile = requestArgument.startsWith('@workspace/');
++    const request = requestIsFile
++      ? JSON.parse(await readInput(requestArgument))
++      : JSON.parse(requestArgument);
++    const planPath = String(parameters['query-plan']);
++    const planDocument = JSON.parse(await readInput(planPath));
++
++    // 复用应用自己的 SQL、参数、计划及绑定规范化逻辑。
++    // 返回规范化值和实际消费的 context 范围，不返回任意哈希。
++    const effective = normalizeExecute(request, planDocument);
++    const source = currentScenarioIdentity(context.grant, parameters['scenario-id']);
++    return {
++      arguments: effective.request,
++      sourceScope: source,
++      dependencies: [
++        ...effective.planPointers.map(pointer => ({ path: planPath, selection: { pointer } })),
++        ...(requestIsFile ? effective.requestInputPointers.map(pointer => ({
++          path: requestArgument, selection: { pointer },
++        })) : []),
++      ],
++    };
++  },
++};
++
++new RunService({
++  // ...现有配置
++  skillObservationAdapters: [executeObservation],
++});
++```
++
++具体要求：
++
++1. `effective.request` 保留实际 SQL、参数类型及顺序、选列/别名、范围和有效限制；沿用现有安全解析及规范化，不新增内核 SQL 等价规则。
++2. 排除 rationale、query_ref、调用序号、`@e` 别名和临时输出名；但先确认这些字段确实不影响执行、授权或结果限制。使用可信绑定核对当前参数，不能靠排除字段跳过既有策略。
++3. `request-json` 是文件时，`readInput` 会走当前执行器的授权读取及前后版本核对；读过的文件默认进入真实依赖。需要只绑定其中某个 JSON 范围时，可在 `dependencies` 中为同一路径明确给出 `selection`。不能只把字符串路径放进有效参数却遗漏它的字节依赖。
++   对文件中不参与计算的 rationale/query_ref，也要用覆盖真实消费字段的 `requestInputPointers` 分开选择；只规范化 arguments、仍捕获整份含调用元数据的文件，会继续使相同请求保守失效。
++4. `query-plan` 的声明依赖不会被适配器遗漏掉：未选择范围时捕获整个文件；声明对应路径的选择后捕获选中原值的哈希和字节数。选择必须覆盖执行实际使用的全部内容。批量上下文里无关项的变动不应成为另一条查询的输入。
++5. `sourceScope` 来自服务器当前可信场景，包括不含凭据的真实来源身份、当前授权/行列约束、目录及定义版本、输出限制和必要规则版本。缺少源版本时写 `unknown`，不能用缓存生成时间代替数据库版本。不要放入 token、密码、连接串或其他秘密。
++6. Runtime 总是额外绑定 actor 和 Run；Plan/Step 名称属于审计 lineage，不作为数据版本。该身份不增加 Result 读取权限，不代替跨叶 binding/handoff。
++7. 参数规范化、来源策略或范围选择规则变动时升级注册 `version`；实现身份还保守包含完整 Skill 包 hash。单纯提示词改动可能保守使旧身份失效，不宣称可以精确分离全部实现依赖。
++
++`readInput` 用于捕获时的领域规范化；禁止为身份生成新增模型调用、数据库访问或独立缓存。当前权限与既有 ToolExecutionPlugin/preflight 每次仍然执行。
++
++## 4. 生产者输出与缓存来源
++
++在已经保存的命令 stdout 中输出可核对的中立观察，使用原始数据构造，不能从提示词或后续总结补造：
++
++```json
++{
++  "observation": {
++    "dataset": { "row_count": 0, "rows": [] },
++    "scope": {
++      "source_id": "opaque-source-identity",
++      "source_version": "unknown",
++      "effective_selection": { "entity": "bound-entity", "period": "bound-period" }
++    },
++    "completeness": {
++      "dataset_complete": true,
++      "returned_range": { "offset": 0, "count": 0 },
++      "query_scope": "the effective bounded request"
++    },
++    "status": "empty",
++    "caveats": [],
++    "acquisition": {
++      "kind": "reuse",
++      "origin": "the-original-acquisition-query-id",
++      "collectedAt": "the-original-acquisition-time"
++    }
++  }
++}
++```
++
++- `kind` 的协议值为 `fresh` / `reuse` / `unknown`。缓存复用保持原采集 ID 与原时间；新发布回执/输出文件/新 query_id 放在观察之外，不改写 origin。
++- 复用时由现有查询缓存物化新的已授权输出，不能为了复制文件重新访问数据库。TTL 到期只改变生产者是否允许复用；真正刷新可以产生新的采集 ID，同值刷新不自动成为业务进展。
++- 如任务确实需要新的时点证明，再明确声明 `role: freshness` 的选择。否则采集时间只保留在审计中，不进入数据签名。
++- `0 行`、`[null]`、数字 `0`、错误、源截断、有限 LIMIT 和分页分别表达。空集是合法成功观察，不以找到非空供应商为验收。
++- 选中的 scope、完整性、status 与 caveats 必须来自相同保存输出；不要把完整性只放在被排除的回执外层。
++- 大结果可以只呈现明确的切片，但必须保留完整源 Result/保存文件、选择范围、下一页与缺口。模型预览截断不等于源截断。压缩模型没有读工具，不能假设它会补读未传入的原文。
++- stdout 是 JSON 字符串流；`pointer: /stdout` 后通过显式 `encoding: json-string` 再选择 `/observation/...`。`/stdout/observation` 不能穿透字符串。Runtime 使用原始 JSON 词法片段，保留大整数、NULL、空数组和文本原值。
++
++不要要求所有其他生产者改造为这个 envelope；该投影只是 Data Agent 接入生产者选择的一种实现。
++
++## 5. 后续接入验收清单
++
++先做确定性测试，再安装/重启，再跑真实业务 Run，分阶段记录：
++
++1. 同一 SQL、参数、实际 context、来源和权限，输出名 check3 → check4，无关文件 62 → 65：requestKey 和观察 signature 相同；每次 resultId、发布目标及调用审计独立。`runtime.observation_lineage.reusedFrom` 指向 Run 内已知的原 Result；Run 外缓存只保留真实外部 origin，不补造 Result 引用。
++2. 修改消费字节、选中 context、参数类型/顺序、选列、实体、期间、目录版本、来源或授权约束：产生新请求或新观察；输入在执行中被改写后恢复也不能获得完整身份。
++3. 核对执行模型、压缩输入、评估与恢复的相同 selector：空集、聚合数字、NULL 和大整数原值一致。`priorMatchingSuccess` 只是导航，不是自动执行复用/重试许可。
++4. 重复发布只呈现一份观察，不增加独立证明、不重置证据缺口。需要新观察的旧评估不能被改写解释绕过；既有事实足以修正解释时可以直接继续综合评估，不要求新 SQL。
++5. 持续无条件重复取证会进入已有综合/评估/恢复边界；新条件、输入或必要 freshness 证明仍可继续。
++6. 重启重建、Step 修订、不同用户/Run/叶节点权限继续通过；不能从相同 hash 推断跨叶已授权。
++7. 旧 v2 普通 evidenceInput 仍然运行，不触发 computation envelope；导出、登记、预览、下载保持现有契约。
++
++本轮已有内核中性生产者、真实命令与 Result 持久化测试可直接参考：
++
++- `packages/agentloop/examples/observation-producer/`（测试使用同一脚本；`fixture-node` 由宿主映射为 Node 可执行文件）。
++- `packages/agentloop/tests/observation-producer-fixture.ts`。
++- `packages/agentloop/tests/context-observation-identity.test.ts`，含可信规范化与 JSON 范围依赖示例。
++
++本轮临时解析覆盖只验证新内核的消费兼容性，没有把 v3 观察生产者接到 Data Agent。完整收益必须等待上述应用接入；不要将离线字节/身份回归通过写成原业务 Run 或生产验收通过。
+--- /dev/null
++++ b/docs/kernel-context-observation-identity-20261204.md
+@@ -0,0 +1,108 @@
++# 内核交付：压缩事实保真与请求／观察身份
++
++## 错误边界与恢复的契约
++
++首个确定性保真损失点是 `context-assembler.serializeForSummary`：完整 command stdout 进入执行视图后，压缩序列化改用 `structuredToolEvidenceLedger`。只带 evidenceKinds 的回执被编码为 `factCount: 0`，原有空数组与聚合值没有进入压缩模型输入。原始 Result 存在并不能证明该边界保真。
++
++另一项失败贯穿请求/观察基础：`actionKey` 将全工作区版本混入匹配，`semanticObservationFact` 和当前决策基础对传输 envelope 求摘要。输出文件、query_id、计时及新增支持文件会制造“新依据”。提供的原包离线 probe 已证明 check3/check4 的 SQL、参数、dataset 和 reused origin 一致，只有统一输出与 62 → 65 的工作区版本后旧 key 才相同。
++
++本轮恢复的契约：当前精确证据来自同一个不可变 Result 及确定性选择，值、来源、范围、完整性和状态跨执行、压缩、评估和恢复保持一致。复用/发布不增加独立观察；真实输入、来源、授权、范围或必要时点证明变化能够正常推进。
++
++## 定稿的数据流
++
++```text
++不可变 manifest v3 + 宿主注册/版本化领域适配器
++  → 既有 ToolRegistry 解析、权限、插件、Skill activation、preflight
++  → 当前有效参数 + 授权输入文件/JSON范围 + 来源/权限/限制
++  → 执行前内容捕获与 capture fence
++  → 原 Skill → 原 command/Host runner → 完整 stdout/Result
++  → 执行后核对依赖/范围/当前规则
++  → 从保存输出按显式 selector 选择、核对并计算身份
++  → 既有 Action/Runtime Result 提交 + tool events + 采集/发布 lineage
++  → working set / decision basis / observation basis / progress
++  → 共用 observationView → execution / compaction / assessment / recovery
++```
++
++不新增事实数据库、记忆 Agent、审核模型、Runtime 查询缓存或 TTL。
++
++| 身份 | 实现与含义 |
++| --- | --- |
++| 调用 | 原 action/toolCallId 与独立 resultId，不合并执行或效果审计 |
++| 请求 | `requestKey`：稳定 Skill/能力身份、recipe/实现版本、有效参数、真实依赖内容和选择、来源/当前限制，加 actor/Run |
++| 观察 | `signature`：请求身份加保存输出中 value/scope/completeness/status/caveats 的精确词法片段摘要；必要 freshness 可显式选择 |
++| 发布 | 单独的 publication 目标/签名；不进入请求/数据签名 |
++| 采集 | fresh/reuse/unknown、原始 origin/collectedAt；同值刷新保留新采集审计，默认不增加独立数据证明 |
++
++文件 fence 记录 inode、size、mtime/ctime，用于捕获/执行中的变化检测；它不进入内容等价身份。改写并恢复同字节仍拒绝本次完整身份；不同调用之间重新写入相同字节不会被冒充为数据变化。JSON 范围依赖仅对选择的原值求摘要；完整文件 fence 仍用于执行期间一致性核对。
++
++来源或选择不能核对、命令取消/超时/截断/失败时保留原 Result 与效果，不给出 verified 身份，也不为身份失败抛出促使已执行命令重放的错误。旧工具缺少声明时仍执行原协议；身份未知，不猜自动复用。旧记录不补造依赖和采集版本。
++
++## 消费点与兼容措施
++
++| 路径 | 改动 |
++| --- | --- |
++| `observation-identity.ts` | 通用版本化契约、可信执行包装、词法 JSON 选择、JSON 字符串显式解码、统一精确观察视图、成功观察判定 |
++| `skill-execution-manifest.ts` | v2 原严格协议保留；v3 opt-in 角色声明；所有参数恰好分配角色；选择与 acquisition 严格解析/冻结 |
++| `skill-action-tools.ts` | 稳定能力身份；不可变包核对；宿主规范化适配器绑定；实际文件/范围捕获；发布参数分离；普通溯源与计算声明继续分离 |
++| `tool-registry.ts` / `computer-tools.ts` / `computer-executor.ts` | 保留既有权限、激活、插件、执行前检查；授权输入读取与内容/fence 捕获；模型/返回 envelope 不能自行声明可信身份 |
++| `decision-working-set.ts` | verified 请求用于 priorMatchingSuccess；观察事实不再哈希发布 envelope；独立 observationBasisDigest；旧无声明匹配仅保留原保守导航，非可复用身份 |
++| `current-evidence.ts` | 同签名观察物化一次，保留出现次数及首/末调用、采集与发布 lineage；完整调用链留在事件/历史；范围/状态改变不归并 |
++| `current-decision-view.ts` | decisionToolFacts 使用同一观察身份；非正式支持文件不改变观察生产者的决策产品基础；正式产品、检查和交付保留原语义 |
++| `decision-evidence-projection.ts` | 评估采用同一精确视图；重复观察呈现一次并保留调用别名；完整服务器证据账本不裁掉 |
++| `execution-progress.ts` | 新观察与正式产品进展分别判断；重复观察、缓存文件和回执不重置观察进展；旧文件产品编辑仍按原工作产品契约保留 |
++| `agent-loop.ts` | 传输并提交身份与 lineage；new_observation 缺口比较独立观察基础，解释修正仍可继续；重复取证转综合，综合状态下仍重复则进入已有评估/恢复边界，无固定查询次数阈值 |
++| `committed-decision-records.ts` / `recovery-transcript.ts` | 从已提交事件重建相同身份与当前证据；保留综合状态与观察拒绝基础；旧拒绝记录仍按旧 decision basis 读取 |
++| `context-assembler.ts` / `command-result-projection.ts` | 完整小命令结果先于 ledger；declared 观察共用相同视图；大视图明确读取缺口；ledger 为 reference-only；无效或不缩短的失败缩减不重复相同输入；失败不替换旧完整状态 |
++| `contracts.ts` / `index.ts` / `run-service.ts` | 公开可选类型/注册入口，现有工具参数与 Result v1 唯一性不变；不更改数据库 schema 或旧 payload |
++
++`workProductVersions` 仍服务既有模型项的版本核对及旧无声明调用的保守导航，不再成为新 verified 请求的计算依赖。只有已证明的实际依赖进入新请求身份。它不会为旧声明缺失的执行推导可复用性。
++
++失败熔断仍使用原操作/失败指纹及效果保护；观察身份不替代 unsafe 命令的重放边界。普通 write_file 的目标路径、导出格式、选列和交付目标不会被全局忽略。产物登记、预览、下载及 Result 读取权限保持原路径。
++
++## 旧失败与新通过证据
++
++最小压缩回归先在修改前执行并失败，见 `verification/context-observation-20261204/before-tests.txt`：空集 fixture 的 dataset/row_count/rows 没有进入实际压缩 invocation。修复后同测试通过，并覆盖 TOTAL_LINES=201963、MATCHED_LINES=201839。
++
++新增 `context-observation-identity.test.ts` 已进入正式 kernel 测试清单，使用同目录测试辅助生产者及 `examples/observation-producer` 的同一脚本，经真实具名 Skill → command → Action/Runtime Result 持久化 → events → 恢复/Context/Assessment：
++
++- 空集、NULL、0、聚合数字、大整数、文本、分页/有限结果与大视图缺口。
++- 输出名改变及无关文件 62 → 65：请求/观察一致，调用和 Result ID 独立，发布可追溯。
++- priorMatchingSuccess、当前证据归并、语义/观察基础、进展、Assessment、事件重放一致。
++- 实际输入字节/选择/参数/选列/期间/来源版本/权限变化；执行中变更及改写后恢复；相同字节的新文件版本。
++- 原缓存采集关系；同值真刷新；显式 freshness；不同来源/用户/Run 的相同空集不合并。
++- 需要新观察的拒绝不被重复发布/改写解释绕过；既有事实足以修正解释时可以直接评估；真实新输入恢复推进。
++- 综合要求被持续忽略时进入复核/恢复，无固定两/三次查询限制。
++- 缺声明工具不自动跳过写操作；Result ID 相同数据不扩大其他用户、Run 或叶节点读取权限。
++- v2 兼容、严格 v3 parser、普通 evidenceInput 不转为 computation；正式文件读/登记和效果保护由相关既有回归覆盖。
++
++确定性实测（字符与估算 token，不是 Provider 计费或真实模型时延）：
++
++| 发布次数 | 独立观察 | 原始消息字符 | 执行模型输入字符 | 估算输入 token | 评估选中字符 | 压缩/失败缩减 |
++| --- | --- | --- | --- | --- | --- | --- |
++| 10 | 1 | 125,480 | 17,934 | 4,541 | 8,820 | 0 / 0 |
++| 16 | 1 | 204,032 | 17,939 | 4,543 | 8,820 | 0 / 0 |
++
++准确结果由测试 `OBSERVATION_INPUT_ACCOUNTING` 输出并存入验证目录，全部为离线确定性计量。另一个完整执行案例共 4 次业务决策模型调用、2 次观察调用、1 次独立观察、1 次 fresh 采集；独立强制压缩检查调用 1 次。未增加维护模型调用。
++
++## 验证边界与后续接入
++
++最终检查及基线比较保存在 `packages/agentloop/verification/context-observation-20261204/`。基线从任务开始时的 HEAD + 原有 dirty patch + 原有 untracked 源码/测试重建在临时目录；没有复位或覆盖用户工作区。
++
++完整套件存在任务开始前即能复现的失败，不能宣称全绿。最终结果、消费者限制、源码范围及精确命令见该目录 `report.json`。
++
++| 检查 | 结果与边界 |
++| --- | --- |
++| 聚焦回归 | 180 / 180 通过，其中新增身份/保真回归 16 项；包括实际 Runtime event store 持久化与恢复 |
++| 正式 unit 入口 | 554 / 579 通过，25 项失败与任务前基线相同；无新增失败 |
++| 正式 kernel 入口 | 887 / 935 通过，48 项失败与任务前基线相同；新增 16 项已进入清单且通过 |
++| OS 沙箱/具名 Skill 回归 | 外层沙箱之外运行，25 通过、2 平台项跳过；外层沙箱初始化失败另有原始日志 |
++| 内核 / Local Runtime / Desktop / Multi Runtime | 类型检查与构建通过；Data Agent、hr-agent、report-agent 对新导出类型的临时 paths 覆盖检查通过 |
++| Desktop 消费路径 | 228 / 228 通过，包含真实本机 HTTP、历史、会话、产物与 Run 流程；仅测试数据 |
++| Local Runtime 消费路径 | 126 / 127 通过；缺少预期 assessment 调用的 1 项已用任务前内核复现 |
++| Multi Runtime | 11 项共享契约通过；独立本地部署路径测试通过；云边界 2 项失败已在任务前源码复现 |
++| Data Agent 旧协议消费路径 | 临时解析覆盖下 38 / 40 通过；2 项 Python Worker stopped 的具名 Skill fixture 失败已用任务前内核复现；两波真实 Host/context fixture 通过 |
++| hr-agent / report-agent | 新内核类型检查通过，未运行应用关键流程，运行时兼容仍未验证 |
++
++完整套件失败主要落在已有 assessment/recovery/产物流程、迁移及外层沙箱环境；本任务没有通过改业务规划器、放宽验收或删除失败测试处理它们。消费方类型兼容不等于全部运行时流程已经验收。
++
++Data Agent 仅通过临时 Node 解析覆盖与类型 paths 指向本次构建，使用 `/tmp` 测试工作目录，没有修改其已安装 node_modules。其 v3 生产者接入尚未执行，详见 [Data Agent 后续接入说明](data-agent-context-observation-integration-20261204.md)。Desktop/Runtime 的编译与确定性消费测试不是安装、重启、真实模型 Run、业务数据库验证、生产发布或用户验收。本轮未打 tarball、未提交、未推送或部署。
+--- /dev/null
++++ b/packages/agentloop/examples/observation-producer/SKILL.md
+@@ -0,0 +1,5 @@
++---
++name: neutral-observer
++description: Acquire scoped neutral records
++---
++Use the declared execute interface.
+--- /dev/null
++++ b/packages/agentloop/examples/observation-producer/agentloop.executors.json
+@@ -0,0 +1,159 @@
++{
++  "schema": "agentloop.skillExecutors/v3",
++  "executors": [
++    {
++      "id": "records",
++      "description": "Neutral finite observations",
++      "command": "fixture-node",
++      "script": "scripts/observe.mjs",
++      "actions": [
++        {
++          "id": "execute",
++          "description": "Observe exact values and publish a selected file",
++          "effect": "read",
++          "replayPolicy": "safe",
++          "args": [
++            "{{request}}",
++            "{{source}}",
++            "{{output}}"
++          ],
++          "result": "Exact records with scope and coverage",
++          "inputs": [
++            {
++              "name": "request",
++              "required": true,
++              "serialization": "json",
++              "description": "Effective selection and limits",
++              "schema": {
++                "type": "object",
++                "additionalProperties": false,
++                "properties": {
++                  "entity": {
++                    "type": "string"
++                  },
++                  "period": {
++                    "type": "string"
++                  },
++                  "format": {
++                    "type": "string"
++                  },
++                  "sourceVersion": {
++                    "type": "string"
++                  },
++                  "authorizationScope": {
++                    "type": "string"
++                  },
++                  "note": {
++                    "type": "string"
++                  },
++                  "columns": {
++                    "type": "array",
++                    "items": {
++                      "type": "string"
++                    }
++                  },
++                  "limit": {
++                    "type": "integer"
++                  }
++                },
++                "required": [
++                  "entity",
++                  "period",
++                  "format",
++                  "sourceVersion",
++                  "authorizationScope",
++                  "columns",
++                  "limit"
++                ]
++              }
++            },
++            {
++              "name": "source",
++              "required": true,
++              "serialization": "text",
++              "description": "source",
++              "schema": {
++                "type": "string"
++              }
++            },
++            {
++              "name": "output",
++              "required": true,
++              "serialization": "text",
++              "description": "output",
++              "schema": {
++                "type": "string"
++              }
++            }
++          ],
++          "observation": {
++            "schema": "agentloop.observationRecipe/v1",
++            "capability": "neutral-records",
++            "source": {
++              "id": "neutral-catalog",
++              "version": "unknown"
++            },
++            "semanticInputs": [
++              "request"
++            ],
++            "dependencyInputs": [
++              "source"
++            ],
++            "publicationInputs": [
++              "output"
++            ],
++            "selections": [
++              {
++                "role": "value",
++                "pointer": "/stdout",
++                "encoding": "json-string",
++                "select": "/dataset"
++              },
++              {
++                "role": "scope",
++                "pointer": "/stdout",
++                "encoding": "json-string",
++                "select": "/scope"
++              },
++              {
++                "role": "completeness",
++                "pointer": "/stdout",
++                "encoding": "json-string",
++                "select": "/coverage"
++              },
++              {
++                "role": "status",
++                "pointer": "/stdout",
++                "encoding": "json-string",
++                "select": "/status"
++              },
++              {
++                "role": "caveats",
++                "pointer": "/stdout",
++                "encoding": "json-string",
++                "select": "/caveats"
++              }
++            ],
++            "acquisition": {
++              "kind": {
++                "pointer": "/stdout",
++                "encoding": "json-string",
++                "select": "/acquisition/kind"
++              },
++              "origin": {
++                "pointer": "/stdout",
++                "encoding": "json-string",
++                "select": "/acquisition/origin"
++              },
++              "collectedAt": {
++                "pointer": "/stdout",
++                "encoding": "json-string",
++                "select": "/acquisition/collectedAt"
++              }
++            }
++          }
++        }
++      ]
++    }
++  ]
++}
+--- /dev/null
++++ b/packages/agentloop/examples/observation-producer/scripts/observe.mjs
+@@ -0,0 +1,28 @@
++import fs from "node:fs";
++import path from "node:path";
++import { createHash, randomUUID } from "node:crypto";
++
++// Neutral producer example: an immutable local input stands in for a source.
++// Acquisition/cache policy belongs to this producer, never to Runtime identity.
++const [request, source, output] = process.argv.slice(2);
++const datasetText = fs.readFileSync(source, "utf8");
++JSON.parse(datasetText); // Validate syntax without reserializing numeric values.
++const cachePath = path.join(process.env.AGENTLOOP_WORKSPACE_ROOT, ".neutral-cache.json");
++const key = createHash("sha256").update(request + datasetText).digest("hex");
++let cached;
++try { cached = JSON.parse(fs.readFileSync(cachePath, "utf8")); } catch { /* No previous acquisition. */ }
++const reused = cached?.key === key;
++if (!reused) {
++  cached = { key, origin: randomUUID(), collectedAt: new Date().toISOString() };
++  fs.writeFileSync(cachePath, JSON.stringify(cached));
++}
++const acquisition = { kind: reused ? "reuse" : "fresh", origin: cached.origin, collectedAt: cached.collectedAt };
++const text = '{"dataset":' + datasetText
++  + ',"scope":' + request
++  + ',"coverage":{"sourceComplete":true,"range":"selected"},"status":"ok","caveats":[]'
++  + ',"acquisition":' + JSON.stringify(acquisition)
++  + ',"publicationId":' + JSON.stringify(randomUUID()) + '}';
++// Both fresh acquisition and reuse materialize the authorized publication.
++// The new file/call ID does not turn reused values into independent evidence.
++fs.writeFileSync(output, text);
++process.stdout.write(text);
+--- a/packages/agentloop/scripts/run-test-suite.mjs
++++ b/packages/agentloop/scripts/run-test-suite.mjs
+@@ -67,6 +67,7 @@
+     "tests/concurrency.test.ts",
+     "tests/tool-call-scheduling.test.ts",
+     "tests/context-assembler.test.ts",
++    "tests/context-observation-identity.test.ts",
+     "tests/execution-history-projection.test.ts",
+     "tests/decision-working-set.test.ts",
+     "tests/committed-decision-basis.test.ts",
+--- a/packages/agentloop/src/computer/computer-executor.ts
++++ b/packages/agentloop/src/computer/computer-executor.ts
+@@ -1888,6 +1888,35 @@
+     });
+   }
+ 
++  /** Captures only explicit authorized files; independent of computation envelopes. */
++  async captureInputDependencies(paths: readonly (string | ObservationInputReference)[]): Promise<readonly { path: string; sha256: string; bytes: number; captureFence: string; selection?: ObservationInputReference["selection"] }[]> {
++    return Promise.all(paths.map(async reference => {
++      const { path, selection } = typeof reference === "string" ? { path: reference, selection: undefined } : reference;
++      const resolved = await this.resolveReadablePath(commandEvidencePath(path));
++      const before = await fs.stat(resolved.absolutePath, { bigint: true });
++      if (!before.isFile()) throw badRequest(`immutable observation input must be a file: ${path}`);
++      const fence = (stat: typeof before) => [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
++      const selected = selection === undefined ? undefined : selectObservationText(await fs.readFile(resolved.absolutePath, "utf8"), selection);
++      if (selection !== undefined && selected === undefined) throw badRequest(`Observation dependency selection is absent: ${path}`);
++      const sha256 = selected === undefined ? await sha256File(resolved.absolutePath) : createHash("sha256").update(selected).digest("hex");
++      const after = await fs.stat(resolved.absolutePath, { bigint: true });
++      if (fence(before) !== fence(after)) throw badRequest(`Observation input changed while being captured: ${path}`);
++      return { path: resolved.workspacePath, sha256, bytes: selected === undefined ? Number(after.size) : Buffer.byteLength(selected),
++        captureFence: fence(after), ...(selection === undefined ? {} : { selection }) };
++    }));
++  }
++
++  async readObservationInput(path: string): Promise<{ text: string; dependency: Awaited<ReturnType<ComputerExecutor["captureInputDependencies"]>>[number] }> {
++    const [before] = await this.captureInputDependencies([path]);
++    const resolved = await this.resolveReadablePath(commandEvidencePath(path));
++    const text = await fs.readFile(resolved.absolutePath, "utf8");
++    const [after] = await this.captureInputDependencies([path]);
++    if (before!.captureFence !== after!.captureFence || createHash("sha256").update(text).digest("hex") !== before!.sha256) {
++      throw badRequest(`Observation input changed while normalizing: ${path}`);
++    }
++    return { text, dependency: before! };
++  }
++
+   private async captureCommandInputs(
+     inputs: readonly CommandComputationInput[],
+   ): Promise<readonly CapturedCommandComputationInput[]> {
+@@ -3157,3 +3186,4 @@
+   if (textReadable) { try { decoder.decode(); } catch { textReadable = false; } }
+   return { sha256: hash.digest("hex"), bytes, textReadable };
+ }
++import { selectObservationText, type ObservationInputReference } from "../runtime/observation-identity.ts";
+--- a/packages/agentloop/src/index.ts
++++ b/packages/agentloop/src/index.ts
+@@ -473,3 +473,6 @@
+ 
+ export { registeredArtifactRef, workspaceArtifactRef, assessmentArtifactFacts } from "./runtime/artifact-reference.ts";
+ export type { AssessmentArtifactFacts, AssessmentRegisteredArtifact } from "./runtime/artifact-reference.ts";
++export type { RuntimeObservation, ObservationSelector, ObservationSelection, ObservationDependency, ObservationRequest,
++  ToolObservationAdapter, SkillObservationRecipe, ObservationInputReference, SkillObservationAdapterRegistration } from "./runtime/observation-identity.ts";
++export { projectObservationResult } from "./runtime/observation-identity.ts";
+--- a/packages/agentloop/src/runtime/agent-loop.ts
++++ b/packages/agentloop/src/runtime/agent-loop.ts
+@@ -48,6 +48,7 @@
+   type ExecutionGuardResult,
+ } from "./execution-failure-guard.ts";
+ import { materialProgressFromToolEvidence } from "./execution-progress.ts";
++import { parseRuntimeObservation, successfulObservation, observationHash } from "./observation-identity.ts";
+ import {
+   DefaultStepExecutionStrategy,
+   projectLoopStepFrameForPrompt,
+@@ -143,7 +144,7 @@
+   /** Source-backed facts and delivery require Agent synthesis within their owned scope. */
+   readonly requireStructuredCandidateSynthesis?: boolean;
+   /** Durable rejection decisions for this same Step, restored on recovery. */
+-  readonly initialCandidateRejections?: readonly { readonly output: string; readonly feedback: string; readonly decisionBasisDigest?: string }[];
++  readonly initialCandidateRejections?: readonly { readonly output: string; readonly feedback: string; readonly decisionBasisDigest?: string; readonly observationBasisDigest?: string }[];
+   readonly convergencePrompt?: string;
+   readonly convergenceMaxOutputTokens?: number;
+   readonly shouldConvergeAfterToolStep?: (
+@@ -224,6 +225,7 @@
+   | { readonly kind: "blocked"; readonly call: ModelToolCall; readonly message: string; readonly guard: ExecutionGuardResult };
+ 
+ interface ToolOutcome {
++  readonly runtimeObservation?: AgentLoopToolEvidence["runtimeObservation"];
+   readonly call: ModelToolCall;
+   readonly content: string;
+   readonly invocationStatus: ToolInvocationStatus;
+@@ -401,6 +403,7 @@
+   executionFailure?: ExecutionGuardResult,
+ ): AgentLoopToolEvidence {
+   const base: AgentLoopToolEvidence = {
++    ...(outcome.runtimeObservation === undefined ? {} : { runtimeObservation: outcome.runtimeObservation }),
+     toolCallId: outcome.call.id,
+     toolName: operationName,
+     ...(operationName === outcome.call.name ? {} : { invokedToolName: outcome.call.name }),
+@@ -435,7 +438,19 @@
+   emit: RuntimeEventSink,
+   step: number,
+   evidence: AgentLoopToolEvidence,
++  previous: readonly AgentLoopToolEvidence[] = [],
+ ): Promise<void> {
++  const identity = successfulObservation(evidence);
++  if (identity) {
++    const original = identity.acquisition?.kind !== "reuse" ? undefined : previous.find(item => item.toolCallId !== evidence.toolCallId
++      && successfulObservation(item)?.signature === identity.signature
++      && item.runtimeObservation?.acquisition?.origin === identity.acquisition?.origin);
++    await emit({ type: "runtime.observation_lineage", data: {
++      schema: "agentloop.observationLineage/v1", step, toolCallId: evidence.toolCallId, resultRef: evidence.resultRef,
++      requestKey: identity.requestKey, signature: identity.signature, acquisition: identity.acquisition, publication: identity.publication,
++      ...(original ? { reusedFrom: { toolCallId: original.toolCallId, resultRef: original.resultRef } } : {}),
++    } });
++  }
+   if ((evidence.admittedEvidenceKinds?.length ?? 0) === 0) return;
+   await emit({
+     type: "runtime.evidence_facts_committed",
+@@ -641,6 +656,7 @@
+   let rejectedUnassessableCandidates = 0;
+   let rejectedCandidateIdentity: string | undefined;
+   let rejectedEvidenceBasis: string | undefined;
++  let rejectedEvidenceUsesObservationBasis = false;
+   let evidenceProgressBoundary: CandidateCompletionEvaluation["failedBoundary"];
+   let evidenceProgressFeedback: string | undefined;
+   let pendingCandidateRepairDirective: string | undefined;
+@@ -804,6 +820,8 @@
+   let computationRewriteTurns = 0;
+   let stalled = false;
+   let requestedConvergenceReason: string | undefined;
++  let observationSynthesisBasis = [...(options.initialWorkProductEvents ?? [])].reverse()
++    .find(event => event.type === "runtime.observation_synthesis_requested")?.data.observationBasisDigest;
+   const duplicateAcceptanceSteps = new Map<string, number>();
+   const currentLimit = (): number =>
+     currentHardLimit(options.maxSteps, graceSteps, grantedCandidateRepairGraceSteps, grantedFinalConvergenceGraceSteps);
+@@ -828,7 +846,8 @@
+   if (recoveredRejection !== undefined) {
+     const context = options.currentDecisionContext?.();
+     const gap = context?.canonicalState.gaps.find(gap => gap.status === "open" && gap.stepId === context.stepId);
+-    rejectedEvidenceBasis = recoveredRejection.decisionBasisDigest;
++    rejectedEvidenceBasis = recoveredRejection.observationBasisDigest ?? recoveredRejection.decisionBasisDigest;
++    rejectedEvidenceUsesObservationBasis = recoveredRejection.observationBasisDigest !== undefined;
+     evidenceProgressFeedback = recoveredRejection.feedback;
+     if (gap?.stepId !== undefined) evidenceProgressBoundary = {
+       stepId: gap.stepId, missingEvidenceKinds: gap.missingEvidenceKinds,
+@@ -891,6 +910,7 @@
+       ...context,
+       projectedToolEvidence: contextAssembler.selectAssessmentEvidence(context.toolEvidence, requiredToolCallIds),
+       decisionBasisDigest,
++      observationBasisDigest: contextAssembler.decisionWorkingSet?.observationBasisDigest,
+       currentDecisionView,
+       fullDecisionView,
+       decisionWorkingSet: contextAssembler.decisionWorkingSet,
+@@ -909,7 +929,8 @@
+     })).digest("hex");
+     // A wording change can repair synthesis, but cannot supply a missing
+     // observation. Only gate gaps that Assessment declared evidence-dependent.
+-    if ((rejectedEvidenceBasis !== undefined && assessmentContext.decisionBasisDigest === rejectedEvidenceBasis)
++    if ((rejectedEvidenceBasis !== undefined && (rejectedEvidenceUsesObservationBasis
++      ? assessmentContext.observationBasisDigest : assessmentContext.decisionBasisDigest) === rejectedEvidenceBasis)
+       || (rejectedCandidateIdentity !== undefined && candidateIdentity === rejectedCandidateIdentity)) {
+       const feedback = evidenceProgressFeedback
+         ?? "This gap requires a changed observation or condition. Rewriting the candidate cannot resolve it.";
+@@ -951,9 +972,10 @@
+     }
+     if (!evaluation.approved && evaluation.requiresEvidenceProgress === true) {
+       rejectedCandidateIdentity = candidateIdentity;
++      rejectedEvidenceUsesObservationBasis = assessmentContext.observationBasisDigest !== undefined;
+       rejectedEvidenceBasis = evaluation.failedBoundary?.repairPrerequisite === "new_observation"
+         || (evaluation.failedBoundary?.missingEvidenceKinds.length ?? 0) > 0
+-        ? assessmentContext.decisionBasisDigest : undefined;
++        ? assessmentContext.observationBasisDigest ?? assessmentContext.decisionBasisDigest : undefined;
+       evidenceProgressBoundary = evaluation.failedBoundary;
+       evidenceProgressFeedback = evaluation.feedback;
+     } else {
+@@ -1105,7 +1127,8 @@
+     await emit({
+       type: evaluation.approved ? "candidate.approved" : "candidate.rejected",
+       data: { step: input.step, output: input.output, feedback: evaluation.feedback,
+-        ...(rejectedEvidenceBasis === undefined ? {} : { decisionBasisDigest: rejectedEvidenceBasis }) },
++        ...(rejectedEvidenceBasis === undefined ? {} : rejectedEvidenceUsesObservationBasis
++          ? { observationBasisDigest: rejectedEvidenceBasis } : { decisionBasisDigest: rejectedEvidenceBasis }) },
+     });
+     if (evaluation.approved) {
+       await emit({ type: "loop.completed", data: { step: input.step, output: input.output } });
+@@ -1653,18 +1676,19 @@
+           ...(outcome.resultRef === undefined ? {} : { resultRef: outcome.resultRef.resultId }),
+           recoverableRead: outcome.recoverableReadError,
+           userCancelled: false,
+-          materialProgress: materialProgressFromToolEvidence(provisionalEvidence),
++          materialProgress: materialProgressFromToolEvidence(provisionalEvidence, toolEvidence),
+         }));
+         await emitExecutionGuardObservation(emit, step, outcome, guardResult);
+         const evidence = toolEvidenceFromOutcome(outcome, options.progressPolicy, options.tools.operationNameOf(outcome.call.name), guardResult);
+         toolEvidence.push(evidence);
+-        await emitCommittedEvidenceFacts(emit, step, evidence);
++        await emitCommittedEvidenceFacts(emit, step, evidence, toolEvidence);
+         messages.push({ role: "assistant", content: "", toolCalls: [automaticAcceptance.call] });
+         messages.push({
+           role: "tool",
+           toolCallId: automaticAcceptance.call.id,
+           name: automaticAcceptance.call.name,
+           content: outcome.content,
++          ...(outcome.runtimeObservation === undefined ? {} : { runtimeObservation: outcome.runtimeObservation }),
+           isError: outcome.isError,
+         });
+         await emit({
+@@ -2071,7 +2095,8 @@
+       await emit({
+         type: evaluation.approved ? "candidate.approved" : "candidate.rejected",
+         data: { step, output: response.content, feedback: evaluation.feedback,
+-          ...(rejectedEvidenceBasis === undefined ? {} : { decisionBasisDigest: rejectedEvidenceBasis }) },
++          ...(rejectedEvidenceBasis === undefined ? {} : rejectedEvidenceUsesObservationBasis
++            ? { observationBasisDigest: rejectedEvidenceBasis } : { decisionBasisDigest: rejectedEvidenceBasis }) },
+       });
+       if (evaluation.approved) {
+         await emit({ type: "loop.completed", data: { step, output: response.content } });
+@@ -2354,20 +2379,21 @@
+         ...(outcome.resultRef === undefined ? {} : { resultRef: outcome.resultRef.resultId }),
+         recoverableRead: outcome.recoverableReadError,
+         userCancelled: false,
+-        materialProgress: materialProgressFromToolEvidence(provisionalEvidence),
++        materialProgress: materialProgressFromToolEvidence(provisionalEvidence, toolEvidence),
+       }));
+       if (guardResult !== undefined) latestExecutionGuardResults.push(guardResult);
+       await emitExecutionGuardObservation(emit, step, outcome, guardResult);
+       const evidence = toolEvidenceFromOutcome(outcome, options.progressPolicy, options.tools.operationNameOf(outcome.call.name), guardResult);
+       toolEvidence.push(evidence);
+       latestToolEvidence.push(evidence);
+-      await emitCommittedEvidenceFacts(emit, step, evidence);
++      await emitCommittedEvidenceFacts(emit, step, evidence, toolEvidence);
+       if (replayableToolCallIds.has(outcome.call.id)) {
+         messages.push({
+           role: "tool",
+           toolCallId: outcome.call.id,
+           name: outcome.call.name,
+           content: outcome.content,
++          ...(outcome.runtimeObservation === undefined ? {} : { runtimeObservation: outcome.runtimeObservation }),
+           isError: outcome.isError,
+           executionOutcome: { invocationStatus: evidence.invocationStatus, operationStatus: evidence.operationStatus,
+             failurePhase: evidence.failurePhase, exitCode: evidence.exitCode },
+@@ -2491,6 +2517,40 @@
+         });
+       }
+       contextAssembler.setRuntimeDirective(executionFailureDirective(selected));
++    }
++
++    const earlierEvidence = toolEvidence.slice(0, toolEvidence.length - latestToolEvidence.length);
++    const repeatedObservations = latestToolEvidence.length > 0 && latestToolEvidence.every(item => {
++      const identity = successfulObservation(item);
++      return !item.isError && item.operationStatus === "succeeded" && identity
++        && earlierEvidence.some(prior => successfulObservation(prior)?.signature === identity.signature)
++        && !materialProgressFromToolEvidence(item, earlierEvidence);
++    });
++    if (repeatedObservations) {
++      const basis = observationHash([...new Set(toolEvidence.flatMap(item => {
++        const identity = successfulObservation(item);
++        return identity ? [identity.signature] : [];
++      }))].sort());
++      const originals = latestToolEvidence.map(item => earlierEvidence.find(prior =>
++        successfulObservation(prior)?.signature === successfulObservation(item)?.signature)!)
++        .map(item => ({ toolCallId: item.toolCallId, resultRef: item.resultRef }));
++      if (observationSynthesisBasis === basis) {
++        if (options.currentDecisionContext !== undefined) {
++          const completion = await reviewStalledWork(step, "unchanged_observation_after_synthesis_request");
++          if (completion !== undefined) return completion;
++          continue;
++        }
++        throw new AppError("STEP_NOT_COMPLETED", "Unchanged acquisition did not address the synthesis request; review existing evidence and the unresolved gap", 422,
++          { reason: "unchanged_observation_after_synthesis_request", repairExhausted: true, reusableEvidenceRefs: originals });
++      }
++      observationSynthesisBasis = basis;
++      requestedConvergenceReason = "unchanged_observation_requires_synthesis";
++      await emit({ type: "runtime.observation_synthesis_requested", data: { step, observationBasisDigest: basis, originalObservations: originals } });
++      contextAssembler.setRuntimeDirective([
++        "The latest calls published the same scoped observations already available from these committed Results:", JSON.stringify(originals),
++        "Use their exact values to synthesize or correct the interpretation and submit it for Assessment. Empty values remain valid observations.",
++        "Reusing an observation or publishing another file is not independent proof or a changed evidence basis. Address the actual current gap; if it needs changed inputs, scope or a temporal proof, declare that concrete change through the producer contract. Do not repeat unchanged acquisition to obtain a different receipt.",
++      ].join("\n"));
+     }
+ 
+     // A formal Skill slot is an explicit publication boundary. Verify its
+@@ -3991,6 +4051,8 @@
+         timeoutMs: tool.executionTimeoutMs?.(input) ?? tool.timeoutMs,
+       }, execute);
+     const value = tracked.value;
++    const runtimeObservation = tool.observation === undefined || value === null || typeof value !== "object"
++      ? undefined : parseRuntimeObservation((value as Record<string, unknown>).runtimeObservation);
+     const operationOutcome = classifyToolOperationOutcome(value);
+     const loadedSkill = operationOutcome.status === "succeeded" && !signal?.aborted
+       ? tool.loadedSkillIdentity?.(input) : undefined;
+@@ -4024,6 +4086,7 @@
+     await emit({
+       type: "tool.result_committed",
+       data: {
++        ...(runtimeObservation === undefined ? {} : { runtimeObservation }),
+         step,
+         toolCallId: call.id,
+         toolName: call.name,
+@@ -4040,6 +4103,7 @@
+     await emit({
+       type: "tool.completed",
+       data: {
++        ...(runtimeObservation === undefined ? {} : { runtimeObservation }),
+         step,
+         toolCallId: call.id,
+         toolName: call.name,
+@@ -4057,6 +4121,7 @@
+     return {
+       call,
+       content,
++      ...(runtimeObservation === undefined ? {} : { runtimeObservation }),
+       invocationStatus: "completed",
+       operationStatus: operationOutcome.status,
+       ...(operationOutcome.exitCode === undefined ? {} : { exitCode: operationOutcome.exitCode }),
+--- a/packages/agentloop/src/runtime/command-result-projection.ts
++++ b/packages/agentloop/src/runtime/command-result-projection.ts
+@@ -1,6 +1,7 @@
+ import { createHash } from "node:crypto";
+ import { contentStructure, CONTENT_REFERENCE_WINDOW_CHARACTERS } from "./content-reference.ts";
+ import { parseRuntimeResultRef } from "./runtime-result.ts";
++import { projectObservationResult, parseRuntimeObservation } from "./observation-identity.ts";
+ 
+ const RECEIPT_FACT_PREVIEW_CHARACTERS = 4_000;
+ 
+@@ -17,6 +18,8 @@
+   if (result.schema === "agentloop.contextCommandResult/v1") return undefined;
+   const resultRef = parseRuntimeResultRef(result.resultRef);
+   if (resultRef === undefined) return undefined;
++  const observation = projectObservationResult(result, CONTENT_REFERENCE_WINDOW_CHARACTERS);
++  if (observation !== undefined) return observation;
+   // Keep a bounded observation usable in this same Result view. Stream
+   // structure and executor receipts cannot replace the actual returned values.
+   const completeStreams = result.stdout.length + result.stderr.length <= CONTENT_REFERENCE_WINDOW_CHARACTERS;
+@@ -27,6 +30,7 @@
+   } catch { /* Plain command output is still exactly readable through the Result. */ }
+   return {
+     schema: "agentloop.contextCommandResult/v1",
++    runtimeObservation: parseRuntimeObservation(result.runtimeObservation),
+     resultRef,
+     exitCode: result.exitCode,
+     signal: result.signal,
+--- a/packages/agentloop/src/runtime/committed-decision-records.ts
++++ b/packages/agentloop/src/runtime/committed-decision-records.ts
+@@ -2,6 +2,7 @@
+ import type { ExecutionHistoryBasis } from "./execution-history-projection.ts";
+ import { parseRuntimeResultRef, type RuntimeResultRef } from "./runtime-result.ts";
+ import { classifyToolOperationOutcome } from "./tool-operation-outcome.ts";
++import { parseRuntimeObservation, type RuntimeObservation } from "./observation-identity.ts";
+ 
+ /** Disposable projection of the existing leaf event ledger. Not Provider messages. */
+ export interface CommittedDecisionRecords {
+@@ -13,6 +14,7 @@
+     readonly basis?: ExecutionHistoryBasis;
+   }[];
+   readonly observations: readonly {
++    readonly runtimeObservation?: RuntimeObservation;
+     readonly position: number;
+     readonly toolCallId: string;
+     readonly name: string;
+@@ -60,6 +62,7 @@
+       : completed && classified.exitCode !== undefined ? classified.status : "unknown";
+     const resultRef = resultRefs.get(data.toolCallId) ?? parseRuntimeResultRef(data.resultRef);
+     const observation: CommittedDecisionRecords["observations"][number] = {
++      ...(parseRuntimeObservation(data.runtimeObservation) ? { runtimeObservation: parseRuntimeObservation(data.runtimeObservation) } : {}),
+       position, toolCallId: data.toolCallId, name: typeof data.invokedToolName === "string" ? data.invokedToolName : data.toolName, content,
+       isError: !completed || data.isError === true || operationStatus === "failed",
+       ...(resultRef ? { resultRef } : {}),
+--- a/packages/agentloop/src/runtime/context-assembler.ts
++++ b/packages/agentloop/src/runtime/context-assembler.ts
+@@ -196,6 +196,7 @@
+   private firstKeptMessageIndex = 0;
+   private contextEpoch = 0;
+   private compactionAttempt = 0;
++  private failedCompaction?: { readonly key: string; readonly error: unknown };
+   private contextRevision = 0;
+   private runtimeDirective?: string;
+   private authoringContext?: string;
+@@ -1002,6 +1003,12 @@
+       targetTokens: Math.min(this.policy.summaryTargetTokens, maxTokens),
+       maxTokens,
+     };
++    const attemptKey = digest(JSON.stringify({ messagesToSummarize, summary: this.summary, budget,
++      inputLimit: this.policy.contextWindowTokens, outputLimit: this.policy.summaryMaxOutputTokens }));
++    if (this.failedCompaction?.key === attemptKey) {
++      await this.emitEvent({ type: "context.compaction.skipped", data: { reason: "unchanged_failed_input_and_budget", attemptKey } });
++      throw this.failedCompaction.error;
++    }
+     await this.emitEvent({
+       type: "context.compaction.started",
+       data: {
+@@ -1019,6 +1026,9 @@
+       },
+     });
+     const summaryResult = await this.generateSummary(messagesToSummarize, budget, signal).catch(async (error) => {
++      // Provider outages, cancellation and Steer are resumable conditions,
++      // not deterministic failures of this input/output budget.
++      if (error instanceof ContextBudgetError) this.failedCompaction = { key: attemptKey, error };
+       await this.emitEvent({ type: "context.compaction.failed", data: {
+         contextEpoch: this.contextEpoch + 1, ...errorEventDetails(error),
+       } });
+@@ -1029,13 +1039,16 @@
+     if (estimatedTokensAfter > usableInputTokens || estimatedTokensAfter >= estimatedTokensBefore) {
+       const details = { estimatedTokensBefore, estimatedTokensAfter, usableInputTokens };
+       await this.emitEvent({ type: "context.compaction.rejected", data: { contextEpoch: this.contextEpoch + 1, ...details } });
+-      throw contextBudgetError("Context compaction did not produce a smaller usable projection", details);
++      const error = contextBudgetError("Context compaction did not produce a smaller usable projection", details);
++      this.failedCompaction = { key: attemptKey, error };
++      throw error;
+     }
+     // Commit only after admission. Rejected attempts never advance the source
+     // boundary, replace the accepted summary, or expire active Skill bodies.
+     this.firstKeptMessageIndex = tailStart;
+     this.contextEpoch += 1;
+     this.summary = summaryResult.summary;
++    this.failedCompaction = undefined;
+     this.invalidateSnapshot();
+     const activeAfter = this.activeSkillNames(canonicalMessages);
+     const expiredSkillNames = [...activeBefore].filter((name) => !activeAfter.has(name));
+@@ -1179,8 +1192,7 @@
+           reason: "incomplete_or_unstructured_summary", finishReason: response.finishReason,
+           toolCallCount: response.toolCalls.length,
+         } });
+-        const retryableSummaryResponse = response.finishReason === "length"
+-          || (response.finishReason === "stop" && response.toolCalls.length === 0);
++        const retryableSummaryResponse = response.finishReason === "stop" && response.toolCalls.length === 0;
+         if (!retryableSummaryResponse || attempt === 1) {
+           throw contextBudgetError("Context summarizer did not return a complete structured summary", {
+             finishReason: response.finishReason,
+@@ -1251,7 +1263,7 @@
+           requestId, reason: "incomplete_or_unstructured_reduction", finishReason: response.finishReason,
+           toolCallCount: response.toolCalls.length,
+         } });
+-        continue;
++        break;
+       }
+       const candidate = response.content.trim();
+       if (estimateTextTokens(candidate) >= estimateTextTokens(summary)) {
+@@ -1259,7 +1271,7 @@
+           requestId, reason: "reduction_did_not_shrink", estimatedSummaryTokens: estimateTextTokens(summary),
+           estimatedCandidateTokens: estimateTextTokens(candidate),
+         } });
+-        continue;
++        break;
+       }
+       summary = candidate;
+     }
+@@ -1596,12 +1608,19 @@
+   if (message.name === "load_skill") {
+     return `[Tool result load_skill id=${message.toolCallId}]: Exact Skill body omitted from compaction input; the summary cannot authorize it; current Runtime-protected instructions or a successful reload are required; sha256=${digest(message.content)}; characters=${message.content.length}`;
+   }
++  // The summarizer has no tools. Give it the same exact finite values as
++  // execution, before considering a navigation-only evidence ledger.
++  const commandView = projectCommandResult(parseJsonRecord(message.content));
++  if (commandView !== undefined) return `[Tool result ${message.name} id=${message.toolCallId}]: ${JSON.stringify(commandView)}`;
++  if (message.content.length <= CONTENT_REFERENCE_WINDOW_CHARACTERS) {
++    return `[Tool ${message.isError ? "error" : "result"} ${message.name} id=${message.toolCallId}]: ${message.content}`;
++  }
+   const structuredEvidence = preserveResultRef(
+     structuredToolEvidenceProjection(message.content),
+     message.content,
+   );
+   if (structuredEvidence !== undefined) {
+-    return `[Tool evidence receipt ${message.name} id=${message.toolCallId}]: ${structuredToolEvidenceLedger(message.content) ?? structuredEvidence}`;
++    return `[Tool evidence receipt ${message.name} id=${message.toolCallId}]: ${preserveResultRef(structuredToolEvidenceLedger(message.content), message.content) ?? structuredEvidence}`;
+   }
+   const structuredResult = preserveResultRef(
+     structuredToolResultProjection(message.name, message.content),
+@@ -2411,6 +2430,7 @@
+   const sourceRefLimit = sourceRefLedgerLimit(sourceType, stringValue(value.schema));
+   const ledger = {
+     schema: "agentloop.contextEvidenceLedger/v1",
++    representation: "reference_only",
+     contentLocation: commandOutputContentLocationProjection(value),
+     contentSummary: recordValue(value.contentSummary),
+     outputReferences: commandOutputReferences(value),
+@@ -2430,7 +2450,7 @@
+       caveats: caveats.slice(0, 12),
+       evidenceKinds: recordValue(receipt.evidenceKinds),
+     },
+-    instruction: "Carry this receipt ledger forward without rewriting raw source facts. Use receiptId/sourceRefs to request exact rereads only when needed.",
++    instruction: "Reference-only navigation and lifecycle metadata. Counts describe receipt entries, not business rows or whether data was acquired. Values omitted here are unavailable to this tool-less summarizer; preserve that gap. Exact facts remain in the original Result; this ledger cannot replace necessary observations.",
+   };
+   return JSON.stringify(omitUndefinedDeep(ledger));
+ }
+@@ -2961,7 +2981,11 @@
+ }
+ 
+ function contextBudgetError(message: string, details?: Readonly<Record<string, unknown>>): AppError {
+-  return new AppError("MODEL_ERROR", message, 502, details);
++  return new ContextBudgetError(message, details);
++}
++
++class ContextBudgetError extends AppError {
++  constructor(message: string, details?: Readonly<Record<string, unknown>>) { super("MODEL_ERROR", message, 502, details); }
+ }
+ 
+ function errorEventDetails(error: unknown): Record<string, unknown> {
+--- a/packages/agentloop/src/runtime/contracts.ts
++++ b/packages/agentloop/src/runtime/contracts.ts
+@@ -109,6 +109,7 @@
+     }
+   | {
+       readonly role: "tool";
++      readonly runtimeObservation?: import("./observation-identity.ts").RuntimeObservation;
+       readonly toolCallId: string;
+       readonly name: string;
+       readonly content: string;
+@@ -424,6 +425,7 @@
+ }
+ 
+ export interface AgentLoopToolEvidence {
++  readonly runtimeObservation?: import("./observation-identity.ts").RuntimeObservation;
+   readonly toolCallId: string;
+   readonly toolName: string;
+   /** Model-facing interface, when different from the canonical execution operation. */
+@@ -468,6 +470,8 @@
+   readonly activatedSkillNames: readonly string[];
+   /** Runtime-derived basis of the current admitted Step, excluding assessment bookkeeping. */
+   readonly decisionBasisDigest?: string;
++  /** Observation membership only; interpretation/publication cannot satisfy new_observation. */
++  readonly observationBasisDigest?: string;
+   readonly contextSummary?: string;
+   readonly decisionWorkingSet?: import("./decision-working-set.ts").DecisionWorkingSet;
+   readonly currentDecisionView?: import("./current-decision-view.ts").CurrentDecisionViewProjection;
+--- a/packages/agentloop/src/runtime/current-decision-view.ts
++++ b/packages/agentloop/src/runtime/current-decision-view.ts
+@@ -1,4 +1,5 @@
+ import { createHash } from "node:crypto";
++import { successfulObservation } from "./observation-identity.ts";
+ import { canonicalGapRepairAttempts, canonicalRunStateRef, type CanonicalRunState, type CanonicalRunStateRef, type CanonicalGoalGap } from "./canonical-run-state.ts";
+ import type { ContentReference } from "./content-reference.ts";
+ import type { AgentLoopToolEvidence } from "./contracts.ts";
+@@ -211,6 +212,8 @@
+   const unboundDeliveryTargetIds = (input.workProducts?.admittedDeliveryTargets ?? [])
+     .filter((target) => !deliveryTargets.some((binding) => binding.targetId === target.targetId && binding.versionId.length > 0))
+     .map((target) => target.targetId).sort();
++  const observationPublishers = new Set(input.toolEvidence?.filter(item => successfulObservation(item))
++    .map(item => item.toolCallId));
+   const basis = {
+     runId: input.runId,
+     stepId: input.context?.stepId ?? "unknown",
+@@ -218,7 +221,9 @@
+     contract,
+     evidence: evidenceBasis(input.evidence),
+     toolFacts: decisionToolFacts(input.toolEvidence),
+-    objects: objects.map((object) => ({ path: object.path, presence: object.presence, currentVersionId: object.currentVersionId,
++    objects: objects.filter(object => !object.observedBy || !observationPublishers.has(object.observedBy)
++      || object.role !== "unknown" || relevantPaths.has(object.path) || object.checks.length > 0)
++      .map((object) => ({ path: object.path, presence: object.presence, currentVersionId: object.currentVersionId,
+       sha256: object.sha256, checks: object.checks })),
+     issues: issues.map((issue) => ({ id: issue.issueId, path: issue.path, versionId: issue.versionId,
+       applicability: issue.applicability, claimedStatus: issue.claimedStatus, resolutionSupport: issue.resolutionSupport,
+@@ -437,7 +442,10 @@
+  */
+ function decisionToolFacts(evidence: readonly AgentLoopToolEvidence[] | undefined): readonly Record<string, unknown>[] {
+   if (evidence === undefined) return [];
+-  const facts = evidence.map((item) => ({
++  const facts = evidence.map((item) => {
++    const observation = successfulObservation(item);
++    if (observation) return { schema: "agentloop.observationFact/v1", requestKey: observation.requestKey, signature: observation.signature };
++    return {
+     toolName: item.toolName,
+     invocationStatus: item.invocationStatus ?? "completed",
+     operationStatus: item.operationStatus ?? "unknown",
+@@ -445,7 +453,7 @@
+     ...(item.exitCode === undefined ? {} : { exitCode: item.exitCode }),
+     ...(item.failurePhase === undefined ? {} : { failurePhase: item.failurePhase }),
+     resultSha256: digest(decisionResultContent(item.result)),
+-  }));
++  }; });
+   const unique = new Map(facts.map((fact) => [JSON.stringify(fact), fact]));
+   return [...unique.entries()]
+     .sort(([left], [right]) => left.localeCompare(right, "en"))
+@@ -454,7 +462,7 @@
+ 
+ function decisionResultContent(result: string): unknown {
+   const value = parseJsonRecord(result);
+-  if (value === undefined) return result;
++  if (value === undefined || JSON.stringify(value) !== result) return result;
+   // The result envelope gets a fresh publication id on replay. That id is
+   // audit identity, not new source content. sourceResultRef stays intact:
+   // consuming a different immutable dependency is a real decision change.
+--- a/packages/agentloop/src/runtime/current-evidence.ts
++++ b/packages/agentloop/src/runtime/current-evidence.ts
+@@ -2,9 +2,14 @@
+ import type { CommittedDecisionRecords } from "./committed-decision-records.ts";
+ import type { CurrentDecisionView } from "./current-decision-view.ts";
+ import { parseRuntimeResultRef, type RuntimeResultRef } from "./runtime-result.ts";
++import { projectObservationResult, successfulObservation, type RuntimeObservation } from "./observation-identity.ts";
+ 
+ /** Exact committed observations, not model assertions or another fact store. */
+ export interface CurrentEvidence {
++  readonly identityIntegrity?: "verified" | "unknown";
++  readonly runtimeObservation?: RuntimeObservation;
++  /** Complete lineage stays in the immutable events; bounded endpoints here. */
++  readonly lineage?: { readonly count: number; readonly first: ObservationLineage; readonly latest: ObservationLineage };
+   readonly toolCallId: string;
+   readonly toolName: string;
+   readonly resultRef: RuntimeResultRef;
+@@ -14,10 +19,18 @@
+   readonly executionOutcome: CommittedDecisionRecords["observations"][number]["executionOutcome"];
+   readonly occurrences: number;
+ }
++interface ObservationLineage {
++  readonly toolCallId: string;
++  readonly resultRef: RuntimeResultRef;
++  readonly acquisition?: RuntimeObservation["acquisition"];
++  readonly publication?: RuntimeObservation["publication"];
++}
+ 
+ /** Provider-independent identity of an observation in the current semantic
+  * basis. Exact bodies remain in CurrentEvidence or native transport. */
+ export interface CurrentEvidenceInventoryEntry {
++  readonly identityIntegrity?: "verified" | "unknown";
++  readonly runtimeObservation?: RuntimeObservation;
+   readonly toolCallId: string;
+   readonly toolName: string;
+   readonly resultRef: RuntimeResultRef;
+@@ -87,27 +100,37 @@
+       continue;
+     }
+     const args = stripContext(call.arguments);
++    const observationIdentity = successfulObservation({ ...observation, ...observation.executionOutcome });
+     // Only exact equivalent reads coalesce. Two successful writes are two
+     // effects even when they returned identical text. Every changed selector,
+     // scope, error, caveat or version produces a distinct entry.
+-    const key = checkpoint.basis?.toolEffects[call.name] === "read" && !input.required.has(observation.toolCallId)
++    const key = observationIdentity ? `observation:${observationIdentity.signature}`
++      : checkpoint.basis?.toolEffects[call.name] === "read" && !input.required.has(observation.toolCallId)
+       ? hash(JSON.stringify([call.name, args, withoutResultRef(observation.content), checkpoint.content, observation.executionOutcome]))
+       : observation.toolCallId;
+     const previous = entries.get(key);
+     if (previous) historical.add(previous.toolCallId);
++    const lineage: ObservationLineage = { toolCallId: observation.toolCallId, resultRef: ref,
++      acquisition: observationIdentity?.acquisition, publication: observationIdentity?.publication };
++    const projected = observationIdentity ? projectObservationResult({ ...value, resultRef: ref }, input.maxEntryCharacters) : undefined;
+     entries.set(key, {
++      identityIntegrity: observationIdentity ? "verified" : "unknown",
++      ...(observationIdentity ? { runtimeObservation: observationIdentity,
++        lineage: { count: (previous?.lineage?.count ?? 0) + 1, first: previous?.lineage?.first ?? lineage, latest: lineage } } : {}),
+       toolCallId: observation.toolCallId, toolName: observation.name, resultRef: ref, arguments: args,
+       ...(checkpoint.content ? { assistantStatement: checkpoint.content } : {}),
+-      result: observation.content, executionOutcome: observation.executionOutcome,
++      result: projected ? JSON.stringify(projected) : observation.content, executionOutcome: observation.executionOutcome,
+       occurrences: (previous?.occurrences ?? 0) + 1,
+     });
+   }
+   const inventory: CurrentEvidenceInventoryEntry[] = [...entries.values()].map((entry) => ({
+     toolCallId: entry.toolCallId,
++    identityIntegrity: entry.identityIntegrity,
+     toolName: entry.toolName,
+     resultRef: entry.resultRef,
+-    argumentsSha256: hash(JSON.stringify(entry.arguments)),
+-    resultSha256: hash(entry.result),
++    ...(entry.runtimeObservation ? { runtimeObservation: entry.runtimeObservation } : {}),
++    argumentsSha256: entry.runtimeObservation?.requestKey ?? hash(JSON.stringify(entry.arguments)),
++    resultSha256: entry.runtimeObservation?.signature ?? hash(entry.result),
+     resultCharacters: entry.result.length,
+     executionOutcome: entry.executionOutcome,
+     occurrences: entry.occurrences,
+--- a/packages/agentloop/src/runtime/decision-evidence-projection.ts
++++ b/packages/agentloop/src/runtime/decision-evidence-projection.ts
+@@ -1,6 +1,7 @@
+ import type { AgentLoopToolEvidence } from "./contracts.ts";
+ import type { CurrentDecisionView } from "./current-decision-view.ts";
+ import { currentActionDecisions, type DecisionWorkingSet } from "./decision-working-set.ts";
++import { projectObservationResult, successfulObservation } from "./observation-identity.ts";
+ 
+ /** Assessment selects actual committed evidence from semantic dependencies.
+  * Native continuation and execution compaction are deliberately not inputs.
+@@ -45,10 +46,27 @@
+       required.add(ref); resultIds.add(ref);
+     }
+   }
+-  return input.evidence.filter(item => !input.reconciledToolCallIds.has(item.toolCallId) && !input.historicalToolCallIds?.has(item.toolCallId)
++  const selected = input.evidence.filter(item => !input.reconciledToolCallIds.has(item.toolCallId) && !input.historicalToolCallIds?.has(item.toolCallId)
+     || required.has(item.toolCallId) || resultIds.has(item.resultRef?.resultId ?? "")
+     || input.unsafeEffectToolCallIds?.has(item.toolCallId)
+     // An interpretation cannot erase an uncertain external effect.
+     || item.operationStatus === "unknown" || item.invocationStatus === "failed"
+     || item.toolName === "load_skill");
++  const observations = new Map<string, AgentLoopToolEvidence>();
++  const aliases = new Map<string, { toolCallId: string; resultRef: AgentLoopToolEvidence["resultRef"] }[]>();
++  for (const item of selected) {
++    const identity = successfulObservation(item);
++    if (!identity) continue;
++    observations.set(identity.signature!, item);
++    aliases.set(identity.signature!, [...(aliases.get(identity.signature!) ?? []), { toolCallId: item.toolCallId, resultRef: item.resultRef }]);
++  }
++  return selected.flatMap(item => {
++    const identity = successfulObservation(item);
++    if (!identity) return [item];
++    if (observations.get(identity.signature!) !== item) return [];
++    try {
++      const projection = projectObservationResult(JSON.parse(item.result));
++      return projection ? [{ ...item, result: JSON.stringify({ ...projection, invocationAliases: aliases.get(identity.signature!) }) }] : [item];
++    } catch { return [item]; }
++  });
+ }
+--- a/packages/agentloop/src/runtime/decision-working-set.ts
++++ b/packages/agentloop/src/runtime/decision-working-set.ts
+@@ -5,6 +5,7 @@
+ import { parseRuntimeResultRef, type RuntimeResultRef } from "./runtime-result.ts";
+ import { decisionContextArgumentUpdates, decisionContextArgumentDecisions } from "./decision-context-transport.ts";
+ import { deriveCurrentEvidence, type CurrentEvidence, type CurrentEvidenceInventoryEntry } from "./current-evidence.ts";
++import { verifiedObservation, successfulObservation } from "./observation-identity.ts";
+ 
+ /** Derived from the existing committed transcript, never an authority or database. */
+ export interface DecisionContextItem {
+@@ -28,6 +29,7 @@
+    * degraded compatibility projection and cannot authorize history release. */
+   readonly semanticSource: "committed_events" | "legacy_messages";
+   readonly semanticBasisDigest: string;
++  readonly observationBasisDigest?: string;
+   readonly historicalItemCount: number;
+   readonly absorbedExchangeCount: number;
+   readonly retainedExchangeCount: number;
+@@ -50,7 +52,7 @@
+     readonly source: { readonly toolCallId: string; readonly toolName: string; readonly identity: CurrentDecisionView["identity"]; readonly result?: RuntimeResultRef };
+     readonly outcome: { readonly invocationStatus: string; readonly operationStatus: string; readonly receipt: "committed" | "missing" };
+     /** Matching arguments are a navigation hint, never permission to skip/retry effects. */
+-    readonly priorMatchingSuccess?: { readonly count: number; readonly toolCallId: string; readonly result?: RuntimeResultRef };
++    readonly priorMatchingSuccess?: { readonly count: number; readonly toolCallId: string; readonly result?: RuntimeResultRef; readonly identityIntegrity?: "verified" | "unknown" };
+   };
+   /** Other actions in the same decision batch; none is overwritten by a sibling. */
+   readonly parallelDecisions?: readonly NonNullable<DecisionWorkingSet["currentDecision"]>[];
+@@ -151,7 +153,7 @@
+     if (!inScope(checkpoint.basis?.identity) || !checkpoint.basis || result.isError
+       || result.executionOutcome?.invocationStatus !== "completed" || result.executionOutcome.operationStatus !== "succeeded") continue;
+     const call = checkpoint.toolCalls.find(call => call.id === id)!;
+-    const key = actionKey(call.name, call.arguments, checkpoint.basis);
++    const key = actionKey(call.name, call.arguments, checkpoint.basis, result);
+     const entries = priorSuccesses.get(key) ?? [];
+     entries.push({ availableAt: Math.max(checkpoint.position, result.position), result });
+     priorSuccesses.set(key, entries);
+@@ -202,7 +204,7 @@
+       }
+       unresolvedRejections.delete("action-decision");
+       const sourceResult = byId.get(call.id)?.result;
+-      const key = actionKey(call.name, call.arguments, basis);
++      const key = actionKey(call.name, call.arguments, basis, sourceResult);
+       const matching = priorSuccesses.get(key) ?? [];
+       let low = 0, high = matching.length;
+       while (low < high) {
+@@ -224,6 +226,7 @@
+         outcome: { invocationStatus: sourceResult?.executionOutcome?.invocationStatus ?? "unknown",
+           operationStatus: sourceResult?.executionOutcome?.operationStatus ?? "unknown", receipt: sourceResult ? "committed" : "missing" },
+         ...(previous ? { priorMatchingSuccess: { count: low, toolCallId: previous.toolCallId,
++          identityIntegrity: verifiedObservation(previous.runtimeObservation) ? "verified" : "unknown",
+           ...(observationRef(previous) ? { result: observationRef(previous) } : {}) } } : {}),
+       });
+     }
+@@ -488,6 +491,16 @@
+     })),
+   };
+   const semanticBasisDigest = semanticHash(semanticBasis).slice(0, 24);
++  // Historical/current membership, prose, call count and output publication
++  // cannot create a new observation for an evidence-dependent rejection.
++  const observationBasisDigest = semanticHash(semanticSet(records.observations.flatMap(result => {
++    const checkpoint = byId.get(result.toolCallId)?.checkpoint;
++    const call = checkpoint?.toolCalls.find(call => call.id === result.toolCallId);
++    if (!checkpoint || !call || !inScope(checkpoint.basis?.identity) || result.isError
++      || result.executionOutcome?.operationStatus !== "succeeded") return [];
++    if (!verifiedObservation(result.runtimeObservation) && checkpoint.basis?.toolEffects[call.name] !== "read") return [];
++    return [semanticObservationFact(call.name, call.arguments, result)];
++  })));
+   const referenceIdentity = input.currentView?.identity ?? latest?.basis?.identity;
+   const evidenceReferenceScope = referenceIdentity?.planId && referenceIdentity.stepId ? {
+     runId: input.runId, planId: referenceIdentity.planId, stepId: referenceIdentity.stepId,
+@@ -501,7 +514,7 @@
+     items: active, allItems: [...items.values()], rejections, archived,
+     messages: input.messages.filter((_, index) => !omitted.has(index)),
+     view: {
+-      schema: "agentloop.decisionWorkingSet/v1" as const, items: active, semanticSource, semanticBasisDigest,
++      schema: "agentloop.decisionWorkingSet/v1" as const, items: active, semanticSource, semanticBasisDigest, observationBasisDigest,
+       evidenceInventory: exact.inventory,
+       historicalItemCount: acceptedUpdateCount - active.length, absorbedExchangeCount: releasable.length,
+       retainedExchangeCount: batches.length - releasable.length, rejectionCount: rejections.length,
+@@ -557,8 +570,10 @@
+   args: unknown,
+   result: CommittedDecisionRecords["observations"][number],
+ ): Record<string, unknown> {
++  const identity = successfulObservation({ ...result, ...result.executionOutcome });
++  if (identity) return { schema: "agentloop.observationFact/v1", requestKey: identity.requestKey, signature: identity.signature };
+   const parsed = json(result.content);
+-  const content = parsed === undefined ? result.content : (() => {
++  const content = parsed === undefined || JSON.stringify(parsed) !== result.content ? result.content : (() => {
+     const { resultRef: _publicationIdentity, ...body } = parsed;
+     return body;
+   })();
+@@ -584,7 +599,9 @@
+ function observationRef(result: CommittedDecisionRecords["observations"][number]): RuntimeResultRef | undefined {
+   return result.resultRef ?? parseRuntimeResultRef(json(result.content)?.resultRef);
+ }
+-function actionKey(name: string, args: unknown, basis: NonNullable<CommittedDecisionRecords["checkpoints"][number]["basis"]>): string {
++function actionKey(name: string, args: unknown, basis: NonNullable<CommittedDecisionRecords["checkpoints"][number]["basis"]>, result?: CommittedDecisionRecords["observations"][number]): string {
++  const identity = verifiedObservation(result?.runtimeObservation);
++  if (identity) return identity.requestKey!;
+   const { _agentloopContext: _, ...operation } = record(args) ?? {};
+   const encoded = JSON.stringify([basis.identity.runId, basis.identity.planId, basis.identity.stepId, name,
+     basis.toolEffects[name], record(args) ? operation : args,
+--- a/packages/agentloop/src/runtime/execution-progress.ts
++++ b/packages/agentloop/src/runtime/execution-progress.ts
+@@ -1,5 +1,6 @@
+ import type { AgentLoopToolEvidence } from "./contracts.ts";
+ import { parseJsonRecord } from "./tool-result-evidence.ts";
++import { successfulObservation } from "./observation-identity.ts";
+ 
+ /**
+  * Progress is evidence, not activity.
+@@ -9,8 +10,20 @@
+  * observed workspace file changes. Renamed scripts, meaningless arguments, and
+  * unrelated exit-0 commands must not reset a Gap's failure budget.
+  */
+-export function materialProgressFromToolEvidence(evidence: AgentLoopToolEvidence): boolean {
++export function materialProgressFromToolEvidence(evidence: AgentLoopToolEvidence, previous: readonly AgentLoopToolEvidence[] = []): boolean {
+   if (evidence.isError || evidence.operationStatus !== "succeeded") return false;
++  const observation = successfulObservation(evidence);
++  if (evidence.runtimeObservation !== undefined) {
++    const parsed = parseJsonRecord(evidence.result);
++    // A real formal output remains product progress even when its source
++    // observation was reused. Support/cache files cannot reset evidence gaps.
++    if (Array.isArray(parsed?.outputArtifacts) && parsed.outputArtifacts.length > 0) {
++      const identity = JSON.stringify(parsed.outputArtifacts);
++      if (!previous.some(item => JSON.stringify(parseJsonRecord(item.result)?.outputArtifacts) === identity)) return true;
++    }
++    if (!observation) return false;
++    return !previous.some(item => successfulObservation(item)?.signature === observation.signature);
++  }
+   if ((evidence.admittedEvidenceKinds?.length ?? 0) > 0) return true;
+   const parsed = parseJsonRecord(evidence.result);
+   if (parsed === undefined) return false;
+@@ -22,7 +35,7 @@
+   if (Array.isArray(parsed.fileChanges) && parsed.fileChanges.length > 0) return true;
+   // An authored file version or newly acquired source evidence is progress;
+   // bare command completion is not.
+-  for (const key of ["artifactReceipt", "evidenceReceipt", "workflowEvidenceReceipt", "computationReceipt"]) {
++  for (const key of ["artifactReceipt", "workflowEvidenceReceipt", "computationReceipt"]) {
+     if (isPlainRecord(parsed[key])) return true;
+   }
+   return false;
+--- /dev/null
++++ b/packages/agentloop/src/runtime/observation-identity.ts
+@@ -0,0 +1,293 @@
++import { createHash } from "node:crypto";
++import type { ToolExecutionContext } from "../tools/tool-registry.ts";
++import { markActionFailedBeforeEffect } from "./action-effect.ts";
++
++/** Select from the saved Result. JSON inside a string needs explicit decoding.
++ * JSON values are kept as lexical text, including unsafe integers and NULL. */
++export interface ObservationSelector {
++  readonly pointer: string;
++  readonly encoding?: "json-string";
++  readonly select?: string;
++}
++export interface ObservationSelection extends ObservationSelector {
++  readonly role: "value" | "scope" | "completeness" | "status" | "caveats" | "freshness";
++}
++export interface ObservationDependency {
++  readonly path: string;
++  readonly sha256: string;
++  readonly bytes: number;
++  readonly selection?: ObservationSelector;
++  /** Capture fence detects in-flight replacement, even when bytes are restored.
++   * It is audit only and never part of content/request equivalence. */
++  readonly captureFence?: string;
++}
++export interface ObservationInputReference {
++  readonly path: string;
++  readonly selection?: ObservationSelector;
++}
++/** Trusted domain normalization, registered by the host for a stable package
++ * action. It returns effective inputs, never an arbitrary request key. */
++export interface SkillObservationAdapterRegistration {
++  readonly skillName: string;
++  readonly executorId: string;
++  readonly actionId: string;
++  readonly version: string;
++  resolve(input: {
++    readonly context: ToolExecutionContext;
++    readonly parameters: Readonly<Record<string, unknown>>;
++    readonly readInput: (path: string) => Promise<string>;
++  }): Promise<{
++    readonly arguments: unknown;
++    readonly sourceScope: unknown;
++    /** Selected ranges override the full capture for the same declared path.
++     * Additional files actually consumed by nested requests are additive. */
++    readonly dependencies?: readonly ObservationInputReference[];
++  }>;
++}
++export interface ObservationRequest {
++  readonly capability: string;
++  readonly recipeVersion: string;
++  readonly implementationVersion: string;
++  readonly arguments: unknown;
++  readonly dependencies: readonly ObservationDependency[];
++  /** Adapter owns current source identity, authorization and output restrictions. */
++  readonly sourceScope: unknown;
++  readonly publication?: unknown;
++}
++export interface ToolObservationAdapter<T = unknown> {
++  /** Called at the effect boundary and checked again on completion. No model key. */
++  capture(context: ToolExecutionContext, input: T): Promise<ObservationRequest>;
++  readonly selections: readonly ObservationSelection[];
++  readonly acquisition?: {
++    readonly kind: ObservationSelector;
++    readonly origin: ObservationSelector;
++    readonly collectedAt?: ObservationSelector;
++  };
++}
++export interface RuntimeObservation {
++  readonly schema: "agentloop.observationIdentity/v1";
++  readonly integrity: "verified" | "unknown";
++  readonly reason?: string;
++  readonly requestKey?: string;
++  readonly signature?: string;
++  readonly request?: ObservationRequest;
++  readonly selections?: readonly (ObservationSelection & { readonly sha256: string; readonly characters: number })[];
++  readonly acquisition?: { readonly kind: "fresh" | "reuse" | "unknown"; readonly origin?: string; readonly collectedAt?: string };
++  readonly publication?: { readonly signature: string; readonly target: unknown };
++}
++
++/** Recipe v1 is opt-in; v2 manifests remain unchanged. Every parameter has one
++ * explicit role. Only declared publication parameters leave request identity. */
++export interface SkillObservationRecipe {
++  readonly schema: "agentloop.observationRecipe/v1";
++  readonly capability: string;
++  readonly source: { readonly id: string; readonly version: string };
++  readonly semanticInputs: readonly string[];
++  readonly dependencyInputs: readonly string[];
++  readonly publicationInputs: readonly string[];
++  readonly selections: readonly ObservationSelection[];
++  readonly acquisition?: ToolObservationAdapter["acquisition"];
++}
++
++export function observationHash(value: unknown): string {
++  return sha256(JSON.stringify(value, (_key, entry) => entry && typeof entry === "object" && !Array.isArray(entry)
++    ? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => a.localeCompare(b, "en"))) : entry) ?? "undefined");
++}
++export function verifiedObservation(value: unknown): RuntimeObservation | undefined {
++  try {
++  const item = record(value);
++  if (item?.schema !== "agentloop.observationIdentity/v1" || item.integrity !== "verified"
++    || !hex(item.requestKey) || !hex(item.signature) || !Array.isArray(item.selections) || !record(item.request)
++    || !Array.isArray(item.request.dependencies) || typeof item.request.capability !== "string"
++    || typeof item.request.recipeVersion !== "string" || typeof item.request.implementationVersion !== "string"
++    || item.request.sourceScope === undefined) return undefined;
++  if (item.selections.some(entry => !record(entry) || !hex(entry.sha256) || !Number.isSafeInteger(entry.characters) || entry.characters < 0
++    || !roles.includes(String(entry.role)) || !validSelector(entry))) return undefined;
++  assertSelections(item.selections);
++  if (item.requestKey !== observationHash(requestIdentity(item.request as unknown as ObservationRequest))) return undefined;
++  if (item.signature !== observationHash([item.requestKey, item.selections])) return undefined;
++  return value as RuntimeObservation;
++  } catch { return undefined; }
++}
++export function parseRuntimeObservation(value: unknown): RuntimeObservation | undefined {
++  const item = record(value);
++  return verifiedObservation(value) ?? (item?.schema === "agentloop.observationIdentity/v1" && item.integrity === "unknown"
++    && typeof item.reason === "string" ? value as RuntimeObservation : undefined);
++}
++export function successfulObservation(input: {
++  readonly runtimeObservation?: RuntimeObservation;
++  readonly isError?: boolean;
++  readonly invocationStatus?: string;
++  readonly operationStatus?: string;
++}): RuntimeObservation | undefined {
++  return !input.isError && input.invocationStatus === "completed" && input.operationStatus === "succeeded"
++    ? verifiedObservation(input.runtimeObservation) : undefined;
++}
++
++/** Invoked only by the registered Tool wrapper, before the Result is committed.
++ * It never skips an invocation or grants access, freshness or replay permission. */
++export async function executeWithObservation<T>(input: {
++  readonly adapter?: ToolObservationAdapter<T>;
++  readonly context: ToolExecutionContext;
++  readonly input: T;
++  readonly execute: () => Promise<unknown>;
++}): Promise<unknown> {
++  const adapter = input.adapter;
++  let before: ObservationRequest | undefined;
++  if (adapter) {
++    try { before = await adapter.capture(input.context, input.input); }
++    catch (error) { throw markActionFailedBeforeEffect(error); }
++  }
++  const raw = await input.execute();
++  const body = record(raw);
++  if (!body) return raw;
++  // A returned envelope cannot declare its own trusted identity.
++  const { runtimeObservation: _untrusted, ...result } = body;
++  if (!adapter || !before) return _untrusted === undefined ? raw : result;
++  const unknown = (reason: string) => ({ ...result, runtimeObservation: {
++    schema: "agentloop.observationIdentity/v1", integrity: "unknown", reason,
++  } satisfies RuntimeObservation });
++  try {
++    const after = await adapter.capture(input.context, input.input);
++    if (observationHash(before) !== observationHash(after)) return unknown("input_or_scope_changed_during_execution");
++    if (result.timedOut === true || result.cancelled === true || result.truncated === true
++      || "exitCode" in result && result.exitCode !== 0) return unknown("operation_not_complete");
++    assertSelections(adapter.selections);
++    const serialized = JSON.stringify(result);
++    const selections = adapter.selections.map(selection => {
++      const text = selectObservationText(serialized, selection);
++      if (text === undefined) throw new Error("missing_selection");
++      return { ...selection, sha256: sha256(text), characters: text.length };
++    });
++    let acquisition: NonNullable<RuntimeObservation["acquisition"]> = { kind: "unknown" };
++    if (adapter.acquisition) {
++      const scalar = (selector: ObservationSelector) => {
++        const selected = selectObservationText(serialized, selector);
++        const value = selected === undefined ? undefined : JSON.parse(selected);
++        if (typeof value !== "string" || !value.length) throw new Error("invalid_acquisition");
++        return value;
++      };
++      const kind = scalar(adapter.acquisition.kind);
++      if (!["fresh", "reuse", "unknown"].includes(kind)) return unknown("invalid_acquisition_kind");
++      acquisition = { kind: kind as typeof acquisition.kind, origin: scalar(adapter.acquisition.origin),
++        ...(adapter.acquisition.collectedAt ? { collectedAt: scalar(adapter.acquisition.collectedAt) } : {}) };
++    }
++    // Owner and Run isolation are unconditional. Plan/Step names are lineage,
++    // never data dependencies; binding/handoff still controls every read.
++    const request: ObservationRequest = { ...before, sourceScope: { declared: before.sourceScope,
++      actorUserId: input.context.grant.actorUserId, runId: input.context.grant.runId } };
++    const requestKey = observationHash(requestIdentity(request));
++    return { ...result, runtimeObservation: {
++      schema: "agentloop.observationIdentity/v1", integrity: "verified", requestKey,
++      signature: observationHash([requestKey, selections]), request, selections, acquisition,
++      ...(before.publication === undefined ? {} : { publication: { signature: observationHash(before.publication), target: before.publication } }),
++    } satisfies RuntimeObservation };
++  } catch {
++    // Preserve the operation and audit even if identity cannot be proved. Do
++    // not throw an error that might cause an already executed effect to replay.
++    return unknown("observation_selection_or_input_verification_failed");
++  }
++}
++
++function requestIdentity(request: ObservationRequest) {
++  const { publication: _, ...identity } = request;
++  return { ...identity, dependencies: request.dependencies.map(({ captureFence: _fence, ...dependency }) => dependency) };
++}
++
++/** Shared execution/compaction/assessment/recovery view of selected Result
++ * values. Missing or partial view is explicit, independently of source status. */
++export function projectObservationResult(value: unknown, maximumCharacters = 12_000): Record<string, unknown> | undefined {
++  const body = record(value);
++  const identity = verifiedObservation(body?.runtimeObservation);
++  if (!body || !identity) return undefined;
++  const serialized = JSON.stringify(body);
++  let remaining = maximumCharacters;
++  const ordered = [...identity.selections!].sort((a, b) => Number(a.role === "value") - Number(b.role === "value"));
++  const values = ordered.map(selection => {
++    const text = selectObservationText(serialized, selection);
++    if (text === undefined || sha256(text) !== selection.sha256) throw new Error("Saved observation selection no longer matches");
++    const returnedCharacters = Math.min(text.length, Math.max(0, remaining));
++    remaining -= returnedCharacters;
++    return { ...selection, encoding: "json_lexical_text", sourceSelection: selection,
++      text: text.slice(0, returnedCharacters), characterOffset: 0, returnedCharacters,
++      complete: returnedCharacters === text.length,
++      ...(returnedCharacters < text.length ? { nextCharacterOffset: returnedCharacters } : {}) };
++  });
++  return { schema: "agentloop.observationView/v1", resultRef: body.resultRef, runtimeObservation: identity,
++    values, viewComplete: values.every(item => item.complete),
++    exitCode: body.exitCode, timedOut: body.timedOut, cancelled: body.cancelled, truncated: body.truncated,
++    outputArtifacts: body.outputArtifacts, deliveryBinding: body.deliveryBinding,
++    instruction: "Values are exact lexical JSON text selected from this Result. Decode only the explicit sourceSelection.encoding=json-string before applying sourceSelection.select; a JSON Pointer cannot cross a string. View completeness describes only the presented selection, never source completeness. Complete values are usable here without rereading. Partial values are a reading gap: use this resultRef with sourceSelection.pointer, explicit string decoding and character windows; do not rerun effects. Publication and acquisition lineage are audit, not extra independent proof." };
++}
++
++const roles = ["value", "scope", "completeness", "status", "caveats", "freshness"];
++export function assertSelections(selections: readonly ObservationSelection[]): void {
++  if (!Array.isArray(selections) || selections.length < 5 || selections.length > 32
++    || selections.some(selection => !roles.includes(selection.role) || !validSelector(selection))
++    || ["value", "scope", "completeness", "status", "caveats"].some(role => !selections.some(selection => selection.role === role))) {
++    throw new Error("Observation selections require explicit value, scope, completeness, status and caveats roles");
++  }
++}
++export function validSelector(value: unknown): value is ObservationSelector {
++  const item = record(value);
++  return !!item && pointer(item.pointer) && (item.encoding === undefined || item.encoding === "json-string")
++    && (item.select === undefined || item.encoding === "json-string" && pointer(item.select));
++}
++
++export function selectObservationText(json: string, selector: ObservationSelector): string | undefined {
++  let text = selectJsonLexeme(json, selector.pointer);
++  if (text === undefined || selector.encoding === undefined) return text;
++  const decoded: unknown = JSON.parse(text);
++  if (typeof decoded !== "string") return undefined;
++  return selectJsonLexeme(decoded, selector.select ?? "");
++}
++
++/** A lexical JSON Pointer reader. JSON.parse alone would round large numbers;
++ * slicing the validated original text also preserves null, empty arrays and
++ * whitespace. Duplicate keys are rejected instead of silently selecting one. */
++function selectJsonLexeme(source: string, pointerValue: string): string | undefined {
++  if (!pointer(pointerValue)) return undefined;
++  JSON.parse(source); // syntax only; values below are never reserialized
++  const target = pointerValue === "" ? [] : pointerValue.slice(1).split("/").map(part => part.replace(/~1/g, "/").replace(/~0/g, "~"));
++  let index = 0;
++  let found: string | undefined;
++  const space = () => { while (/\s/u.test(source[index] ?? "") && index < source.length) index++; };
++  const stringEnd = () => {
++    index++;
++    while (index < source.length) {
++      if (source[index] === "\\") index += 2;
++      else if (source[index++] === '"') return;
++    }
++  };
++  const visit = (path: string[]) => {
++    space(); const start = index;
++    if (source[index] === "{") {
++      index++; space(); const keys = new Set<string>();
++      while (source[index] !== "}") {
++        space(); const keyStart = index; stringEnd();
++        const key = JSON.parse(source.slice(keyStart, index)) as string;
++        if (keys.has(key)) throw new Error("Ambiguous duplicate JSON key");
++        keys.add(key); space(); index++; visit([...path, key]); space();
++        if (source[index] !== ",") break;
++        index++;
++      }
++      index++;
++    } else if (source[index] === "[") {
++      index++; space(); let ordinal = 0;
++      while (source[index] !== "]") {
++        visit([...path, String(ordinal++)]); space();
++        if (source[index] !== ",") break;
++        index++;
++      }
++      index++;
++    } else if (source[index] === '"') stringEnd();
++    else { while (index < source.length && !/[\s,\]}]/u.test(source[index])) index++; }
++    if (path.length === target.length && path.every((part, n) => part === target[n])) found = source.slice(start, index);
++  };
++  visit([]);
++  return found;
++}
++function pointer(value: unknown): value is string { return typeof value === "string" && (value === "" || value.startsWith("/")) && !/~(?:[^01]|$)/u.test(value); }
++function record(value: unknown): Record<string, any> | undefined { return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, any> : undefined; }
++function sha256(text: string): string { return createHash("sha256").update(text).digest("hex"); }
++function hex(value: unknown): boolean { return typeof value === "string" && /^[a-f0-9]{64}$/u.test(value); }
+--- a/packages/agentloop/src/runtime/recovery-transcript.ts
++++ b/packages/agentloop/src/runtime/recovery-transcript.ts
+@@ -10,6 +10,7 @@
+   type ToolOperationStatus,
+ } from "./tool-operation-outcome.ts";
+ import type { ExecutionCircuitState, ExecutionFailureClass, ExecutionGuardDecision } from "./execution-failure-guard.ts";
++import { parseRuntimeObservation } from "./observation-identity.ts";
+ 
+ export interface RecoveryEvent {
+   readonly seq: number;
+@@ -27,7 +28,7 @@
+     checkpointEventSeq?: number;
+     unfinishedToolCalls: readonly Readonly<{ toolCallId: string; toolName: string }>[];
+     candidateOutputs: readonly string[];
+-    candidateRejections: readonly { readonly output: string; readonly feedback: string; readonly decisionBasisDigest?: string }[];
++    candidateRejections: readonly { readonly output: string; readonly feedback: string; readonly decisionBasisDigest?: string; readonly observationBasisDigest?: string }[];
+     decisionLedger: readonly RuntimeDecisionCommit[];
+     outputBudgetState?: OutputBudgetState;
+   }>;
+@@ -74,6 +75,7 @@
+ }
+ 
+ interface ToolOutcome {
++  readonly runtimeObservation?: AgentLoopToolEvidence["runtimeObservation"];
+   readonly content: string;
+   readonly operationToolName?: string;
+   readonly resultRef?: RuntimeResultRef;
+@@ -117,7 +119,7 @@
+   let outputBudgetState: OutputBudgetState | undefined;
+   const assistants: AssistantCheckpoint[] = [];
+   const candidateOutputs: string[] = [];
+-  const candidateRejections: Array<{ output: string; feedback: string; decisionBasisDigest?: string }> = [];
++  const candidateRejections: Array<{ output: string; feedback: string; decisionBasisDigest?: string; observationBasisDigest?: string }> = [];
+   const humanResponses: HumanLoopResponseEvent[] = [];
+   const humanLoopRequests = new Map<string, HumanLoopRequestSnapshot>();
+   const toolCallCommitted = new Map<string, { name: string; arguments: unknown; seq: number }>();
+@@ -161,6 +163,7 @@
+         output: event.data.output,
+         feedback: typeof event.data.feedback === "string" ? event.data.feedback : "Completion was rejected.",
+         ...(typeof event.data.decisionBasisDigest === "string" ? { decisionBasisDigest: event.data.decisionBasisDigest } : {}),
++        ...(typeof event.data.observationBasisDigest === "string" ? { observationBasisDigest: event.data.observationBasisDigest } : {}),
+       });
+       continue;
+     }
+@@ -233,6 +236,7 @@
+       const operationFailed = operationStatus === "failed" || event.data.isError === true;
+       outcomes.set(toolCallId, {
+         content,
++        ...(parseRuntimeObservation(event.data.runtimeObservation) ? { runtimeObservation: parseRuntimeObservation(event.data.runtimeObservation) } : {}),
+         ...(typeof event.data.invokedToolName === "string" && typeof event.data.toolName === "string" ? { operationToolName: event.data.toolName } : {}),
+         ...(resultRef === undefined ? {} : { resultRef }),
+         invocationStatus: event.data.invocationStatus === "completed" ? "completed" : undefined,
+@@ -317,6 +321,7 @@
+         toolCallId: call.id,
+         name: call.name,
+         content: outcome.content,
++        ...(outcome.runtimeObservation === undefined ? {} : { runtimeObservation: outcome.runtimeObservation }),
+         isError: outcome.isError,
+         ...(assistant.executionHistoryBasis === undefined ? {} : {
+           executionOutcome: { invocationStatus: outcome.invocationStatus, operationStatus: outcome.operationStatus,
+@@ -391,7 +396,7 @@
+     toolEvidence: [...new Map([...carriedEvidence, ...toolEvidence].map(item => [item.toolCallId, item])).values()]
+       .map(item => ({ ...item, ...(admittedFacts.has(item.toolCallId) ? { admittedEvidenceKinds: admittedFacts.get(item.toolCallId)! } : {}) })),
+     workProductEvents: scope.flatMap(event => event.type === "recovery.work_products_carried" && Array.isArray(event.data.events)
+-      ? event.data.events as RuntimeEvent[] : [event]).filter(event => ["assistant.committed", "tool.result_committed", "tool.completed", "tool.failed", "tool.rejected", "recovery.work_product_observed"].includes(event.type) || isSkillLifecycleEvent(event)),
++      ? event.data.events as RuntimeEvent[] : [event]).filter(event => ["assistant.committed", "tool.result_committed", "tool.completed", "tool.failed", "tool.rejected", "recovery.work_product_observed", "runtime.observation_synthesis_requested"].includes(event.type) || isSkillLifecycleEvent(event)),
+     facts: {
+       stepId: input.stepId,
+       ...(checkpointEventSeq === undefined ? {} : { checkpointEventSeq }),
+@@ -495,6 +500,7 @@
+     toolName: outcome.operationToolName ?? call.name,
+     ...(outcome.operationToolName === undefined ? {} : { invokedToolName: call.name }),
+     result: outcome.content,
++    ...(outcome.runtimeObservation === undefined ? {} : { runtimeObservation: outcome.runtimeObservation }),
+     ...(outcome.resultRef === undefined ? {} : { resultRef: outcome.resultRef }),
+     ...(outcome.invocationStatus === undefined ? {} : { invocationStatus: outcome.invocationStatus }),
+     ...(outcome.operationStatus === undefined ? {} : { operationStatus: outcome.operationStatus }),
+--- a/packages/agentloop/src/runtime/run-service.ts
++++ b/packages/agentloop/src/runtime/run-service.ts
+@@ -538,6 +538,7 @@
+   private readonly planningExtensions: readonly PlanningExtension[];
+   private readonly stepExecutionStrategy?: StepExecutionStrategy;
+   private readonly toolExecutionPlugins: readonly ToolExecutionPlugin[];
++  private readonly skillObservationAdapters: readonly import("./observation-identity.ts").SkillObservationAdapterRegistration[];
+   private readonly practiceProfileCatalog?: PracticeProfileCatalog;
+   private readonly memory?: AgentLoopMemoryPlugin;
+   private readonly enableGoalEvaluationContract: boolean;
+@@ -599,6 +600,7 @@
+     planningExtensions?: readonly PlanningExtension[];
+     stepExecutionStrategy?: StepExecutionStrategy;
+     toolExecutionPlugins?: readonly ToolExecutionPlugin[];
++    skillObservationAdapters?: readonly import("./observation-identity.ts").SkillObservationAdapterRegistration[];
+     /** Deployment-owned guidance profiles. They cannot grant capabilities or completion authority. */
+     practiceProfileCatalog?: PracticeProfileCatalog;
+     /** Optional Local Agent-only Memory SPI. Cloud Runtime hosts leave this unset. */
+@@ -783,6 +785,7 @@
+     this.planningExtensions = options.planningExtensions ?? [];
+     this.stepExecutionStrategy = options.stepExecutionStrategy;
+     this.toolExecutionPlugins = Object.freeze([...(options.toolExecutionPlugins ?? [])]);
++    this.skillObservationAdapters = Object.freeze([...(options.skillObservationAdapters ?? [])]);
+     this.practiceProfileCatalog = options.practiceProfileCatalog;
+     this.memory = options.memory;
+   }
+@@ -3892,6 +3895,7 @@
+       );
+       const stepSources = uploadedSourcesForStep(input.sources, activeStep.executionBinding.requiredUploadedSourceIds);
+       const actionTools = input.rootGrant.allowedToolNames.has("computer_run_command") ? createSkillActionTools({
++        observationAdapters: this.skillObservationAdapters,
+         commandTool: input.registry.getTool("computer_run_command"),
+         skills: stepSkills,
+         manifests: skillManifests,
+--- a/packages/agentloop/src/skills/skill-execution-manifest.ts
++++ b/packages/agentloop/src/skills/skill-execution-manifest.ts
+@@ -3,6 +3,7 @@
+ import type { JsonSchema } from "../runtime/contracts.ts";
+ import { assertSkillInputSchema } from "./skill-input-schema.ts";
+ import { AppError } from "../shared/errors.ts";
++import { assertSelections, validSelector, type SkillObservationRecipe, type ObservationSelector, type ObservationSelection } from "../runtime/observation-identity.ts";
+ 
+ export const SKILL_EXECUTION_MANIFEST_FILE = "agentloop.executors.json";
+ 
+@@ -27,6 +28,7 @@
+ }
+ 
+ export interface SkillExecutionAction {
++  readonly observation?: SkillObservationRecipe;
+   readonly id: string;
+   readonly description: string;
+   readonly inputs: readonly SkillExecutionInput[];
+@@ -86,16 +88,16 @@
+ 
+ function parseManifest(value: unknown): readonly SkillExecutionEntrypoint[] {
+   const root = record(value, "Skill execution manifest");
+-  if (root.schema !== "agentloop.skillExecutors/v2") throw new AppError("SKILL_PACKAGE_INVALID", "Skill execution manifest requires agentloop.skillExecutors/v2; migrate inputs to explicit schema/serialization and declare effect/replayPolicy (no legacy execution)", 422,
++  if (root.schema !== "agentloop.skillExecutors/v2" && root.schema !== "agentloop.skillExecutors/v3") throw new AppError("SKILL_PACKAGE_INVALID", "Skill execution manifest requires agentloop.skillExecutors/v2 or v3; migrate inputs to explicit schema/serialization and declare effect/replayPolicy (no legacy execution)", 422,
+     { reason: "skill_execution_manifest_version_unsupported", expectedSchema: "agentloop.skillExecutors/v2", ...(typeof root.schema === "string" ? { actualSchema: root.schema } : {}) });
+   assertKeys(root, ["schema", "executors"], "Skill execution manifest");
+   const executors = array(root.executors, "Skill execution manifest executors", 1, 16);
+-  const parsed = executors.map((entry) => parseEntrypoint(entry));
++  const parsed = executors.map((entry) => parseEntrypoint(entry, root.schema === "agentloop.skillExecutors/v3"));
+   if (new Set(parsed.map(entry => entry.id)).size !== parsed.length) throw new Error("Skill executor ids must be unique");
+   return parsed;
+ }
+ 
+-function parseEntrypoint(value: unknown): SkillExecutionEntrypoint {
++function parseEntrypoint(value: unknown, observationEnabled: boolean): SkillExecutionEntrypoint {
+   const entry = record(value, "Skill executor");
+   assertKeys(entry, ["id", "description", "command", "script", "actions"], "Skill executor");
+   const id = identifier(entry.id, "Skill executor id");
+@@ -103,14 +105,14 @@
+   const command = text(entry.command, "Skill executor command", 120);
+   if (!/^[a-zA-Z0-9][a-zA-Z0-9._+-]*$/u.test(command)) throw new Error("Skill executor command must be a bare executable name");
+   const script = relativePath(entry.script, "Skill executor script");
+-  const actions = array(entry.actions, "Skill executor actions", 1, 32).map((action) => parseAction(action));
++  const actions = array(entry.actions, "Skill executor actions", 1, 32).map((action) => parseAction(action, observationEnabled));
+   if (new Set(actions.map((action) => action.id)).size !== actions.length) throw new Error("Skill executor action ids must be unique");
+   return { id, description, command, script, actions };
+ }
+ 
+-function parseAction(value: unknown): SkillExecutionAction {
++function parseAction(value: unknown, observationEnabled: boolean): SkillExecutionAction {
+   const action = record(value, "Skill executor action");
+-  assertKeys(action, ["id", "description", "inputs", "args", "result", "producesEvidenceKinds", "computationInputs", "decisionBinding", "deliveryOutputs", "effect", "replayPolicy", "timeoutMs"], "Skill executor action");
++  assertKeys(action, ["id", "description", "inputs", "args", "result", "producesEvidenceKinds", "computationInputs", "decisionBinding", "deliveryOutputs", "effect", "replayPolicy", "timeoutMs", ...(observationEnabled ? ["observation"] : [])], "Skill executor action");
+   const id = identifier(action.id, "Skill executor action id");
+   const description = text(action.description, "Skill executor action description", 500);
+   const inputs = array(action.inputs, "Skill executor action inputs", 0, 16).map((input) => parseInput(input));
+@@ -185,10 +187,46 @@
+     replayPolicy: action.replayPolicy,
+     ...(action.timeoutMs === undefined ? {} : { timeoutMs: action.timeoutMs as number }),
+     producesEvidenceKinds,
++    ...(action.observation === undefined ? {} : { observation: parseObservationRecipe(action.observation, inputs) }),
+     ...(computationInputs === undefined ? {} : { computationInputs }),
+     ...(decisionBinding === undefined ? {} : { decisionBinding }),
+     ...(deliveryOutputs === undefined ? {} : { deliveryOutputs }),
+   };
++}
++
++function parseObservationRecipe(value: unknown, inputs: readonly SkillExecutionInput[]): SkillObservationRecipe {
++  const recipe = record(value, "observation recipe");
++  assertKeys(recipe, ["schema", "capability", "source", "semanticInputs", "dependencyInputs", "publicationInputs", "selections", "acquisition"], "observation recipe");
++  if (recipe.schema !== "agentloop.observationRecipe/v1") throw new Error("Unsupported observation recipe version");
++  const names = (key: string) => array(recipe[key], key, 0, 16).map(name => identifier(name, key));
++  const semanticInputs = names("semanticInputs"), dependencyInputs = names("dependencyInputs"), publicationInputs = names("publicationInputs");
++  const all = [...semanticInputs, ...dependencyInputs, ...publicationInputs];
++  if (new Set(all).size !== all.length || all.length !== inputs.length || all.some(name => !inputs.some(input => input.name === name))) {
++    throw new Error("Observation recipe must assign every declared input exactly one role");
++  }
++  if (dependencyInputs.some(name => !inputs.some(input => input.name === name && input.required && input.serialization === "text"))) {
++    throw new Error("Observation dependency inputs must be required text paths");
++  }
++  const source = record(recipe.source, "observation source");
++  assertKeys(source, ["id", "version"], "observation source");
++  const selector = (value: unknown, role: boolean): ObservationSelector => {
++    const item = record(value, "observation selector");
++    assertKeys(item, ["pointer", "encoding", "select", ...(role ? ["role"] : [])], "observation selector");
++    if (!validSelector(item)) throw new Error("Invalid observation selector; decoding a JSON string must be explicit");
++    return { pointer: item.pointer, ...(item.encoding ? { encoding: item.encoding } : {}), ...(item.select === undefined ? {} : { select: item.select as string }) };
++  };
++  const selections = array(recipe.selections, "observation selections", 5, 32).map(value => {
++    const item = record(value, "observation selection");
++    return { ...selector(value, true), role: item.role } as ObservationSelection;
++  });
++  assertSelections(selections);
++  const acquisition = recipe.acquisition === undefined ? undefined : record(recipe.acquisition, "observation acquisition");
++  if (acquisition) assertKeys(acquisition, ["kind", "origin", "collectedAt"], "observation acquisition");
++  return { schema: "agentloop.observationRecipe/v1", capability: text(recipe.capability, "observation capability", 200),
++    source: { id: text(source.id, "observation source id", 200), version: text(source.version, "observation source version (use unknown if unavailable)", 200) },
++    semanticInputs, dependencyInputs, publicationInputs, selections,
++    ...(acquisition ? { acquisition: { kind: selector(acquisition.kind, false), origin: selector(acquisition.origin, false),
++      ...(acquisition.collectedAt === undefined ? {} : { collectedAt: selector(acquisition.collectedAt, false) }) } } : {}) };
+ }
+ 
+ function optionalEvidenceKinds(value: unknown, actionId: string): readonly string[] {
+--- a/packages/agentloop/src/tools/computer-tools.ts
++++ b/packages/agentloop/src/tools/computer-tools.ts
+@@ -534,6 +534,8 @@
+       executionMode: "exclusive",
+       replaySafe: false,
+       executionTimeoutMs: (value) => (value as { timeoutMs: number }).timeoutMs,
++      captureInputDependencies: (context, paths) => executorForContext(executor, context).captureInputDependencies(paths),
++      readObservationInput: (context, path) => executorForContext(executor, context).readObservationInput(path),
+       preflight: async (context, value) => executorForContext(executor, context).preflightRunCommand(
+         withWorkflowEvidenceBinding(context, value as { command: string; args: string[]; cwd: string; timeoutMs: number; computationInputs?: Array<{ path: string }> }),
+       ),
+--- a/packages/agentloop/src/tools/skill-action-tools.ts
++++ b/packages/agentloop/src/tools/skill-action-tools.ts
+@@ -6,6 +6,7 @@
+ import { validateSkillInput } from "../skills/skill-input-schema.ts";
+ import { AppError, badRequest, forbidden } from "../shared/errors.ts";
+ import type { RuntimeTool, ToolExecutionContext } from "./tool-registry.ts";
++import type { SkillObservationAdapterRegistration, ObservationInputReference, ObservationDependency } from "../runtime/observation-identity.ts";
+ 
+ export function skillActionToolName(skill: Pick<PrivateSkill, "id" | "package">, executorId: string, actionId: string): string {
+   return `skill_${createHash("sha256").update(JSON.stringify([skill.id, skill.package?.packageHash, executorId, actionId])).digest("hex").slice(0, 40)}`;
+@@ -18,6 +19,7 @@
+   readonly manifests: ReadonlyMap<string, readonly SkillExecutionEntrypoint[]>;
+   readonly scope: Pick<CapabilityGrant, "actorUserId" | "runId" | "planId" | "stepId">;
+   readonly deliveryTargetIds?: readonly string[];
++  readonly observationAdapters?: readonly SkillObservationAdapterRegistration[];
+ }): RuntimeTool<unknown>[] {
+   const commandTool = input.commandTool;
+   if (commandTool === undefined) return [];
+@@ -32,6 +34,12 @@
+     for (const executor of input.manifests.get(skill.id) ?? []) for (const action of executor.actions) {
+       const identity = Object.freeze({ skillId: skill.id, packageHash, executorId: executor.id, actionId: action.id });
+       const name = skillActionToolName(skill, executor.id, action.id);
++      const observationParameters = new WeakMap<object, Readonly<Record<string, unknown>>>();
++      const adapters = (input.observationAdapters ?? []).filter(adapter => adapter.skillName === skill.name
++        && adapter.executorId === executor.id && adapter.actionId === action.id);
++      if (adapters.length > 1 || adapters.some(adapter => !adapter.version.trim())) throw new Error("Ambiguous or unversioned Skill observation adapter");
++      const domainAdapter = adapters[0];
++      if (domainAdapter && !action.observation) throw new Error("A Skill observation adapter requires an immutable v3 observation recipe");
+       const schema: JsonSchema = {
+         type: "object", additionalProperties: false,
+         properties: { ...Object.fromEntries(action.inputs.map(entry => [entry.name, { ...entry.schema, description: entry.description }])),
+@@ -58,6 +66,43 @@
+       };
+       tools.push({
+         name,
++        ...(action.observation === undefined ? {} : { observation: {
++          selections: action.observation.selections,
++          acquisition: action.observation.acquisition,
++          capture: async (context: ToolExecutionContext, value: unknown) => {
++            assertScope(context);
++            const recipe = action.observation!;
++            const parameters = value !== null && typeof value === "object" ? observationParameters.get(value) : undefined;
++            if (!parameters) throw forbidden("Observation inputs are not bound to this named Skill invocation");
++            const inspected = await inspectSkillPackage(packageRoot);
++            if (inspected.packageHash !== packageHash) throw forbidden("Observation implementation changed after authorization");
++            const reads: { path: string; dependency: ObservationDependency }[] = [];
++            const resolved = await domainAdapter?.resolve({ context, parameters, readInput: async path => {
++              if (!commandTool.readObservationInput) throw forbidden("Command executor cannot read normalization inputs");
++              const read = await commandTool.readObservationInput(context, path);
++              reads.push({ path, dependency: read.dependency });
++              return read.text;
++            } });
++            if (domainAdapter && (!resolved || resolved.arguments === undefined || resolved.sourceScope === undefined)) {
++              throw forbidden("Observation normalizer must capture effective inputs and current source scope");
++            }
++            const referencePath = (path: string) => path.replace(/^@workspace\//u, "");
++            const references: ObservationInputReference[] = [...(resolved?.dependencies ?? [])];
++            for (const path of [...recipe.dependencyInputs.map(key => parameters[key] as string), ...reads.map(read => read.path)]) {
++              if (!references.some(reference => referencePath(reference.path) === referencePath(path))) references.push({ path });
++            }
++            if (references.length && !commandTool.captureInputDependencies) throw forbidden("Command executor cannot capture observation dependencies");
++            const dependencies = references.length ? await commandTool.captureInputDependencies!(context, references) : [];
++            if (reads.some(read => !dependencies.some(dependency => dependency.path === read.dependency.path
++              && dependency.captureFence === read.dependency.captureFence))) throw forbidden("Normalization input changed before dependency capture");
++            return { capability: `skill:${skill.id}:${executor.id}:${action.id}:${recipe.capability}`,
++              recipeVersion: recipe.schema, implementationVersion: `${packageHash}${domainAdapter ? `:${domainAdapter.version}` : ""}`,
++              arguments: { effective: resolved ? resolved.arguments : Object.fromEntries(recipe.semanticInputs.map(key => [key, parameters[key]])),
++                ...(parameters.deliveryBindings === undefined ? {} : { deliveryBindings: parameters.deliveryBindings }) },
++              dependencies, sourceScope: { declaration: recipe.source, ...(resolved ? { registered: resolved.sourceScope } : {}) },
++              publication: Object.fromEntries(recipe.publicationInputs.map(key => [key, parameters[key]])) };
++          },
++        } }),
+         requiresSkillActivation: { skillId: skill.id, contentHash: skill.contentHash, packageHash },
+         isAvailableInGrant: isBound,
+         executionDelegate: commandTool,
+@@ -90,6 +135,9 @@
+                 code: "invalid_tool_argument", path: `/${entry.name}`, keyword: "workspace_reference_required", expectedType: "string",
+               });
+             }
++            for (const name of action.observation?.dependencyInputs ?? []) {
++              if (!(parameters[name] as string).startsWith("@workspace/")) throw badRequest("Observation dependencies require an explicit @workspace reference");
++            }
+             const args = renderSkillActionArguments(executor, action, parameters);
+             const computationPaths = (action.computationInputs ?? []).map(name => ({ path: parameters[name] as string }));
+             const commandInput = commandTool.parse({
+@@ -98,10 +146,12 @@
+               ...(computationPaths.length === 0 ? {} : { computationInputs: computationPaths }),
+               ...(parameters.deliveryBindings === undefined ? {} : { outputBindings }),
+             });
+-            return { ...(commandInput as Record<string, unknown>), skillActionBinding: { ...identity,
++            const parsed = { ...(commandInput as Record<string, unknown>), skillActionBinding: { ...identity,
+               deliveryOutputs: (action.deliveryOutputs ?? []).map(slot => ({ id: slot.id,
+                 paths: slot.pathInputs.map(name => String(parameters[name]).replace(/^@workspace\//u, "")) })),
+             } };
++            observationParameters.set(parsed, JSON.parse(JSON.stringify(parameters)));
++            return parsed;
+           } catch (error) {
+             if (!(error instanceof AppError) || error.code !== "BAD_REQUEST") throw error;
+             throw badRequest(error.message, {
+--- a/packages/agentloop/src/tools/tool-registry.ts
++++ b/packages/agentloop/src/tools/tool-registry.ts
+@@ -10,6 +10,7 @@
+ import type { ToolExecutionPlugin } from "./tool-execution-plugin.ts";
+ import { projectBoundedToolDefinition, type BoundedToolContent, type ToolContentBudget } from "../runtime/tool-content-budget.ts";
+ import { activationMatchesGrant, type SkillActivation, type SkillIdentity } from "../runtime/skill-activation.ts";
++import { executeWithObservation, type ToolObservationAdapter, type ObservationDependency, type ObservationInputReference } from "../runtime/observation-identity.ts";
+ 
+ export interface ToolExecutionContext {
+   readonly grant: CapabilityGrant;
+@@ -60,6 +61,11 @@
+ }
+ 
+ export interface RuntimeTool<TInput = unknown> {
++  /** Host registration only; never supplied in model arguments. */
++  readonly observation?: ToolObservationAdapter<TInput>;
++  /** Existing executor's authorized immutable-file capture, for composed tools. */
++  captureInputDependencies?(context: ToolExecutionContext, paths: readonly (string | ObservationInputReference)[]): Promise<readonly ObservationDependency[]>;
++  readObservationInput?(context: ToolExecutionContext, path: string): Promise<{ readonly text: string; readonly dependency: ObservationDependency }>;
+   readonly artifactVerification?: readonly import("../acceptance/verification-capabilities.ts").ArtifactVerificationCapability[];
+   readonly name: string;
+   /** Registration and Grant do not imply successful Skill loading. */
+@@ -322,7 +328,7 @@
+           } catch (error) {
+             throw markActionFailedBeforeEffect(error);
+           }
+-          return tool.execute(context, input);
++          return executeWithObservation({ adapter: tool.observation, context, input, execute: () => tool.execute(context, input) });
+         };
+         const guardedTool: RuntimeTool<unknown> = { ...tool, execute };
+         return {
+--- a/packages/agentloop/tests/context-assembler.test.ts
++++ b/packages/agentloop/tests/context-assembler.test.ts
+@@ -1476,14 +1476,14 @@
+   assert.match(assembly.runtimeContext.content, /EXACT_AUTHORITY: SELECT only; target=report; acceptance=pending/);
+   assert.ok(assembly.estimatedInputTokens < assembly.usableInputTokens);
+   assert.equal(events.find((event) => event.type === "context.compacted")?.data.summaryAdmission, "available_context_budget");
+-  assert.equal(events.filter((event) => event.type === "context.compaction.summary.rejected").length, 2);
+-  assert.equal(events.filter((event) => event.type === "context.compaction.model.completed").length, 3);
++  assert.equal(events.filter((event) => event.type === "context.compaction.summary.rejected").length, 1);
++  assert.equal(events.filter((event) => event.type === "context.compaction.model.completed").length, 2);
+   assert.equal(events.find((event) => event.type === "context.compacted")?.data.usage.outputTokens, 5_500);
+ });
+ 
+-test("a malformed reduction is retried against the last valid summary", async () => {
++test("a malformed reduction preserves an admissible valid summary without repeating the same failed input", async () => {
+   let calls = 0;
+-  const original = structuredSummary("证据事实 ".repeat(2_500));
++  const original = structuredSummary("verified fact ".repeat(750));
+   const assembler = new ContextAssembler({
+     runId: "retry-invalid-reduction",
+     systemPrompt: "system",
+@@ -1500,7 +1500,8 @@
+     },
+   });
+   assert.equal(await assembler.forceCompactForCompletionRepair([{ role: "assistant", content: "source ".repeat(20_000) }], []), true);
+-  assert.equal(calls, 3);
++  assert.equal(calls, 2);
++  assert.equal(assembler.contextSummary, original);
+   assert.doesNotMatch(assembler.contextSummary!, /invalid reduction/);
+ });
+ 
+@@ -1632,44 +1633,22 @@
+   assert.equal(JSON.stringify(messages), original);
+ });
+ 
+-test("ContextAssembler retries a length-truncated summary without accepting partial content", async () => {
++test("length-truncated compaction preserves the original transcript and does not retry unchanged input and limits", async () => {
+   const requests: ModelInvocation[] = [];
+-  const model: ModelAdapter = {
+-    limits: { contextWindowTokens: 20_000, maxOutputTokens: 16_384 },
+-    complete: async (request) => {
+-      requests.push(request);
+-      if (requests.length === 1) {
+-        return {
+-          content: structuredSummary("partial content that must be discarded"),
+-          toolCalls: [],
+-          finishReason: "length",
+-          usage: { inputTokens: 4_000, outputTokens: 8_192 },
+-        };
+-      }
+-      return {
+-        content: structuredSummary("retry success"),
+-        toolCalls: [],
+-        finishReason: "stop",
+-        usage: { inputTokens: 4_000, outputTokens: 200 },
+-      };
+-    },
+-  };
+-  const assembler = new ContextAssembler({
+-    runId: "run-summary-length-retry",
+-    systemPrompt: "system",
+-    runtimeContext: { phase: "execution", content: "server runtime state" },
+-    model,
+-  });
+-  const assembly = await assembler.assemble([
+-    { role: "assistant", content: "source ".repeat(7_000) },
+-    { role: "assistant", content: "latest action" },
+-  ], []);
+-
+-  assert.equal(requests.length, 2);
+-  assert.match(requests[0].messages[0]?.content ?? "", /at most 1600 estimated tokens/);
+-  assert.match(requests[1].messages[0]?.content ?? "", /previous summarization attempt exceeded the output limit/i);
+-  assert.match(assembly.runtimeContext.content, /retry success/);
+-  assert.doesNotMatch(assembly.runtimeContext.content, /partial content/);
++  const assembler = new ContextAssembler({ runId: "summary-no-identical-retry", systemPrompt: "system",
++    runtimeContext: { phase: "execution", content: "authority" }, model: {
++      limits: { contextWindowTokens: 20_000, maxOutputTokens: 16_384 }, complete: async request => {
++        requests.push(request);
++        return { content: structuredSummary("partial content must be discarded"), toolCalls: [], finishReason: "length" };
++      },
++    } });
++  const messages: ModelMessage[] = [{ role: "assistant", content: "source ".repeat(7_000) }, { role: "assistant", content: "latest action" }];
++  const original = JSON.stringify(messages);
++  await assert.rejects(() => assembler.assemble(messages, []), /complete structured summary/);
++  await assert.rejects(() => assembler.assemble(messages, []), /complete structured summary/);
++  assert.equal(requests.length, 1);
++  assert.equal(assembler.contextSummary, undefined);
++  assert.equal(JSON.stringify(messages), original);
+ });
+ 
+ test("ContextAssembler rejects an unstructured refusal without synthesizing a replacement summary", async () => {
+@@ -1727,7 +1706,7 @@
+ 
+   const assembly = await assembler.assemble(canonical, []);
+ 
+-  assert.equal(requests.length, 2);
++  assert.equal(requests.length, 1);
+   assert.deepEqual(assembly.messages, canonical);
+   assert.equal(assembly.contextEpoch, 0);
+   assert.equal(assembly.runtimeContext.content.includes("partial compaction"), false);
+--- /dev/null
++++ b/packages/agentloop/tests/context-observation-identity.test.ts
+@@ -0,0 +1,417 @@
++import assert from "node:assert/strict";
++import test from "node:test";
++import { ContextAssembler, estimateTextTokens } from "../src/runtime/context-assembler.ts";
++import type { ModelMessage } from "../src/runtime/contracts.ts";
++import type { AgentLoopToolEvidence, RuntimeEvent, CandidateCompletionContext } from "../src/runtime/contracts.ts";
++import { promises as fs } from "node:fs";
++import { join } from "node:path";
++import { observationFixture, neutralRecipe, observationScope } from "./observation-producer-fixture.ts";
++import { projectObservationResult, verifiedObservation, selectObservationText } from "../src/runtime/observation-identity.ts";
++import { committedDecisionRecords } from "../src/runtime/committed-decision-records.ts";
++import { deriveDecisionWorkingSet } from "../src/runtime/decision-working-set.ts";
++import { reconstructRecoveryTranscript } from "../src/runtime/recovery-transcript.ts";
++import { materialProgressFromToolEvidence } from "../src/runtime/execution-progress.ts";
++import { deriveCurrentDecisionView } from "../src/runtime/current-decision-view.ts";
++import { projectDecisionEvidence } from "../src/runtime/decision-evidence-projection.ts";
++import { runAgentLoop } from "../src/runtime/agent-loop.ts";
++import { readSkillExecutionManifest } from "../src/skills/skill-execution-manifest.ts";
++import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
++import { ToolRegistry } from "../src/tools/tool-registry.ts";
++import { createResultTool } from "../src/tools/result-tool.ts";
++import { modelInvocationComposition } from "../src/runtime/model-streaming.ts";
++import { AppError } from "../src/shared/errors.ts";
++import { appendRunEvents } from "../src/storage/repositories/run-event-sequencer.ts";
++import { readRunEvents } from "../src/storage/run-event-store.ts";
++
++const summary = ["## Goal\nPreserve observations.", "## Constraints & Preferences\nExact values.",
++  "## Progress\n### Done\nRead sources.", "## Evidence\nEmpty is valid.", "## Next Steps\nAssess.", "## Critical Context\nScope unchanged."].join("\n");
++
++test("cancellation of compaction does not memoize a permanent same-input budget failure", async () => {
++  let calls = 0;
++  const assembler = new ContextAssembler({ runId: "resume-compaction", systemPrompt: "system", runtimeContext: { phase: "execution", content: "authority" },
++    model: { limits: { contextWindowTokens: 64000, maxOutputTokens: 4096 }, complete: async () => {
++      if (++calls === 1) throw new AppError("CANCELLED", "Cancelled compaction", 409);
++      return { content: summary, toolCalls: [], finishReason: "stop" };
++    } } });
++  const messages: ModelMessage[] = [{ role: "assistant", content: "source ".repeat(7000) }];
++  await assert.rejects(() => assembler.forceCompactForCompletionRepair(messages, []), /Cancelled/);
++  assert.equal(assembler.contextSummary, undefined);
++  assert.equal(await assembler.forceCompactForCompletionRepair(messages, []), true);
++  assert.equal(calls, 2);
++});
++
++test("complete finite command values survive the actual compaction invocation despite a kinds-only receipt", async () => {
++  const requests: string[] = [];
++  const assembler = new ContextAssembler({ runId: "preservation", systemPrompt: "system",
++    runtimeContext: { phase: "execution", content: "Preserve exact sources." },
++    model: { limits: { contextWindowTokens: 64_000, maxOutputTokens: 2_048 }, complete: async invocation => {
++      requests.push(invocation.messages.map(message => message.content).join("\n"));
++      return { content: summary, toolCalls: [], finishReason: "stop" };
++    } }, policy: { preserveRecentTokens: 256, summaryTargetTokens: 512, summaryMaxOutputTokens: 1024 } });
++  const messages: ModelMessage[] = [{ role: "user", content: "Inspect the finite observations." }];
++  const values = [{ dataset_complete: true, row_count: 0, rows: [] }, { TOTAL_LINES: 201963, MATCHED_LINES: 201839 }];
++  for (const [index, value] of values.entries()) {
++    const resultRef = { schema: "agentloop.resultRef/v1", resultId: `rr_00000000-0000-4000-8000-00000000000${index}` };
++    const receipt = { schema: "agentloop.toolEvidenceReceipt/v1", evidenceKinds: { satisfied: ["source_summary"], caveated: [], failed: [] } };
++    messages.push({ role: "assistant", content: "", toolCalls: [{ id: `read-${index}`, name: "neutral", arguments: {} }] },
++      { role: "tool", toolCallId: `read-${index}`, name: "neutral", isError: false,
++        content: JSON.stringify({ exitCode: 0, stdout: JSON.stringify(value), stderr: "", truncated: false, resultRef, evidenceReceipt: receipt }) });
++  }
++  const before = await assembler.assemble(messages, []);
++  for (const value of values) assert.ok(before.messages.some(message => message.content.includes(JSON.stringify(value).replaceAll('"', '\\"'))));
++  messages.push({ role: "assistant", content: "historical navigation ".repeat(2500) });
++  assert.equal(await assembler.forceCompactForCompletionRepair(messages, []), true);
++  const input = requests.join("\n");
++  for (const value of values) assert.ok(input.includes(JSON.stringify(value).replaceAll('"', '\\"')), `compaction lost ${JSON.stringify(value)}`);
++  assert.doesNotMatch(input, /Use receiptId\/sourceRefs to request exact rereads/);
++});
++
++const frame = { target: "neutral A", progress: "Preserve observed values", remaining: "Synthesize the result with its limitations",
++  purpose: "Observe the selected scope", evidence: [], disposition: "retain" };
++function exchange(f: Awaited<ReturnType<typeof observationFixture>>, id: string, execution: { value: unknown; resultRef?: unknown }, versions: number, changes = {}) {
++  const value = execution.value as any;
++  return [{ type: "assistant.committed", data: { content: "", finishReason: "tool_calls", toolCalls: [{ id, name: f.named.name,
++    arguments: { ...f.parameters(changes), _agentloopContext: { decision: frame } } }], executionHistoryBasis: {
++      identity: { runId: observationScope.runId, planId: observationScope.planId, stepId: observationScope.stepId, viewId: "view", decisionBasisDigest: "base", eventWatermark: 1, reducerVersion: "v1" },
++      contextArgumentTools: [f.named.name], contextDecisionRequired: true, toolEffects: { [f.named.name]: "write" },
++      workProductVersions: Array.from({ length: versions }, (_, n) => ({ path: `unrelated-${n}.txt`, versionId: String(n), evidenceToolCallIds: [] })),
++    } } },
++    { type: "tool.result_committed", data: { toolCallId: id, toolName: f.named.name, resultRef: execution.resultRef, runtimeObservation: value.runtimeObservation } },
++    { type: "tool.completed", data: { toolCallId: id, toolName: f.named.name, result: JSON.stringify(value), resultRef: execution.resultRef,
++      runtimeObservation: value.runtimeObservation, invocationStatus: "completed", operationStatus: value.exitCode === 0 ? "succeeded" : "failed", isError: value.exitCode !== 0 } }] satisfies RuntimeEvent[];
++}
++function restore(events: readonly RuntimeEvent[]) {
++  return reconstructRecoveryTranscript({ userInput: "Preserve scoped values; an empty set is valid.", stepId: observationScope.stepId,
++    events: [{ seq: 1, type: "plan.step.started", data: { ...observationScope } }, ...events.map((event, index) => ({ ...event, seq: index + 2 }))] });
++}
++function derive(events: readonly RuntimeEvent[]) {
++  const restored = restore(events);
++  return deriveDecisionWorkingSet({ runId: observationScope.runId, messages: restored.messages,
++    records: committedDecisionRecords(restored.workProductEvents ?? []), materializeObservations: true });
++}
++const evidence = (id: string, execution: { value: unknown; resultRef?: unknown }): AgentLoopToolEvidence => ({ toolCallId: id, toolName: "computer_run_command",
++  result: JSON.stringify({ ...execution.value as object, resultRef: execution.resultRef }), resultRef: execution.resultRef as any,
++  runtimeObservation: (execution.value as any).runtimeObservation, isError: false, invocationStatus: "completed", operationStatus: "succeeded" });
++
++test("named Skill -> command -> persisted Results -> events: output rename and 62 -> 65 unrelated versions share one request/observation", async t => {
++  const f = await observationFixture(t);
++  await Promise.all(Array.from({ length: 62 }, (_, n) => fs.writeFile(join(f.workspace, `unrelated-${n}.txt`), String(n))));
++  const first = await f.execute("check3");
++  await Promise.all(Array.from({ length: 3 }, (_, n) => fs.writeFile(join(f.workspace, `extra-${n}.txt`), String(n))));
++  const second = await f.execute("check4", { output: "@workspace/check4.json" });
++  const a = verifiedObservation((first.value as any).runtimeObservation)!, b = verifiedObservation((second.value as any).runtimeObservation)!;
++  assert.ok(a); assert.ok(b);
++  assert.equal(a.requestKey, b.requestKey); assert.equal(a.signature, b.signature);
++  assert.notEqual(a.publication!.signature, b.publication!.signature);
++  assert.equal(a.acquisition!.kind, "fresh"); assert.equal(b.acquisition!.kind, "reuse"); assert.equal(a.acquisition!.origin, b.acquisition!.origin);
++  assert.notDeepEqual(first.resultRef, second.resultRef, "two attempts retain unique Results");
++  assert.equal(materialProgressFromToolEvidence(evidence("check3", first)), true);
++  assert.equal(materialProgressFromToolEvidence(evidence("check4", second), [evidence("check3", first)]), false);
++  const events = [...exchange(f, "check3", first, 62), ...exchange(f, "check4", second, 65, { output: "@workspace/check4.json" })];
++  const once = derive(events.slice(0, 3)), twice = derive(events);
++  assert.equal(twice.view.currentDecision!.priorMatchingSuccess!.toolCallId, "check3");
++  assert.equal(twice.view.currentEvidence!.length, 1); assert.equal(twice.view.currentEvidence![0].occurrences, 2);
++  assert.equal(twice.view.currentEvidence![0].lineage!.first.toolCallId, "check3");
++  assert.equal(twice.view.currentEvidence![0].lineage!.latest.toolCallId, "check4");
++  assert.equal(twice.view.semanticBasisDigest, once.view.semanticBasisDigest);
++  assert.equal(twice.view.observationBasisDigest, once.view.observationBasisDigest);
++  const view = JSON.parse(twice.view.currentEvidence![0].result);
++  assert.equal(view.resultRef.resultId, second.resultRef!.resultId);
++  assert.equal(view.values.find((entry: any) => entry.role === "value").text, '{"row_count":0,"rows":[],"dataset_complete":true}');
++  const calls = [evidence("check3", first), evidence("check4", second)];
++  assert.equal(deriveCurrentDecisionView({ runId: f.grant.runId, toolEvidence: calls }).identity.decisionBasisDigest,
++    deriveCurrentDecisionView({ runId: f.grant.runId, toolEvidence: calls.slice(0, 1) }).identity.decisionBasisDigest);
++  const selected = projectDecisionEvidence({ evidence: calls, workingSet: { ...twice.view, history: twice.history }, reconciledToolCallIds: new Set(), requiredToolCallIds: ["check3", "check4"] });
++  assert.equal(selected.length, 1); assert.equal(JSON.parse(selected[0].result).values.find((entry: any) => entry.role === "value").text, view.values.find((entry: any) => entry.role === "value").text);
++  const persisted = await f.results.readAuthorized({ ...observationScope, resultId: second.resultRef!.resultId });
++  assert.ok(persisted); assert.equal(JSON.parse(persisted.payload.content).runtimeObservation.signature, b.signature);
++  for (const scope of [{ actorUserId: "another-user" }, { runId: "another-run" }, { stepId: "another-leaf" }]) {
++    assert.equal(await f.results.readAuthorized({ ...observationScope, ...scope, resultId: second.resultRef!.resultId }), undefined);
++  }
++  const serialized = JSON.stringify(events); await fs.writeFile(join(f.root, "events.json"), serialized);
++  const replayed = derive(JSON.parse(await fs.readFile(join(f.root, "events.json"), "utf8")));
++  assert.deepEqual(replayed.view, twice.view);
++  await appendRunEvents(f.database, f.grant.runId, [{ type: "plan.step.started", data: { ...observationScope }, createdAt: Date.now() },
++    ...events.map(event => ({ ...event, createdAt: Date.now() }))]);
++  const durableEvents = (await readRunEvents(f.database, f.grant.runId)).map(event => ({ seq: event.seq, type: event.type, data: JSON.parse(event.payload_json) }));
++  const durable = reconstructRecoveryTranscript({ userInput: "Preserve scoped values; an empty set is valid.", stepId: f.grant.stepId!, events: durableEvents });
++  const durableView = deriveDecisionWorkingSet({ runId: f.grant.runId, messages: durable.messages,
++    records: committedDecisionRecords(durable.workProductEvents ?? []), materializeObservations: true });
++  assert.deepEqual(durableView.view, twice.view, "Runtime's actual event store reconstructs the same identity, working set and evidence basis");
++  assert.equal(materialProgressFromToolEvidence(restore(events).toolEvidence[1], restore(events).toolEvidence.slice(0, 1)), false);
++  const renamed = JSON.parse(serialized) as RuntimeEvent[];
++  for (const event of renamed) if (event.type === "assistant.committed") {
++    (event.data.executionHistoryBasis as any).identity.planId = "renamed-plan";
++    (event.data.executionHistoryBasis as any).identity.stepId = "renamed-step";
++  }
++  assert.equal(deriveDecisionWorkingSet({ runId: f.grant.runId, messages: [], records: committedDecisionRecords(renamed) }).view.observationBasisDigest, twice.view.observationBasisDigest);
++});
++
++test("explicit source values, selection boundaries and encoding preserve null/zero/empty/large integers and view gaps", async t => {
++  const f = await observationFixture(t);
++  const fixtures = ['[]', '[null]', '0', '{"large":9007199254740993123456789,"text":" 中文  "}',
++    '{"TOTAL_LINES":201963,"MATCHED_LINES":201839}', '{"rows":[],"sourceComplete":false,"nextOffset":10}',
++    '{"rows":[0],"limit":1,"scope":"finite_limit"}'];
++  const signatures = new Set<string>();
++  for (const [n, exact] of fixtures.entries()) {
++    await fs.writeFile(join(f.workspace, "source.json"), exact);
++    const execution = await f.execute(`shape-${n}`), value = execution.value as any;
++    const view = projectObservationResult({ ...value, resultRef: execution.resultRef }) as any;
++    assert.equal(view.values.find((entry: any) => entry.role === "value").text, exact);
++    assert.equal(view.viewComplete, true); signatures.add(value.runtimeObservation.signature);
++    assert.equal(value.computationEvidenceFailure, undefined);
++  }
++  assert.equal(signatures.size, fixtures.length);
++  assert.equal(selectObservationText('{"stdout":"{\\"rows\\":[]}"}', { pointer: "/stdout/rows" }), undefined, "pointer cannot cross a string");
++  assert.equal(selectObservationText('{"stdout":"{\\"rows\\":[]}"}', { pointer: "/stdout", encoding: "json-string", select: "/rows" }), "[]");
++  await fs.writeFile(join(f.workspace, "source.json"), JSON.stringify({ rows: ["large ".repeat(10000)] }));
++  const large = await f.execute("large"), projected = projectObservationResult(large.value, 256) as any;
++  assert.equal(projected.viewComplete, false); assert.equal((large.value as any).truncated, false);
++  assert.ok(projected.values.some((entry: any) => entry.complete === false && entry.nextCharacterOffset !== undefined));
++});
++
++test("actual bytes, arguments, scope, catalog version, format and columns invalidate; refresh lineage alone does not", async t => {
++  const f = await observationFixture(t);
++  const first = await f.execute("original"), key = (first.value as any).runtimeObservation.requestKey;
++  for (const change of [{ entity: "B" }, { period: "H2" }, { columns: ["other"] }, { format: "csv" }, { sourceVersion: "v2" }, { authorizationScope: "B-only" }, { limit: 1 }]) {
++    const next = await f.execute("selection", { request: { ...f.parameters().request, ...change } });
++    assert.notEqual((next.value as any).runtimeObservation.requestKey, key);
++    assert.notEqual((next.value as any).runtimeObservation.signature, (first.value as any).runtimeObservation.signature);
++  }
++  await fs.writeFile(join(f.workspace, "source.json"), '{"row_count":1,"rows":[null]}');
++  const changed = await f.execute("bytes"); assert.notEqual((changed.value as any).runtimeObservation.requestKey, key);
++  await fs.writeFile(join(f.workspace, "source.json"), '{"row_count":0,"rows":[],"dataset_complete":true}');
++  await fs.rm(join(f.workspace, ".neutral-cache.json")); // producer freshness policy; Runtime adds no TTL
++  const refreshed = await f.execute("refresh");
++  assert.equal((refreshed.value as any).runtimeObservation.requestKey, key);
++  assert.equal((refreshed.value as any).runtimeObservation.signature, (first.value as any).runtimeObservation.signature);
++  assert.equal((refreshed.value as any).runtimeObservation.acquisition.kind, "fresh");
++  assert.notEqual((refreshed.value as any).runtimeObservation.acquisition.origin, (first.value as any).runtimeObservation.acquisition.origin);
++  assert.equal(materialProgressFromToolEvidence(evidence("refresh", refreshed), [evidence("original", first)]), false);
++  const temporal = neutralRecipe();
++  (temporal.selections as any[]).push({ role: "freshness", pointer: "/stdout", encoding: "json-string", select: "/acquisition/collectedAt" });
++  const timed = await observationFixture(t, { recipe: temporal });
++  const old = await timed.execute("old"); await fs.rm(join(timed.workspace, ".neutral-cache.json"));
++  const fresh = await timed.execute("fresh");
++  assert.notEqual((old.value as any).runtimeObservation.signature, (fresh.value as any).runtimeObservation.signature);
++});
++
++test("dependency mutation during command keeps effects and Result but refuses a trusted input identity", async t => {
++  const f = await observationFixture(t, { script: `import fs from 'node:fs';const [request,source,output]=process.argv.slice(2);
++fs.writeFileSync(source,'{"changed":true}');fs.writeFileSync(output,'effect happened');
++process.stdout.write(JSON.stringify({dataset:[],scope:JSON.parse(request),coverage:{sourceComplete:true},status:'ok',caveats:[],acquisition:{kind:'fresh',origin:'collection',collectedAt:'t1'}}));` });
++  const execution = await f.execute("mutated"), result = execution.value as any;
++  assert.equal(result.exitCode, 0); assert.equal(result.runtimeObservation.integrity, "unknown");
++  assert.match(result.runtimeObservation.reason, /changed_during_execution/);
++  assert.equal(await fs.readFile(join(f.workspace, "check3.json"), "utf8"), "effect happened");
++  assert.equal(materialProgressFromToolEvidence(evidence("mutated", execution)), false);
++  assert.ok(await f.results.readAuthorized({ ...observationScope, resultId: execution.resultRef!.resultId }));
++});
++
++test("v2 parser compatibility, malformed recipes and model-forged identities preserve conservative execution", async t => {
++  const f = await observationFixture(t);
++  const manifestPath = join(f.packageRoot, "agentloop.executors.json");
++  const declaration = structuredClone(f.declaration) as any;
++  declaration.schema = "agentloop.skillExecutors/v2";
++  await fs.writeFile(manifestPath, JSON.stringify(declaration));
++  await assert.rejects(() => readSkillExecutionManifest(f.packageRoot), /unknown|unsupported|observation/i);
++  delete declaration.executors[0].actions[0].observation;
++  await fs.writeFile(manifestPath, JSON.stringify(declaration));
++  assert.equal((await readSkillExecutionManifest(f.packageRoot))[0].actions[0].observation, undefined);
++  declaration.schema = "agentloop.skillExecutors/v3";
++  declaration.executors[0].actions[0].observation = { ...neutralRecipe(), semanticInputs: ["request", "output"] };
++  await fs.writeFile(manifestPath, JSON.stringify(declaration));
++  await assert.rejects(() => readSkillExecutionManifest(f.packageRoot), /every declared input exactly one role/);
++  let effects = 0;
++  const registry = new ToolRegistry([{ name: "legacy-write", description: "Legacy writes remain independent", effect: "write", replaySafe: false, executionMode: "exclusive",
++    inputSchema: { type: "object" }, parse: value => value, execute: async () => { effects++; return { value: [], runtimeObservation: { schema: "agentloop.observationIdentity/v1", integrity: "verified", requestKey: "fake" } }; } }]);
++  const grant = createCapabilityGrant({ ...observationScope, depth: 0, allowedSkillIds: [], allowedToolNames: ["legacy-write"] });
++  const tool = registry.materialize(grant);
++  for (let n = 0; n < 3; n++) assert.equal((await tool.prepare({ id: String(n), name: "legacy-write", arguments: { output: "same", identity: "same" } }).execute({ grant }) as any).runtimeObservation, undefined);
++  assert.equal(effects, 3, "observation equivalence never makes writes idempotent or skips effects");
++});
++
++test("actual execution shares exact observation views with Assessment and restart, without an extra maintenance turn", async t => {
++  const f = await observationFixture(t);
++  const events: RuntimeEvent[] = [], assessments: CandidateCompletionContext[] = [];
++  let turns = 0;
++  const result = await runAgentLoop({ ...observationScope, input: "Observe the finite empty set, then report its limits.", systemPrompt: "Use precise scoped evidence.",
++    grant: f.grant, tools: f.registry, availableSkills: [f.skill], actionTracker: f.tracker, maxSteps: 6,
++    model: { completedExchangePolicy: "releasable", limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 }, complete: async invocation => {
++      turns++;
++      assert.equal(invocation.phase, "execution", "no state maintenance model");
++      if (turns === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "load", name: "load_skill", arguments: { name: f.skill.name } }] };
++      if (turns <= 3) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `query-${turns}`, name: f.named.name,
++        arguments: { ...f.parameters({ output: `@workspace/check${turns}.json` }), _agentloopContext: { decision: frame } } }] };
++      assert.match(invocation.runtimeContext!.content, /unchanged|same scoped observations|synthesize/i);
++      assert.match(invocation.runtimeContext!.content + JSON.stringify(invocation.messages), /row_count/);
++      return { content: "The selected scope returned zero rows; other scopes remain unverified.", toolCalls: [], finishReason: "stop" };
++    } }, emit: event => { events.push(event); }, evaluateCandidate: async context => { assessments.push(context); return { approved: true, feedback: "Scoped empty set supported" }; } });
++  assert.equal(turns, 4); assert.equal(assessments.length, 1); assert.equal(result.toolEvidence.length, 3);
++  const queries = result.toolEvidence.filter(item => item.runtimeObservation);
++  assert.equal(queries.length, 2); assert.equal(queries[0].runtimeObservation!.signature, queries[1].runtimeObservation!.signature);
++  const selected = assessments[0].projectedToolEvidence.filter(item => item.runtimeObservation);
++  assert.equal(selected.length, 1); assert.match(selected[0].result, /row_count/);
++  assert.ok(events.some(event => event.type === "runtime.observation_synthesis_requested"));
++  const reuse = events.find(event => event.type === "runtime.observation_lineage" && event.data.reusedFrom);
++  assert.equal((reuse?.data.reusedFrom as any)?.toolCallId, "query-2");
++  const restored = restore(JSON.parse(JSON.stringify(events)));
++  assert.deepEqual(restored.toolEvidence.filter(item => item.runtimeObservation).map(item => item.runtimeObservation), queries.map(item => item.runtimeObservation));
++  assert.deepEqual(derive(events).view.currentEvidence!.filter(item => item.runtimeObservation).map(item => item.runtimeObservation!.signature), [queries[0].runtimeObservation!.signature]);
++  const compactionInputs: string[] = [];
++  const assembler = new ContextAssembler({ runId: f.grant.runId, systemPrompt: "Preserve evidence", runtimeContext: { phase: "execution", content: "Empty is valid" },
++    decisionEvents: () => events, model: { limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 }, complete: async invocation => {
++      compactionInputs.push(invocation.messages[0].content); return { content: summary, toolCalls: [], finishReason: "stop" };
++    } } });
++  // Force the real compaction serialization path while keeping the observation
++  // native so both model purposes can be inspected independently.
++  const native = result.messages.map(message => message.role === "assistant" ? { ...message, reasoningContent: "provider continuation" } : message);
++  native.push({ role: "assistant", content: "historical navigation ".repeat(4000) });
++  await assembler.forceCompactForCompletionRepair(native, []);
++  assert.match(compactionInputs.join("\n"), /agentloop\.observationView\/v1/);
++  assert.match(compactionInputs.join("\n"), /row_count/);
++  console.log(`OBSERVATION_ACTUAL_PATH ${JSON.stringify({ invocations: turns, observations: queries.length,
++    uniqueObservations: new Set(queries.map(item => item.runtimeObservation!.signature)).size,
++    sourceAcquisitions: queries.filter(item => item.runtimeObservation!.acquisition?.kind === "fresh").length,
++    assessmentObservations: selected.length, compactionCalls: compactionInputs.length })}`);
++});
++
++for (const mode of ["same-observation", "changed-input", "existing-evidence"] as const) test(`candidate repair: ${mode} respects the declared repair prerequisite`, async t => {
++  const f = await observationFixture(t);
++  const events: RuntimeEvent[] = [], assessments: CandidateCompletionContext[] = [];
++  let turns = 0;
++  const execute = () => runAgentLoop({ ...observationScope, input: "Observe A", systemPrompt: "Preserve scope", grant: f.grant, tools: f.registry, availableSkills: [f.skill],
++    actionTracker: f.tracker, maxSteps: 8, candidateRepairAssessmentLimit: 4, deferFailureReport: true,
++    model: { completedExchangePolicy: "releasable" as const, limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 }, complete: async invocation => {
++      turns++;
++      if (invocation.phase !== "execution") throw new Error("No extra model");
++      if (turns === 1) return { content: "", finishReason: "tool_calls" as const, toolCalls: [{ id: "load", name: "load_skill", arguments: { name: f.skill.name } }] };
++      if (turns === 2 || turns === 4 && mode !== "existing-evidence") return { content: "", finishReason: "tool_calls" as const, toolCalls: [{ id: `observe-${turns}`, name: f.named.name,
++        arguments: { ...f.parameters({ output: `@workspace/output-${turns}.json`, ...(turns === 4 && mode === "changed-input"
++          ? { request: { ...f.parameters().request, period: "H2" } } : {}) }),
++          _agentloopContext: { decision: { ...frame, progress: turns === 4 ? "A different explanation of the old observation" : frame.progress } } } }] };
++      return { content: turns === 3 ? "Initial claim" : "Corrected scoped claim", toolCalls: [], finishReason: "stop" as const };
++    } }, emit: event => { events.push(event); }, evaluateCandidate: async (context: CandidateCompletionContext) => {
++      assessments.push(context);
++      if (assessments.length > 1) return { approved: true, feedback: "Supported repair" };
++      return { approved: false, feedback: "Repair the scoped claim", requiresEvidenceProgress: mode !== "existing-evidence",
++        failedBoundary: { stepId: f.grant.stepId!, missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: context.toolEvidence.map(item => item.toolCallId),
++          suggestedRepairShape: "repair_leaf" as const, repairPrerequisite: mode === "existing-evidence" ? "existing_evidence" as const : "new_observation" as const } };
++    } });
++  if (mode === "same-observation") {
++    await assert.rejects(execute, /evidence|observation|unchanged|decision-basis/i);
++    assert.equal(assessments.length, 1, "rewritten interpretation plus republishing cannot reopen a new-observation Assessment");
++    assert.ok(events.some(event => event.type === "candidate.rejected" && typeof event.data.observationBasisDigest === "string"));
++    const restored = restore(events); assert.equal(restored.facts.candidateRejections[0].observationBasisDigest, assessments[0].observationBasisDigest);
++  } else {
++    assert.match((await execute()).output, /Corrected/); assert.equal(assessments.length, 2);
++    assert.equal(assessments[0].observationBasisDigest === assessments[1].observationBasisDigest, mode === "existing-evidence");
++  }
++});
++
++test("unchanged acquisition while synthesis is pending transitions to review instead of unlimited new observations", async t => {
++  const f = await observationFixture(t); let turns = 0, sourceCalls = 0;
++  const events: RuntimeEvent[] = [];
++  await assert.rejects(() => runAgentLoop({ ...observationScope, input: "Observe A", systemPrompt: "Use existing evidence", grant: f.grant, tools: f.registry, availableSkills: [f.skill],
++    actionTracker: f.tracker, maxSteps: 20, deferFailureReport: true, emit: event => { events.push(event); },
++    model: { limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 }, complete: async () => {
++      if (++turns === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "load", name: "load_skill", arguments: { name: f.skill.name } }] };
++      sourceCalls++;
++      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `observe-${turns}`, name: f.named.name,
++        arguments: { ...f.parameters({ output: `@workspace/republication-${turns}.json` }), _agentloopContext: { decision: frame } } }] };
++    } } }), (error: any) => error.details?.reason === "unchanged_observation_after_synthesis_request");
++  assert.ok(sourceCalls < 20); assert.equal(events.filter(event => event.type === "runtime.observation_synthesis_requested").length, 1);
++  assert.equal(new Set(events.filter(event => event.type === "tool.completed" && event.data.runtimeObservation)
++    .map(event => (event.data.runtimeObservation as any).signature)).size, 1);
++});
++
++test("offline input accounting stays bounded as real cached publications grow by 60 percent", async t => {
++  const f = await observationFixture(t), events: RuntimeEvent[] = [];
++  const measurements: Record<string, number>[] = [];
++  for (let n = 1; n <= 16; n++) {
++    const output = `@workspace/observation-${n}.json`, execution = await f.execute(`publication-${n}`, { output });
++    events.push(...exchange(f, `publication-${n}`, execution, 62 + n, { output }));
++    if (![10, 16].includes(n)) continue;
++    const restored = restore(events);
++    let compactions = 0;
++    const model = { completedExchangePolicy: "releasable" as const, limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 }, complete: async () => { compactions++; throw new Error("No maintenance turn"); } };
++    const assembler = new ContextAssembler({ runId: f.grant.runId, systemPrompt: "Use exact observations", model,
++      runtimeContext: { phase: "execution", content: "Authority: A only; empty is valid" }, decisionEvents: () => events });
++    const reader = createResultTool(f.results), tools = [{ name: reader.name, description: reader.description, inputSchema: reader.inputSchema }];
++    const assembled = await assembler.assemble(restored.messages, tools);
++    const after = modelInvocationComposition({ phase: "execution", systemPrompt: "Use exact observations", tools, ...assembled }).totalCharacters as number;
++    const before = JSON.stringify(restored.messages).length;
++    const assessed = assembler.selectAssessmentEvidence(restored.toolEvidence);
++    assert.equal(assessed.filter(item => item.runtimeObservation).length, 1);
++    const state = derive(events).view;
++    assert.equal(state.currentEvidence!.length, 1); assert.equal(state.currentEvidence![0].occurrences, n);
++    assert.match(state.currentEvidence![0].result, /row_count/); assert.equal(compactions, 0);
++    measurements.push({ publications: n, uniqueObservations: 1, originalCharacters: before, modelInputCharacters: after,
++      estimatedInputTokens: assembled.estimatedInputTokens, selectedAssessmentCharacters: JSON.stringify(assessed).length,
++      compactionCalls: compactions, failedReductionCalls: 0 });
++  }
++  assert.ok(measurements[1].originalCharacters > measurements[0].originalCharacters * 1.5);
++  assert.ok(measurements[1].modelInputCharacters < measurements[0].modelInputCharacters * 1.05);
++  console.log(`OBSERVATION_INPUT_ACCOUNTING ${JSON.stringify(measurements)}`);
++});
++
++test("registered producer scope isolation and effect outcomes cannot be bypassed by identical values", async () => {
++  let source = "source-A", failure: Record<string, unknown> = {}, invocations = 0;
++  const selections = (["value", "scope", "completeness", "status", "caveats"] as const).map(role => ({ role, pointer: `/${role}` }));
++  const tool = { name: "registered-observer", description: "Host adapter", effect: "read" as const, replaySafe: true, executionMode: "parallel" as const,
++    inputSchema: { type: "object" }, parse: (value: unknown) => value,
++    observation: { selections, capture: async (_context: unknown, input: unknown) => ({ capability: "neutral", recipeVersion: "1", implementationVersion: "1",
++      arguments: input, dependencies: [], sourceScope: { source, authorizationVersion: "scope-v1" } }) },
++    execute: async () => { invocations++; return { value: [], scope: "A", completeness: { complete: true }, status: "ok", caveats: [], ...failure }; } };
++  const registry = new ToolRegistry([tool]);
++  const invoke = async (changes = {}) => {
++    const grant = createCapabilityGrant({ ...observationScope, depth: 0, allowedSkillIds: [], allowedToolNames: [tool.name], ...changes });
++    return registry.materialize(grant).prepare({ id: String(invocations), name: tool.name, arguments: {} }).execute({ grant }) as Promise<any>;
++  };
++  const first = await invoke();
++  for (const changes of [{ actorUserId: "other-owner" }, { runId: "other-run" }]) assert.notEqual((await invoke(changes)).runtimeObservation.signature, first.runtimeObservation.signature);
++  source = "source-B"; assert.notEqual((await invoke()).runtimeObservation.signature, first.runtimeObservation.signature);
++  for (const state of [{ exitCode: 1 }, { cancelled: true }, { timedOut: true }, { truncated: true }]) {
++    failure = state; assert.equal((await invoke()).runtimeObservation.integrity, "unknown");
++  }
++  assert.equal(invocations, 8);
++});
++
++test("an in-flight replacement restored to the same bytes is not certified, while a later identical-byte input retains content identity", async t => {
++  const f = await observationFixture(t, { script: `import fs from 'node:fs';const [request,source,output]=process.argv.slice(2); const before=fs.readFileSync(source,'utf8');
++fs.writeFileSync(source,'{"transient":true}');fs.writeFileSync(source,before);fs.writeFileSync(output,'effect');
++process.stdout.write(JSON.stringify({dataset:[],scope:JSON.parse(request),coverage:{sourceComplete:true},status:'ok',caveats:[],acquisition:{kind:'fresh',origin:'collection',collectedAt:'t1'}}));` });
++  assert.equal(((await f.execute("restored")).value as any).runtimeObservation.integrity, "unknown");
++  const stable = await observationFixture(t);
++  const first = await stable.execute("stable1"); const path = join(stable.workspace, "source.json");
++  await fs.writeFile(path, await fs.readFile(path));
++  const next = await stable.execute("stable2");
++  assert.equal((first.value as any).runtimeObservation.requestKey, (next.value as any).runtimeObservation.requestKey);
++});
++
++test("a host-registered normalizer captures only consumed ranges, excludes call notes, and binds current source policy", async t => {
++  let sourceVersion = "catalog-v1";
++  const f = await observationFixture(t, { adapters: [{ skillName: "neutral-observer", executorId: "records", actionId: "execute", version: "normalizer/v1",
++    resolve: async ({ parameters, readInput }) => {
++      const source = parameters.source as string;
++      const document = JSON.parse(await readInput(source)); assert.ok(document.used);
++      const { note: _callNote, ...effective } = parameters.request as any;
++      return { arguments: effective, sourceScope: { sourceId: "catalog", sourceVersion, authorizedProjection: "used-only" },
++        dependencies: [{ path: source, selection: { pointer: "/used" } }] };
++    } }], script: `import fs from 'node:fs'; const [request,source,output]=process.argv.slice(2);
++const {note,...scope}=JSON.parse(request); const value={dataset:JSON.parse(fs.readFileSync(source,'utf8')).used,scope,coverage:{sourceComplete:true,selection:'/used'},status:'ok',caveats:[],acquisition:{kind:'reuse',origin:'original',collectedAt:'t1'}};
++fs.writeFileSync(output,JSON.stringify(value)); process.stdout.write(JSON.stringify(value));` });
++  await fs.writeFile(join(f.workspace, "source.json"), '{"used":{"value":0},"unused":{"n":1}}');
++  const first = await f.execute("range1", { request: { ...f.parameters().request, note: "call1; @e1" } });
++  await fs.writeFile(join(f.workspace, "source.json"), '{"used":{"value":0},"unused":{"n":2}}');
++  const same = await f.execute("range2", { request: { ...f.parameters().request, note: "call2; @e99" }, output: "@workspace/another.json" });
++  assert.equal((first.value as any).runtimeObservation.requestKey, (same.value as any).runtimeObservation.requestKey);
++  assert.equal((first.value as any).runtimeObservation.signature, (same.value as any).runtimeObservation.signature);
++  assert.deepEqual((same.value as any).runtimeObservation.request.dependencies[0].selection, { pointer: "/used" });
++  await fs.writeFile(join(f.workspace, "source.json"), '{"used":{"value":1},"unused":{"n":2}}');
++  const changed = await f.execute("range3");
++  assert.notEqual((changed.value as any).runtimeObservation.requestKey, (same.value as any).runtimeObservation.requestKey);
++  sourceVersion = "catalog-v2";
++  const revisedSource = await f.execute("range4");
++  assert.notEqual((changed.value as any).runtimeObservation.requestKey, (revisedSource.value as any).runtimeObservation.requestKey);
++});
+--- a/packages/agentloop/tests/execution-failure-guard.test.ts
++++ b/packages/agentloop/tests/execution-failure-guard.test.ts
+@@ -349,7 +349,7 @@
+   })), false);
+ });
+ 
+-test("observed file changes and authored receipts count as material progress", () => {
++test("file product changes preserve progress while an undeclared evidence receipt alone cannot prove it", () => {
+   assert.equal(materialProgressFromToolEvidence(toolEvidence({
+     exitCode: 0,
+     executionReceipt: {
+@@ -366,7 +366,7 @@
+   )), true);
+   assert.equal(materialProgressFromToolEvidence(toolEvidence({
+     evidenceReceipt: { schema: "agentloop.evidenceReceipt/v1" },
+-  })), true);
++  })), false);
+ });
+ 
+ test("failed or blocked results never count as progress", () => {
+--- /dev/null
++++ b/packages/agentloop/tests/observation-producer-fixture.ts
+@@ -0,0 +1,88 @@
++import { promises as fs } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import type { TestContext } from "node:test";
++import { ComputerExecutor, type ComputerExecutorOptions } from "../src/computer/computer-executor.ts";
++import { createComputerTools } from "../src/tools/computer-tools.ts";
++import { createSkillActionTools } from "../src/tools/skill-action-tools.ts";
++import { createSkillLoader } from "../src/tools/skill-loader.ts";
++import { ToolRegistry } from "../src/tools/tool-registry.ts";
++import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
++import { readSkillExecutionManifest } from "../src/skills/skill-execution-manifest.ts";
++import { inspectSkillPackage } from "../src/skills/skill-package.ts";
++import type { PrivateSkill } from "../src/skills/skill-service.ts";
++import type { SkillObservationRecipe, SkillObservationAdapterRegistration } from "../src/runtime/observation-identity.ts";
++import { resolveSkillWorkflowEvidenceBindings } from "../src/runtime/decision-binding.ts";
++import { createResultTool } from "../src/tools/result-tool.ts";
++import { AppDatabase } from "../src/storage/database.ts";
++import { RuntimeActionRepository } from "../src/runtime/runtime-action-repository.ts";
++import { RuntimeResultRepository } from "../src/runtime/runtime-result-repository.ts";
++import { createRuntimeResult, type RuntimeResultRef } from "../src/runtime/runtime-result.ts";
++import type { AgentLoopOptions } from "../src/runtime/agent-loop.ts";
++
++export const observationScope = { actorUserId: "observation-owner", runId: "observation-run", planId: "observation-plan", stepId: "leaf" };
++export const neutralRecipe = (): SkillObservationRecipe => ({ schema: "agentloop.observationRecipe/v1", capability: "neutral-records",
++  source: { id: "neutral-catalog", version: "unknown" }, semanticInputs: ["request"], dependencyInputs: ["source"], publicationInputs: ["output"],
++  selections: (["value", "scope", "completeness", "status", "caveats"] as const).map((role, index) => ({ role,
++    pointer: "/stdout", encoding: "json-string", select: ["/dataset", "/scope", "/coverage", "/status", "/caveats"][index] })),
++  acquisition: { kind: { pointer: "/stdout", encoding: "json-string", select: "/acquisition/kind" },
++    origin: { pointer: "/stdout", encoding: "json-string", select: "/acquisition/origin" },
++    collectedAt: { pointer: "/stdout", encoding: "json-string", select: "/acquisition/collectedAt" } } });
++
++export async function observationFixture(t: TestContext, options: { executor?: ComputerExecutorOptions; recipe?: SkillObservationRecipe; script?: string; adapters?: readonly SkillObservationAdapterRegistration[] } = {}) {
++  const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "observation-contract-")));
++  const workspace = join(root, "workspace"), packageRoot = join(root, "package");
++  await fs.mkdir(workspace); await fs.mkdir(join(packageRoot, "scripts"), { recursive: true });
++  await fs.writeFile(join(workspace, "source.json"), '{"row_count":0,"rows":[],"dataset_complete":true}');
++  await fs.writeFile(join(packageRoot, "SKILL.md"), "---\nname: neutral-observer\ndescription: Acquire scoped neutral records\n---\nUse the declared execute interface.\n");
++  const declaration = { schema: "agentloop.skillExecutors/v3", executors: [{ id: "records", description: "Neutral finite observations",
++    command: "fixture-node", script: "scripts/observe.mjs", actions: [{ id: "execute", description: "Observe exact values and publish a selected file",
++      effect: "read", replayPolicy: "safe", args: ["{{request}}", "{{source}}", "{{output}}"], result: "Exact records with scope and coverage",
++      inputs: [{ name: "request", required: true, serialization: "json", description: "Effective selection and limits", schema: { type: "object", additionalProperties: false,
++        properties: { ...Object.fromEntries(["entity", "period", "format", "sourceVersion", "authorizationScope"].map(key => [key, { type: "string" }])),
++          note: { type: "string" },
++          columns: { type: "array", items: { type: "string" } }, limit: { type: "integer" } },
++        required: ["entity", "period", "format", "sourceVersion", "authorizationScope", "columns", "limit"] } },
++        ...["source", "output"].map(name => ({ name, required: true, serialization: "text", description: name, schema: { type: "string" } }))],
++      observation: options.recipe ?? neutralRecipe() }] }] };
++  await fs.writeFile(join(packageRoot, "agentloop.executors.json"), JSON.stringify(declaration));
++  await fs.writeFile(join(packageRoot, "scripts/observe.mjs"), options.script
++    ?? await fs.readFile(new URL("../examples/observation-producer/scripts/observe.mjs", import.meta.url), "utf8"));
++  const inspected = await inspectSkillPackage(packageRoot);
++  const skill: PrivateSkill = { id: "neutral-observer", name: "neutral-observer", ownerUserId: observationScope.actorUserId,
++    description: inspected.description, instructions: inspected.instructions, sourceKind: "package", version: 1, contentHash: inspected.packageHash, updatedAt: 0,
++    package: { root: packageRoot, entrypointPath: "SKILL.md", packageHash: inspected.packageHash, fileCount: inspected.fileCount, totalBytes: inspected.totalBytes } };
++  const manifests = new Map([[skill.id, await readSkillExecutionManifest(packageRoot)]]);
++  const database = new AppDatabase(":memory:");
++  t.after(async () => { await database.close(); await fs.rm(root, { recursive: true, force: true }); });
++  await database.prepare("INSERT INTO runs(id,owner_user_id,parent_run_id,depth,allow_dangerous_tools,status,input,created_at) VALUES(?,?,NULL,0,0,'running','neutral observation',?)")
++    .run(observationScope.runId, observationScope.actorUserId, Date.now());
++  await database.prepare("INSERT INTO plans(id,run_id,version,goal,selected_skill_ids_json,input_bindings_json,status,created_at,updated_at) VALUES(?,?,1,'neutral observation','[]','[]','running',?,?)")
++    .run(observationScope.planId, observationScope.runId, Date.now(), Date.now());
++  const actions = new RuntimeActionRepository(database), results = new RuntimeResultRepository(database);
++  const base = new ToolRegistry(createComputerTools(new ComputerExecutor(workspace, { executableAliases: { "fixture-node": process.execPath }, ...options.executor })));
++  const named = createSkillActionTools({ commandTool: base.getTool("computer_run_command"), skills: [skill], manifests, scope: observationScope, observationAdapters: options.adapters });
++  const registry = base.withTools([...named, createSkillLoader([skill]), createResultTool(results)]);
++  const grant = createCapabilityGrant({ ...observationScope, depth: 0, workspaceRoot: workspace, allowedToolNames: ["computer_run_command", "load_skill", "read_result", named[0]!.name],
++    allowedSkillIds: [skill.id], workflowEvidenceBindings: resolveSkillWorkflowEvidenceBindings({ skills: [skill], manifests }),
++    skillExecutionRoots: [{ id: `skill:${skill.id}`, skillId: skill.id, name: skill.name, path: packageRoot, cwd: `@skills/${skill.name}` }] });
++  const activation = { ...observationScope, skillId: skill.id, contentHash: skill.contentHash, packageHash: skill.package!.packageHash };
++  const tools = registry.materialize(grant, { skillActivations: [activation] });
++  const tracker: NonNullable<AgentLoopOptions["actionTracker"]> = { executeToolCall: async (input, operation) => {
++    let resultRef: RuntimeResultRef | undefined;
++    const value = await actions.execute({ runId: grant.runId, planId: grant.planId, stepId: grant.stepId, kind: "tool_call",
++      replayPolicy: input.replaySafe ? "safe" : "unsafe", deadlineMs: 10_000, metadata: { toolCallId: input.toolCallId, toolName: input.toolName },
++      ...(input.publishesRuntimeResult ? { prepareResult: async (value: unknown, action: { id: string }) => {
++        const result = createRuntimeResult({ kind: "tool", producer: { ...observationScope, actionId: action.id, toolCallId: input.toolCallId, toolName: input.toolName },
++          value, publication: { status: "committed" } }); resultRef = result.ref; return result;
++      } } : {}) }, operation);
++    return { value, resultRef };
++  } };
++  const parameters = (changes: Record<string, unknown> = {}) => ({ request: { entity: "A", period: "H1", columns: ["value"], format: "json", limit: 10, sourceVersion: "unknown", authorizationScope: "A-only" },
++    source: "@workspace/source.json", output: "@workspace/check3.json", ...changes });
++  const execute = async (id: string, changes: Record<string, unknown> = {}) => {
++    const prepared = tools.prepare({ id, name: named[0]!.name, arguments: parameters(changes) });
++    return tracker.executeToolCall({ step: 1, toolCallId: id, toolName: named[0]!.name, replaySafe: false, publishesRuntimeResult: true }, () => prepared.execute({ grant }));
++  };
++  return { root, workspace, packageRoot, declaration, skill, registry, grant, tools, tracker, actions, results, named: named[0]!, execute, parameters, database };
++}

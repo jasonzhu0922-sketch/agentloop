@@ -261,7 +261,8 @@ test("Assessment receives generated/checked status and the actual source gap aft
       return { approved: false, feedback: "Source provenance remains required", failedBoundary: { stepId: "repair", missingEvidenceKinds: ["source_summary"],
         violatedSkillRequirements: [], reusableEvidenceRefs: [], suggestedRepairShape: "repair_leaf" } };
     },
-  }), (error: any) => error.details?.reason === "artifact_repair_no_progress");
+  }), (error: any) => error.details?.reason === "artifact_repair_no_progress"
+    || error.details?.reason === "unchanged_observation_after_synthesis_request");
   assert.equal(assessments, 1); assert.ok(turns <= 6);
 });
 

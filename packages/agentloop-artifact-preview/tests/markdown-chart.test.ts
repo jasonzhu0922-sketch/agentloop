@@ -38,6 +38,15 @@ test("pie and grouped bar charts preserve category values, negatives, zero and u
   assert.doesNotMatch(bar, /NaN|Infinity|height="-/);
 });
 
+test("dense multi-series charts render every observed series and retain an inspectable table", () => {
+  const series = Array.from({ length: 8 }, (_unused, index) => ({ name: `L${index + 1}`, values: [index + 1, index + 11] }));
+  const markup = renderMarkdown(fence({ type: "line", title: "八条产线趋势", labels: ["一月", "二月"], series }));
+  assert.doesNotMatch(markup, /图表未显示|需要 1–6 个系列/);
+  assert.equal((markup.match(/<polyline /g) ?? []).length, 8);
+  assert.match(markup, /L8/);
+  assert.match(markup, /<td>18<\/td>/);
+});
+
 test("malformed, mismatched, partial and unsupported charts report the error with source intact", () => {
   for (const value of [
     { ...line, series: [{ values: [1] }] },

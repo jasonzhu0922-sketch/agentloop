@@ -6,6 +6,7 @@ import { inspectSkillPackage } from "../skills/skill-package.ts";
 import { validateSkillInput } from "../skills/skill-input-schema.ts";
 import { AppError, badRequest, forbidden } from "../shared/errors.ts";
 import type { RuntimeTool, ToolExecutionContext } from "./tool-registry.ts";
+import { selectObservationText } from "../runtime/observation-identity.ts";
 
 export function skillActionToolName(skill: Pick<PrivateSkill, "id" | "package">, executorId: string, actionId: string): string {
   return `skill_${createHash("sha256").update(JSON.stringify([skill.id, skill.package?.packageHash, executorId, actionId])).digest("hex").slice(0, 40)}`;
@@ -32,6 +33,7 @@ export function createSkillActionTools(input: {
     for (const executor of input.manifests.get(skill.id) ?? []) for (const action of executor.actions) {
       const identity = Object.freeze({ skillId: skill.id, packageHash, executorId: executor.id, actionId: action.id });
       const name = skillActionToolName(skill, executor.id, action.id);
+      const observationParameters = new WeakMap<object, Readonly<Record<string, unknown>>>();
       const schema: JsonSchema = {
         type: "object", additionalProperties: false,
         properties: { ...Object.fromEntries(action.inputs.map(entry => [entry.name, { ...entry.schema, description: entry.description }])),
@@ -58,6 +60,41 @@ export function createSkillActionTools(input: {
       };
       tools.push({
         name,
+        ...(action.observation === undefined ? {} : { observation: {
+          selections: action.observation.selections,
+          acquisition: action.observation.acquisition,
+          capture: async (context: ToolExecutionContext, value: unknown) => {
+            assertScope(context);
+            const recipe = action.observation!;
+            const parameters = value !== null && typeof value === "object" ? observationParameters.get(value) : undefined;
+            if (!parameters) throw forbidden("Observation inputs are not bound to this named Skill invocation");
+            const inspected = await inspectSkillPackage(packageRoot);
+            if (inspected.packageHash !== packageHash) throw forbidden("Observation implementation changed after authorization");
+            const references = recipe.dependencyInputs.flatMap(name => {
+              const path = parameters[name] as string;
+              const selectors = recipe.dependencySelections?.find(entry => entry.input === name)?.selectors;
+              return selectors ? selectors.map(selection => ({ path, selection })) : [{ path }];
+            });
+            if (references.length && !commandTool.captureInputDependencies) throw forbidden("Command executor cannot capture observation dependencies");
+            const dependencies = references.length ? await commandTool.captureInputDependencies!(context, references) : [];
+            const effective = Object.fromEntries(recipe.semanticInputs.map(name => {
+              const selectors = recipe.argumentSelections?.find(entry => entry.input === name)?.selectors;
+              if (!selectors) return [name, parameters[name]];
+              const serialized = JSON.stringify(parameters[name]);
+              return [name, selectors.map(selector => {
+                const value = selectObservationText(serialized, selector);
+                if (value === undefined) throw forbidden("Declared semantic argument selection is absent");
+                return { selector, value };
+              })];
+            }));
+            return { capability: `skill:${skill.id}:${executor.id}:${action.id}:${recipe.capability}`,
+              recipeVersion: recipe.schema, implementationVersion: packageHash,
+              arguments: { effective,
+                ...(parameters.deliveryBindings === undefined ? {} : { deliveryBindings: parameters.deliveryBindings }) },
+              dependencies, sourceScope: recipe.source,
+              publication: Object.fromEntries(recipe.publicationInputs.map(key => [key, parameters[key]])) };
+          },
+        } }),
         requiresSkillActivation: { skillId: skill.id, contentHash: skill.contentHash, packageHash },
         isAvailableInGrant: isBound,
         executionDelegate: commandTool,
@@ -90,18 +127,23 @@ export function createSkillActionTools(input: {
                 code: "invalid_tool_argument", path: `/${entry.name}`, keyword: "workspace_reference_required", expectedType: "string",
               });
             }
+            for (const name of action.observation?.dependencyInputs ?? []) {
+              if (!(parameters[name] as string).startsWith("@workspace/")) throw badRequest("Observation dependencies require an explicit @workspace reference");
+            }
             const args = renderSkillActionArguments(executor, action, parameters);
-            const paths = action.inputs.filter(entry => entry.evidenceInput !== undefined).map(entry => ({ path: parameters[entry.name] as string }));
+            const computationPaths = (action.computationInputs ?? []).map(name => ({ path: parameters[name] as string }));
             const commandInput = commandTool.parse({
               command: executor.command, cwd: `@skills/${skill.name}`, args,
               ...(action.timeoutMs === undefined ? {} : { timeoutMs: action.timeoutMs }),
-              ...(paths.length === 0 ? {} : { computationInputs: paths }),
+              ...(computationPaths.length === 0 ? {} : { computationInputs: computationPaths }),
               ...(parameters.deliveryBindings === undefined ? {} : { outputBindings }),
             });
-            return { ...(commandInput as Record<string, unknown>), skillActionBinding: { ...identity,
+            const parsed = { ...(commandInput as Record<string, unknown>), skillActionBinding: { ...identity,
               deliveryOutputs: (action.deliveryOutputs ?? []).map(slot => ({ id: slot.id,
                 paths: slot.pathInputs.map(name => String(parameters[name]).replace(/^@workspace\//u, "")) })),
             } };
+            observationParameters.set(parsed, JSON.parse(JSON.stringify(parameters)));
+            return parsed;
           } catch (error) {
             if (!(error instanceof AppError) || error.code !== "BAD_REQUEST") throw error;
             throw badRequest(error.message, {

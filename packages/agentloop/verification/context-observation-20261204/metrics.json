@@ -1,0 +1,22 @@
+[
+  {
+    "publications": 10,
+    "uniqueObservations": 1,
+    "originalCharacters": 125480,
+    "modelInputCharacters": 17934,
+    "estimatedInputTokens": 4541,
+    "selectedAssessmentCharacters": 8820,
+    "compactionCalls": 0,
+    "failedReductionCalls": 0
+  },
+  {
+    "publications": 16,
+    "uniqueObservations": 1,
+    "originalCharacters": 204032,
+    "modelInputCharacters": 17939,
+    "estimatedInputTokens": 4543,
+    "selectedAssessmentCharacters": 8820,
+    "compactionCalls": 0,
+    "failedReductionCalls": 0
+  }
+]

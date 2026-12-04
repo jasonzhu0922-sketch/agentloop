@@ -1,3 +1,4 @@
+import { artifactReferenceContract, resolveAssessmentArtifactVersion, type ArtifactVersionSubmission } from "./assessment-artifact-references.ts";
 import { projectDecisionWorkingSetForPrompt } from "../runtime/decision-working-set.ts";
 import { projectAssessmentContext, ASSESSMENT_CONTEXT_ENCODING_INSTRUCTION } from "./assessment-context-projection.ts";
 import { projectCanonicalDecisionBasis } from "../runtime/canonical-decision-basis.ts";
@@ -102,8 +103,13 @@ const SUBMIT_ASSESSMENT_TOOL = {
             scope: { type: "object", additionalProperties: false, required: ["description", "evidenceRefs"], properties: {
               description: { type: "string" }, evidenceRefs: { type: "array", items: { type: "string" } },
             } },
-            versions: { type: "array", items: { type: "object", additionalProperties: false,
-              required: ["path", "versionId"], properties: { path: { type: "string" }, versionId: { type: "string" } } } },
+            versions: { type: "array", maxItems: 20, description: "Prefer {artifactRef} for an immutable registered snapshot. Legacy path/versionId pairs remain valid; identityKind may explicitly require a current workspace observation.", items: { anyOf: [
+              { type: "object", additionalProperties: false, required: ["artifactRef"], properties: { artifactRef: { type: "string" } } },
+              { type: "object", additionalProperties: false, required: ["path", "versionId"], properties: { path: { type: "string" }, versionId: { type: "string" } } },
+              { type: "object", additionalProperties: false, required: ["path", "versionId", "identityKind"], properties: {
+                path: { type: "string" }, versionId: { type: "string" }, identityKind: { type: "string", enum: ["workspace_current", "registered_snapshot"] },
+              } },
+            ] } },
           },
         },
       },
@@ -164,6 +170,15 @@ function submitAssessmentTool(input: StepAssessmentInput, references: Assessment
       ...SUBMIT_ASSESSMENT_TOOL.inputSchema,
       properties: {
         ...properties,
+        ...(input.artifactFacts === undefined ? {} : { claimDependencies: {
+          ...properties.claimDependencies,
+          items: { ...properties.claimDependencies.items, properties: { ...properties.claimDependencies.items.properties,
+            versions: { type: "array", maxItems: 20,
+              description: "Copy only a Runtime-issued artifactRef from artifactReferenceContract or a registration receipt. Runtime determines the exact version and identity kind; do not fill in paths, hashes or version IDs.",
+              items: { type: "object", additionalProperties: false, required: ["artifactRef"], properties: { artifactRef: { type: "string" } } },
+            },
+          } },
+        } }),
         concernResolutions: {
           ...properties.concernResolutions,
           minItems: concerns.length,
@@ -271,7 +286,7 @@ export class ModelStepAssessor implements StepAssessor {
             "An honest gap in a fact_result does not establish that the final user question has been answered. For user_delivery, a candidate that itself acknowledges an unresolved requested subject, meaning or scope cannot substitute related observations and claim the requested conclusion. Judge this mismatch from the supplied candidate and context without starting an independent audit. A genuine empty result may answer a query: an honest no-matching-records response is valid when it addresses the requested subject and scope. Zero values or empty arrays alone do not require clarification, new tools, or rejection.",
             "Do not turn this assessment into an independent factual audit, quality review, source verification, capability-health test, or execution-process review. Extra rigor, exhaustive coverage, citations, fresh searches, external proof, receipt schemas and tool calls are requirements only when the user explicitly asked for them. model_judged does not require web research or written citations.",
             "Assess every criterion exactly once through this request-matching boundary. Set satisfied according to whether the reply addresses the user's corresponding request, not whether it meets extra Plan wording. If a condition adds an obligation absent from the user request, set contractCheck.status to invalid and explain the addition. Keep the request-matching judgment independent: an invalid condition cannot reject an otherwise relevant reply or require Plan revision just to remove the addition. Never label an explicit user requirement invalid to excuse a reply that fails it.",
-            "Populate claimDependencies for independently checkable factual claims actually asserted by the candidate, not for headings, requests, caveats, opinions, or purely creative text. evidenceRefs identify the supplied facts supporting the claim; scope.evidenceRefs identify the supplied subject/time/population basis; versions bind artifact claims to exact current path/version pairs. Do not invent references. Mark a claim material only when it affects the requested conclusion. A material unverified or conflicting claim must make the corresponding user criterion unsatisfied. This map explains dependencies; it does not create facts or add citation requirements.",
+            "Populate claimDependencies for independently checkable factual claims actually asserted by the candidate, not for headings, requests, caveats, opinions, or purely creative text. evidenceRefs identify the supplied facts supporting the claim; scope.evidenceRefs identify the supplied subject/time/population basis. Matching an aggregate or returned list proves neither that its input population matches the user's requested subject nor that its selection conditions establish the claimed meaning. Resolve a concrete mismatch using supplied source values or a missing authorized read; do not add routine sampling or an independent audit. versions should use the supplied artifactRef for immutable registered files. Runtime resolves ownership and snapshot identity; legacy path/version pairs remain supported. artifactReferenceContract distinguishes registered_snapshot from workspace_current. A saved snapshot does not prove the current live file or its business correctness. Do not invent references. Mark a claim material only when it affects the requested conclusion. A material unverified or conflicting claim must make the corresponding user criterion unsatisfied. This map explains dependencies; it does not create facts or add citation requirements.",
             "Use supplied context to understand the reply and the requested subject. Missing context or an execution observation is not itself a mismatch with the question. runtimeCapabilitySnapshot is a frozen server-authored fact and runtimeSkillCatalog is descriptive metadata; neither must be independently verified just to describe capabilities. Preserve the distinction between declared capabilities and actual invocation when the user asks about it.",
             "Skill entries are advisory QA observations, not completion gates. Assess each supplied Skill exactly once using its exact id; use not_assessed when QA is outside the user's question.",
             "Evidence concerns and temporal gaps are advisory context. Resolve every entry in openEvidenceConcerns once in concernResolutions, retaining unresolved observations honestly; an unresolved observation alone cannot veto a reply that matches the request. Return [] when there are no open concerns. Record observed contradictions separately from hypotheses using exact supplied evidence IDs; do not invent a cause or a missing fact.",
@@ -1422,10 +1437,15 @@ function parseClaimDependencies(input: StepAssessmentInput, value: unknown): rea
       },
       versions: row.versions.map((version, versionIndex) => {
         const entry = requireRecord(version, `${label}.versions[${versionIndex}]`);
-        return {
-          path: requireString(entry.path, `${label}.versions[${versionIndex}].path`, { max: 2_000 }),
-          versionId: requireString(entry.versionId, `${label}.versions[${versionIndex}].versionId`, { max: 256 }),
+        const field = `${label}.versions[${versionIndex}]`;
+        if (entry.identityKind !== undefined && !["workspace_current", "registered_snapshot"].includes(String(entry.identityKind))) throw new TypeError(`${field}.identityKind is invalid`);
+        const submitted: ArtifactVersionSubmission = {
+          ...(entry.artifactRef === undefined ? {} : { artifactRef: requireString(entry.artifactRef, `${field}.artifactRef`, { max: 256 }) }),
+          ...(entry.path === undefined ? {} : { path: requireString(entry.path, `${field}.path`, { max: 2_000 }) }),
+          ...(entry.versionId === undefined ? {} : { versionId: requireString(entry.versionId, `${field}.versionId`, { max: 256 }) }),
+          ...(entry.identityKind === undefined ? {} : { identityKind: entry.identityKind as ArtifactVersionSubmission["identityKind"] }),
         };
+        return resolveAssessmentArtifactVersion(input, submitted, field);
       }),
     };
   });
@@ -1437,11 +1457,6 @@ function validateClaimDependencies(
   claims: readonly ClaimDependencyAssessment[],
 ): readonly ClaimDependencyAssessment[] {
   const ids = new Set<string>();
-  const currentVersions = new Set([
-    ...(input.currentDecisionView?.workProducts.currentObjects ?? []).flatMap(object =>
-      object.currentVersionId === undefined ? [] : [`${object.path}\u0000${object.currentVersionId}`]),
-    ...(input.currentDecisionView?.workProducts.deliveryTargets ?? []).map(target => `${target.path}\u0000${target.versionId}`),
-  ]);
   return claims.map((claim, index) => {
     const label = `claimDependencies[${index}]`;
     if (ids.has(claim.claimId)) throw new TypeError(`${label}.claimId must be unique`);
@@ -1449,12 +1464,8 @@ function validateClaimDependencies(
     if (claim.status === "supported" && claim.evidenceRefs.length === 0) {
       throw new TypeError(`${label} must cite supplied evidence when supported`);
     }
-    for (const version of claim.versions) {
-      if (!currentVersions.has(`${version.path}\u0000${version.versionId}`)) {
-        throw new TypeError(`${label} cites a non-current or unknown artifact version`);
-      }
-    }
-    return claim;
+    return { ...claim, versions: claim.versions.map((version, versionIndex) =>
+      resolveAssessmentArtifactVersion(input, version, `${label}.versions[${versionIndex}]`)) };
   });
 }
 
@@ -1521,6 +1532,7 @@ export function assessmentView(input: StepAssessmentInput, references = new Asse
     canonicalIntent: input.canonicalState.intent,
     canonicalRunState: projectCanonicalDecisionBasis(input.canonicalState),
     currentDecisionView: input.currentDecisionView,
+    artifactReferenceContract: artifactReferenceContract(input),
     decisionWorkingSet: input.decisionWorkingSet === undefined ? undefined : {
       ...projectDecisionWorkingSetForPrompt(input.decisionWorkingSet), evidenceReferences: references.presentedAliases(),
     },

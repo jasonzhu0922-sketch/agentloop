@@ -160,6 +160,8 @@ test("repair selects a committed tool Result without granting sibling leaves or 
       availableResultRefs: available.map(item => item.ref), availableSkills: [], availableToolNames: new Set() });
     const action = await actions.dispatch({ runId: state.runId, planId: plan.id, stepId: "answer", kind: "planning", replayPolicy: "safe", deadlineMs: 1000 });
     await repository.revise({ planId: plan.id, proposal: admitted, retiredStepIds: ["answer"], reason: "Reuse query", actionId: action.id });
+    await results.authorizeRecoveryHandoffs({ runId: state.runId, planId: plan.id, planVersion: 2, ownerUserId: "owner", recoveryActionId: action.id,
+      bindings: [{ stepId: "answer.repair.2", resultId: result.ref.resultId }] });
     // A fresh reader and hydrated Plan exercise restart, rather than in-memory authority.
     const reloaded = await repository.get(plan.id);
     const repair = reloaded.steps.find(step => step.id === "answer.repair.2")!;
@@ -185,7 +187,7 @@ for (const recoveryMode of ["direct", "planned"] as const) {
     let resultId = "";
     let reads = 0;
     try {
-      const runs = new RunService({ database, skills: new SkillService(database), maxSteps: 5, plannerFactory: singleStepTestPlanner,
+      const runs = new RunService({ database, skills: new SkillService(database), maxSteps: 5, assessmentMode: "model", plannerFactory: singleStepTestPlanner,
         tools: [{ name: "observe_total", description: "Observe a total", inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true,
           parse: value => value, execute: async () => ({ total: 42, queries: ++queries }) }],
         assessorFactory: () => ({ assess: async input => {
@@ -311,7 +313,7 @@ test("revised production recovers to completion without rerunning its accepted p
   let storedFacts: unknown;
   let dependencyResultId = "";
   try {
-    const runs = new RunService({ database, skills: new SkillService(database), maxSteps: 6,
+    const runs = new RunService({ database, skills: new SkillService(database), maxSteps: 6, assessmentMode: "model",
       plannerFactory: () => ({ plan: async task => ({ goal: task.canonicalState.intent.userInput, selectedSkillIds: [], steps: [
         { id: "facts", objective: "Acquire the two totals once and publish them.", role: "fact_acquisition", dependencies: [], targetIds: [],
           skillIds: [], requiredCapabilities: ["totals.observe"], evidenceContract: { requiredKinds: ["source_summary"], caveatPolicy: "none" },

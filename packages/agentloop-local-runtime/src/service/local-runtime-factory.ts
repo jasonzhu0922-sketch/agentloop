@@ -176,8 +176,9 @@ export class LocalRuntimeFactory {
     let runtimeState;
     try { runtimeState = await openRuntimeState(stateConfig, stateConfig.backend === "sqlite" ? { sqlite: database } : undefined); }
     catch (error) { await database.close(); throw error; }
+    const artifactArchiveStore = new FileRuntimeArchiveStore(join(runtimeRoot, "runtime-state-archive"));
     const maintenance = new RuntimeRecordMaintenance({ state: runtimeState, namespace: stateConfig.backend === "redis" ? stateConfig.namespace : databasePath,
-      archive: new FileRuntimeArchiveStore(join(runtimeRoot, "runtime-state-archive")) });
+      archive: artifactArchiveStore });
     maintenance.start();
     const executionRuntimeId = `local:${definition.id}`;
     this.databases.register(definition.id, runtimeState);
@@ -316,6 +317,7 @@ export class LocalRuntimeFactory {
         { environment: integrationEnvironment },
       );
       const runs = new RunService({
+        artifactArchiveStore,
         enableGoalEvaluationContract: integrationEnvironment.AGENTLOOP_GOAL_EVALUATION_CONTRACT_ENABLED === "true",
         ...(assessmentMode === undefined ? {} : { assessmentMode }),
         executionRuntimeId,

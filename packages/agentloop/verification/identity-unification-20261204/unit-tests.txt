@@ -1,0 +1,1074 @@
+npm warn Unknown builtin config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @zhujun/agentloop@0.1.0 test:unit
+> node scripts/run-test-suite.mjs unit
+
+✔ Admission requirements do not grow with verifier availability (contract=false) (101.846042ms)
+✔ Admission requirements do not grow with verifier availability (contract=true) (2.956416ms)
+✔ ModelPlanner guidance, normalization and Admission use the same physical delivery floor (10.245708ms)
+✔ explicit verification requirements retain their checks, blocking policy and producer (1.76ms)
+✔ ordinary delivery records unified evidence without adding QA criteria (contract=false) (579.762541ms)
+✔ ordinary delivery records unified evidence without adding QA criteria (contract=true) (266.555834ms)
+✔ production schema accepts only Runtime handles; snapshot and observation identities remain distinct (309.167416ms)
+✔ validation uses all authoritative objects even when the prompt omits their paths (290.714625ms)
+✔ saved snapshots survive overwrite and deletion; explicit live claims cannot borrow old snapshots (80.713291ms)
+✔ unknown, mismatched, cross-user and cross-Run references fail with scoped diagnostics (145.286209ms)
+✔ arbitrary Tool-body SHA or handles and poisoned prompt projections do not create snapshot authority (122.220375ms)
+✔ parent references use the authorized inherited snapshot scope; children cannot cite parent or siblings (137.642333ms)
+✔ missing or corrupt stored bytes reject only the affected snapshot identity (39.164583ms)
+✔ conversation-only production assessment preserves registration (invalid claim=false) (422.400416ms)
+✔ conversation-only production assessment preserves registration (invalid claim=true) (347.635334ms)
+✔ file receipt records bytes without judging html_ppt structure: deck.html (92.782666ms)
+✔ file receipt records bytes without judging html structure: broken.html (4.955208ms)
+✔ file receipt records bytes without judging word structure: report.doc (5.149083ms)
+✔ file receipt records bytes without judging docx structure: report.docx (8.03425ms)
+✔ file receipt records bytes without judging xlsx structure: model.xlsx (4.0025ms)
+✔ file receipt records bytes without judging pptx structure: deck.pptx (3.650875ms)
+✔ file receipt records bytes without judging pdf structure: report.pdf (3.382958ms)
+✔ file receipt records bytes without judging csv structure: data.csv (2.953417ms)
+✔ file receipt records bytes without judging json structure: data.json (4.177083ms)
+✔ file receipt records bytes without judging markdown structure: notes.md (3.448083ms)
+✔ file receipt records bytes without judging code structure: code.ts (2.7945ms)
+✔ file receipt records bytes without judging image structure: pixel.png (4.903458ms)
+✔ file receipt records bytes without judging audio structure: sound.wav (5.064041ms)
+✔ file receipt records bytes without judging generic_file structure: opaque.bin (3.493625ms)
+✔ explicit unsupported checks remain unverified through the unchanged aggregate entrypoint (4.975833ms)
+✔ empty files stay rejected even when the requested professional-check set is empty (2.818833ms)
+✔ kernel capability inventory contains only generic file facts, never ready professional checks (110.036083ms)
+✔ writes and conversions declare routing metadata without attesting format quality (0.41975ms)
+✔ kernel and Host no longer ship or register artifact-specific structural/browser QA (49.824166ms)
+✔ one target-free, Skill-free call publishes immutable versions with immediate authorized reads (174.460792ms)
+✔ retries and concurrent duplicate batches are idempotent; failures expose no partial batch (233.968459ms)
+✔ path escape, symlink escape, scope forgery and extra ownership arguments are rejected (15.92275ms)
+✔ child registrations are atomically discoverable through the existing same-owner parent chain (91.335417ms)
+✔ durable registration history survives index delay, terminal failure and complete runtime eviction (63.766583ms)
+✔ registration can support file-task assessment without binding or pretending content acceptance (166.853667ms)
+✔ real RunService injects registration for a conversation-only leaf and persists after model failure (345.6835ms)
+✔ an explicitly requested file completes through registration and independent semantic assessment (362.184209ms)
+✔ legacy convergence preserves the exact historical archive descriptor and download identity (60.085167ms)
+✔ history preserves separate child ownership when registered path and digest are identical (103.647875ms)
+✔ real Report Run: first semantic loss is v2; latest v3 remains selected and every historical file is retained (52.467792ms)
+✔ acceptance of original cannot complete v2 or v3; failed calls, reads and old acceptance never select a version (3.862791ms)
+✔ same-path rewrite requires fresh version acceptance (same bytes=false) (3.048125ms)
+✔ same-path rewrite requires fresh version acceptance (same bytes=true) (1.116ms)
+✔ invalidated newest file cannot resurrect old cross-path selection (deleted) (6.808792ms)
+✔ invalidated newest file cannot resurrect old cross-path selection (modified) (0.375583ms)
+✔ logical target owns an atomic multi-file set; every member must pass, replacement and deletion affect the whole set (0.836334ms)
+✔ partially observed explicit set is invalidated as a set, never silently shrunk (0.108292ms)
+✔ multiple logical slots and targets do not cover one another or lower explicit cardinality/format (0.79375ms)
+✔ commit acknowledgement and recovery replay use the identical current binding and version identities (0.677208ms)
+✔ unbound observed files can be verified and selected as a bundle without changing Plan targets (158.533542ms)
+✔ download projection commits every bundle member and revokes the bundle when one current file changes (20.847916ms)
+✔ automatic verifier does not reuse same-path same-hash acceptance from an older incarnation (6.946958ms)
+✔ acceptance identity follows committed observations even when evidence is projected in a different order (0.352709ms)
+✔ replacement command may retain unchanged attachments through Runtime output identities (1.745792ms)
+✔ verification of unknown-target observations creates neither target ownership nor completion claims (0.309917ms)
+✔ failed rewrites revoke acceptance but never select a failed output or fall back to a historical file (0.62225ms)
+✔ identical built-in file checks reuse one identity across profile labels while registered providers retain exact profile scope (154.459125ms)
+✔ assessment intent has one literal owner and an exact existing-format nested reference (113.886084ms)
+✔ different or short intents and other evidence projections retain their established behavior (0.242333ms)
+✔ code assessment shares identical evidence without losing exact content, unknowns or versions (0.6145ms)
+✔ research assessment shares identical evidence without losing exact content, unknowns or versions (1.0185ms)
+✔ analysis assessment shares identical evidence without losing exact content, unknowns or versions (0.257375ms)
+✔ document assessment shares identical evidence without losing exact content, unknowns or versions (0.225792ms)
+✔ noncanonical JSON, duplicate keys and unsafe numeric representations remain exact text (0.11825ms)
+✔ command JSON streams share receipt values and restore every original byte (62.174792ms)
+✔ assessment and execution use the same exact current evidence encoding (0.635042ms)
+✔ distinct evidence and different versions are never replaced by hash, recency or keyword (0.415084ms)
+✔ existing result encoding metadata is preserved rather than overwritten (0.11625ms)
+✔ assessment diagnostics measure structured state and evidence without recording bodies (8.894375ms)
+✔ evidence chronology keeps all referenced events and exact errors instead of a last-N cut (2238.967166ms)
+✔ plan revision assessment uses the ordered amended intent without waiving unchanged constraints (59.613166ms)
+✔ plan revision assessment receives persisted evidence in causal order (0.861834ms)
+✔ step assessment exposes ordered evidence and forbids backward prerequisite inference (2.477125ms)
+✔ step assessment references an identical delivery output instead of copying it twice (1.918708ms)
+✔ assessment binds candidate claims to supplied scope and current artifact versions (1.496417ms)
+✔ assessment rejects invented claim evidence and stale artifact versions (3.065209ms)
+✔ a material unverified claim cannot coexist with an all-satisfied assessment (1.832917ms)
+✔ Assessment preserves the repair prerequisite independently of receipt labels: existing_evidence (0.960416ms)
+✔ Assessment preserves the repair prerequisite independently of receipt labels: new_observation (0.348667ms)
+✔ Assessment preserves the repair prerequisite independently of receipt labels: external_change (0.314208ms)
+✔ fact_result assesses its owned result without substituting file existence; facts=true (0.343625ms)
+✔ fact_result assesses its owned result without substituting file existence; facts=false (0.295958ms)
+✔ user_delivery assesses its owned result without substituting file existence; facts=true (0.248208ms)
+✔ user_delivery assesses its owned result without substituting file existence; facts=false (0.239125ms)
+✔ assessment separates honest source gaps, unanswered delivery, and real empty results: fact_acquisition, approved=true (3.997375ms)
+✔ assessment separates honest source gaps, unanswered delivery, and real empty results: deliver, approved=false (0.586417ms)
+✔ assessment separates honest source gaps, unanswered delivery, and real empty results: deliver, approved=true (0.442208ms)
+✔ assessment uses one strict explicit-state schema, including nullable failure and an exact current step ID (0.600583ms)
+✔ OpenAICompatibleModel preserves strict assessment and rejection via complete (12.92025ms)
+✔ OpenAICompatibleModel preserves strict assessment and approval via complete (75.270167ms)
+✔ OpenAICompatibleModel preserves strict assessment and rejection via streaming (101.680125ms)
+✔ OpenAICompatibleModel preserves strict assessment and approval via streaming (3.123ms)
+✔ ResponsesModel preserves strict assessment and rejection via complete (32.869417ms)
+✔ ResponsesModel preserves strict assessment and approval via complete (13.823125ms)
+✔ ResponsesModel preserves strict assessment and rejection via streaming (7.322416ms)
+✔ ResponsesModel preserves strict assessment and approval via streaming (1.728791ms)
+✔ assessment records an observed conflict separately from a hypothesis and binds only supplied evidence (4.01075ms)
+✔ evidence concern status stays observable without vetoing a reply that matches the request (1.7425ms)
+✔ assessment preserves the authoritative HIL subject instead of reinterpreting the ambiguous original request (0.649583ms)
+✔ a replacement repair can cite two accepted choices to resolve missing-user-confirmation concerns (3.538083ms)
+✔ unmet criteria do not become evidence concerns and retries expose the exact empty resolution contract (1.725709ms)
+✔ temporal gaps reach the model as facts for contextual judgment, not automatic rejection (0.57925ms)
+✔ a JSON-encoded assessment is rejected with shape diagnostics and repaired as a root object (68.661583ms)
+✔ streamed assessment is internally visible while retaining telemetry and the structured judgment (0.645167ms)
+✔ a valid contract check cannot become a conflict because of explanatory prose: None. (16.111667ms)
+✔ a valid contract check cannot become a conflict because of explanatory prose: No unsupported requirement was added. (0.434375ms)
+✔ a valid contract check cannot become a conflict because of explanatory prose: 该条件忠实反映用户要求，没有契约问题。 (17.951041ms)
+✔ a valid contract check cannot become a conflict because of explanatory prose: This condition is necessary for the original goal. (13.988458ms)
+✔ an unsupported extra condition preserves its reason without rejecting a matching reply (0.4115ms)
+✔ a valid condition does not approve an unsatisfied result or erase its gap when failedBoundary is null (2.7895ms)
+✔ capability reply matching=true is judged against the question without an extra catalog-proof obligation (33.449833ms)
+✔ capability reply matching=false is judged against the question without an extra catalog-proof obligation (0.483834ms)
+✔ the assessor sees the full long reply including the requested answer at the end (0.366167ms)
+✔ an explicit request for source verification stays a matching requirement (0.308ms)
+✔ malformed contract state remains an assessment error, not implicit approval: undefined (0.487875ms)
+✔ malformed contract state remains an assessment error, not implicit approval: null (0.42675ms)
+✔ malformed contract state remains an assessment error, not implicit approval: "" (0.40375ms)
+✔ malformed contract state remains an assessment error, not implicit approval: "None." (0.418875ms)
+✔ malformed contract state remains an assessment error, not implicit approval: {} (0.413667ms)
+✔ malformed contract state remains an assessment error, not implicit approval: {"status":"unknown","rationale":"No issue."} (0.420708ms)
+✔ malformed contract state remains an assessment error, not implicit approval: {"status":"valid","rationale":""} (0.411875ms)
+✔ malformed contract state remains an assessment error, not implicit approval: {"status":"invalid","rationale":" "} (0.396583ms)
+✔ a non-null failedBoundary must identify the current step: "" (0.46125ms)
+✔ a non-null failedBoundary must identify the current step: "another-step" (0.422542ms)
+✔ a missing failedBoundary is not a second implicit no-failure representation (0.437791ms)
+✔ a real proposed failure boundary preserves reusable evidence and the selected repair shape (0.234416ms)
+✔ bounded structure repair preserves valid judgments instead of filling a text field with a fabricated conflict (0.960708ms)
+✖ the production exact-reply scenario reaches persisted assessment, formal Result and terminal delivery with the new contract (295.291292ms)
+✖ a matching reply reaches terminal delivery while an extra Plan proof stays an unsatisfied advisory (125.020291ms)
+✔ assessment preserves the original user turn across history reads when a Plan objective expands it (1.795291ms)
+✔ formal Assessor keeps canonical intent readable and the nested copy encoded without changing evidence authority (12.791542ms)
+✔ original @e10 shape resolves to its bound Result and retains submitted identity (2.048458ms)
+✔ original encoding pointer rejection supplies an exact source, then repairs without business execution (1.434542ms)
+✔ authorized assessment history reads add their Runtime-owned source, not body-declared identities (2.417584ms)
+✔ authorized call identities preserve the source and cannot approve an incomplete result (1.640917ms)
+✔ authorized result identities preserve the source and cannot approve an incomplete result (1.533709ms)
+✔ authorized alias identities preserve the source and cannot approve an incomplete result (1.569708ms)
+✔ unknown_alias cannot create an authorized assessment source (2.6695ms)
+✔ unexecuted cannot create an authorized assessment source (110.2635ms)
+✔ wrong_pair cannot create an authorized assessment source (1.244125ms)
+✔ cross_run cannot create an authorized assessment source (0.852125ms)
+✔ cross_plan cannot create an authorized assessment source (0.818917ms)
+✔ cross_step cannot create an authorized assessment source (0.725125ms)
+✔ no_scope cannot create an authorized assessment source (0.696917ms)
+✔ duplicate_alias cannot create an authorized assessment source (0.723875ms)
+✔ unknown_result cannot create an authorized assessment source (4.855667ms)
+✔ ambiguous_result cannot create an authorized assessment source (2.757458ms)
+✔ body_forgery cannot create an authorized assessment source (0.8565ms)
+✔ encoding pointer has no guessed source: #/evidence/toolCalls/999/result/stdout (0.977083ms)
+✔ encoding pointer has no guessed source: #/canonicalIntent/userInput (0.8125ms)
+✔ encoding pointer has no guessed source: #/canonicalRunState/intent/userInput (19.23225ms)
+✔ encoding pointer has no guessed source: #/__proto__/polluted (7.402334ms)
+✔ encoding pointer has no guessed source: #/evidence/toolCalls/1/result/~2 (1.010084ms)
+✔ all assessment reference fields share alias resolution while preserving field policies (0.798333ms)
+✔ concerns cannot use candidate prose, and a Skill source cannot masquerade as factual tool evidence (1.634291ms)
+✔ long exact identities are preserved; whitespace or truncation cannot repair a different identity (1.010708ms)
+✔ artifact version binding remains exact: current-version (0.582042ms)
+✔ artifact version binding remains exact: old-version (0.911333ms)
+✔ artifact version binding remains exact: sha256-as-version (1.12425ms)
+✔ reference resolution does not rewrite failed facts or their completion judgment (0.617834ms)
+✔ reference resolution does not rewrite empty facts or their completion judgment (0.366875ms)
+✔ reference resolution does not rewrite partial facts or their completion judgment (0.27775ms)
+✔ reference resolution does not rewrite missing facts or their completion judgment (60.839375ms)
+✔ supported claims need evidence while a creative candidate can retain an empty claim map (1.37125ms)
+✔ deduplication and evidence window pruning retain distinct source identities (0.623875ms)
+✔ a text-only reader cannot grant authority through its returned body (1.119542ms)
+✔ aliases in the native working set carry the producer's Run/Plan/Step scope (1.974542ms)
+✔ SQLite reopen retains canonical identities and original alias audit without consulting a new working set (162.34375ms)
+✖ native RunService assessment reads keep formal producer provenance: result (215.2325ms)
+✖ native RunService assessment reads keep formal producer provenance: producer_exchange (247.916041ms)
+✖ native RunService assessment reads keep formal producer provenance: step_history_then_exchange (28.03975ms)
+✔ conflicting call/Result pairs invalidate both canonical IDs and aliases (3.451542ms)
+✔ foreign working-set sources and inherited concern names cannot establish new supported facts (1.527625ms)
+✔ injected assessors cannot bypass exact reference validation with non-string values (0.435083ms)
+✔ reference directory stays bounded and omitted read bindings remain deterministically citable (0.892625ms)
+✔ repeated authorized read windows retain all selectors in the canonical audit (0.375917ms)
+✖ an acknowledged assessment read is rehydrated from its durable Action without another read or business execution (209.248209ms)
+✔ assessment schema binds exact current Skill and criterion IDs rather than evidence names (14.787583ms)
+✔ unique Skill names resolve in one assessment call and preserve observations and audit references (131.201667ms)
+✔ unknown identities still repair using exact identity differences (5.330667ms)
+✔ assessment keeps unknown identities invalid after bounded repair attempts (10.4295ms)
+✔ assessment keeps duplicate identities invalid after bounded repair attempts (5.828916ms)
+✔ assessment keeps missing identities invalid after bounded repair attempts (5.138208ms)
+✔ assessment keeps criterion identities invalid after bounded repair attempts (2.707459ms)
+✔ assessment keeps alias_duplicate identities invalid after bounded repair attempts (1.63275ms)
+✔ assessment keeps ambiguous identities invalid after bounded repair attempts (0.907375ms)
+✔ assessment keeps out_of_scope identities invalid after bounded repair attempts (70.884791ms)
+✔ input preparation bounds escaped text and JSON, records exact windows and source coverage, and rechecks resumed versions (2.6435ms)
+✔ assessment pagination requires contiguous exact root windows; pointer or last-page-only reads never claim full consumption (14.332708ms)
+✔ automatic repair retains current output identity and latest valid computation provenance without promoting historical diagnostics (0.291708ms)
+✖ production-shaped repair publishes bounded authorized evidence (contradictory=false, assessment tail read=false) (408.296375ms)
+✖ production-shaped repair publishes bounded authorized evidence (contradictory=true, assessment tail read=false) (198.72275ms)
+✖ production-shaped repair publishes bounded authorized evidence (contradictory=false, assessment tail read=true) (201.58875ms)
+✔ production accepted boundary enters candidate preparation before budget end without hiding tools (35.463042ms)
+✔ current missing receipts and canonical blockers stay in execution while accepted ready candidates do not (3.775917ms)
+✔ actual execution prompt separates pre-execution remaining from committed acceptance without rewriting history (233.655041ms)
+✔ trusted cross-Run input citations have their own scope and never become local Tool observations (4.644459ms)
+✔ assessment and recovery prompts use the same historical interpretation and committed outcome boundary (106.225958ms)
+✔ live loop prepares candidates early, permits a new read and independently rejects wrong values (47.757292ms)
+✔ ordinary loop checkpoints only authorized frozen bound input provenance (valid) (4.791708ms)
+✔ ordinary loop checkpoints only authorized frozen bound input provenance (actor) (1.424417ms)
+✔ ordinary loop checkpoints only authorized frozen bound input provenance (step) (1.234375ms)
+✔ ordinary loop checkpoints only authorized frozen bound input provenance (version) (2.905625ms)
+✔ ordinary loop checkpoints only authorized frozen bound input provenance (bindings) (2.672333ms)
+✔ ordinary loop checkpoints only authorized frozen bound input provenance (integrity) (2.17475ms)
+✔ ordinary loop checkpoints only authorized frozen bound input provenance (empty) (3.021583ms)
+✔ plural delivery tracks every accepted version and reopens when any changes (170.90675ms)
+✔ an open repair gap retains concerns without reclassifying all provenance as reusable (3.147083ms)
+✔ execution diagnostics retain unresolved semantic requirements and the existing repair budget (0.338333ms)
+✔ round progress separates incomplete work, open goal gaps, and goal completion (1.317666ms)
+✔ canonical Run state preserves intent identity while evidence, gap, and terminal progress advance (0.281125ms)
+✔ reply deliverables initialize canonical targets and gaps from the same frozen intent (7.939333ms)
+✔ canonical Plan binding rejects an inventory that contradicts frozen intent (0.161708ms)
+✔ canonical Run state repository rejects a stale writer (7.581459ms)
+✔ Plan admission transaction rolls back the Plan when canonical state commit conflicts (5.23275ms)
+✔ canonical delivery targets remain open until their own claims are accepted (0.449084ms)
+✔ canonical Plan revision retires the failed Step without discarding its evidence or bypassing the repair Step (0.846541ms)
+✔ terminal delivery retains an approved file review after an unrelated Plan repair (252.097625ms)
+✔ terminal Outcome failure rolls back the canonical terminal mutation (13.672708ms)
+✔ a recovery strategy with prerequisite and delivery leaves shares one Gap and one revision budget (0.737417ms)
+✔ required resources remain independent of catalog availability and cannot be invented by the resolver (5.781959ms)
+✔ only the authorized catalog resolves required Skill names, source aliases and tool names (0.232083ms)
+✔ an explicitly required Skill without optional role metadata reaches planning (124.22375ms)
+✔ a named metadata-free Skill is bound and actually loaded by the execution leaf (281.975583ms)
+✔ whole-goal admission rejects a plan that substitutes another Skill for a user-required Skill (3.51675ms)
+✔ an end-to-end primary analysis Skill can bind its own verified API source capability (0.553375ms)
+✔ source-native tool references require an unambiguous authorized identity and honor requested sources (0.165333ms)
+✔ MCP discovery preserves native tool identity through RunService availability checks into planning (115.55925ms)
+✔ missing mandatory capabilities persist a readable terminal outcome before Planner or execution (79.936958ms)
+✔ available providers and reuse of a bound Result reach planning; refreshing an unavailable provider stops (231.0045ms)
+✔ an Assessment with no repair path ends the loop without granting retry grace (2.001916ms)
+✔ bound Result consumption drives the same current decision before and after rejection or recovery (108.000542ms)
+✔ available prior Plan Results do not manufacture a dependency for an independent Step (1.1285ms)
+✔ a diagnostic bound to a superseded version is historical and cannot replace current nextAction (0.1405ms)
+✔ assessment bookkeeping changes audit identity but not the current decision basis (0.71275ms)
+✔ a newly committed generic tool fact changes the decision basis without counting duplicate calls (30.0845ms)
+✔ unknown Result-reading envelopes cannot create source facts from publication IDs or claimed content (0.897375ms)
+✔ writing auxiliary source preserves the assessed evidence gap without inventing a computation (3.370041ms)
+✔ canonical assessment gaps remain visible after receipt prerequisites are satisfied and after new observations (0.233917ms)
+✔ canonical gap direction distinguishes evidence, synthesis, plan revision and input without borrowing other steps' gaps (0.196875ms)
+✔ an admitted repair follows its current stage while the shared Gap stays open (1.163167ms)
+✔ Skill manifest decision binding resolves selected label and identity into immutable command constraints (60.01525ms)
+✔ computer_run_command rejects a manifest operation with a substituted decision input before effect (0.570958ms)
+✔ workflow evidence becomes mandatory only for an explicitly resolved operation (0.189375ms)
+✔ decision ledger persists exact selections and restores them from durable events (1.944542ms)
+✔ a conflicting identity claim cannot satisfy an exact decision (26.116333ms)
+✔ a matching identity claim satisfies an exact decision (0.155375ms)
+✔ an answered exact decision does not require a duplicate downstream claim (0.213792ms)
+✔ a demonstrated conflicting decision is retained as a delivery caveat (0.110625ms)
+✔ a decision conflict remains terminally caveatable when Skill observation is unavailable (0.085041ms)
+✔ a non-blocking Runtime evidence caveat remains terminally caveatable when Skill QA is not assessed (0.130875ms)
+✔ completion ignores caveats belonging to a retired repair boundary (0.050042ms)
+✔ a non-blocking model-judged criterion is retained as unverified without rejecting delivery (13.568083ms)
+✔ a semantic requirement without an admitted receipt producer cannot demand repeated acquisition (2.082708ms)
+✔ a command-backed source requires the bound Skill's authenticated workflow receipt (0.510959ms)
+✔ typed Skill receipts preserve each admitted evidence status without trusting a different action (0.364625ms)
+✔ missing source receipts do not reject a produced result (1.066041ms)
+✔ missing source caveat receipts do not reject a produced result (0.3615ms)
+✔ preserved preflight and caveat evidence removes the artificial failure (0.248666ms)
+✔ admitted target criteria cannot be approved without a matching delivery claim (2.748833ms)
+✔ Assessment consumes a committed source fact rather than rechecking the producing Tool name (0.544208ms)
+✔ a bound source workflow receipt remains execution provenance, not an Assessment gate (0.60075ms)
+✔ aggregation provenance cannot complete an artifact leaf without the artifact receipts (0.603958ms)
+✔ Assessment preserves a committed Runtime acceptance fact when audit tool labels are rewritten (1.826208ms)
+✔ tool progress accepts a neutral source receipt unless the current step explicitly binds a workflow action (0.181875ms)
+✔ structured extraction provenance is not an Assessment completion gate (0.107458ms)
+✔ rejected artifact acceptance preserves independently passed path and non-empty facts (0.16ms)
+✔ producer artifact receipts remain bound to semantic document targets (0.166417ms)
+✔ four canonical artifact targets require four distinct accepted paths in Runtime progress (0.639375ms)
+✔ Assessor cannot reuse one accepted path across four canonical artifact targets (0.450875ms)
+✔ Assessment cannot reject receipt-proven mixed-format targets through one singular expected format (0.485667ms)
+✔ per-receipt admission preserves distinct Markdown attestations for generic document targets (0.619709ms)
+✔ real object-row computation stays pending until the repaired process returns a bound receipt (374.414541ms)
+✔ failed computation remains pending across rewrites, rereads and unrelated successful commands (1.32775ms)
+✔ writing a helper without a prior failed computation creates no execution obligation (0.348959ms)
+✔ fact-acquisition progress policy keeps only source receipts with admitted producers (2.244292ms)
+✔ fact-acquisition policy directs an admitted Runtime evidence materializer after source facts exist (1.093ms)
+✔ artifact progress policy retains the admitted concrete format beside its semantic kind (0.499833ms)
+✔ admitted artifact targets own format and current-version acceptance despite stale profile hints (2.280417ms)
+✔ an unexecuted acceptance rejection does not diagnose the produced artifact as defective (0.177834ms)
+✔ step-local artifact targets require coverage for every canonical target (0.387375ms)
+✔ two same-format targets need two distinct artifact paths (0.273ms)
+✔ execution context binds dependency evidence before downstream reacquisition (1.377583ms)
+✔ execution context dynamically requires Markdown materialization for bound Outcome conversions (0.196417ms)
+✔ execution context does not impose a create-then-append protocol on authored files (0.110542ms)
+✔ execution context omits bound Outcome conversion rules outside the conversion contract (0.107459ms)
+✔ execution context carries current-to-next handoff for non-terminal steps (0.363ms)
+✔ execution context prefers structured JSON reads for table extraction artifacts (0.312875ms)
+✔ step semantic frame classifies visible directory analysis as source acquisition (0.130458ms)
+✔ execution context asks acquisition steps to batch independent reads in one turn (0.134541ms)
+✔ dependency evidence binding keeps missing source summary explicit (0.188041ms)
+✔ execution context exposes prior conversation artifacts as reusable context (0.717666ms)
+✔ classifies execution failures without treating prepare rejection or cancellation as execution failure (1.749167ms)
+✔ a structured read_result correction remains visible without consuming the shared failure budget (0.922916ms)
+✔ quarantines the same operation after two actual failures and blocks the third before execution (0.2985ms)
+✔ counts different commands in the same failure family and opens the Gap at the configured limit (0.646709ms)
+✔ an open circuit allows a bounded HALF_OPEN probe and material progress closes it (0.515333ms)
+✔ an open circuit does not require a semantic strategy change before a different operation (0.436208ms)
+✔ a repeated failure family no longer blocks the most recent operation as a strategy gate (0.221042ms)
+✔ an exact quarantined operation is still blocked while the circuit is open (1.480583ms)
+✔ material progress lifts quarantine so a fixed command can be retried (0.587208ms)
+✔ material progress resets the Gap failure budget instead of carrying it into later repairs (0.77625ms)
+✔ a new Step in the same Gap keeps the failure budget and operation identity (0.123667ms)
+✔ restored evidence replays failures and progress without double counting blocked calls (0.152ms)
+✔ fingerprints exclude ToolCall ID but preserve command identity (0.070125ms)
+✔ restored evidence keeps the same Gap budget across a Plan revision (0.057834ms)
+✔ durable execution events rebuild the same Gap budget for a repair Step (0.154709ms)
+✔ an unrelated successful command is not material progress (0.150166ms)
+✔ file product changes preserve progress while an undeclared evidence receipt alone cannot prove it (9.4975ms)
+✔ failed or blocked results never count as progress (0.060208ms)
+✔ execution insights bind committed current-step Results without copying their contents or asserting verification (64.278625ms)
+✔ neutral upload evidence survives a changed method, while identity/version and explicit workflow remain authoritative (6.494917ms)
+✔ recovery selects committed source observations only for required uploads, retaining original producer identity (0.906084ms)
+✔ an unrelated bound Result cannot substitute for a required upload's acquisition route at Admission (37.978875ms)
+✖ Run reviews current files when model never returns a candidate; outcome=approve (337.413333ms)
+✖ Run reviews current files when model never returns a candidate; outcome=reject (480.647708ms)
+✖ Run reviews current files when model never returns a candidate; outcome=mutate (372.574583ms)
+✖ Run reviews current files when model never returns a candidate; outcome=unavailable (324.233875ms)
+✔ file references cannot replace an unfinished conversational answer in a composite delivery (0.354625ms)
+✔ an execution stall creates a diagnostic Gap without manufacturing an Assessment (336.303834ms)
+✖ a repair changes construction capabilities and consumes the original committed upload without reacquisition (446.264542ms)
+✔ P0 frozen mixed-file boundary: requirements need declared format capabilities (26.68475ms)
+✔ contract survives canonical state progress but rejects requirement and intent mutation (1.4585ms)
+✔ browser requirement needs ready declared capability; optional unavailable stays advisory (0.39925ms)
+✔ Planner scopes result requirement IDs and repairs the exact invalid ownership field (9.97675ms)
+✔ new Runs pin the contract version and legacy Runs do not silently acquire it (28.099583ms)
+✔ format-unspecified categories bind applicable verifiers without promising opaque-byte parsing (0.599083ms)
+✔ recovery cannot delete, downgrade, or reclassify admitted blocking checks (0.173875ms)
+✔ optional check failure remains visible without vetoing required format checks (37.33ms)
+✔ undeclared Provider observations cannot replace an admitted verifier's check (12.311042ms)
+✔ deletion during verification yields stale evidence without format approval (5.92175ms)
+✔ generic reads and unknown checks never establish format or openability (4.961125ms)
+✔ Provider exceptions remain unavailable; conflicting checks cannot become last-writer success (6.474459ms)
+✔ modification during validation invalidates all current-byte claims (3.228334ms)
+✔ each target requires its own current contract-bound receipt; missing is unverified, failed is conflict (91.521ms)
+✔ file evidence cannot approve wrong requested values or waive a frozen content requirement (89.20275ms)
+✔ full Run persists the same contract through execution, assessment and final mixed-file delivery (667.212417ms)
+✔ planning failure waits and resumes the same Run after reopening the database (315.030584ms)
+✔ a safe model stream interrupted after emission enters recovery_required (201.932208ms)
+✔ safe model stream recovery resumes the interrupted Step from committed evidence (90.61425ms)
+✔ two delivery targets execute in separate Rounds and final Result aggregates both Round Results (410.117542ms)
+✔ next-Round planning failure waits and resumes the same Run (267.311042ms)
+✔ intent failure resumes the original Run without changing its frozen clock (167.462042ms)
+✔ an interrupted claimed planning recovery resumes after reconciliation (202.525083ms)
+✔ rejecting a planning retry cancels the original Run without granting more budget (22.643667ms)
+✔ a second planning failure terminates rather than asking or retrying indefinitely (56.695375ms)
+✔ cancellation during planning recovery cannot admit a late Plan (326.90425ms)
+✔ planning recovery refuses a changed Skill version before executing tools (33.107333ms)
+✔ failed conversation intent resolution preserves its own bounded model-call budget (66.643ms)
+✔ initial planning failure retains its structured boundary in the durable Run events (64.561833ms)
+✖ canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=false) (93.471084ms)
+✖ canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=true) (216.965333ms)
+✖ a canonical synthesis gap allows a corrected answer from unchanged observations (99.444333ms)
+✔ criterion provenance rejects foreign intents, invented quotes and unowned targets without weakening the criterion (1.204709ms)
+✔ an unjustified extra proof obligation cannot reopen a canonical Gap for a matching reply (2.236708ms)
+✔ unchanged observations allow a corrected candidate while exact duplicates reuse rejection (duplicate=false) (1.14675ms)
+✔ unchanged observations allow a corrected candidate while exact duplicates reuse rejection (duplicate=true) (1.01125ms)
+✔ Recovery parsing preserves result criteria, original source identities and user provenance (1.1215ms)
+✔ Recovery parsing treats a null sourceConstraint as absent while rejecting malformed constraints (0.56125ms)
+✔ Recovery parsing rejects delivery criteria that Admission derives from target ownership (0.201375ms)
+✖ an invalid Recovery response commits a stopped Outcome and retains the open Gap (156.389709ms)
+✔ assessment profile schema upgrade preserves complete historical observations and indexes (79.768875ms)
+✔ postgres profile migration replaces only the profile constraint and is idempotent (0.22675ms)
+✖ tidb profile migration replaces only the profile constraint and is idempotent (0.418833ms)
+✖ an accepted file receipt cannot route a requested content property through rule-only assessment (225.249541ms)
+✔ Recovery projects editable criteria separately and Admission alone restores delivery obligations (3.657583ms)
+✔ SQL/history view preserves archives with query order reversed=false (109.595708ms)
+✔ SQL/history view preserves archives with query order reversed=true (23.167666ms)
+✔ references cannot upgrade or mutate archives; archive contradictions are explicit and deterministic (6.748417ms)
+✔ new step history emits references with separate identities for hash versions (0.279416ms)
+✔ invalid archive delivery state is diagnosed, and archive-looking step references never become deliveries (0.679625ms)
+✔ same SQL object ID in reference and archive kinds cannot select a winner by query concatenation (0.998625ms)
+✔ same-format target checks follow current Runtime bindings, including explicit shared files (104.023291ms)
+✔ Planner preserves semantics and explicit pre-delivery checks: 生成一份有中文标题的 HTML。 (20.53975ms)
+✔ Planner preserves semantics and explicit pre-delivery checks: 生成 HTML，必须验收通过再交付，检查中文标题。 (3.010625ms)
+✔ Planner preserves semantics and explicit pre-delivery checks: 生成 HTML，浏览器检查通过再给我。 (1.298584ms)
+✔ Planner preserves semantics and explicit pre-delivery checks: Verify in a browser before delivering the HTML. (2.799083ms)
+✔ a valid subcheck does not approve a semantic property that the candidate has not delivered (2.637ms)
+✔ delivery selection preserves observed file provenance and cannot create or restore a physical version (1.528042ms)
+✔ RunService commits delivery after acceptance, explicit binding and a reused check, with semantic assessment (741.061416ms)
+✔ explicit pre-delivery checks survive recovery and cannot be waived by model approval (10.164125ms)
+✔ a passing boundary check leaves requested title semantics to request matching (5.357292ms)
+✔ an observed format defect still blocks a default advisory format check (4.1885ms)
+✔ feedback reuses the published Result and preserves contract identity (rejectUnreadInput=false) (504.131792ms)
+✔ feedback reuses the published Result and preserves contract identity (rejectUnreadInput=true) (519.096542ms)
+✔ bounded argument repair records the current contract before canonical Recovery (235.404708ms)
+✖ first artifact publishes with honest optional observations and persists (html, failed=false) (93.302625ms)
+✖ first artifact publishes with honest optional observations and persists (csv, failed=false) (484.811417ms)
+✖ first artifact publishes with honest optional observations and persists (txt, failed=false) (235.89ms)
+✖ first artifact publishes with honest optional observations and persists (html, failed=true) (165.363583ms)
+✔ execution receives only identity-bound knowledge and retains scope, rechecks and current-task parameters (40.590542ms)
+✔ identity-free and mismatched historical methods cannot manufacture an execution handoff (0.085ms)
+✔ step-local knowledge recall binds trusted identity, bounded information need and exact resource selectors (2.120459ms)
+✔ practice profiles select deterministic, bounded guidance from Runtime task semantics (40.022ms)
+✔ presentation practice guidance is selected by the resolved presentation artifact (3.343958ms)
+✔ practice profile selection fails closed for unsupported authority-like configuration (1.216042ms)
+✔ practice profile catalog switch and observe mode separate matching from prompt injection (0.705917ms)
+✔ process artifacts keep file validation separate from result acceptance and formal delivery (180.8945ms)
+✔ accepted artifacts from an earlier conversation turn remain accessible with version-specific file validation (3.475125ms)
+✔ process artifacts exclude stdout and stderr captures from the artifact catalog (2.706084ms)
+✔ candidate approval alone does not promote generated files to formal delivery (2.894417ms)
+✔ process artifacts include converted outputs from convert_artifact (2.313833ms)
+✔ DOCX preview preserves page geometry, run styles, numbering, and tables (8.080208ms)
+✔ process artifacts collect legacy DOC command outputs as Word artifacts (2.045208ms)
+✔ process artifacts retain browser-playable audio outputs as previewable artifacts (2.699125ms)
+✔ process artifacts include patched outputs from computer_patch_file (37.744833ms)
+✔ each member of an accepted plural target projects as a final artifact (8.261042ms)
+✔ file checks, semantic acceptance and TerminalCommitter delivery project separately for the same artifact version (11.662084ms)
+✔ artifact hints alone do not start repair checkpoints for source work (4.694208ms)
+✔ argument preparation failures never start an artifact repair episode (16.358875ms)
+✔ accepted current artifacts checkpoint repeated non-progress while another receipt remains missing (3.559292ms)
+✔ artifact repair tracks delivery milestones rather than changing file hashes, tool IDs, or error text (7.335208ms)
+✔ changing repair operations exhausts the local window through Assessment with canonical evidence intact (176.551625ms)
+✔ a successful retry of the failed executable advances repair once; unrelated success and repeated toggles do not (0.467125ms)
+✔ stale patch recovery binds current content, supports a reviewed repair, and stays stale after another edit (71.751292ms)
+✔ failed patch recovery survives the real loop transcript and next model decision (18.40575ms)
+✔ bounded patch recovery prioritizes the failed hunk after the first four hunks (6.390667ms)
+✔ generation and in-place transformation retain operation results without creating calculation rerun obligations (469.145542ms)
+✔ an explicit prerequisite Round can advance one final target without owning or accepting it (14.814958ms)
+✔ ModelPlanner can submit a research-only Round and its scope survives Plan persistence (16.267625ms)
+✔ ModelPlanner admits Steer planning when the existing Plan and conversation bind the same prior Result (1.776333ms)
+✔ a single-target Run researches in Round one and reads its committed result before planning delivery (667.549041ms)
+✔ Steer delivery decision preserve preserves the goal and is recoverable (816.878792ms)
+✔ Steer delivery decision repair preserves the goal and is recoverable (277.918333ms)
+✔ Steer delivery decision exhausted preserves the goal and is recoverable (187.879708ms)
+✔ Steer interrupts an outstanding provider wait before its normal timeout (304.001708ms)
+✔ Steer interruption drains an already dispatched unsafe Tool and preserves its receipt (134.687542ms)
+✔ Run input is ordered, owner scoped, idempotent across terminal retries and fenced against Tool dispatch (326.518708ms)
+✔ Steer at before_dispatch preserves receipts and fences stale effects (285.257375ms)
+✔ Steer at tool_completed preserves receipts and fences stale effects (215.324916ms)
+✔ Steer at terminal_commit preserves receipts and fences stale effects (196.8875ms)
+✔ input during initial planning pauses before admission and resumes the same Run after clarification (156.587ms)
+✔ expired consumer can be replaced and cancellation preserves pending messages with a reason (3.667583ms)
+✔ active Run consumes answer before assessing stale output (136.166333ms)
+✔ active Run consumes amend before assessing stale output (164.915125ms)
+✔ active Run consumes clarify before assessing stale output (174.734875ms)
+✔ Steer replans a follow-up with its existing prior Result exactly once (202.971459ms)
+✔ Steer revision rejected (88.578708ms)
+✔ Steer revision exhausted (98.981167ms)
+✔ Steer revision invalid_plan (73.083333ms)
+✔ new Result identities cannot make identical assessed facts count as Round progress (2.337ms)
+✔ initial Round survives reopening and cannot admit a Plan after cancellation (55.048166ms)
+✔ Round creation rolls back with its Run (6.034458ms)
+✔ Round history and next-Round guards are durable (27.024917ms)
+✔ repeating the same unresolved Round state is rejected before creation (4.326625ms)
+✔ multi-Plan migration repairs child foreign keys left on the legacy parent (140.346ms)
+✔ planning budget persists across reopen and cannot be enlarged or spent concurrently beyond its limit (17.372292ms)
+✔ a rolled-back planning turn does not consume budget (6.316458ms)
+✔ a replacement planning lease fences stale owners before admission (4.489375ms)
+✔ multi-Plan migration preserves historical Plans and current Plan lookup (3.928584ms)
+✔ a completed Round can create exactly one next planning Round (2.426834ms)
+✔ Plan binding uses the latest planning Round instead of hardcoded Round 1 (2.29125ms)
+✔ Action history is read only after the Run authorization boundary (2.196875ms)
+✔ prior time provenance repairs binding (continue_prior, prior=completed, invalidQuote=false) (215.543542ms)
+✔ prior time provenance repairs binding (correct_prior, prior=completed, invalidQuote=false) (84.628709ms)
+✔ prior time provenance repairs binding (refine_prior, prior=completed, invalidQuote=false) (34.631208ms)
+✔ prior time provenance repairs binding (challenge_prior, prior=completed, invalidQuote=false) (66.340209ms)
+✔ prior time provenance repairs binding (continue_prior, prior=failed, invalidQuote=false) (104.097209ms)
+✔ prior time provenance repairs binding (refine_prior, prior=completed, invalidQuote=true) (95.544458ms)
+✔ relative calendar bounds use the Run's local date, not UTC or the model's guessed year (12.615417ms)
+✔ calendar-month scopes preserve exact month buckets across year, leap day and DST boundaries (4.201833ms)
+✔ calendar days preserve DST boundaries and historical references do not mutate the clock (10.604209ms)
+✔ calendar windows through now include the current partial day without guessed exclusive-midnight offsets (1.260709ms)
+✔ coverage is interval-based for arbitrary ranges and unions; text-only and truncated receipts cannot prove zero (1.748583ms)
+✖ all model phases use one persisted clock across midnight; derived bounds remain separate from user constraints (167.339084ms)
+✔ the frozen clock is also projected into compaction invocations (0.788292ms)
+✔ recurring time condition must be grounded in the user's exact words (0.105333ms)
+✔ recurring condition survives resolver repair, persistence and model phases (date range=false) (76.838375ms)
+✔ recurring condition survives resolver repair, persistence and model phases (date range=true) (61.735041ms)
+✔ bounded resolver repair preserves validation context (simultaneous=false) (74.790083ms)
+✔ bounded resolver repair preserves validation context (simultaneous=true) (56.666666ms)
+✔ historical choices carry question and provenance, exclude free text and withdrawn outcomes, and require new confirmation (68.6045ms)
+✔ conversation Working Set is bounded to durable recent Runs and preserves reusable artifact capability evidence (2.970667ms)
+✔ public event reads authorize first and remove provider-private reasoning (2.486375ms)
+✔ public snapshots omit echoed runtime evidence and provider delimiters while preserving the durable event (0.210708ms)
+✔ latest event reads one durable row without requesting the full ledger (0.1535ms)
+✔ incremental event reads push the cursor into the repository (0.100292ms)
+✔ production first generation checks the existing file, then first accepted permits independent assessment with the original diagnostic (22.469667ms)
+✔ accepted file cannot discharge a required source obligation, including after unrelated invalid declarations (0.634833ms)
+✔ physical acceptance cannot close a declared computation repair even without a later source edit (1.00475ms)
+✔ additional goals, newer versions and partial evidence keep their own unmet obligations (1.564667ms)
+✔ readiness, stage advice and original diagnostic survive historical reconciliation without certifying unknown effects (1.559625ms)
+✔ nonzero or cancelled computation remains failed and cannot be certified by an accepted file (1.56975ms)
+✔ independent semantic assessment receives the unverified claim and can reject physically valid wrong numbers: correct=true (12.389458ms)
+✔ independent semantic assessment receives the unverified claim and can reject physically valid wrong numbers: correct=false (4.914792ms)
+✔ history storage selects the configured TiDB or PostgreSQL dialect and rejects non-SQL URLs (1.392292ms)
+✔ history accumulates across fresh stores with existing indexes: TiDB driver response (11.8765ms)
+✔ history accumulates across fresh stores with existing indexes: numeric error without driver code (6.193125ms)
+✔ history accumulates across fresh stores with existing indexes: driver code without numeric error (138.052292ms)
+✔ history accumulates across fresh stores with existing indexes: SQLite duplicate index (11.609916ms)
+✔ history accumulates across fresh stores with existing indexes: MySQL duplicate index (17.49225ms)
+✔ history initialization propagates other DDL errors and retries on the next request (0.730958ms)
+✔ offline baseline recovery cannot block the first normal versioned update (1.035625ms)
+✔ Host Run projection composes durable facts without inferring an Outcome from events or artifacts (0.62425ms)
+✔ Plan read model projects absent Plans without creating or mutating one (36.281375ms)
+✔ Runtime workspace layout is owner-scoped and rejects unsafe conversation segments (7.875333ms)
+✔ Runtime workspace creation refuses a managed-directory symlink (21.774958ms)
+✔ real e21a8445: one broad document target retains 3 DOCX + PDF + XLSX through selection, acceptance and delivery (11.91425ms)
+✔ real Run 205db05f: replay exact committed file/acceptance/stop events and repair selection without regeneration (8.105917ms)
+✔ real Run 438b37ec: replay exact committed file/acceptance/stop events and repair selection without regeneration (13.0475ms)
+✔ formal output and checked unbound candidate survive a window full of support files (17.340875ms)
+✔ structured selection rejects unknown target, stale version, incomplete identity, duplicates and cross-scope grants (2.625458ms)
+✔ stop declaration repair keeps execution available when a binding gap remains (41.504333ms)
+✔ failed-origin, hashless and ambiguous observations never acquire delivery ownership (0.967916ms)
+✔ Skill references resolve exact IDs and unique names without prefix assumptions (0.624958ms)
+✔ ambiguous names cannot resolve by catalog ordering while canonical IDs still work (0.061291ms)
+✔ canonical IDs take precedence over a different Skill's name regardless of ordering (0.044084ms)
+✔ action-aware step execution strategy recommends artifact acceptance without hiding granted tools (4.102416ms)
+✔ action-aware step execution strategy deprioritizes read-only tools during diagnostic repair (0.127875ms)
+✔ full-catalog step execution profile keeps all granted tools visible (0.101667ms)
+✔ action-aware completion preparation preserves the catalog and reports its actual tool count (0.095167ms)
+✔ full-catalog completion preparation preserves the catalog and reports its actual tool count (0.047958ms)
+✔ default step execution strategy keeps every Plan-granted tool visible (0.08425ms)
+✔ action-aware delivery-only submit stage keeps tools visible before non-setup evidence exists (0.08775ms)
+✔ action-aware submit stage keeps production tools callable after non-setup evidence exists (0.080375ms)
+✔ terminal event logs use semantic colors when color is enabled (0.733708ms)
+✔ terminal event logs preserve raw lines for redirected output and NO_COLOR (0.091042ms)
+✔ prepared product provenance is invisible until commit acknowledgement (15.258083ms)
+✔ a failed durable result sink cannot promote an uncommitted file version into the next decision (88.577542ms)
+✔ stage 3 fixture a: actual model input preserves role, diagnosis and file facts under small tool previews (51.795833ms)
+✔ stage 3 fixture b: actual model input preserves role, diagnosis and file facts under small tool previews (172.578208ms)
+✔ snapshot overflow is bounded, fully readable with a Runtime-owned digest, and does not disappear after unrelated events (116.552125ms)
+✔ summary may omit all artifacts but the rebuilt Runtime frame retains them after actual compaction (36.422125ms)
+✔ optional malformed declarations cannot fail a Run without event sink (legacy strategy=false) (1.622208ms)
+✔ optional malformed declarations cannot fail a Run without event sink (legacy strategy=true) (1.048042ms)
+✔ shared context changes neither authorized/preferred tools nor policy gates; fixture budget is measured (2.81625ms)
+ℹ {"fixture":"B","beforeFrameCharacters":3901,"afterFrameCharacters":8654,"sharedStateCharacters":6347,"sharedStateEstimatedTokens":2096}
+✔ a rejected evidence-repair candidate cannot trigger another Assessment until the decision basis changes (3.070833ms)
+✔ latest committed explicit identity supersedes stale canonical identity in the decision view (1.784292ms)
+✔ persisted fixture a: reproducible factual inventory and provenance (5.559417ms)
+✔ persisted fixture b: reproducible factual inventory and provenance (2.25175ms)
+✔ C: failed operation preserves reported partial side effects without claiming completeness (0.11725ms)
+✔ nonzero structured exit wins over a misleading completed/succeeded envelope (0.06275ms)
+✔ D: checks are historical after overwrite, delete and recreation, even at the same path (0.293916ms)
+✔ hashless overwrite invalidates old check; hashless check never attaches to prior version (0.11875ms)
+✔ checks never apply to another path with the same content hash (0.089417ms)
+✔ failed acceptance preserves file metadata and individual check scope, not a global success (0.100958ms)
+✔ E: full history survives many unrelated results without growing a display window (0.790708ms)
+✔ F: ordinary answers and source-summary references create no fictional file obligations (0.106458ms)
+✔ same-event duplicate is idempotent, but separate writes of identical content are distinct versions (0.311834ms)
+✔ same-seq conflicting evidence retains both observations with unknown current state (0.349542ms)
+✔ scope excludes other Runs and workspaces; object identity includes workspace (0.298417ms)
+✔ truncated fileChanges are partial observations, never evidence of absence (0.157667ms)
+✔ path normalization joins aliases but does not escape the workspace or infer files from stdout (0.118042ms)
+✔ patch uses after metadata, not the before hash or another nested artifact's bytes (0.054542ms)
+✔ an unrelated root path cannot override nested receipt path and metadata (0.052625ms)
+✔ untrusted receipts are references only and cannot publish Runtime checks (0.045083ms)
+✔ invalid metadata and malformed JSON remain explicit; input is not mutated (0.105042ms)
+✔ references preserve original hash and location without reading content or treating it as an artifact (0.047083ms)
+✔ contradictory direct metadata and nested receipt retain conflict instead of last-writer-wins (0.058541ms)
+✔ matching direct write and receipt describe one version, and checks keep their own scopes (0.069167ms)
+✔ valid JSON arrays from search tools are not malformed receipts or file observations (0.046459ms)
+✔ stage 3 keeps observation interpretation out of hard completion gates and public exports (0.457083ms)
+✔ broad document format admission preserves concrete aliases and specific families (1.00275ms)
+✔ concrete source formats retain their encoding inside the code family (0.106917ms)
+✔ e5a39e3f: the actual PNG receipts bind an image target without inventing a chart file encoding (5.902709ms)
+✔ stage 2: old events remain readable; no declaration means unknown, not filename-based purpose (0.174666ms)
+✔ explicit generator/experiment purposes and diagnosis survive without changing file facts (0.719042ms)
+✔ same-format candidate and experiment require explicit declarations and stay distinct (0.327583ms)
+✔ an admitted delivery target binds one observed artifact version, never a same-format neighbour (0.730167ms)
+✔ a single compatible receipt remains unbound even when its path names the report (0.182709ms)
+✔ unique hash-identified command outputs require explicit target selection (0.108708ms)
+✔ post-commit command output bindings select same-format targets without model prose (0.371166ms)
+✔ an output binding for a target outside the admitted Plan stays observed but unbound (0.132042ms)
+✔ same-format receipts remain unbound when Runtime cannot identify one delivery target (0.115209ms)
+✔ a receipt-selected admitted target binds the final artifact while same-format support files remain unbound (0.147792ms)
+✔ a replacement receipt advances the Runtime binding to the current artifact version (0.588041ms)
+✔ artifact acceptance checks do not replace the version-defining delivery observation (1.017542ms)
+✔ intention to generate a missing file and unsupported delivered role are rejected locally (0.281542ms)
+✔ purpose changes require explicit revision; unrelated earlier judgments are retained (0.2455ms)
+✔ overwrite makes old purpose historical without silently clearing its unresolved diagnosis (0.426625ms)
+✔ diagnosis, unsuccessful attempts, and a resolved claim are separate from verified support (0.143791ms)
+✔ wrong goal/run/workspace and forward references cannot publish declarations (0.066458ms)
+✔ resolution can cite current version-scoped checks but not checks on a different object (0.577916ms)
+✔ malformed optional block is an explicit rejection, not an exception or fabricated declaration (0.407209ms)
+ℹ tests 579
+ℹ suites 0
+ℹ pass 554
+ℹ fail 25
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 10407.147167
+
+✖ failing tests:
+
+test at tests/assessment-contract.test.ts:805:1
+✖ the production exact-reply scenario reaches persisted assessment, formal Result and terminal delivery with the new contract (295.291292ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/assessment-contract.test.ts:831:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/assessment-contract.test.ts:847:1
+✖ a matching reply reaches terminal delivery while an extra Plan proof stays an unsatisfied advisory (125.020291ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/assessment-contract.test.ts:879:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/assessment-evidence-references.test.ts:342:3
+✖ native RunService assessment reads keep formal producer provenance: result (215.2325ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/assessment-evidence-references.test.ts:387:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/assessment-evidence-references.test.ts:342:3
+✖ native RunService assessment reads keep formal producer provenance: producer_exchange (247.916041ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/assessment-evidence-references.test.ts:387:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/assessment-evidence-references.test.ts:342:3
+✖ native RunService assessment reads keep formal producer provenance: step_history_then_exchange (28.03975ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 2
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/assessment-evidence-references.test.ts:387:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/assessment-evidence-references.test.ts:453:1
+✖ an acknowledged assessment read is rehydrated from its durable Action without another read or business execution (209.248209ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  false !== true
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/assessment-evidence-references.test.ts:491:51)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/bound-result-preparation.test.ts:91:1
+✖ production-shaped repair publishes bounded authorized evidence (contradictory=false, assessment tail read=false) (408.296375ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 4
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/bound-result-preparation.test.ts:165:51)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 4,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/bound-result-preparation.test.ts:91:1
+✖ production-shaped repair publishes bounded authorized evidence (contradictory=true, assessment tail read=false) (198.72275ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 5
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/bound-result-preparation.test.ts:165:51)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 5,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/bound-result-preparation.test.ts:91:1
+✖ production-shaped repair publishes bounded authorized evidence (contradictory=false, assessment tail read=true) (201.58875ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 4
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/bound-result-preparation.test.ts:165:51)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 4,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/execution-lifecycle.test.ts:73:80
+✖ Run reviews current files when model never returns a candidate; outcome=approve (337.413333ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/execution-lifecycle.test.ts:135:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/execution-lifecycle.test.ts:73:80
+✖ Run reviews current files when model never returns a candidate; outcome=reject (480.647708ms)
+  AssertionError [ERR_ASSERTION]: []
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/execution-lifecycle.test.ts:134:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/execution-lifecycle.test.ts:73:80
+✖ Run reviews current files when model never returns a candidate; outcome=mutate (372.574583ms)
+  AssertionError [ERR_ASSERTION]: []
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/execution-lifecycle.test.ts:134:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/execution-lifecycle.test.ts:73:80
+✖ Run reviews current files when model never returns a candidate; outcome=unavailable (324.233875ms)
+  AssertionError [ERR_ASSERTION]: []
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/execution-lifecycle.test.ts:134:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/execution-lifecycle.test.ts:199:1
+✖ a repair changes construction capabilities and consumes the original committed upload without reacquisition (446.264542ms)
+  AssertionError [ERR_ASSERTION]: []
+  + actual - expected
+  
+  + 'running'
+  - 'completed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/execution-lifecycle.test.ts:258:10)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'running',
+    expected: 'completed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/goal-loop-contract.test.ts:601:3
+✖ canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=false) (93.471084ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'Only the first total is known. Draft 1.'
+  - 'The difference is 20.'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:718:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Only the first total is known. Draft 1.',
+    expected: 'The difference is 20.',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/goal-loop-contract.test.ts:601:3
+✖ canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=true) (216.965333ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'Only the first total is known. Draft 1.'
+  - 'The difference is 20.'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:718:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Only the first total is known. Draft 1.',
+    expected: 'The difference is 20.',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/goal-loop-contract.test.ts:759:1
+✖ a canonical synthesis gap allows a corrected answer from unchanged observations (99.444333ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'The totals are 80 and 60.'
+  - 'The difference is 20.'
+         ^
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:786:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'The totals are 80 and 60.',
+    expected: 'The difference is 20.',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/goal-loop-contract.test.ts:907:1
+✖ an invalid Recovery response commits a stopped Outcome and retains the open Gap (156.389709ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:927:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/goal-loop-contract.test.ts:969:3
+✖ tidb profile migration replaces only the profile constraint and is idempotent (0.418833ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /information_schema.CHECK_CONSTRAINTS/. Input:
+  
+  'SHOW CREATE TABLE skill_compliance_assessments'
+  
+      at Object.prepare (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:981:16)
+      at tidbTableChecks (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/storage/assessment-profile-schema.ts:45:30)
+      at installAssessmentProfileSchema (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/storage/assessment-profile-schema.ts:30:13)
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:988:11)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'SHOW CREATE TABLE skill_compliance_assessments',
+    expected: /information_schema.CHECK_CONSTRAINTS/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at tests/goal-loop-contract.test.ts:1000:1
+✖ an accepted file receipt cannot route a requested content property through rule-only assessment (225.249541ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:1053:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/light-artifact-delivery.test.ts:388:163
+✖ first artifact publishes with honest optional observations and persists (html, failed=false) (93.302625ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + undefined
+  - false
+  
+      at file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/light-artifact-delivery.test.ts:443:12
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async workspace (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/light-artifact-delivery.test.ts:42:9)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/light-artifact-delivery.test.ts:388:163
+✖ first artifact publishes with honest optional observations and persists (csv, failed=false) (484.811417ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + undefined
+  - false
+  
+      at file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/light-artifact-delivery.test.ts:443:12
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async workspace (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/light-artifact-delivery.test.ts:42:9)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/light-artifact-delivery.test.ts:388:163
+✖ first artifact publishes with honest optional observations and persists (txt, failed=false) (235.89ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + undefined
+  - false
+  
+      at file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/light-artifact-delivery.test.ts:443:12
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async workspace (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/light-artifact-delivery.test.ts:42:9)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/light-artifact-delivery.test.ts:388:163
+✖ first artifact publishes with honest optional observations and persists (html, failed=true) (165.363583ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + undefined
+  - false
+  
+      at file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/light-artifact-delivery.test.ts:443:12
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async workspace (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/light-artifact-delivery.test.ts:42:9)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/runtime-clock.test.ts:180:1
+✖ all model phases use one persisted clock across midnight; derived bounds remain separate from user constraints (167.339084ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  
+    assert.ok(calls.some((request) => request.phase === "assessment"))
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/runtime-clock.test.ts:221:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+npm error Lifecycle script `test:unit` failed with error:
+npm error code 1
+npm error path /Users/zhujun/coding/agentloop/packages/agentloop
+npm error workspace @zhujun/agentloop@0.1.0
+npm error location /Users/zhujun/coding/agentloop/packages/agentloop
+npm error command failed
+npm error command sh -c node scripts/run-test-suite.mjs unit

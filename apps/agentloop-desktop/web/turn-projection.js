@@ -1,6 +1,6 @@
 import { projectAssistantEvent } from './reference/projections/assistant-event-projection.js';
 
-export const artifactsVisible = turn => ['completed', 'failed', 'cancelled'].includes(turn?.status);
+export const artifactsVisible = turn => ['completed', 'failed', 'cancelled'].includes(turn?.status) || turn?.artifacts?.some(item => item.registration?.status === 'registered');
 
 // Adapt public local Run/event records, never Router Assignments. Every durable
 // event is projected before display limits are applied; cursors are per Run.

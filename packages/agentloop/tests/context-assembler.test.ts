@@ -1476,14 +1476,14 @@ test("completion repair keeps the best valid summary above the target when the p
   assert.match(assembly.runtimeContext.content, /EXACT_AUTHORITY: SELECT only; target=report; acceptance=pending/);
   assert.ok(assembly.estimatedInputTokens < assembly.usableInputTokens);
   assert.equal(events.find((event) => event.type === "context.compacted")?.data.summaryAdmission, "available_context_budget");
-  assert.equal(events.filter((event) => event.type === "context.compaction.summary.rejected").length, 2);
-  assert.equal(events.filter((event) => event.type === "context.compaction.model.completed").length, 3);
+  assert.equal(events.filter((event) => event.type === "context.compaction.summary.rejected").length, 1);
+  assert.equal(events.filter((event) => event.type === "context.compaction.model.completed").length, 2);
   assert.equal(events.find((event) => event.type === "context.compacted")?.data.usage.outputTokens, 5_500);
 });
 
-test("a malformed reduction is retried against the last valid summary", async () => {
+test("a malformed reduction preserves an admissible valid summary without repeating the same failed input", async () => {
   let calls = 0;
-  const original = structuredSummary("证据事实 ".repeat(2_500));
+  const original = structuredSummary("verified fact ".repeat(750));
   const assembler = new ContextAssembler({
     runId: "retry-invalid-reduction",
     systemPrompt: "system",
@@ -1500,7 +1500,8 @@ test("a malformed reduction is retried against the last valid summary", async ()
     },
   });
   assert.equal(await assembler.forceCompactForCompletionRepair([{ role: "assistant", content: "source ".repeat(20_000) }], []), true);
-  assert.equal(calls, 3);
+  assert.equal(calls, 2);
+  assert.equal(assembler.contextSummary, original);
   assert.doesNotMatch(assembler.contextSummary!, /invalid reduction/);
 });
 
@@ -1632,44 +1633,22 @@ test("a large closed exchange is split without losing trailing receipts and inte
   assert.equal(JSON.stringify(messages), original);
 });
 
-test("ContextAssembler retries a length-truncated summary without accepting partial content", async () => {
+test("length-truncated compaction preserves the original transcript and does not retry unchanged input and limits", async () => {
   const requests: ModelInvocation[] = [];
-  const model: ModelAdapter = {
-    limits: { contextWindowTokens: 20_000, maxOutputTokens: 16_384 },
-    complete: async (request) => {
-      requests.push(request);
-      if (requests.length === 1) {
-        return {
-          content: structuredSummary("partial content that must be discarded"),
-          toolCalls: [],
-          finishReason: "length",
-          usage: { inputTokens: 4_000, outputTokens: 8_192 },
-        };
-      }
-      return {
-        content: structuredSummary("retry success"),
-        toolCalls: [],
-        finishReason: "stop",
-        usage: { inputTokens: 4_000, outputTokens: 200 },
-      };
-    },
-  };
-  const assembler = new ContextAssembler({
-    runId: "run-summary-length-retry",
-    systemPrompt: "system",
-    runtimeContext: { phase: "execution", content: "server runtime state" },
-    model,
-  });
-  const assembly = await assembler.assemble([
-    { role: "assistant", content: "source ".repeat(7_000) },
-    { role: "assistant", content: "latest action" },
-  ], []);
-
-  assert.equal(requests.length, 2);
-  assert.match(requests[0].messages[0]?.content ?? "", /at most 1600 estimated tokens/);
-  assert.match(requests[1].messages[0]?.content ?? "", /previous summarization attempt exceeded the output limit/i);
-  assert.match(assembly.runtimeContext.content, /retry success/);
-  assert.doesNotMatch(assembly.runtimeContext.content, /partial content/);
+  const assembler = new ContextAssembler({ runId: "summary-no-identical-retry", systemPrompt: "system",
+    runtimeContext: { phase: "execution", content: "authority" }, model: {
+      limits: { contextWindowTokens: 20_000, maxOutputTokens: 16_384 }, complete: async request => {
+        requests.push(request);
+        return { content: structuredSummary("partial content must be discarded"), toolCalls: [], finishReason: "length" };
+      },
+    } });
+  const messages: ModelMessage[] = [{ role: "assistant", content: "source ".repeat(7_000) }, { role: "assistant", content: "latest action" }];
+  const original = JSON.stringify(messages);
+  await assert.rejects(() => assembler.assemble(messages, []), /complete structured summary/);
+  await assert.rejects(() => assembler.assemble(messages, []), /complete structured summary/);
+  assert.equal(requests.length, 1);
+  assert.equal(assembler.contextSummary, undefined);
+  assert.equal(JSON.stringify(messages), original);
 });
 
 test("ContextAssembler rejects an unstructured refusal without synthesizing a replacement summary", async () => {
@@ -1727,7 +1706,7 @@ test("ContextAssembler skips failed proactive compaction when context still fits
 
   const assembly = await assembler.assemble(canonical, []);
 
-  assert.equal(requests.length, 2);
+  assert.equal(requests.length, 1);
   assert.deepEqual(assembly.messages, canonical);
   assert.equal(assembly.contextEpoch, 0);
   assert.equal(assembly.runtimeContext.content.includes("partial compaction"), false);

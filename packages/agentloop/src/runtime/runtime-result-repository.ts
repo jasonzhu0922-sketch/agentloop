@@ -217,8 +217,19 @@ export class RuntimeResultRepository {
     const binding = parseRecord(currentStep.execution_binding_json);
     if (binding?.schema === "agentloop.stepExecutionBinding/v1" && Array.isArray(binding.inputResultRefs)
       && binding.inputResultRefs.some(ref => parseRuntimeResultRef(ref)?.resultId === input.resultId)) {
+      // Recovery inputs are not implicitly visible just because a revision
+      // copied their opaque ref into a replacement leaf.  A durable handoff
+      // proves that this exact leaf was admitted to reuse this exact payload.
+      const handoff = await this.readRecoveryHandoffAuthorized(input);
+      if (handoff !== undefined) return handoff;
       const result = (await this.listPlanResults(input)).find(result => result.ref.resultId === input.resultId);
-      if (result !== undefined) return result;
+      // Same-plan direct inputs retain their historic contract. A Result from
+      // another plan/revision branch needs the explicit handoff above. A
+      // retired producer is a previous branch even though revisions share the
+      // stable Plan id, so it is never covered by the same-plan shortcut.
+      const retired = result?.producer.planId === input.planId && result.producer.stepId === undefined ? []
+        : result?.producer.planId === input.planId ? await this.database.records.find("plan_step_retirements", { plan_id: input.planId, step_id: result.producer.stepId! }) : [];
+      if (result !== undefined && result.producer.planId === input.planId && retired.length === 0) return result;
     }
     const dependencies = parseStringArray(currentStep.dependencies_json);
     if (dependencies.length > 0) {
@@ -310,6 +321,103 @@ export class RuntimeResultRepository {
         && stepResult.producer.planId === candidate.plan_id
         && stepResult.producer.stepId === candidate.step_id
       ) return stepResult;
+    }
+    return undefined;
+  }
+
+  /** Validate a recovery reuse before its replacement branch is admitted.
+   * This deliberately returns a diagnostic instead of accepting a summary or
+   * an inferred tool call: a handoff can only name a canonical Runtime Result.
+   */
+  async validateRecoveryHandoff(input: {
+    readonly runId: string; readonly ownerUserId: string; readonly resultId: string;
+  }): Promise<{ readonly result?: RuntimeResultRecord; readonly reason?: string }> {
+    const run = (await this.database.records.find("runs", { id: input.runId }))[0];
+    if (!run || run.owner_user_id !== input.ownerUserId) return { reason: "owner_mismatch" };
+    const result = await this.findRunResult(input.runId, input.resultId);
+    if (!result) return { reason: "result_not_found_in_run" };
+    if (result.producer.runId !== input.runId || !result.producer.planId || !result.producer.stepId) return { reason: "result_scope_invalid" };
+    const sourcePlan = (await this.database.records.find("plans", { id: result.producer.planId, run_id: input.runId }))[0];
+    if (!sourcePlan) return { reason: "source_plan_not_in_run" };
+    if (result.kind === "tool") {
+      const action = result.producer.actionId === undefined ? undefined
+        : (await this.database.records.find("runtime_actions", { id: result.producer.actionId, run_id: input.runId }))[0];
+      if (!action || action.state !== "succeeded" || action.plan_id !== result.producer.planId || action.step_id !== result.producer.stepId
+        || action.result_ref !== result.ref.resultId) return { reason: "source_action_not_successful" };
+    } else if (result.kind === "step") {
+      const step = (await this.database.records.find("plan_steps", { plan_id: result.producer.planId, step_id: result.producer.stepId, status: "completed" }))[0];
+      if (!step || result.publication.status !== "published") return { reason: "source_step_not_published" };
+    } else return { reason: "result_kind_not_reusable" };
+    return { result };
+  }
+
+  /** Persist branch-local reuse authority after the replacement leaf exists.
+   * It preserves the source Result identity and payload; nothing is replayed
+   * or materialized as a new business observation. */
+  async authorizeRecoveryHandoffs(input: {
+    readonly runId: string; readonly planId: string; readonly planVersion: number; readonly ownerUserId: string;
+    readonly recoveryActionId: string;
+    readonly bindings: readonly { readonly stepId: string; readonly resultId: string }[];
+  }): Promise<readonly { readonly stepId: string; readonly resultId: string; readonly payloadSha256: string;
+    readonly sourcePlanId: string; readonly sourceStepId: string; readonly sourceActionId?: string }[]> {
+    const authorized: { stepId: string; resultId: string; payloadSha256: string;
+      sourcePlanId: string; sourceStepId: string; sourceActionId?: string }[] = [];
+    for (const binding of input.bindings) {
+      const step = (await this.database.records.find("plan_steps", { plan_id: input.planId, step_id: binding.stepId }))[0];
+      const declared = parseRecord(step?.execution_binding_json)?.inputResultRefs;
+      if (!step || !Array.isArray(declared) || !declared.some(ref => parseRuntimeResultRef(ref)?.resultId === binding.resultId)) {
+        throw new Error(`Recovery handoff target ${binding.stepId}/${binding.resultId} is not an admitted input binding`);
+      }
+      const checked = await this.validateRecoveryHandoff({ runId: input.runId, ownerUserId: input.ownerUserId, resultId: binding.resultId });
+      if (!checked.result) throw new Error(`Recovery Result ${binding.resultId} cannot be inherited: ${checked.reason}`);
+      const result = checked.result;
+      await this.database.records.insert("recovery_result_handoffs", {
+        run_id: input.runId, plan_id: input.planId, plan_version: input.planVersion, step_id: binding.stepId,
+        result_ref: result.ref.resultId, source_plan_id: result.producer.planId!, source_step_id: result.producer.stepId!,
+        source_action_id: result.producer.actionId ?? null, owner_user_id: input.ownerUserId, payload_sha256: result.payload.sha256,
+        recovery_action_id: input.recoveryActionId, created_at: Date.now(),
+      }, "ignore");
+      authorized.push({ stepId: binding.stepId, resultId: result.ref.resultId, payloadSha256: result.payload.sha256,
+        sourcePlanId: result.producer.planId!, sourceStepId: result.producer.stepId!,
+        ...(result.producer.actionId === undefined ? {} : { sourceActionId: result.producer.actionId }) });
+    }
+    return authorized;
+  }
+
+  async assertRecoveryInputsAuthorized(input: { readonly runId: string; readonly planId: string; readonly actorUserId: string; readonly stepIds: readonly string[] }): Promise<void> {
+    const plan = (await this.database.records.find("plans", { id: input.planId, run_id: input.runId }))[0];
+    if (!plan) throw new Error("Recovery authorization has no current Plan");
+    for (const stepId of input.stepIds) {
+      const step = (await this.database.records.find("plan_steps", { plan_id: input.planId, step_id: stepId }))[0];
+      const refs = parseRecord(step?.execution_binding_json)?.inputResultRefs;
+      if (!step || !Array.isArray(refs)) continue;
+      for (const ref of refs) {
+        const parsed = parseRuntimeResultRef(ref);
+        if (!parsed || !(await this.readAuthorized({ runId: input.runId, planId: input.planId, stepId, actorUserId: input.actorUserId, resultId: parsed.resultId }))) {
+          throw new Error(`Recovery leaf ${stepId} has unreadable Runtime Result ${parsed?.resultId ?? "invalid"}`);
+        }
+      }
+    }
+  }
+
+  private async readRecoveryHandoffAuthorized(input: {
+    readonly resultId: string; readonly runId: string; readonly planId: string; readonly stepId: string; readonly actorUserId?: string;
+  }): Promise<RuntimeResultRecord | undefined> {
+    const handoff = (await this.database.records.find("recovery_result_handoffs", {
+      run_id: input.runId, plan_id: input.planId, step_id: input.stepId, result_ref: input.resultId,
+    }))[0];
+    if (!handoff || (input.actorUserId !== undefined && handoff.owner_user_id !== input.actorUserId)) return undefined;
+    const checked = await this.validateRecoveryHandoff({ runId: input.runId, ownerUserId: handoff.owner_user_id, resultId: input.resultId });
+    if (!checked.result || checked.result.producer.planId !== handoff.source_plan_id || checked.result.producer.stepId !== handoff.source_step_id
+      || checked.result.producer.actionId !== (handoff.source_action_id ?? undefined) || checked.result.payload.sha256 !== handoff.payload_sha256) return undefined;
+    return checked.result;
+  }
+
+  private async findRunResult(runId: string, resultId: string): Promise<RuntimeResultRecord | undefined> {
+    const plans = await this.database.records.find("plans", { run_id: runId });
+    for (const plan of plans) {
+      const found = (await this.listPlanResults({ runId, planId: plan.id, resultId })).find(result => result.ref.resultId === resultId);
+      if (found) return found;
     }
     return undefined;
   }

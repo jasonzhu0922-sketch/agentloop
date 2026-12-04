@@ -89,8 +89,11 @@ export interface RuntimeArtifact {
   readonly bytes: number;
   readonly mimeType: string;
   readonly role: "final" | "process";
-  readonly sourceTool: "computer_write_file" | "computer_patch_file" | "computer_run_command" | "convert_artifact" | "verify_artifact_acceptance";
+  readonly sourceTool: "register_artifacts" | "computer_write_file" | "computer_patch_file" | "computer_run_command" | "convert_artifact" | "verify_artifact_acceptance";
   readonly previewable: boolean;
+  readonly registration?: { readonly status: "registered"; readonly versionId: string; readonly registeredAt: number; readonly sourceRunId: string };
+  readonly title?: string;
+  readonly artifactRef?: string;
   readonly sha256?: string;
   readonly verification?: {
     readonly file: "verified" | "unverified";

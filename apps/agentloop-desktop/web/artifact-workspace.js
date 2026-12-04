@@ -33,7 +33,7 @@ export function createArtifactWorkspace({ element, api, onOpen }) {
         const button = node('button', `desktop-artifact${item.id === selected ? ' active' : ''}`); button.type = 'button';
         button.setAttribute('aria-pressed', String(item.id === selected));
         const name = node('span', '', item.name);
-        name.append(node('small', '', `${item.bytes} 字节 · ${item.role === 'final' && turn.status === 'completed' ? '最终产物' : '阶段产物'} · 预览`));
+        name.append(node('small', '', `${item.bytes} 字节 · ${item.registration?.status === 'registered' ? '已登记文件' : item.role === 'final' && turn.status === 'completed' ? '最终产物' : '阶段产物'} · 预览`));
         button.append(node('span', 'desktop-artifact-icon', '▤'), name);
         button.onclick = () => { void select(item.id); }; container.append(button);
       }

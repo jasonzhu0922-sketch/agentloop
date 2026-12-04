@@ -10,6 +10,7 @@ import {
   type ToolOperationStatus,
 } from "./tool-operation-outcome.ts";
 import type { ExecutionCircuitState, ExecutionFailureClass, ExecutionGuardDecision } from "./execution-failure-guard.ts";
+import { parseRuntimeObservation } from "./observation-identity.ts";
 
 export interface RecoveryEvent {
   readonly seq: number;
@@ -27,7 +28,7 @@ export interface RecoveryTranscript {
     checkpointEventSeq?: number;
     unfinishedToolCalls: readonly Readonly<{ toolCallId: string; toolName: string }>[];
     candidateOutputs: readonly string[];
-    candidateRejections: readonly { readonly output: string; readonly feedback: string; readonly decisionBasisDigest?: string }[];
+    candidateRejections: readonly { readonly output: string; readonly feedback: string; readonly decisionBasisDigest?: string; readonly observationBasisDigest?: string }[];
     decisionLedger: readonly RuntimeDecisionCommit[];
     outputBudgetState?: OutputBudgetState;
   }>;
@@ -74,6 +75,7 @@ interface AssistantCheckpoint {
 }
 
 interface ToolOutcome {
+  readonly runtimeObservation?: AgentLoopToolEvidence["runtimeObservation"];
   readonly content: string;
   readonly operationToolName?: string;
   readonly resultRef?: RuntimeResultRef;
@@ -117,7 +119,7 @@ export function reconstructRecoveryTranscript(input: {
   let outputBudgetState: OutputBudgetState | undefined;
   const assistants: AssistantCheckpoint[] = [];
   const candidateOutputs: string[] = [];
-  const candidateRejections: Array<{ output: string; feedback: string; decisionBasisDigest?: string }> = [];
+  const candidateRejections: Array<{ output: string; feedback: string; decisionBasisDigest?: string; observationBasisDigest?: string }> = [];
   const humanResponses: HumanLoopResponseEvent[] = [];
   const humanLoopRequests = new Map<string, HumanLoopRequestSnapshot>();
   const toolCallCommitted = new Map<string, { name: string; arguments: unknown; seq: number }>();
@@ -161,6 +163,7 @@ export function reconstructRecoveryTranscript(input: {
         output: event.data.output,
         feedback: typeof event.data.feedback === "string" ? event.data.feedback : "Completion was rejected.",
         ...(typeof event.data.decisionBasisDigest === "string" ? { decisionBasisDigest: event.data.decisionBasisDigest } : {}),
+        ...(typeof event.data.observationBasisDigest === "string" ? { observationBasisDigest: event.data.observationBasisDigest } : {}),
       });
       continue;
     }
@@ -233,6 +236,7 @@ export function reconstructRecoveryTranscript(input: {
       const operationFailed = operationStatus === "failed" || event.data.isError === true;
       outcomes.set(toolCallId, {
         content,
+        ...(parseRuntimeObservation(event.data.runtimeObservation) ? { runtimeObservation: parseRuntimeObservation(event.data.runtimeObservation) } : {}),
         ...(typeof event.data.invokedToolName === "string" && typeof event.data.toolName === "string" ? { operationToolName: event.data.toolName } : {}),
         ...(resultRef === undefined ? {} : { resultRef }),
         invocationStatus: event.data.invocationStatus === "completed" ? "completed" : undefined,
@@ -317,6 +321,7 @@ export function reconstructRecoveryTranscript(input: {
         toolCallId: call.id,
         name: call.name,
         content: outcome.content,
+        ...(outcome.runtimeObservation === undefined ? {} : { runtimeObservation: outcome.runtimeObservation }),
         isError: outcome.isError,
         ...(assistant.executionHistoryBasis === undefined ? {} : {
           executionOutcome: { invocationStatus: outcome.invocationStatus, operationStatus: outcome.operationStatus,
@@ -391,7 +396,7 @@ export function reconstructRecoveryTranscript(input: {
     toolEvidence: [...new Map([...carriedEvidence, ...toolEvidence].map(item => [item.toolCallId, item])).values()]
       .map(item => ({ ...item, ...(admittedFacts.has(item.toolCallId) ? { admittedEvidenceKinds: admittedFacts.get(item.toolCallId)! } : {}) })),
     workProductEvents: scope.flatMap(event => event.type === "recovery.work_products_carried" && Array.isArray(event.data.events)
-      ? event.data.events as RuntimeEvent[] : [event]).filter(event => ["assistant.committed", "tool.result_committed", "tool.completed", "tool.failed", "tool.rejected", "recovery.work_product_observed"].includes(event.type) || isSkillLifecycleEvent(event)),
+      ? event.data.events as RuntimeEvent[] : [event]).filter(event => ["assistant.committed", "tool.result_committed", "tool.completed", "tool.failed", "tool.rejected", "recovery.work_product_observed", "runtime.observation_synthesis_requested"].includes(event.type) || isSkillLifecycleEvent(event)),
     facts: {
       stepId: input.stepId,
       ...(checkpointEventSeq === undefined ? {} : { checkpointEventSeq }),
@@ -495,6 +500,7 @@ function toolEvidenceFromOutcome(call: ModelToolCall, outcome: ToolOutcome): Age
     toolName: outcome.operationToolName ?? call.name,
     ...(outcome.operationToolName === undefined ? {} : { invokedToolName: call.name }),
     result: outcome.content,
+    ...(outcome.runtimeObservation === undefined ? {} : { runtimeObservation: outcome.runtimeObservation }),
     ...(outcome.resultRef === undefined ? {} : { resultRef: outcome.resultRef }),
     ...(outcome.invocationStatus === undefined ? {} : { invocationStatus: outcome.invocationStatus }),
     ...(outcome.operationStatus === undefined ? {} : { operationStatus: outcome.operationStatus }),

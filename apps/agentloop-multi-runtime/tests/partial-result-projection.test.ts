@@ -97,3 +97,8 @@ test("artifact cards disclose observed verification scope and retain stage-file 
   assert.equal(isFinalDeliveryArtifact({ ...stage, role: "final" }), false);
   assert.equal(isFinalDeliveryArtifact({ ...stage, role: "final", verification: { delivery: "committed" } }), true);
 });
+
+test('registered process-role files are user deliveries without business acceptance', () => {
+  const artifact = { role: 'process', name: 'any-format.bin', registration: { status: 'registered' as const, versionId: 'hash', registeredAt: 1, sourceRunId: 'child' } };
+  assert.equal(isFinalDeliveryArtifact(artifact), true);
+});

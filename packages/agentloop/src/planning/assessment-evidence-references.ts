@@ -19,7 +19,9 @@ export interface AssessmentReadSource {
 
 interface Source {
   readonly canonicalReference: string;
-  readonly kind: "tool" | "context" | "authority" | "memory" | "skill" | "gap";
+  readonly kind: "artifact" | "tool" | "context" | "authority" | "memory" | "skill" | "gap";
+  readonly artifactRef?: string;
+  readonly artifactId?: string;
   readonly toolCallId?: string;
   readonly toolName?: string;
   readonly resultId?: string;
@@ -72,6 +74,15 @@ export class AssessmentEvidenceReferences {
     };
     const context = (ref: string, kind: Source["kind"] = "context") => add(ref, { canonicalReference: ref, kind });
     context("candidateOutput"); context("canonicalIntent");
+    if (input.artifactFacts?.runId === input.runId) {
+      context("artifactReferenceContract");
+      for (const version of input.artifactFacts.liveVersions) add(version.artifactRef, {
+        canonicalReference: version.artifactRef, kind: "artifact", artifactRef: version.artifactRef,
+      });
+      for (const snapshot of input.artifactFacts.registeredSnapshots) if (snapshot.runId === input.runId && snapshot.integrity === "verified") {
+        add(snapshot.artifactRef, { canonicalReference: snapshot.artifactRef, kind: "artifact", artifactRef: snapshot.artifactRef, artifactId: snapshot.artifactId });
+      }
+    }
     for (const key of ["currentDecisionView", "decisionWorkingSet", "confirmedResponseMemory", "currentTurnMemoryCommit",
       "runtimeCapabilitySnapshot", "runtimeSkillCatalog", "runtimeCapabilityInventory", "reviewSnapshot", "reviewContents"] as const) if (input[key]) context(key);
     for (const id of input.confirmedResponseMemory?.memoryRevisionIds ?? []) context(id, "memory");
@@ -155,7 +166,7 @@ export class AssessmentEvidenceReferences {
       instruction: ASSESSMENT_REFERENCE_INSTRUCTION,
       contextReferences: contexts.slice(0, 32), contextReferenceCount: contexts.length, contextReferencesComplete: contexts.length <= 32,
       sourceLocations: ["evidence.toolCalls", "decisionWorkingSet.currentEvidence", "decisionWorkingSet.evidenceInventory", "decisionWorkingSet.items[].evidence",
-        "userAuthority.humanLoopAnswers", "userAuthority.decisionLedger", "confirmedResponseMemory.memoryRevisionIds", "assessmentGaps[].evidenceRefs (concerns only)"],
+        "artifactReferenceContract.registeredSnapshots[].artifactRef", "userAuthority.humanLoopAnswers", "userAuthority.decisionLedger", "confirmedResponseMemory.memoryRevisionIds", "assessmentGaps[].evidenceRefs (concerns only)"],
       aliasLocation: "decisionWorkingSet.evidenceReferences; valid only for evidenceReferenceScope",
       readSources: reads.slice(-8), readSourceCount: reads.length, readSourcesComplete: reads.length <= 8,
       directoryPolicy: "Context references show at most 32 examples; readSources shows the latest 8 authorized read bindings. Exact IDs supplied at sourceLocations and successful read_result observations remain eligible even when omitted from these examples. These examples are not an enum. Read absent details, never repeat execution just to recover identity.",

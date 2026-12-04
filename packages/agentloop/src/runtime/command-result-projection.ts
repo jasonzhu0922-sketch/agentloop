@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
+import { projectResultValue } from "./result-value-projection.ts";
 import { contentStructure, CONTENT_REFERENCE_WINDOW_CHARACTERS } from "./content-reference.ts";
 import { parseRuntimeResultRef } from "./runtime-result.ts";
+import { projectObservationResult, unknownObservation, type RuntimeObservation } from "./observation-identity.ts";
 
 const RECEIPT_FACT_PREVIEW_CHARACTERS = 4_000;
 
@@ -11,12 +13,14 @@ export function isCommandResult(value: unknown): value is Record<string, unknown
 }
 
 /** A view of an already committed command Result; never a replacement payload. */
-export function projectCommandResult(value: unknown): Record<string, unknown> | undefined {
+export function projectCommandResult(value: unknown, identity: RuntimeObservation = unknownObservation()): Record<string, unknown> | undefined {
   if (!isCommandResult(value)) return undefined;
   const result = value;
   if (result.schema === "agentloop.contextCommandResult/v1") return undefined;
   const resultRef = parseRuntimeResultRef(result.resultRef);
   if (resultRef === undefined) return undefined;
+  const observation = projectObservationResult({ ...result, runtimeObservation: identity }, CONTENT_REFERENCE_WINDOW_CHARACTERS);
+  if (observation !== undefined) return observation;
   // Keep a bounded observation usable in this same Result view. Stream
   // structure and executor receipts cannot replace the actual returned values.
   const completeStreams = result.stdout.length + result.stderr.length <= CONTENT_REFERENCE_WINDOW_CHARACTERS;
@@ -27,6 +31,7 @@ export function projectCommandResult(value: unknown): Record<string, unknown> | 
   } catch { /* Plain command output is still exactly readable through the Result. */ }
   return {
     schema: "agentloop.contextCommandResult/v1",
+    runtimeObservation: identity,
     resultRef,
     exitCode: result.exitCode,
     signal: result.signal,
@@ -36,13 +41,15 @@ export function projectCommandResult(value: unknown): Record<string, unknown> | 
     fileChanges: result.fileChanges,
     fileChangesTruncated: result.fileChangesTruncated,
     outputBindings: result.outputBindings,
-    executionReceipt: projectReceipt(result.executionReceipt),
-    evidenceReceipt: projectReceipt(result.evidenceReceipt),
-    computationReceipt: projectReceipt(result.computationReceipt),
+    executionReceipt: projectCommandReceipt(result.executionReceipt, "/executionReceipt"),
+    evidenceReceipt: projectCommandReceipt(result.evidenceReceipt, "/evidenceReceipt"),
+    computationReceipt: projectCommandReceipt(result.computationReceipt, "/computationReceipt"),
     computationEvidenceError: result.computationEvidenceError,
     computationEvidenceFailure: result.computationEvidenceFailure,
-    computationObservation: projectReceipt(result.computationObservation),
-    workflowEvidenceReceipt: projectReceipt(result.workflowEvidenceReceipt),
+    computationObservation: projectCommandReceipt(result.computationObservation, "/computationObservation"),
+    workflowEvidenceReceipt: projectCommandReceipt(result.workflowEvidenceReceipt, "/workflowEvidenceReceipt"),
+    workflowEvidenceError: result.workflowEvidenceError,
+    workflowEvidenceFailure: result.workflowEvidenceFailure,
     skillAction: result.skillAction,
     // Only the executor may promote Skill-root control signals. Raw stdout is content.
     controlSignals: result.controlSignals,
@@ -66,19 +73,21 @@ export function projectCommandResult(value: unknown): Record<string, unknown> | 
 }
 
 /** Preserve receipt authority while keeping repeated model transport bounded. */
-function projectReceipt(value: unknown): unknown {
+function projectCommandReceipt(value: unknown, pointer?: string): unknown {
   if (value === undefined || value === null || typeof value !== "object") return value;
   const serialized = JSON.stringify(value);
   if (serialized.length <= CONTENT_REFERENCE_WINDOW_CHARACTERS) return value;
   const record = !Array.isArray(value) ? value as Record<string, unknown> : undefined;
   const facts = record?.facts;
   const deliveryFacts = record?.deliveryFacts;
-  return removeUndefined({
+  const projection = removeUndefined({
     schema: "agentloop.contextReceiptProjection/v1",
     sourceSchema: typeof record?.schema === "string" ? record.schema : undefined,
     receiptId: typeof record?.receiptId === "string" ? record.receiptId : undefined,
     sourceType: typeof record?.sourceType === "string" ? record.sourceType : undefined,
     sourceRefs: boundedArray(record?.sourceRefs, 12),
+    inputRefs: boundedArray(record?.inputRefs, 16),
+    binding: boundedValue(record?.binding, 2_000),
     output: boundedValue(record?.output, 2_000),
     evidenceKinds: record?.evidenceKinds,
     workflowProgress: boundedValue(record?.workflowProgress, 2_000),
@@ -89,13 +98,16 @@ function projectReceipt(value: unknown): unknown {
     structure: valueStructure(value),
     contentReference: {
       schema: "agentloop.resultValueReference/v1",
-      pointer: receiptPointer(record?.schema),
+      pointer: pointer ?? receiptPointer(record?.schema),
       valueType: valueType(value),
     },
     originalCharacters: serialized.length,
     originalSha256: sha256(serialized),
     complete: false,
   });
+  // Unexpected fields or future receipt schemas must obey the same transport bound.
+  return JSON.stringify(projection).length <= CONTENT_REFERENCE_WINDOW_CHARACTERS ? projection
+    : projectResultValue(value, { pointer: pointer ?? receiptPointer(record?.schema) ?? "" });
 }
 
 function projectedValueReference(value: unknown): Record<string, unknown> {
@@ -118,6 +130,7 @@ function receiptPointer(schema: unknown): string | undefined {
   if (schema === "agentloop.commandExecutionReceipt/v1") return "/executionReceipt";
   if (schema === "agentloop.toolEvidenceReceipt/v1") return "/evidenceReceipt";
   if (schema === "agentloop.commandComputationReceipt/v1") return "/computationReceipt";
+  if (schema === "agentloop.commandComputationObservation/v1") return "/computationObservation";
   if (schema === "agentloop.skillWorkflowEvidenceReceipt/v1") return "/workflowEvidenceReceipt";
   return undefined;
 }

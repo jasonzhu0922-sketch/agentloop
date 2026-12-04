@@ -1,4 +1,5 @@
 import { artifactProgressPolicyForTest } from "./runtime-test-helpers.ts";
+import { deriveRuntimeStepEvidenceState, runtimeStepToolProgressPolicy } from "../src/runtime/tool-progress-policy.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { promises as fs } from "node:fs";
@@ -39,7 +40,7 @@ function manifest(producesEvidenceKinds = ["source_summary"]) {
       ], args: ["execute", "{{request}}", "{{text}}", "{{source}}", "{{optional}}"], result: "Exact producer arguments with source evidence", producesEvidenceKinds }],
   }] };
 }
-async function setup(t: test.TestContext, options: ComputerExecutorOptions = {}, plugins: ToolExecutionPlugin[] = [], fixture: { script?: string; timeoutMs?: number; delivery?: boolean; bundle?: boolean; partialEvidence?: boolean } = {}) {
+async function setup(t: test.TestContext, options: ComputerExecutorOptions = {}, plugins: ToolExecutionPlugin[] = [], fixture: { script?: string; timeoutMs?: number; delivery?: boolean; bundle?: boolean; partialEvidence?: boolean; computation?: boolean } = {}) {
   const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "skill-actions-")));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const workspace = join(root, "workspace"); await fs.mkdir(workspace);
@@ -56,10 +57,11 @@ async function setup(t: test.TestContext, options: ComputerExecutorOptions = {},
       (declared.executors[0]!.actions[0] as any).deliveryOutputs = [{ id: "report", pathInputs: ["text", "optional"] }];
     }
     if (fixture.timeoutMs !== undefined) (declared.executors[0]!.actions[0] as any).timeoutMs = fixture.timeoutMs;
+    if (fixture.computation) (declared.executors[0]!.actions[0] as any).computationInputs = ["source"];
     await fs.writeFile(join(packageRoot, "agentloop.executors.json"), JSON.stringify(declared));
     await fs.writeFile(join(packageRoot, "scripts/task.mjs"), fixture.script ?? `import fs from 'node:fs';import path from 'node:path';
 const argv = process.argv.slice(2); fs.writeFileSync(path.join(process.env.AGENTLOOP_WORKSPACE_ROOT,'generated.txt'),'same artifact');
-process.stdout.write(JSON.stringify({schema:'agentloop.commandComputation/v1',inputRefs:[{path:'source.txt'}],facts:{argv, fixtureKind:'${name}'},evidenceReceipt:{schema:'agentloop.toolEvidenceReceipt/v1',sourceRefs:[{uri:'https://example.test/fixture'}],evidenceKinds:${fixture.partialEvidence ? "{satisfied:['source_summary'],caveated:['explicit_caveats'],failed:['record_counts']}" : "{satisfied:['source_summary'],caveated:[],failed:[]}"}}})); process.stderr.write('producer diagnostic');`);
+process.stdout.write(JSON.stringify({domainReceipt:{argv, fixtureKind:'${name}'},evidenceReceipt:{schema:'agentloop.toolEvidenceReceipt/v1',sourceRefs:[{uri:'https://example.test/fixture'}],evidenceKinds:${fixture.partialEvidence ? "{satisfied:['source_summary'],caveated:['explicit_caveats'],failed:['record_counts']}" : "{satisfied:['source_summary'],caveated:[],failed:[]}"}}})); process.stderr.write('producer diagnostic');`);
     const inspected = await inspectSkillPackage(packageRoot);
     skills.push({ id: name, ownerUserId: "owner", name, description: inspected.description, instructions: inspected.instructions,
       version: 1, sourceKind: "package", contentHash: inspected.packageHash, updatedAt: 0,
@@ -80,7 +82,7 @@ process.stdout.write(JSON.stringify({schema:'agentloop.commandComputation/v1',in
 }
 const parameters = () => ({ request: { tags: ["中文", "", 'quote" and \\ slash', "$(no-shell);`literal`"], limit: Number.MAX_SAFE_INTEGER, enabled: false }, text: "", source: "@workspace/source.txt" });
 
-test("same-named actions in different packages have stable scoped identities; exact typed argv shares command output, files and evidence", async t => {
+test("ordinary evidence-input actions preserve byte lineage without opting into computation", async t => {
   const f = await setup(t);
   assert.notEqual(f.actions[0]!.name, f.actions[1]!.name);
   assert.equal(f.actions[0]!.name.length, 46);
@@ -92,10 +94,14 @@ test("same-named actions in different packages have stable scoped identities; ex
     const prepared = f.tools.prepare({ id: "action", name: f.actions[0]!.name, arguments: args });
     const result = await prepared.execute({ grant: f.grant }) as Record<string, any>;
     assert.equal(result.exitCode, 0, result.stderr);
-    assert.deepEqual(JSON.parse(result.stdout).facts.argv, ["execute", JSON.stringify(args.request), text, join(f.workspace, "source.txt")]);
+    assert.deepEqual(JSON.parse(result.stdout).domainReceipt.argv, ["execute", JSON.stringify(args.request), text, join(f.workspace, "source.txt")]);
     assert.equal(result.stderr, "producer diagnostic");
     assert.equal(result.skillAction.packageHash, f.skills[0]!.package!.packageHash);
     assert.equal(result.workflowEvidenceReceipt.skill.actionId, "execute");
+    assert.deepEqual(result.workflowEvidenceReceipt.sourceRefs, [{ path: "source.txt", sha256: result.workflowEvidenceReceipt.sourceRefs[0].sha256, bytes: Buffer.byteLength("immutable input bytes") }]);
+    assert.equal(result.computationReceipt, undefined);
+    assert.equal(result.computationEvidenceError, undefined);
+    assert.equal(result.computationEvidenceFailure, undefined);
     assert.ok(JSON.stringify(result.workflowEvidenceReceipt).includes("source_summary"));
     await fs.rm(join(f.workspace, "generated.txt"), { force: true });
     const { skillActionBinding, ...commandInput } = prepared.input as Record<string, unknown>;
@@ -112,8 +118,51 @@ test("same-named actions in different packages have stable scoped identities; ex
   assert.equal(await fs.readFile(join(f.workspace, "generated.txt"), "utf8"), "same artifact");
   const second = f.tools.prepare({ id: "other-package", name: f.actions[1]!.name, arguments: parameters() });
   const otherResult = await second.execute({ grant: f.grant }) as any;
-  assert.equal(JSON.parse(otherResult.stdout).facts.fixtureKind, "image-catalog");
+  assert.equal(JSON.parse(otherResult.stdout).domainReceipt.fixtureKind, "image-catalog");
   assert.equal(otherResult.workflowEvidenceReceipt.skill.skillId, "image-catalog");
+});
+
+test("explicit computation declaration keeps command computation validation strict", async t => {
+  const valid = await setup(t, {}, [], { computation: true, script: `
+process.stdout.write(JSON.stringify({schema:'agentloop.commandComputation/v1',inputRefs:[{path:'source.txt'}],facts:{answer:42},evidenceReceipt:{schema:'agentloop.toolEvidenceReceipt/v1',evidenceKinds:{satisfied:['source_summary'],caveated:[],failed:[]}}}));` });
+  const result = await valid.tools.prepare({ id: "computed", name: valid.actions[0]!.name, arguments: parameters() }).execute({ grant: valid.grant }) as any;
+  assert.equal(result.exitCode, 0); assert.equal(result.computationEvidenceError, undefined);
+  assert.equal(result.computationReceipt.facts.answer, 42);
+  assert.equal(result.workflowEvidenceReceipt.sourceRefs[0].path, "source.txt");
+
+  const invalid = await setup(t, {}, [], { computation: true, script: "process.stdout.write(JSON.stringify({domain:'not a computation'}));" });
+  const failed = await invalid.tools.prepare({ id: "not-computed", name: invalid.actions[0]!.name, arguments: parameters() }).execute({ grant: invalid.grant }) as any;
+  assert.equal(failed.computationReceipt, undefined);
+  assert.match(failed.computationEvidenceError, /No valid agentloop\.commandComputation\/v1 artifact/);
+  assert.equal(failed.computationEvidenceFailure.kind, "invalid_output");
+});
+
+test("ordinary workflow input mutation preserves execution facts but rejects trusted workflow provenance", async t => {
+  const f = await setup(t, {}, [], { script: `
+import fs from 'node:fs'; import path from 'node:path';
+fs.unlinkSync(path.join(process.env.AGENTLOOP_WORKSPACE_ROOT, 'source.txt'));
+fs.writeFileSync(path.join(process.env.AGENTLOOP_WORKSPACE_ROOT, 'generated.txt'), 'operation happened');
+process.stdout.write(JSON.stringify({domainReceipt:{status:'done'},evidenceReceipt:{schema:'agentloop.toolEvidenceReceipt/v1',evidenceKinds:{satisfied:['source_summary'],caveated:[],failed:[]}}}));` });
+  const result = await f.tools.prepare({ id: "mutated", name: f.actions[0]!.name, arguments: parameters() }).execute({ grant: f.grant }) as any;
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.executionReceipt.startState, "started");
+  assert.ok(result.fileChanges.some((change: { path: string }) => change.path === "source.txt"));
+  assert.equal(result.workflowEvidenceReceipt, undefined);
+  assert.match(result.workflowEvidenceError, /Workflow evidence input changed/);
+  assert.deepEqual(result.workflowEvidenceFailure, { kind: "input_changed", remedy: "repair_workflow_evidence", sourcePaths: ["source.txt"] });
+  assert.equal(result.computationEvidenceFailure, undefined);
+  const original = { ...result, resultRef: { schema: "agentloop.resultRef/v1", resultId: "rr_00000000-0000-4000-8000-000000000099" } };
+  const projection = projectCommandResult(original) as any;
+  assert.equal(projection.workflowEvidenceFailure.kind, "input_changed");
+  assert.match(projection.workflowEvidenceError, /Workflow evidence input changed/);
+  const state = deriveRuntimeStepEvidenceState({
+    policy: runtimeStepToolProgressPolicy(["source_summary"], { evidenceProducers: [{
+      evidenceKind: "source_summary", capabilityId: "fixture", skillId: f.skills[0]!.id, resolvedToolNames: ["computer_run_command"],
+    }] }),
+    evidence: [{ toolCallId: "mutated", toolName: "computer_run_command", invokedToolName: f.actions[0]!.name,
+      invocationStatus: "completed", operationStatus: "succeeded", isError: false, result: JSON.stringify(result) }],
+  });
+  assert.deepEqual(state?.missingToolEvidenceKinds, ["source_summary"]);
 });
 
 test("partial declared workflow receipts retain satisfied, caveated and failed kinds independently", async t => {
@@ -173,7 +222,8 @@ test("mutated packages, traversal and symlink escapes are rejected before effect
   const other = await setup(t);
   await fs.writeFile(join(other.root, "secret.txt"), "private");
   await fs.symlink(join(other.root, "secret.txt"), join(other.workspace, "escape.txt"));
-  for (const source of ["@workspace/../secret.txt", "@workspace/escape.txt"]) {
+  await fs.mkdir(join(other.workspace, "directory-input"));
+  for (const source of ["@workspace/../secret.txt", "@workspace/escape.txt", "@workspace/directory-input"]) {
     const invocation = other.tools.prepare({ ...call, name: other.actions[0]!.name, arguments: { ...parameters(), source } });
     await assert.rejects(() => invocation.execute({ grant: other.grant }), (error: any) => failureEffectState(error) === "not_started");
   }
@@ -207,6 +257,8 @@ test("strict manifests reject legacy declarations, invalid schemas, placeholders
     [value => { value.executors[0].actions[0].deliveryOutputs = [{ id: "report", pathInputs: ["source"] }]; }, /distinct from evidence inputs/],
     [value => { value.executors[0].actions[0].deliveryOutputs = [{ id: "report", pathInputs: ["optional"] }]; }, /required text inputs/],
     [value => { value.executors[0].actions[0].deliveryOutputs = [{ id: "report", pathInputs: ["text"] }, { id: "other", pathInputs: ["text"] }]; }, /disjoint/],
+    [value => { value.executors[0].actions[0].computationInputs = ["text"]; }, /declared evidenceInput names/],
+    [value => { value.executors[0].actions[0].computationInputs = ["source", "source"]; }, /must be unique/],
   ];
   for (const [mutate, expected] of cases) { const value = manifest(); mutate(value); await fs.writeFile(join(path, "agentloop.executors.json"), JSON.stringify(value)); await assert.rejects(() => readSkillExecutionManifest(path), expected); }
   assert.throws(() => f.registry.withTools([f.actions[0]!]), /Duplicate tool name/);

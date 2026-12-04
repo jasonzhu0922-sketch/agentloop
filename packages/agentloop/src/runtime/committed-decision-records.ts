@@ -2,6 +2,7 @@ import type { AgentLoopToolEvidence, ModelToolCall, RuntimeEvent } from "./contr
 import type { ExecutionHistoryBasis } from "./execution-history-projection.ts";
 import { parseRuntimeResultRef, type RuntimeResultRef } from "./runtime-result.ts";
 import { classifyToolOperationOutcome } from "./tool-operation-outcome.ts";
+import { parseRuntimeObservation, type RuntimeObservation } from "./observation-identity.ts";
 
 /** Disposable projection of the existing leaf event ledger. Not Provider messages. */
 export interface CommittedDecisionRecords {
@@ -13,6 +14,7 @@ export interface CommittedDecisionRecords {
     readonly basis?: ExecutionHistoryBasis;
   }[];
   readonly observations: readonly {
+    readonly runtimeObservation?: RuntimeObservation;
     readonly position: number;
     readonly toolCallId: string;
     readonly name: string;
@@ -60,6 +62,7 @@ export function committedDecisionRecords(events: readonly RuntimeEvent[]): Commi
       : completed && classified.exitCode !== undefined ? classified.status : "unknown";
     const resultRef = resultRefs.get(data.toolCallId) ?? parseRuntimeResultRef(data.resultRef);
     const observation: CommittedDecisionRecords["observations"][number] = {
+      ...(parseRuntimeObservation(data.runtimeObservation) ? { runtimeObservation: parseRuntimeObservation(data.runtimeObservation) } : {}),
       position, toolCallId: data.toolCallId, name: typeof data.invokedToolName === "string" ? data.invokedToolName : data.toolName, content,
       isError: !completed || data.isError === true || operationStatus === "failed",
       ...(resultRef ? { resultRef } : {}),

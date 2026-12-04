@@ -27,15 +27,16 @@ export function renderUser(run) {
 }
 function renderArtifacts(turn, expanded = false) {
   if (!artifactsVisible(turn) || !turn.artifacts.length) return '';
-  const final = turn.artifacts.filter(item => item.role === 'final'); const other = turn.artifacts.filter(item => item.role !== 'final');
+  const delivered = item => item.registration?.status === 'registered' || item.role === 'final';
+  const final = turn.artifacts.filter(delivered); const other = turn.artifacts.filter(item => !delivered(item));
   const visible = expanded ? [...final, ...other] : [...final, ...other].slice(0, 3);
   const cards = (items, isStage = false) => `<div class="desktop-artifact-list${isStage ? ' stage-artifact-list' : ''}"${isStage ? ' role="region" aria-label="阶段产物列表" tabindex="0"' : ''}>${items.map(item => {
     const download = `/api/runs/${encodeURIComponent(turn.id)}/artifacts/${encodeURIComponent(item.id)}/download?runtimeId=${encodeURIComponent(turn.run.runtimeId || 'desktop-default')}`;
-    return `<div class="desktop-artifact-row"><button type="button" class="desktop-artifact" data-artifact-id="${escape(item.id)}"><span class="desktop-artifact-icon" aria-hidden="true">▤</span><span class="desktop-artifact-name" title="${escape(item.name)}">${escape(item.name)}</span><small>${escape(item.bytes)} 字节 · 预览</small></button><a class="desktop-artifact-download" href="${escape(download)}" download="${escape(item.name)}" aria-label="下载 ${escape(item.name)}">下载</a></div>`;
+    return `<div class="desktop-artifact-row"><button type="button" class="desktop-artifact" data-artifact-id="${escape(item.id)}"><span class="desktop-artifact-icon" aria-hidden="true">▤</span><span class="desktop-artifact-name" title="${escape(item.name)}">${escape(item.title || item.name)}</span><small>${escape(item.bytes)} 字节 · 预览</small></button><a class="desktop-artifact-download" href="${escape(download)}" download="${escape(item.name)}" aria-label="下载 ${escape(item.name)}">下载</a></div>`;
   }).join('')}</div>`;
   const head = (label, count) => `<div class="inline-artifacts-head"><span>${label}</span><small>${count} 个文件</small></div>`;
-  const visibleFinal = visible.filter(item => item.role === 'final'); const visibleOther = visible.filter(item => item.role !== 'final');
-  const finalBlock = visibleFinal.length ? head(turn.status === 'completed' ? '最终产物' : '已生成文件 · 尚非成功交付', final.length) + cards(visibleFinal) : '';
+  const visibleFinal = visible.filter(delivered); const visibleOther = visible.filter(item => !delivered(item));
+  const finalBlock = visibleFinal.length ? head(visibleFinal.some(item => item.registration?.status === 'registered') ? '已登记文件' : turn.status === 'completed' ? '最终产物' : '已生成文件 · 尚非成功交付', final.length) + cards(visibleFinal) : '';
   const otherBlock = visibleOther.length ? head('阶段产物 · 尚非成功交付', other.length) + cards(visibleOther, true) : '';
   const toggle = turn.artifacts.length > 3 ? `<button type="button" class="artifact-list-toggle" data-toggle="artifactsExpanded" aria-expanded="${expanded}" aria-controls="artifacts-${escape(turn.id)}">${expanded ? '收起' : `展开其余 ${turn.artifacts.length - 3} 个文件`}<span aria-hidden="true">⌄</span></button>` : '';
   return `<section class="inline-artifacts" aria-label="本轮产物"><div class="artifact-summary"><span class="artifact-summary-icon" aria-hidden="true">▤</span><span><strong>本轮产物</strong><small>${turn.artifacts.length} 个文件</small></span></div><div class="artifact-groups" id="artifacts-${escape(turn.id)}">${finalBlock}${otherBlock}</div>${toggle}</section>`;

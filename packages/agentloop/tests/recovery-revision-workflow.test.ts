@@ -11,7 +11,7 @@ import { CanonicalRunStateRepository } from "../src/runtime/canonical-run-state-
 import { AppError } from "../src/shared/errors.ts";
 import { RecoveryRepository } from "../src/runtime/recovery-repository.ts";
 import { RuntimeActionRepository } from "../src/runtime/runtime-action-repository.ts";
-import { ModelPlanRevisionAssessor } from "../src/runtime/recovery-planning.ts";
+import { ModelPlanRevisionAssessor, recoveryRevisionCorrection } from "../src/runtime/recovery-planning.ts";
 import type { ModelAdapter } from "../src/runtime/contracts.ts";
 import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 
@@ -165,6 +165,20 @@ test("candidate reservations are serialized and survive reopening the database",
     await assert.rejects(reopened.beginProposalAttempt("budget", action.id, action.revision, 3),
       (error: unknown) => error instanceof AppError && error.details?.recoveryProposalBudgetExhausted === true);
   } finally { await database.close(); }
+});
+
+test("recovery feedback names criterion ownership and the canonical target allocation", () => {
+  const correction = recoveryRevisionCorrection({ steps: [
+    { id: "facts", kind: "leaf", status: "completed", executionBinding: { targetIds: ["facts-target"] } },
+    { id: "delivery", kind: "leaf", status: "running", executionBinding: { targetIds: ["answer-target"] } },
+  ] } as any, { stepId: "delivery" } as any,
+  "Criterion basis must reference owned canonical targets", { targets: { "facts-target": {}, "answer-target": {} } } as any);
+  assert.equal(correction?.invalidField, "planRevision.steps[].successCriteria[].basis.targetIds");
+  assert.deepEqual(correction?.canonicalDeliveryTargets, [
+    { targetId: "facts-target", ownerStepIds: ["facts"] },
+    { targetId: "answer-target", ownerStepIds: ["delivery"] },
+  ]);
+  assert.match(correction?.legalShapes.at(-1) ?? "", /subset of that same leaf's targetIds/);
 });
 
 test("a second failed repair corrects illegal parent and rewritten Step drafts before completing from the original Result", async () => {

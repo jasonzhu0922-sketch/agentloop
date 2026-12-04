@@ -198,6 +198,9 @@ export class RuntimeRecordMaintenance {
             ownerId: summary.run.owner_user_id, conversationId: summary.run.conversation_id ?? "", runId: summary.run.id, planId: "",
             payload: { key, sha256: checksum, bytes: bytes.length, schema: "agentloop.runtimeArchive/v1", lastEventSeq: summary.lastEventSeq } });
           if (this.artifactReader) for (const artifact of await this.artifactReader(summary.run.id)) {
+            // Registered files already have committed snapshots and transactional
+            // history descriptors. Never manufacture a second archive identity.
+            if (artifact.registration?.status === "registered") continue;
             if (!artifact.sha256 || !this.artifactContent) throw new Error("Runtime artifact checksum/content reader is unavailable");
             const content=await this.artifactContent(artifact);
             if(content.byteLength!==artifact.bytes || digest(content)!==artifact.sha256) throw new Error("Runtime artifact content changed before archival");

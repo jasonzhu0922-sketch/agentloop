@@ -1,6 +1,7 @@
+import { ArtifactRegistrationService } from "../src/runtime/artifact-registration.ts";
 import assert from 'node:assert/strict';
 import { before,after,test } from 'node:test';
-import { mkdtemp,rm } from 'node:fs/promises';
+import { mkdtemp,rm,mkdir,writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn,type ChildProcess } from 'node:child_process';
@@ -140,4 +141,37 @@ test('archive writer retains hash versions across maintenance restart with the s
   assert.equal(run.artifactConflicts![0].code,'ambiguous_id');
   for(const artifact of run.artifacts!)assert.equal(createHash('sha256').update(await archive.get(artifact.storageRef)).digest('hex'),artifact.sha256);
  }finally{await maintenance.close();await f.worker.close();await f.state.close();}
+});
+
+
+test('registered batches commit to native Redis and history once, without terminal state or index-read dependence', async () => {
+  const f = await fixture();
+  const workspaceRoot = join(directory, randomUUID()); await mkdir(workspaceRoot);
+  const archive = new FileRuntimeArchiveStore(join(directory, 'registered-content'));
+  try {
+    await admit(f.state);
+    await writeFile(join(workspaceRoot, 'detail.bin'), 'snapshot');
+    await writeFile(join(workspaceRoot, 'empty.bin'), '');
+    const service = new ArtifactRegistrationService(f.state, archive);
+    const input = { owner: 'owner', runId: 'r', workspaceRoot, files: [{ path: 'detail.bin' }, { path: 'empty.bin' }] };
+    const replies = await Promise.all(Array.from({ length: 6 }, () => service.register(input)));
+    assert.equal(new Set(replies.map(reply => reply[0].id)).size, 1);
+    assert.equal((await service.list('owner', 'r')).length, 2);
+    assert.equal(await f.sink.getRun('owner', 'r'), undefined, 'history is deliberately delayed');
+    assert.equal((await service.read((await service.list('owner', 'r')).find(a => a.path === 'detail.bin')!)).toString(), 'snapshot');
+    const tasks = await f.state.historyOutbox.pending(100);
+    assert.equal(tasks.filter(task => task.kind === 'artifacts').length, 2);
+    await f.worker.drain();
+    const projected = await f.sink.getRun('owner', 'r');
+    assert.equal(projected!.status, 'running'); assert.equal(projected!.artifacts!.length, 2);
+    assert.equal(projected!.artifactConflicts!.length, 0);
+    const coldState = await RedisRuntimeRecords.open(new RuntimeRedisClient(url), { prefix: f.namespace });
+    try {
+      const cold = new ArtifactRegistrationService(coldState, archive);
+      assert.equal((await cold.list('owner', 'r')).length, 2);
+      await cold.register(input);
+      assert.equal((await coldState.historyOutbox.status()).pendingCount, 0, 'cold retries neither duplicate cards nor republish history');
+      await assert.rejects(cold.register({ ...input, owner: 'intruder' }));
+    } finally { await coldState.close(); }
+  } finally { await f.worker.close(); await f.sink.close(); await f.state.close(); }
 });

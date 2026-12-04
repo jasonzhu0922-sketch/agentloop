@@ -1,0 +1,35 @@
+✔ sandboxed system curl can initialize TLS and make a request (196.166958ms)
+✔ required command sandbox blocks sibling reads/writes and children while retaining workspace output (327.226584ms)
+﹣ sandboxed Python resolves a configured DNS name (0.080167ms) # SKIP
+﹣ sandboxed Python verifies HTTPS using its normal CA bundle (0.027542ms) # SKIP
+✔ sandboxed Python can run from a read-only Skill and generate files in its workspace (79.963959ms)
+✔ unsupported command sandbox fails before spawning instead of running unconfined (0.439625ms)
+✔ ordinary evidence-input actions preserve byte lineage without opting into computation (1056.798583ms)
+✔ explicit computation declaration keeps command computation validation strict (342.582125ms)
+✔ ordinary workflow input mutation preserves execution facts but rejects trusted workflow provenance (242.451083ms)
+✔ partial declared workflow receipts retain satisfied, caveated and failed kinds independently (192.682583ms)
+✔ invalid parameters report precise pointers and not_started before any command or workflow evidence (13.65225ms)
+✔ Skill tools cannot bypass canonical command policy or Run, step, Skill and command grants (167.398458ms)
+✔ mutated packages, traversal and symlink escapes are rejected before effect (92.668083ms)
+✔ the configured Host transport receives exactly the resolved standard request with the same evidence pipeline (232.273958ms)
+✔ strict manifests reject legacy declarations, invalid schemas, placeholders, collisions and unsafe optional layouts (206.642875ms)
+✔ large workflow receipts preserve an exact object pointer and action provenance in the existing Result projection (1.586458ms)
+✔ normal model turns carry prepare diagnostics, preserve canonical file/workflow facts and replay the same interface without a second execution (431.201542ms)
+✔ structured actions retain native timeout, cancellation, unsafe replay and unknown Host effect boundaries (627.712917ms)
+✔ an OS-sandboxed Skill action never invokes the configured Host transport (288.26125ms)
+✔ a structured action obeys exact committed decision inputs using manifest templates rather than script or flag heuristics (197.76875ms)
+✔ explicit package action identity disambiguates equivalent argv without publishing another action's workflow receipt (174.110792ms)
+✔ cancelled-before-launch actions prove not_started and never enter Host transport (119.0705ms)
+✔ a formal Skill output binds the real version in one execution, leaving support files unbound (103.188291ms)
+✔ formal output missing stays unbound (200.011041ms)
+✔ formal output failed stays unbound (75.179375ms)
+✔ formal multi-file output advances same-path versions atomically and preserves an unchanged attachment (164.739083ms)
+✔ one formal Skill execution is bound and independently verified before the next model decision (287.23975ms)
+ℹ tests 27
+ℹ suites 0
+ℹ pass 25
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 2
+ℹ todo 0
+ℹ duration_ms 5963.625083

@@ -1,0 +1,36 @@
+✖ standalone host executes and restores a Run and ordered events without Router or registration (103.452208ms)
+✔ shared Supervisor and Factory execute the real Kernel and restore isolated Runtime databases without a Router (146.314041ms)
+✔ directory grants survive reopen and revoked or foreign scope IDs cannot authorize a Run (19.28675ms)
+✔ missing identity for enabled Memory fails before registering a usable Runtime and releases handles (20.184375ms)
+Local Runtime MCP server broken-mcp failed: mcp_fetch_failed
+✔ an unavailable MCP does not prevent Runtime creation and retains its sanitized diagnostic (18.54975ms)
+✔ policy bootstrap failure releases the Runtime registry and SQLite for a later restart (25.879834ms)
+✔ Memory database registries belong to the embedding host, including identical Runtime IDs (4.841959ms)
+✔ invalid models and empty owners are rejected before creating a conversation (20.5235ms)
+✔ close refuses active work, remains usable after refusal, and is idempotent after settlement (45.799917ms)
+✔ enabled Memory takes its stable local identity from the host without a device state file (39.8755ms)
+✔ Runtime storage keys must remain inside their configured roots (0.231458ms)
+ℹ tests 11
+ℹ suites 0
+ℹ pass 10
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1049.286958
+
+✖ failing tests:
+
+test at packages/agentloop-local-runtime/tests/local-runtime.test.ts:35:1
+✖ standalone host executes and restores a Run and ordered events without Router or registration (103.452208ms)
+  AssertionError [ERR_ASSERTION]: intent, execution and assessment use the real Kernel
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop-local-runtime/tests/local-runtime.test.ts:47:10)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }

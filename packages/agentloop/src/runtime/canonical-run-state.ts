@@ -755,7 +755,7 @@ function deliveryClaimMatchesCurrentTargetBinding(
     && artifact.versionId === binding.versionId
     && artifact.sha256 === binding.sha256
     && artifact.bytes === binding.bytes
-    && artifact.observedByToolCallId === binding.observedByToolCallId && artifact.acceptanceToolCallId.length > 0));
+    && artifact.observedByToolCallId === binding.observedByToolCallId && (artifact.acceptanceToolCallId.length > 0 || (artifact.registrationToolCallId?.length ?? 0) > 0)));
 }
 
 export function commitCanonicalTerminal(

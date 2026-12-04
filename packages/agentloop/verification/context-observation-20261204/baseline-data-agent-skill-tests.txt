@@ -1,0 +1,49 @@
+✖ typed action enforces scenario and output policy (523.282375ms)
+✖ typed action enforces scenario and output policy after automatic package refresh (2333.634625ms)
+✔ real host preserves an immutable query context across two waves of typed SQL actions (4107.446333ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 1
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 7492.576791
+
+✖ failing tests:
+
+test at ../../../Users/zhujun/coding/data-agent/tests/skill-action-integration.test.ts:12:1
+✖ typed action enforces scenario and output policy (523.282375ms)
+  AssertionError [ERR_ASSERTION]: [{"seq":107,"type":"action.failed","data":{"actionId":"c07a02b4-8cdb-41ac-a958-b03ff37581a3","fence":1,"code":"TOOL_POLICY_DENIED","effectState":"not_started"},"createdAt":1796353386870},{"seq":108,"type":"tool.failed","data":{"step":3,"toolCallId":"650ccbbe-8366-489a-944f-17c3e728c68a","toolName":"computer_run_command","error":"TOOL_POLICY_DENIED: data-analysis 的场景参数必须与当前 Run 的服务器绑定场景一致。当前绑定 scenario_id=group；仅修正 /scenario-id 后重试，不扫描工作区查找场景。","invocationStatus":"failed","operationStatus":"unknown","isError":true,"failurePhase":"execute","invokedToolName":"skill_c984557d1875a88edd9071c4b84810773f8bfb4b","workProductSequence":{"seq":3,"sequenceKind":"loop_observation","sequenceScope":"4ae48a4a-4729-4b94-a42c-038cb38692f1:v1:data-analysis"}},"createdAt":1796353386871},{"seq":127,"type":"action.failed","data":{"actionId":"f2f9f98f-325c-471c-b2e8-2ad078a9781b","fence":1,"code":"TOOL_POLICY_DENIED","effectState":"not_started"},"createdAt":1796353386880},{"seq":128,"type":"tool.failed","data":{"step":4,"toolCallId":"5e5ed202-3ed1-40ab-98df-46d4ecacf288","toolName":"computer_run_command","error":"TOOL_POLICY_DENIED: /output（CLI --output）：必须显式为 @workspace/<relative-file>，例如 @workspace/query-result.json，且不得指向受保护目录。此项路径拒绝未启动 Skill；保留已有上下文与业务绑定，只修 output，不重新检索。","invocationStatus":"failed","operationStatus":"unknown","isError":true,"failurePhase":"execute","invokedToolName":"skill_c984557d1875a88edd9071c4b84810773f8bfb4b","workProductSequence":{"seq":4,"sequenceKind":"loop_observation","sequenceScope":"4ae48a4a-4729-4b94-a42c-038cb38692f1:v1:data-analysis"}},"createdAt":1796353386880},{"seq":147,"type":"action.failed","data":{"actionId":"461dcb57-c789-48d8-a0d7-70edc0a85fd7","fence":1,"code":"TOOL_EXECUTION_ERROR","effectState":"unknown"},"createdAt":1796353386939},{"seq":148,"type":"tool.failed","data":{"step":5,"toolCallId":"0d19d583-5a7c-480a-b287-30ef9dcbf5b8","toolName":"computer_run_command","error":"TOOL_EXECUTION_ERROR: Python worker stopped; execution was not replayed","invocationStatus":"failed","operationStatus":"unknown","isError":true,"failurePhase":"execute","invokedToolName":"skill_c984557d1875a88edd9071c4b84810773f8bfb4b","workProductSequence":{"seq":5,"sequenceKind":"loop_observation","sequenceScope":"4ae48a4a-4729-4b94-a42c-038cb38692f1:v1:data-analysis"}},"createdAt":1796353386940},{"seq":167,"type":"action.failed","data":{"actionId":"3814a4c1-057f-4289-99b0-503700cdc986","fence":1,"code":"NOT_FOUND","effectState":"unknown"},"createdAt":1796353386956},{"seq":168,"type":"tool.failed","data":{"step":6,"toolCallId":"5a498bf2-c0ea-4f54-9f05-918da3d23742","toolName":"computer_read_file","error":"NOT_FOUND: Path not found: fixture.json","invocationStatus":"failed","operationStatus":"unknown","isError":true,"failurePhase":"execute","workProductSequence":{"seq":6,"sequenceKind":"loop_observation","sequenceScope":"4ae48a4a-4729-4b94-a42c-038cb38692f1:v1:data-analysis"}},"createdAt":1796353386956}]
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/data-agent/tests/skill-action-integration.test.ts:56:110)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at ../../../Users/zhujun/coding/data-agent/tests/skill-action-integration.test.ts:12:1
+✖ typed action enforces scenario and output policy after automatic package refresh (2333.634625ms)
+  AssertionError [ERR_ASSERTION]: [{"seq":107,"type":"action.failed","data":{"actionId":"228cc68f-7b71-4463-825a-d55f7279a8d3","fence":1,"code":"TOOL_POLICY_DENIED","effectState":"not_started"},"createdAt":1796353388814},{"seq":108,"type":"tool.failed","data":{"step":3,"toolCallId":"1fdc46bc-4788-4c06-8a50-391fc3810296","toolName":"computer_run_command","error":"TOOL_POLICY_DENIED: data-analysis 的场景参数必须与当前 Run 的服务器绑定场景一致。当前绑定 scenario_id=group；仅修正 /scenario-id 后重试，不扫描工作区查找场景。","invocationStatus":"failed","operationStatus":"unknown","isError":true,"failurePhase":"execute","invokedToolName":"skill_c98b5e2e551dfd9a08d5c6749d85bbd785d60955","workProductSequence":{"seq":3,"sequenceKind":"loop_observation","sequenceScope":"b23ac188-e74b-4f35-818a-24f74f312300:v1:data-analysis"}},"createdAt":1796353388825},{"seq":127,"type":"action.failed","data":{"actionId":"4dd8fba0-dab1-4d07-a239-8a1ce63f6614","fence":1,"code":"TOOL_POLICY_DENIED","effectState":"not_started"},"createdAt":1796353388839},{"seq":128,"type":"tool.failed","data":{"step":4,"toolCallId":"adf9e0e6-57a8-49c7-a94e-083bd314c828","toolName":"computer_run_command","error":"TOOL_POLICY_DENIED: /output（CLI --output）：必须显式为 @workspace/<relative-file>，例如 @workspace/query-result.json，且不得指向受保护目录。此项路径拒绝未启动 Skill；保留已有上下文与业务绑定，只修 output，不重新检索。","invocationStatus":"failed","operationStatus":"unknown","isError":true,"failurePhase":"execute","invokedToolName":"skill_c98b5e2e551dfd9a08d5c6749d85bbd785d60955","workProductSequence":{"seq":4,"sequenceKind":"loop_observation","sequenceScope":"b23ac188-e74b-4f35-818a-24f74f312300:v1:data-analysis"}},"createdAt":1796353388840},{"seq":147,"type":"action.failed","data":{"actionId":"c9c456ec-2d51-4ff6-a46e-807d3803fb02","fence":1,"code":"TOOL_EXECUTION_ERROR","effectState":"unknown"},"createdAt":1796353389021},{"seq":148,"type":"tool.failed","data":{"step":5,"toolCallId":"4716932f-04d0-45a7-b099-7f2d957bd521","toolName":"computer_run_command","error":"TOOL_EXECUTION_ERROR: Python worker stopped; execution was not replayed","invocationStatus":"failed","operationStatus":"unknown","isError":true,"failurePhase":"execute","invokedToolName":"skill_c98b5e2e551dfd9a08d5c6749d85bbd785d60955","workProductSequence":{"seq":5,"sequenceKind":"loop_observation","sequenceScope":"b23ac188-e74b-4f35-818a-24f74f312300:v1:data-analysis"}},"createdAt":1796353389023},{"seq":167,"type":"action.failed","data":{"actionId":"fdfe2e77-95d2-4823-b77e-afe97a7d4bc8","fence":1,"code":"NOT_FOUND","effectState":"unknown"},"createdAt":1796353389038},{"seq":168,"type":"tool.failed","data":{"step":6,"toolCallId":"52d5fb86-cb26-4298-ac55-945d8eefa385","toolName":"computer_read_file","error":"NOT_FOUND: Path not found: fixture.json","invocationStatus":"failed","operationStatus":"unknown","isError":true,"failurePhase":"execute","workProductSequence":{"seq":6,"sequenceKind":"loop_observation","sequenceScope":"b23ac188-e74b-4f35-818a-24f74f312300:v1:data-analysis"}},"createdAt":1796353389038}]
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/data-agent/tests/skill-action-integration.test.ts:56:110)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

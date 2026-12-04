@@ -1,0 +1,78 @@
+npm warn Unknown builtin config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> agentloop-monorepo@0.1.0 test:multi-runtime:contracts
+> npm run test:contracts --workspace agentloop-multi-runtime
+
+npm warn Unknown builtin config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "electron-mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> agentloop-multi-runtime@0.1.9 test:contracts
+> node --test --test-isolation=process --test-name-pattern='^(shared state configuration switches between SQLite, PostgreSQL, and role-specific TiDB without changing Host code|cloud Runtime Host enables PlanTemplate only through its deployment switch|Docker Compose shares Router SQL with native Redis Runtime history|Router state never initializes Runtime kernel tables, while Runtime state does|role migrations record an immutable checksum and fail closed on history drift|PostgreSQL migration ledger stores millisecond timestamps without integer overflow|Runtime Host validates deployment-required commands before accepting Runs|persistent Router depends on control-plane and artifact ports, not their adapters|shared Router-Host contracts preserve artifact identity without importing Runtime kernel types|Multi Runtime TiDB DDL is owned by Router and Host persistence, not the AgentLoop kernel|local launcher gives Router and Runtime Hosts the same shared workspace mount)$' tests/multi-runtime.test.ts && node --test tests/cloud-only-boundary.test.ts && node --test tests/local-deployment-paths.test.mjs
+
+✔ shared state configuration switches between SQLite, PostgreSQL, and role-specific TiDB without changing Host code (2.502125ms)
+✔ cloud Runtime Host enables PlanTemplate only through its deployment switch (23.500875ms)
+✔ Docker Compose shares Router SQL with native Redis Runtime history (1.197ms)
+✔ Router state never initializes Runtime kernel tables, while Runtime state does (19.9385ms)
+✔ role migrations record an immutable checksum and fail closed on history drift (8.712667ms)
+✔ PostgreSQL migration ledger stores millisecond timestamps without integer overflow (0.091584ms)
+✔ Runtime Host validates deployment-required commands before accepting Runs (298.492ms)
+✔ persistent Router depends on control-plane and artifact ports, not their adapters (1.898417ms)
+✔ shared Router-Host contracts preserve artifact identity without importing Runtime kernel types (0.749625ms)
+✔ Multi Runtime TiDB DDL is owned by Router and Host persistence, not the AgentLoop kernel (0.861833ms)
+✔ local launcher gives Router and Runtime Hosts the same shared workspace mount (1.307ms)
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1487.131375
+✔ HTTP task construction rejects every retired device input before resolving attachments (1.553333ms)
+✔ persistent Router denies device tasks before persistence and cloud tasks still dispatch once (13.046834ms)
+✖ retired registration, control and release routes cannot reach a device service (4.956667ms)
+✔ cloud Host rejects bypass attempts carrying a retired execution target or directory capability (0.383625ms)
+✖ Web exposes cloud controls only and does not inject a loopback Agent endpoint (10.79075ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 3
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 560.8085
+
+✖ failing tests:
+
+test at tests/cloud-only-boundary.test.ts:56:1
+✖ retired registration, control and release routes cannot reach a device service (4.956667ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/cloud-only-boundary.test.ts:76:1
+✖ Web exposes cloud controls only and does not inject a loopback Agent endpoint (10.79075ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+npm error Lifecycle script `test:contracts` failed with error:
+npm error code 1
+npm error path /Users/zhujun/coding/agentloop/apps/agentloop-multi-runtime
+npm error workspace agentloop-multi-runtime@0.1.9
+npm error location /Users/zhujun/coding/agentloop/apps/agentloop-multi-runtime
+npm error command failed
+npm error command sh -c node --test --test-isolation=process --test-name-pattern='^(shared state configuration switches between SQLite, PostgreSQL, and role-specific TiDB without changing Host code|cloud Runtime Host enables PlanTemplate only through its deployment switch|Docker Compose shares Router SQL with native Redis Runtime history|Router state never initializes Runtime kernel tables, while Runtime state does|role migrations record an immutable checksum and fail closed on history drift|PostgreSQL migration ledger stores millisecond timestamps without integer overflow|Runtime Host validates deployment-required commands before accepting Runs|persistent Router depends on control-plane and artifact ports, not their adapters|shared Router-Host contracts preserve artifact identity without importing Runtime kernel types|Multi Runtime TiDB DDL is owned by Router and Host persistence, not the AgentLoop kernel|local launcher gives Router and Runtime Hosts the same shared workspace mount)$' tests/multi-runtime.test.ts && node --test tests/cloud-only-boundary.test.ts && node --test tests/local-deployment-paths.test.mjs

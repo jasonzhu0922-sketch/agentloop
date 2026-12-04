@@ -466,3 +466,13 @@ export { DELIVERY_BINDING_CAPABILITY } from "./tools/delivery-binding-tool.ts";
 export type { RuntimeToolCapability } from "./runtime/run-service.ts";
 
 export type { BoundResultPreparation } from "./runtime/bound-result-preparation.ts";
+
+export { ArtifactRegistrationService } from "./runtime/artifact-registration.ts";
+export type { ArtifactRegistrationFile, RegisteredArtifact } from "./runtime/artifact-registration.ts";
+export { createArtifactRegistrationTool } from "./tools/artifact-registration-tool.ts";
+
+export { registeredArtifactRef, workspaceArtifactRef, assessmentArtifactFacts } from "./runtime/artifact-reference.ts";
+export type { AssessmentArtifactFacts, AssessmentRegisteredArtifact } from "./runtime/artifact-reference.ts";
+export type { RuntimeObservation, ObservationSelector, ObservationSelection, ObservationDependency, ObservationRequest,
+  ToolObservationAdapter, SkillObservationRecipe, ObservationInputReference } from "./runtime/observation-identity.ts";
+export { projectObservationResult } from "./runtime/observation-identity.ts";

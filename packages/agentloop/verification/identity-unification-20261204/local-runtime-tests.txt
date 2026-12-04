@@ -1,0 +1,171 @@
+npm warn Unknown builtin config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> agentloop-monorepo@0.1.0 test:local-runtime
+> npm run test --workspace @zhujun/agentloop-local-runtime
+
+npm warn Unknown builtin config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "electron-mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @zhujun/agentloop-local-runtime@0.1.0 test
+> node --test --test-isolation=process tests/*.test.ts
+
+✔ the default bundled Skill catalog allows Runtime startup and model reads after reopen (2664.650333ms)
+Local Runtime MCP server private-source-id loaded 1 tool(s)
+✔ shared Factory carries configured MCP knowledge into a reply without invoking services (680.3215ms)
+✔ a lost Connector credential is reported truthfully and its Run failure retains the actionable reason (1083.275584ms)
+✔ Connector metadata and ordinary Runs survive missing-key; selected Runs fail before the model (920.631458ms)
+✔ Connector metadata and ordinary Runs survive invalid-key; selected Runs fail before the model (1014.226667ms)
+✔ Connector metadata and ordinary Runs survive wrong-key; selected Runs fail before the model (667.262417ms)
+✔ Connector metadata and ordinary Runs survive invalid-document; selected Runs fail before the model (731.308833ms)
+✔ unexpected credential storage I/O errors remain errors (170.282042ms)
+✔ Factory records file facts and persists unavailable Skill checks without browser QA (1142.799875ms)
+✖ standalone host executes and restores a Run and ordered events without Router or registration (612.076458ms)
+✔ shared Supervisor and Factory execute the real Kernel and restore isolated Runtime databases without a Router (551.710834ms)
+✔ directory grants survive reopen and revoked or foreign scope IDs cannot authorize a Run (140.732833ms)
+✔ missing identity for enabled Memory fails before registering a usable Runtime and releases handles (80.178542ms)
+Local Runtime MCP server broken-mcp failed: mcp_fetch_failed
+✔ an unavailable MCP does not prevent Runtime creation and retains its sanitized diagnostic (127.381333ms)
+✔ policy bootstrap failure releases the Runtime registry and SQLite for a later restart (212.366375ms)
+✔ Memory database registries belong to the embedding host, including identical Runtime IDs (10.188584ms)
+✔ invalid models and empty owners are rejected before creating a conversation (137.625125ms)
+✔ close refuses active work, remains usable after refusal, and is idempotent after settlement (607.258875ms)
+✔ enabled Memory takes its stable local identity from the host without a device state file (415.799333ms)
+✔ Runtime storage keys must remain inside their configured roots (0.474292ms)
+✔ managed runtimes pass trusted search opt-in to the factory and default to disabled (481.980916ms)
+✔ web search settings persist per device, redact the key, and reload the Runtime (429.296625ms)
+✔ Runtime icon identity is persisted, exposed in summaries, and rejects unknown keys (104.013292ms)
+✔ managed business views survive lifecycle changes and database reopen without exposing controls (866.7365ms)
+✔ concurrent owner-scoped retries create one Run and preserve identity after restart (1237.215167ms)
+✔ a binding write failure rolls back Kernel Run creation and permits a provably safe retry (598.402458ms)
+✔ an unbound reservation left by process loss is reported as unknown and never automatically replayed (273.728792ms)
+✔ restored running admissions retain capacity regardless of age and never replay model execution (312.88975ms)
+✔ a durable recovery pause releases capacity and permits close without changing the Run (277.487125ms)
+✔ cancelled status does not permit teardown while the model execution is still unwinding (315.233792ms)
+✔ manager close refuses in-flight business operations, stays usable after refusal, and is idempotent (50.904ms)
+✔ a lost response after atomic commit recovers the original Run rather than starting a second (87.826666ms)
+✔ conversation deletion atomically preserves retry tombstones without hiding unexpected missing Runs (326.839209ms)
+✔ concurrent distinct requests do not share rollback or leak a failed reservation (138.742791ms)
+✔ remote MCP OAuth uses metadata discovery, public registration, resource binding and PKCE; callback is single-use (108.721708ms)
+✔ another account cannot redeem or consume a pending authorization (1.759375ms)
+✔ expired, denied, mismatched and duplicated callbacks never exchange a code (25.538084ms)
+✔ refresh preserves credentials when no rotation is returned and never echoes upstream token errors (2.158042ms)
+✔ unsafe callback URLs, unsupported scopes and insecure discovery are rejected (0.914083ms)
+✔ an OAuth grant feeds the ordinary MCP initialize/list/call path with server-discovered schemas (1.606875ms)
+✔ replacement refine_prior does not revoke evidence or enqueue correction (5.712167ms)
+✔ replacement continue_prior does not revoke evidence or enqueue correction (2.941208ms)
+✔ replacement unknown does not revoke evidence or enqueue correction (2.649167ms)
+✔ memory: canonical feedback schedules only the owner/chat target and survives a busy worker, restart and rowid reuse (40.838542ms)
+✔ sqlite: canonical feedback schedules only the owner/chat target and survives a busy worker, restart and rowid reuse (14.185167ms)
+✔ feedback follows the same owner and conversation across local Runtime databases (12.459375ms)
+✔ memory: terminal outbox recovers missed HIL notifications and retries acknowledgement across restart (11.881709ms)
+✔ sqlite: terminal outbox recovers missed HIL notifications and retries acknowledgement across restart (85.997042ms)
+✔ outbox failure leaves the cursor for retry and never acknowledges a later outcome (19.048625ms)
+✔ settlement preserves rejected requests, valid empty results and nonempty results as distinct compact observations (13.028709ms)
+✔ accepted HIL preserves original choices, selected identity, scope and task-only intent (9.479958ms)
+✔ Result inheritance and Memory recall stay distinct from independent execution and adoption (29.676875ms)
+✔ later corrections are owner-scoped and all decisions survive settlement intake (11.055041ms)
+✔ refinement and unknown replacements preserve context without inventing correction (6.293167ms)
+✔ delivery statement and request survive a later empty probe without becoming source truth (10.390208ms)
+✔ method handoff binds only to later dispatched actions in the exact admitted step (5.215042ms)
+✔ large executions retain middle actions and method handoffs after the former 200-event limit (47.087375ms)
+✔ method paths place the user decision between the actions it actually separated (4.659334ms)
+✔ data: receipt-linked public findings survive Reader and method compaction without raw logs (9.2065ms)
+✔ code: receipt-linked public findings survive Reader and method compaction without raw logs (6.492916ms)
+✔ documents: receipt-linked public findings survive Reader and method compaction without raw logs (5.600125ms)
+✔ research: receipt-linked public findings survive Reader and method compaction without raw logs (12.004042ms)
+✔ unresolvable interpretation references stay an explicit gap and cannot supply execution support (8.028709ms)
+✔ delivery provenance follows canonical Step inputs rather than the last executed probe (10.907ms)
+✔ selected source metadata survives as a separately citable observation without raw result bodies or interpretation authority (8.966167ms)
+✔ on-demand knowledge handoff begins after committed retrieval and applies only to later actions in the admitted step (14.281958ms)
+✔ structured reads retain root and late selectors within the Runtime's 20-query contract (6.670291ms)
+✔ Runtime stop decisions bind earlier failed observations and only knowledge available before the stop in the same leaf (23.613208ms)
+✔ public model settings execute responses, preserve credentials and survive reopen (1449.130917ms)
+✔ public model settings execute chat-completions, preserve credentials and survive reopen (1218.2145ms)
+✔ serialized settings reject stale edits and a moved endpoint cannot reuse an old key (241.264625ms)
+✔ active Run blocks model changes without discarding the saved configuration (375.134334ms)
+✔ injected host models are explicitly read-only rather than silently ignoring saved models (483.705167ms)
+✔ missing vault key never silently generates a new key for existing ciphertext (5.2615ms)
+✔ a model profile awaiting replacement credentials stays visible and cannot be used until repaired (299.887ms)
+✔ a SQLite write failure keeps the previous catalog and removes only the uncommitted credential (76.653958ms)
+✔ post-commit cleanup failure is reported without restoring a potentially deleted old credential (69.927042ms)
+✔ draft probes reuse the saved credential without persisting edits or changing revision (163.928542ms)
+✔ failed draft probes preserve a bounded provider reason and redact the effective key (172.263375ms)
+✔ native provider kind, standard reasoning and SDK extensions survive persistence and reopening (122.04325ms)
+✔ SiliconFlow preset persists independently of model name and sends its documented thinking switch (61.717292ms)
+✔ a platform preset cannot claim a different SDK driver (91.07975ms)
+✔ Local Runtime chooses sqlite → native redis → sqlite with isolated history, native admission and Memory evidence (2194.152333ms)
+✔ Finder ZIP metadata does not break Skill ownership or change package contents (166.168292ms)
+✔ metadata is still path-validated and unrelated files still reject the archive (124.597208ms)
+✔ legacy execution manifests report migration without publishing a partial package (77.863041ms)
+✔ ZIP and directory imports share model recognition and publish the same declaration to Runtime discovery (1075.291875ms)
+✔ saved uploaded Skill declarations reach the Runtime catalog after restart without rewriting package bytes (802.592625ms)
+✔ a bad bundled Skill leaves the Runtime ready, diagnosed, and able to complete a Run (924.313875ms)
+✔ a corrupted bound upload cannot prevent reopen, and repair preserves its original binding (668.91375ms)
+✔ invalid custom sources remain visible for repair and do not erase Runtime bindings (429.425625ms)
+✔ an unavailable bound Skill does not block other edits or unbinding, and cannot be newly bound (394.281459ms)
+✔ metadata generation uses a model only when package metadata is absent (2.505208ms)
+✔ metadata generation preserves a package declaration and does not call a model (0.809958ms)
+✔ metadata generation falls back when every model returns invalid metadata (0.68875ms)
+✔ configured order is preserved across provider and validation failures and stops at the first valid result (0.468708ms)
+✔ model suggestions cannot invent identity, execution, evidence producers or installer requirements (4.753125ms)
+✔ legacy declarations and their explicit requirements are preserved without even querying the model catalog (0.172292ms)
+✔ missing or unavailable model catalogs retain usable basic metadata and never persist provider errors (0.33025ms)
+✔ recognition follows package references and grounds dependencies in the cited lines without storing their contents (85.658292ms)
+✔ reference collection stays inside the package, excludes private and binary files, and validates source line ranges (95.611292ms)
+✔ import automatically diagnoses requirements without modifying the Skill or installing packages (631.3965ms)
+✔ device diagnosis and installation plans use the shared library and MCP catalog independently of Runtime selection (867.507791ms)
+✔ requirements reject path escapes and invalid schema values before any process is started (1.288125ms)
+✔ unsafe requirements and optional files remain explicit and are never executed (470.316083ms)
+✔ version ranges and platform markers are checked against actual distribution metadata (334.462958ms)
+✔ an installed Python package cannot hide a missing dependency of its requested extra (1917.043666ms)
+✔ a failed installation leaves the active environment and package bytes unchanged (1482.351417ms)
+✔ a reviewed installation plan becomes stale after metadata changes (186.695459ms)
+✔ one installed wheel is shared by existing and new Runtimes, survives Runtime deletion and stays account isolated (3885.923167ms)
+✔ tag options use current account library declarations and active revisions, excluding unavailable packages (401.812584ms)
+✔ shared Supervisor rejects new work synchronously when lifecycle mutations own a Runtime (238.303667ms)
+✔ stop waits for an asynchronous business lease without counting reads as active Runs (243.871166ms)
+✔ a shared dependency environment reload replaces every running Runtime and preserves stopped instances (213.119667ms)
+✔ device reload owns admission, create, rename and external reload until all instances are replaced (152.3935ms)
+✔ creation participates in device lifecycle exclusion before the factory finishes (107.940208ms)
+✔ the owning configuration transaction may reload and roll back without releasing its admission gate (211.740916ms)
+✔ pending admissions consume capacity and a failed admission releases its slot (116.036ms)
+✔ shared configurations retain runtime identity, stopped state and encrypted credentials across reopen (157.648083ms)
+✔ device MCP catalog binds independently per Runtime and refuses deletion while referenced (70.063125ms)
+✔ legacy Runtime MCP rows migrate to device catalog items without losing their binding (105.78675ms)
+✔ persisted draining state waits for restored work before completing a stop (171.794167ms)
+✔ shared package implementation imports no application internals (19.646042ms)
+✔ missing search credential file only disables search across Runtime reopen and repair (1145.015584ms)
+✔ missing search credential reference only disables search across Runtime reopen and repair (602.05825ms)
+✔ missing search credential api-key only disables search across Runtime reopen and repair (399.312834ms)
+✔ public search backends remain available without a credential (67.991959ms)
+ℹ tests 127
+ℹ suites 0
+ℹ pass 126
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 14716.404167
+
+✖ failing tests:
+
+test at tests/local-runtime.test.ts:35:1
+✖ standalone host executes and restores a Run and ordered events without Router or registration (612.076458ms)
+  AssertionError [ERR_ASSERTION]: intent, execution and assessment use the real Kernel
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop-local-runtime/tests/local-runtime.test.ts:47:10)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+npm error Lifecycle script `test` failed with error:
+npm error code 1
+npm error path /Users/zhujun/coding/agentloop/packages/agentloop-local-runtime
+npm error workspace @zhujun/agentloop-local-runtime@0.1.0
+npm error location /Users/zhujun/coding/agentloop/packages/agentloop-local-runtime
+npm error command failed
+npm error command sh -c node --test --test-isolation=process tests/*.test.ts

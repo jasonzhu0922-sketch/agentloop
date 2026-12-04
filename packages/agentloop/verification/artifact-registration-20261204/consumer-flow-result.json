@@ -1,0 +1,14 @@
+{
+  "runId": "c8a82bc7-2178-4218-841d-ad016a65fc8e",
+  "runStatus": "failed",
+  "model": "scripted fixture, not a real model",
+  "registrationCount": 1,
+  "preview": "xlsx",
+  "downloadMatchesSnapshot": true,
+  "zipMatchesDownload": true,
+  "sourceDeleted": true,
+  "refreshCardCount": 1,
+  "anonymousDownloadStatus": 401,
+  "hrAndReportBundlesMatch": true,
+  "browserErrors": []
+}

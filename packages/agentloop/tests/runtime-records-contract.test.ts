@@ -33,6 +33,8 @@ import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
 import { openRuntimeRecordBackend } from "../src/storage/runtime-record-backend.ts";
 import { appendRunEvent, appendRunEvents } from "../src/storage/repositories/run-event-sequencer.ts";
+import { RuntimeResultRepository } from "../src/runtime/runtime-result-repository.ts";
+import { createRuntimeResult } from "../src/runtime/runtime-result.ts";
 
 let directory: string, process: ChildProcess, url: string;
 before(async () => {
@@ -64,6 +66,29 @@ async function run(db: RuntimePersistence, id = "run") {
   await db.records.insert("runs", { id, owner_user_id: "owner", depth: 0, allow_dangerous_tools: 0, input: "test", status: "running", created_at: 1 });
 }
 for (const backend of ["sqlite", "redis"] as const) {
+  test(`${backend}: recovery Result handoff survives reopen with exact leaf-only authorization`, async () => {
+    const id = randomUUID(); let db = await open(backend, id);
+    try {
+      await run(db, "handoff");
+      const now = Date.now();
+      await db.records.insert("plans", { id: "handoff-plan", run_id: "handoff", version: 2, goal: "repair", selected_skill_ids_json: "[]", input_bindings_json: "[]", status: "running", created_at: now, updated_at: now });
+      const resultRef = { schema: "agentloop.resultRef/v1" as const, resultId: "rr_00000000-0000-4000-8000-000000000123" };
+      for (const [step, binding] of [["old", []], ["repair", [resultRef]], ["sibling", []]] as const)
+        await db.records.insert("plan_steps", { plan_id: "handoff-plan", step_id: step, kind: "leaf", position: step === "old" ? 0 : step === "repair" ? 1 : 2,
+          objective: step, dependencies_json: "[]", refinement_state: "not_refinable", required_facts_json: "[]", skill_ids_json: "[]", required_capabilities_json: "[]", recommended_tool_names_json: "[]",
+          execution_binding_json: JSON.stringify({ schema: "agentloop.stepExecutionBinding/v1", inputResultRefs: binding, requiredCapabilities: [], targetIds: [], evidenceProducers: [] }), success_criteria_json: "[]", status: step === "old" ? "failed" : "pending" });
+      const generated = createRuntimeResult({ kind: "tool", producer: { runId: "handoff", planId: "handoff-plan", stepId: "old", actionId: "handoff-action" }, value: { retained: 42 }, publication: { status: "committed" } });
+      const result = { ...generated, ref: resultRef };
+      await db.records.insert("runtime_actions", { id: "handoff-action", run_id: "handoff", plan_id: "handoff-plan", step_id: "old", kind: "tool_call", state: "succeeded", attempt: 1, max_attempts: 1, replay_policy: "safe", fence: 1, revision: 1, metadata_json: JSON.stringify({ runtimeResult: result }), result_ref: result.ref.resultId, effect_state: "applied", created_at: now, updated_at: now, closed_at: now });
+      await db.records.insert("runtime_actions", { id: "handoff-recovery", run_id: "handoff", plan_id: "handoff-plan", step_id: "old", kind: "planning", state: "succeeded", attempt: 1, max_attempts: 1, replay_policy: "safe", fence: 1, revision: 1, metadata_json: "{}", effect_state: "applied", created_at: now, updated_at: now, closed_at: now });
+      const results = new RuntimeResultRepository(db);
+      await results.authorizeRecoveryHandoffs({ runId: "handoff", planId: "handoff-plan", planVersion: 2, ownerUserId: "owner", recoveryActionId: "handoff-recovery", bindings: [{ stepId: "repair", resultId: result.ref.resultId }] });
+      await db.close(); db = await open(backend, id);
+      const reopened = new RuntimeResultRepository(db);
+      assert.deepEqual(await reopened.readAuthorized({ runId: "handoff", planId: "handoff-plan", stepId: "repair", actorUserId: "owner", resultId: result.ref.resultId }), result);
+      assert.equal(await reopened.readAuthorized({ runId: "handoff", planId: "handoff-plan", stepId: "sibling", actorUserId: "owner", resultId: result.ref.resultId }), undefined);
+    } finally { await db.close(); }
+  });
   test(`${backend}: early tool dispatch overlaps its streaming model and commits each effect once`, async () => {
     const id = randomUUID(), db = await open(backend, id);
     const catalogue = new AppDatabase(join(directory, `${id}-catalogue.sqlite`));

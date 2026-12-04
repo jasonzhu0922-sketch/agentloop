@@ -1,0 +1,102 @@
+COMMITTED_BASIS_60_PERCENT [{"steps":100,"executionCharacters":9212,"assessmentCharacters":2180,"assemblyAndReplayMs":13.390874999999994},{"steps":160,"executionCharacters":9216,"assessmentCharacters":2180,"assemblyAndReplayMs":17.110708999999986}]
+✔ a committed proposal survives prepare rejection and an unfinished action independently of native encoding (19.623ms)
+✔ early receipts, truncation, ambiguous identities and out-of-request evidence cannot create facts (2.67825ms)
+✔ rejected optional metadata is diagnostic, never a new authoritative task obligation (0.846541ms)
+✔ assessment materializes current source bodies and keeps unprocessed/unknown effects independently of Provider retention (1.909583ms)
+✔ semantic evidence membership and digest are identical across native and structured transport (0.957916ms)
+✔ semantic basis ignores journal identities and duplicate equal observations (1.415583ms)
+✔ semantic updates participate in the combined decision basis even when canonical and tool facts do not change (1.303ms)
+✔ message-only compatibility is explicit and cannot release or prune evidence (0.766916ms)
+✔ native reasoning and uncertain writes are separate from semantic evidence selection (1.143417ms)
+✔ normal execution and restart preserve prepare-rejected semantics with no maintenance model turn or repeated effect (19.644916ms)
+✔ 100 to 160 resolved steps keep event-derived execution and assessment input bounded (35.423ms)
+✔ complete finite command values survive the actual compaction invocation despite a kinds-only receipt (32.4625ms)
+ACTION_DECISION_60_PERCENT [{"steps":100,"baselineCharacters":123316,"currentCharacters":13245},{"steps":160,"baselineCharacters":196456,"currentCharacters":13253}]
+✔ normal action schema carries current progress from the first decision; semantic changes remain optional (11.027916ms)
+✔ code: progress and next action are joined to committed outcome, not promoted to authority (4.745167ms)
+✔ research: progress and next action are joined to committed outcome, not promoted to authority (1.628083ms)
+✔ analysis: progress and next action are joined to committed outcome, not promoted to authority (0.819792ms)
+✔ artifact: progress and next action are joined to committed outcome, not promoted to authority (1.093292ms)
+✔ request-bound references include decision dependencies even without semantic updates (0.111875ms)
+✔ parallel actions preserve both purposes, dependencies and distinct outcomes; an invalid sibling cannot retire detail (0.691209ms)
+✔ invalid foreign-step decision cannot release evidence or replace the preceding decision (0.233083ms)
+✔ invalid foreign-run decision cannot release evidence or replace the preceding decision (0.133666ms)
+✔ invalid future decision cannot release evidence or replace the preceding decision (0.272333ms)
+✔ invalid not-presented decision cannot release evidence or replace the preceding decision (0.612375ms)
+✔ invalid missing-purpose decision cannot release evidence or replace the preceding decision (0.563042ms)
+✔ invalid missing-disposition decision cannot release evidence or replace the preceding decision (0.341791ms)
+✔ invalid oversized decision cannot release evidence or replace the preceding decision (0.19575ms)
+✔ invalid ambiguous decision cannot release evidence or replace the preceding decision (0.311459ms)
+✔ repeated successful writes are locatable but remain separate effects and require no repair-only turn (0.436709ms)
+✔ partial and unknown effects retain honest progress and native continuation across restart and HIL (2.365792ms)
+✔ execution and assessment retain current decision dependencies even when their detail was carried (0.539625ms)
+✔ 100 to 160 solved observations keep the same progress, exact current sources, unresolved conflict and authority (29.740041ms)
+✔ an ordinary model turn consumes committed progress and returns the answer without a state-maintenance call or repeated effect (7.96175ms)
+✔ a completed action never closes a canonical assessment gap or changes a user amendment (0.443375ms)
+EMPTY_UPDATES_60_PERCENT [{"observations":100,"beforeCharacters":316766,"afterCharacters":9887},{"observations":160,"beforeCharacters":528231,"afterCharacters":9888}]
+OBSOLETE_VERSIONS_60_PERCENT [10547,10548]
+✔ code: empty semantic updates transfer exact content and provenance on the very next decision (18.314542ms)
+✔ research: empty semantic updates transfer exact content and provenance on the very next decision (0.746667ms)
+✔ analysis: empty semantic updates transfer exact content and provenance on the very next decision (1.237167ms)
+✔ document: empty semantic updates transfer exact content and provenance on the very next decision (1.085208ms)
+✔ 100 to 160 empty-update reads of one immutable selection remain bounded without model summaries (332.652333ms)
+✔ scope, windows, versions, failed conditions and distinct conflicts are never coalesced by value (1.095375ms)
+✔ current file hash retires consumed old reads, while a new unconsumed stale read remains explicit (1.946125ms)
+✔ unknown effects, reasoning, provider requirements and incomplete batch identities keep native protocol (2.503083ms)
+✔ oversized exact evidence remains native without a truncated state entry or fixed-prompt budget failure (1.530667ms)
+✔ an unconsumed effect retains its native call/result once, then releases without duplicating its receipt (0.993583ms)
+✔ one oversized batch member retains the entire native batch without duplicating a sibling (0.608709ms)
+✔ committed frontier distinguishes pre-action pending prose from completed and unknown effects (0.556417ms)
+✔ active semantic findings keep their exact source content; oversized dependencies stay native (1.096583ms)
+✔ 100 to 160 consumed obsolete file versions stay bounded while unresolved canonical issues survive (171.2625ms)
+✔ restart including receipt-before-assistant reconstructs exact evidence and preserves HIL without replaying effects (1.443833ms)
+✔ a real loop consumes exact empty-update evidence with no maintenance turn or repeated tool effect (4.788ms)
+✔ ordinary evidence-input actions preserve byte lineage without opting into computation (505.480209ms)
+✔ explicit computation declaration keeps command computation validation strict (133.645833ms)
+✔ ordinary workflow input mutation preserves execution facts but rejects trusted workflow provenance (68.686209ms)
+✔ partial declared workflow receipts retain satisfied, caveated and failed kinds independently (71.050292ms)
+✔ invalid parameters report precise pointers and not_started before any command or workflow evidence (6.662041ms)
+✔ Skill tools cannot bypass canonical command policy or Run, step, Skill and command grants (30.351958ms)
+✔ mutated packages, traversal and symlink escapes are rejected before effect (17.551166ms)
+✔ the configured Host transport receives exactly the resolved standard request with the same evidence pipeline (8.246208ms)
+✔ strict manifests reject legacy declarations, invalid schemas, placeholders, collisions and unsafe optional layouts (8.950041ms)
+✔ large workflow receipts preserve an exact object pointer and action provenance in the existing Result projection (0.659833ms)
+✔ normal model turns carry prepare diagnostics, preserve canonical file/workflow facts and replay the same interface without a second execution (113.03ms)
+✔ structured actions retain native timeout, cancellation, unsafe replay and unknown Host effect boundaries (270.251917ms)
+✖ an OS-sandboxed Skill action never invokes the configured Host transport (13.334375ms)
+✔ a structured action obeys exact committed decision inputs using manifest templates rather than script or flag heuristics (58.792458ms)
+✔ explicit package action identity disambiguates equivalent argv without publishing another action's workflow receipt (62.160416ms)
+✔ cancelled-before-launch actions prove not_started and never enter Host transport (4.869625ms)
+✔ a formal Skill output binds the real version in one execution, leaving support files unbound (55.976292ms)
+✔ formal output missing stays unbound (55.320917ms)
+✔ formal output failed stays unbound (50.258792ms)
+✔ formal multi-file output advances same-path versions atomically and preserves an unchanged attachment (105.761083ms)
+✔ one formal Skill execution is bound and independently verified before the next model decision (77.97775ms)
+ℹ tests 70
+ℹ suites 0
+ℹ pass 69
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2178.524042
+
+✖ failing tests:
+
+test at packages/agentloop/tests/skill-action-tools.test.ts:344:1
+✖ an OS-sandboxed Skill action never invokes the configured Host transport (13.334375ms)
+  AssertionError [ERR_ASSERTION]: sandbox-exec: sandbox_apply: Operation not permitted
+  
+  
+  71 !== 0
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/skill-action-tools.test.ts:349:35)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 71,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

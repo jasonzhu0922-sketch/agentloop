@@ -1,3 +1,4 @@
+import { withRegisteredArtifactRef } from "../runtime/artifact-reference.ts";
 import { createHash } from 'node:crypto';
 import type { RuntimeHistoryReader } from './runtime-history.ts';
 import type { RuntimePersistence } from './runtime-records.ts';
@@ -33,6 +34,9 @@ export class RuntimeHistoryView {
     const current = (await this.state.records.find('runs',{id,owner_user_id:owner}))[0];
     if (current?.status === 'running') return { run:await this.live.get(owner,id),humanLoop:await this.live.currentHumanLoop(owner,id),dataSource:'runtime' as const };
     const run = await this.reader.getRun(owner,id);
+    if ((!run || run.status === 'running') && current) return {
+      run: await this.live.get(owner, id), humanLoop: null, artifacts: await this.live.processArtifacts(owner, id), dataSource: 'runtime' as const,
+    };
     if (!run || run.status === 'running') throw new AppError('CONFLICT','成果正在入库，请稍后重试',503);
     return { run,humanLoop:null,artifacts:run.artifacts ?? [],dataSource:'history' as const };
   }
@@ -46,10 +50,10 @@ export class RuntimeHistoryView {
       throw new AppError('CONFLICT', '成果正在入库，请稍后重试', 503);
     return { current, run: run?.status === 'running' ? undefined : run };
   }
-  async processArtifacts(owner: string, id: string) {
+  async processArtifacts(owner: string, id: string): Promise<ProcessArtifact[]> {
     const { current, run } = await this.artifactSnapshot(owner, id);
-    const archived = run?.artifacts ?? [];
-    if (!current) return archived;
+    const archived = ((run?.artifacts ?? []) as readonly ProcessArtifact[]).map(withRegisteredArtifactRef);
+    if (!current) return [...archived];
     const live = await this.live.processArtifacts(owner, id);
     // An archived descriptor remains authoritative, including ambiguous versions.
     // Only not-yet-archived identities may be supplied by current Run evidence.
@@ -78,7 +82,7 @@ export class RuntimeHistoryView {
     const content = Buffer.from(await this.archives.get(artifact.storageRef));
     if (content.length !== artifact.bytes || createHash('sha256').update(content).digest('hex') !== artifact.sha256)
       throw new Error('History artifact checksum mismatch');
-    return { artifact: artifact as ProcessArtifact, content };
+    return { artifact: withRegisteredArtifactRef(artifact as ProcessArtifact), content };
   }
   async previewProcessArtifact(owner:string,id:string,artifactId:string) {
     const {artifact,content}=await this.readProcessArtifact(owner,id,artifactId);

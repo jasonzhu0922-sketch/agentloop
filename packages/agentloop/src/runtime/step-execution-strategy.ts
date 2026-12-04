@@ -1,3 +1,4 @@
+import { projectEvidenceDecisionForPrompt } from "./evidence-decision-projection.ts";
 import type { AgentLoopToolEvidence, ModelToolDefinition } from "./contracts.ts";
 import type { CurrentDecisionViewProjection } from "./current-decision-view.ts";
 import type { StepSemanticFrame } from "./step-semantic-frame.ts";
@@ -637,7 +638,7 @@ const EVIDENCE_PRODUCING_TOOL_NAMES = new Set([
 
 function compactLoopEvidenceState(state: RuntimeStepEvidenceState): CompactLoopEvidenceState {
   return {
-    ...(state.evidenceDecision === undefined ? {} : { evidenceDecision: state.evidenceDecision }),
+    ...(state.evidenceDecision === undefined ? {} : { evidenceDecision: projectEvidenceDecisionForPrompt(state.evidenceDecision) }),
     nextAction: state.nextAction,
     ...(state.pendingComputation === undefined ? {} : { pendingComputation: state.pendingComputation }),
     ...(state.requiredWorkflowAction === undefined ? {} : { requiredWorkflowAction: state.requiredWorkflowAction }),

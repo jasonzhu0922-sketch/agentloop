@@ -255,11 +255,10 @@ test("computer_read_file distinguishes root values from profiles and preserves b
     assert.equal((selected.queries[0] as any).complete, true);
     await fs.writeFile(join(root, "large.json"), JSON.stringify({ rows: Array.from({ length: 60 }, (_, i) => i), text: "x".repeat(15000) }));
     const large = await read("large.json", [{ pointer: "" }]);
-    assert.equal((large.queries[0] as any).complete, false);
-    assert.equal((large.queries[0]?.value as any).rows.length, 50);
-    assert.equal((large.queries[0]?.value as any).text.length, 4003);
-    assert.match(large.caveats.join("\n"), /truncated to 50 of 60/);
-    assert.match(large.caveats.join("\n"), /truncated to 4000/);
+    assert.equal((large.queries[0] as any).complete, true, "stored Result retains exact source values");
+    assert.equal((large.queries[0]?.value as any).rows.length, 60);
+    assert.equal((large.queries[0]?.value as any).text.length, 15000);
+    assert.deepEqual(large.caveats, []);
     assert.equal((await read("object.json", [{ pointer: "/" }])).queries[0]?.value, "empty key");
     assert.equal((await read("object.json", [{ pointer: "/ " }])).queries[0]?.value, "space key");
     assert.equal((await read("object.json", [{ pointer: "/tail " }])).queries[0]?.value, "trailing key");
@@ -1866,6 +1865,7 @@ test("computer_run_command binds a zero-input external-source Skill action witho
         script: "scripts/query.mjs",
         argumentTemplates: ["scripts/query.mjs", "items", "--q", "{{query}}"],
         evidenceInputArgumentIndexes: [],
+        computationInputArgumentIndexes: [],
         producesEvidenceKinds: ["source_summary", "source_urls"],
       }],
       allowedToolNames: ["computer_run_command"],

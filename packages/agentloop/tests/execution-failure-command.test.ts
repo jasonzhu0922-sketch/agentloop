@@ -20,7 +20,7 @@ for (const mode of ["repeated", "different", "repaired"] as const) {
     let turns = 0;
     let reports = 0;
     const grant = createCapabilityGrant({ runId: mode, actorUserId: "owner", depth: 0,
-      workspaceRoot: root, allowedToolNames: ["computer_run_command"], allowedSkillIds: [] });
+      workspaceRoot: root, artifactTargetIds: ["output"], allowedToolNames: ["computer_run_command"], allowedSkillIds: [] });
     const execution = runAgentLoop({
       runId: mode, grant, systemPrompt: "Build the output.", input: "Build the output.", maxSteps: 20,
       tools: new ToolRegistry(createComputerTools(new ComputerExecutor(root, { executableAliases: { node: process.execPath } }))),
@@ -39,7 +39,8 @@ for (const mode of ["repeated", "different", "repaired"] as const) {
         const script = `require('node:fs').appendFileSync('attempts.txt', '${marker}\\n');`
           + (repaired ? "require('node:fs').writeFileSync('output.txt', 'built');" : "process.exit(1);");
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `build-${turns}`,
-          name: "computer_run_command", arguments: { command: "node", args: ["-e", script] } }] };
+          name: "computer_run_command", arguments: { command: "node", args: ["-e", script],
+            ...(repaired ? { outputBindings: [{ targetId: "output", path: "output.txt" }] } : {}) } }] };
       } },
       evaluateCandidate: async () => ({ approved: true, feedback: "The repaired command produced the output." }),
       emit: event => { events.push(event); },

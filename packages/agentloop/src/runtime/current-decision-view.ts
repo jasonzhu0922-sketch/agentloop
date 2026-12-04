@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { projectEvidenceDecisionForPrompt } from "./evidence-decision-projection.ts";
+import { observationFact } from "./observation-identity.ts";
 import { canonicalGapRepairAttempts, canonicalRunStateRef, type CanonicalRunState, type CanonicalRunStateRef, type CanonicalGoalGap } from "./canonical-run-state.ts";
 import type { ContentReference } from "./content-reference.ts";
 import type { AgentLoopToolEvidence } from "./contracts.ts";
@@ -70,6 +72,7 @@ export interface CurrentDecisionView {
       readonly path: string;
       readonly presence: "present" | "deleted" | "unknown";
       readonly currentVersionId?: string;
+      readonly registeredArtifactRefs?: readonly string[];
       readonly bytes?: number;
       readonly sha256?: string;
       readonly observedBy?: string;
@@ -167,6 +170,8 @@ export interface CurrentDecisionViewProjection {
 export function deriveCurrentDecisionView(input: {
   readonly runId: string;
   readonly resultBindings?: readonly RuntimeResultBinding[];
+  /** Older embedded loops may retain the legacy target selector without a snapshot store. */
+  readonly artifactRegistrationAvailable?: boolean;
   readonly context?: CurrentDecisionContext;
   readonly stepSemanticFrame?: Pick<StepSemanticFrame, "phaseRole" | "evidenceMode" | "completionBoundary">;
   readonly evidence?: RuntimeStepEvidenceState;
@@ -208,6 +213,12 @@ export function deriveCurrentDecisionView(input: {
   const unboundDeliveryTargetIds = (input.workProducts?.admittedDeliveryTargets ?? [])
     .filter((target) => !deliveryTargets.some((binding) => binding.targetId === target.targetId && binding.versionId.length > 0))
     .map((target) => target.targetId).sort();
+  const productWriters = new Set([
+    ...(input.toolEvidence ?? []).filter(item => ["computer_write_file", "computer_patch_file", "register_artifacts"].includes(item.toolName)
+      && !item.isError && item.operationStatus === "succeeded").map(item => item.toolCallId),
+    ...(input.workProducts?.observations.observations ?? []).filter(item => ["computer_write_file", "computer_patch_file", "register_artifacts"].includes(item.source.toolName))
+      .map(item => item.source.toolCallId),
+  ]);
   const basis = {
     runId: input.runId,
     stepId: input.context?.stepId ?? "unknown",
@@ -215,7 +226,9 @@ export function deriveCurrentDecisionView(input: {
     contract,
     evidence: evidenceBasis(input.evidence),
     toolFacts: decisionToolFacts(input.toolEvidence),
-    objects: objects.map((object) => ({ path: object.path, presence: object.presence, currentVersionId: object.currentVersionId,
+    objects: objects.filter(object => object.role !== "unknown" || relevantPaths.has(object.path) || object.checks.length > 0
+      || object.observedBy !== undefined && productWriters.has(object.observedBy))
+      .map((object) => ({ path: object.path, presence: object.presence, currentVersionId: object.currentVersionId,
       sha256: object.sha256, checks: object.checks })),
     issues: issues.map((issue) => ({ id: issue.issueId, path: issue.path, versionId: issue.versionId,
       applicability: issue.applicability, claimedStatus: issue.claimedStatus, resolutionSupport: issue.resolutionSupport,
@@ -264,7 +277,7 @@ export function deriveCurrentDecisionView(input: {
     : evidence?.pendingComputation !== undefined && (evidence.nextAction === "execute_repaired_computation" || evidence.nextAction === "repair_computation_binding") ? evidence.nextAction
     : awaitingDecision.some((gap) => gap.missingEvidenceKinds.length > 0 || gap.repairPrerequisite === "new_observation") ? "resolve_evidence_gap"
     : awaitingDecision.length > 0 ? "revise_completion_candidate"
-    : unboundDeliveryTargetIds.length > 0 && objects.some((object) => object.presence === "present") ? "bind_delivery_target"
+    : unboundDeliveryTargetIds.length > 0 && objects.some((object) => object.presence === "present") ? input.artifactRegistrationAvailable ? "register_artifacts" : "bind_delivery_target"
     : evidence?.nextAction ?? input.stepSemanticFrame?.phaseRole ?? "inspect_current_state";
   const blockedBy: CandidateReadiness["blockedBy"][number][] = [];
   const receiptBlockers = evidence?.evidenceDecision?.assessmentBlockers;
@@ -336,7 +349,7 @@ export function projectCurrentDecisionView(view: CurrentDecisionView): CurrentDe
       workProduct: view.evidence.workProduct,
       receiptNextAction: view.evidence.nextAction,
       instruction: view.evidence.instruction,
-      ...(view.evidence.evidenceDecision === undefined ? {} : { evidenceDecision: view.evidence.evidenceDecision }),
+      ...(view.evidence.evidenceDecision === undefined ? {} : { evidenceDecision: projectEvidenceDecisionForPrompt(view.evidence.evidenceDecision) }),
       ...(view.evidence.pendingComputation === undefined ? {} : { pendingComputation: view.evidence.pendingComputation }),
       evidenceProducingToolNames: view.evidence.evidenceProducingToolNames,
       exploratoryToolNames: view.evidence.exploratoryToolNames,
@@ -357,7 +370,7 @@ export function projectCurrentDecisionView(view: CurrentDecisionView): CurrentDe
     currentGap: view.currentGap,
     nextAction: view.nextAction,
     candidateReadiness: view.candidateReadiness,
-    instruction: "Use nextAction and currentGap from this committed canonical Run revision. For currentGap.unreadResultRefs, consume the original bound Result with read_result using only resultId before synthesizing or reacquiring its facts. Binding metadata and prior drafts are not the Result content. Receipt readiness proves observed operations, not coverage of the requested facts. Open assessmentGaps remain unresolved until Assessment accepts the relevant result; a successful source receipt or a rewritten disclaimer cannot close them. repairInProgressGapIds identify admitted repair scopes: execute and assess the current Plan step's completionBoundary, rather than repeating the already admitted plan revision or performing a downstream step's work. The shared gap closes only after its replacement scope is satisfied. Inspect existing observations or acquire missing evidence when needed; correct interpretation or delivery from existing evidence when sufficient. For currentGap.unboundDeliveryTargetIds, use bind_delivery_target with all current path/versionId members. Bind new Skill slots via deliveryBindings:[{targetId,outputId}]. Reuse successful outputs. A compatible file can be an experiment; its presence or physical check does not establish delivery purpose or semantic completion. Tool choice remains within the Run grant. Historical diagnostics are audit material, not current blockers; an unbound diagnostic is not proof that the current object version is faulty.",
+    instruction: "Follow nextAction/currentGap from this canonical revision. Read unreadResultRefs with read_result(resultId) before synthesis; metadata and drafts are not Result content. Receipts establish operations, not answer coverage. Only Assessment closes assessmentGaps. For repairInProgressGapIds, execute the current admitted completionBoundary rather than repeating plan revision or doing downstream work. Reuse sufficient evidence; acquire only missing facts. Deliver selected files with register_artifacts({files:[{path,title?}]}); no new target, observation, binding or acceptance call is required for publication. Registration does not establish business correctness. Legacy target selection only disambiguates an existing assessment contract. Reuse successful outputs. File presence alone is not delivery intent. Tools remain within the Run grant. Historical/unbound diagnostics are audit evidence, not current blockers or proof that a current file is faulty.",
   };
 }
 
@@ -369,6 +382,9 @@ function currentObjects(facts: CurrentDecisionWorkProductFacts): CurrentDecision
     return {
       path: object.path,
       presence: object.presence,
+      ...(facts.observations.observations.some(item => item.path === object.path && item.artifactRef) ? {
+        registeredArtifactRefs: [...new Set(facts.observations.observations.filter(item => item.path === object.path && item.artifactRef).map(item => item.artifactRef!))],
+      } : {}),
       ...(object.currentVersionId === undefined ? {} : { currentVersionId: object.currentVersionId }),
       ...(version?.bytes === undefined ? {} : { bytes: version.bytes }),
       ...(version?.sha256 === undefined ? {} : { sha256: version.sha256 }),
@@ -431,29 +447,11 @@ function evidenceBasis(evidence: RuntimeStepEvidenceState | undefined): unknown 
  */
 function decisionToolFacts(evidence: readonly AgentLoopToolEvidence[] | undefined): readonly Record<string, unknown>[] {
   if (evidence === undefined) return [];
-  const facts = evidence.map((item) => ({
-    toolName: item.toolName,
-    invocationStatus: item.invocationStatus ?? "completed",
-    operationStatus: item.operationStatus ?? "unknown",
-    isError: item.isError,
-    ...(item.exitCode === undefined ? {} : { exitCode: item.exitCode }),
-    ...(item.failurePhase === undefined ? {} : { failurePhase: item.failurePhase }),
-    resultSha256: digest(decisionResultContent(item.result)),
-  }));
+  const facts = evidence.flatMap(item => { const fact = observationFact(item); return fact ? [fact] : []; });
   const unique = new Map(facts.map((fact) => [JSON.stringify(fact), fact]));
   return [...unique.entries()]
     .sort(([left], [right]) => left.localeCompare(right, "en"))
     .map(([, fact]) => fact);
-}
-
-function decisionResultContent(result: string): unknown {
-  const value = parseJsonRecord(result);
-  if (value === undefined) return result;
-  // The result envelope gets a fresh publication id on replay. That id is
-  // audit identity, not new source content. sourceResultRef stays intact:
-  // consuming a different immutable dependency is a real decision change.
-  const { resultRef: _publicationIdentity, ...content } = value;
-  return content;
 }
 
 function digest(value: unknown): string {

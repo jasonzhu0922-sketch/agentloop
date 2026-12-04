@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { buildStepSystemPrompt, RunService } from "../src/runtime/run-service.ts";
 import { buildTaskProfile } from "../src/runtime/dynamic-prompt.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
@@ -155,4 +158,29 @@ test("final delivery considers rich expression and terminal commit preserves the
   } finally {
     await database.close();
   }
+});
+
+test("final delivery commits an inline chart with more than six series without a presentation warning", async () => {
+  const database = new AppDatabase(":memory:");
+  const owner = testOwner().user.id;
+  const workspaceRoot = await mkdtemp(join(tmpdir(), "chart-repair-"));
+  const invalid = '结论。\n\n```chart\n{"type":"line","labels":["一月"],"series":[{"name":"1","values":[1]},{"name":"2","values":[2]},{"name":"3","values":[3]},{"name":"4","values":[4]},{"name":"5","values":[5]},{"name":"6","values":[6]},{"name":"7","values":[7]}]}\n```';
+  let calls = 0;
+  try {
+    const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot, plannerFactory: singleStepTestPlanner,
+      assessorFactory: approvingTestAssessor,
+      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => {
+        calls += 1;
+        return { content: invalid, finishReason: "stop", toolCalls: [] };
+      } }),
+    });
+    const run = await runs.execute(owner, "展示七条系列的趋势。");
+    assert.equal(run.status, "completed");
+    assert.equal(run.output, invalid);
+    assert.equal(calls, 1);
+    const rejected = (await runs.events(owner, run.id)).filter(event => event.type === "candidate.rejected");
+    assert.equal(rejected.length, 0);
+    const warning = (await runs.events(owner, run.id)).filter(event => event.type === "candidate.presentation_warning");
+    assert.equal(warning.length, 0);
+  } finally { await database.close(); await rm(workspaceRoot, { recursive: true, force: true }); }
 });

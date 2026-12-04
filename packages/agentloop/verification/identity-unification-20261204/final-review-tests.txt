@@ -1,0 +1,173 @@
+✖ a blocked source follows the canonical Recovery chain with its failed Result: stop (548.046667ms)
+✖ a blocked source follows the canonical Recovery chain with its failed Result: alternate (269.302667ms)
+✔ artifact repair stagnation creates one canonical Gap and Recovery completes a different construction plan (847.87175ms)
+✖ revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can complete (137.470875ms)
+✖ revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can stop (60.571167ms)
+✖ a recovery exception reports later committed receipts rather than the original leaf's stale draft (162.540041ms)
+✔ repeated prepare rejection enters canonical Recovery with prior Results and ordered evidence (533.94875ms)
+✔ cancellation of compaction does not memoize a permanent same-input budget failure (114.457042ms)
+✔ complete finite command values survive the actual compaction invocation despite a kinds-only receipt (77.237416ms)
+✔ named Skill -> command -> persisted Results -> events: output rename and 62 -> 65 unrelated versions share one request/observation (934.409709ms)
+✔ explicit source values, selection boundaries and encoding preserve null/zero/empty/large integers and view gaps (1407.935916ms)
+✔ actual bytes, arguments, scope, catalog version, format and columns invalidate; refresh lineage alone does not (1867.024875ms)
+✔ dependency mutation during command keeps effects and Result but refuses a trusted input identity (155.58075ms)
+✔ v2 parser compatibility, malformed recipes and model-forged identities preserve conservative execution (16.571667ms)
+OBSERVATION_ACTUAL_PATH {"invocations":4,"observations":2,"uniqueObservations":1,"sourceAcquisitions":1,"assessmentObservations":1,"compactionCalls":1}
+✔ actual execution shares exact observation views with Assessment and restart, without an extra maintenance turn (376.716958ms)
+✔ candidate repair: same-observation respects the declared repair prerequisite (215.19225ms)
+✔ candidate repair: changed-input respects the declared repair prerequisite (270.333625ms)
+✔ candidate repair: existing-evidence respects the declared repair prerequisite (122.284ms)
+✔ unchanged acquisition while synthesis is pending transitions to review instead of unlimited new observations (353.52875ms)
+OBSERVATION_INPUT_ACCOUNTING [{"publications":10,"uniqueObservations":1,"originalCharacters":125140,"modelInputCharacters":17966,"estimatedInputTokens":4550,"selectedAssessmentCharacters":9053,"compactionCalls":0,"failedReductionCalls":0},{"publications":16,"uniqueObservations":1,"originalCharacters":203488,"modelInputCharacters":17971,"estimatedInputTokens":4551,"selectedAssessmentCharacters":9053,"compactionCalls":0,"failedReductionCalls":0}]
+✔ offline input accounting stays bounded as real cached publications grow by 60 percent (2126.431458ms)
+✔ registered producer scope isolation and effect outcomes cannot be bypassed by identical values (1.597875ms)
+✔ an in-flight replacement restored to the same bytes is not certified, while a later identical-byte input retains content identity (806.975958ms)
+✔ producer declarations select consumed ranges and exclude call notes without any Agent-host callback (527.643375ms)
+✔ every undeclared producer is governed conservatively without an envelope hash or workspace fallback (14.206541ms)
+✔ kernel file-reader contracts capture exact inputs automatically with no application registration (51.726708ms)
+✔ root value selectors exclude only kernel publication metadata and do not form a self-referential signature (0.883583ms)
+✔ an opaque producer cannot turn its own identity-shaped payload into trusted Runtime evidence (4.35925ms)
+✔ artifact hints alone do not start repair checkpoints for source work (75.592458ms)
+✔ argument preparation failures never start an artifact repair episode (66.053791ms)
+✔ accepted current artifacts checkpoint repeated non-progress while another receipt remains missing (37.519625ms)
+✔ artifact repair tracks delivery milestones rather than changing file hashes, tool IDs, or error text (11.936875ms)
+✔ changing repair operations exhausts the local window through Assessment with canonical evidence intact (492.671625ms)
+✔ a successful retry of the failed executable advances repair once; unrelated success and repeated toggles do not (5.854459ms)
+✔ stale patch recovery binds current content, supports a reviewed repair, and stays stale after another edit (58.761833ms)
+✔ failed patch recovery survives the real loop transcript and next model decision (13.03375ms)
+✔ bounded patch recovery prioritizes the failed hunk after the first four hunks (197.218458ms)
+✔ generation and in-place transformation retain operation results without creating calculation rerun obligations (411.390708ms)
+✔ real PNG character read observes physical identity, then binds and verifies without rewriting (21.638416ms)
+✔ all text selectors share a physical version, windows carry separate digests and stale pins reject (144.446958ms)
+✔ historical #697 cannot downgrade #461 identity or its version-bound checks (0.925792ms)
+✔ recovery carries selected observations and provenance, rechecks disk (unchanged), persists across reopen (28.196709ms)
+✔ recovery carries selected observations and provenance, rechecks disk (modified), persists across reopen (35.85525ms)
+✔ recovery carries selected observations and provenance, rechecks disk (deleted), persists across reopen (21.214417ms)
+✔ catalog discovery grants no scope; host plugin enable/disable, unknown tools and foreign scopes fail closed (265.01525ms)
+✔ accepted image plus recovered computation retains precise source gap and bounds duplicate checking (4.753083ms)
+✔ changing progress envelopes and argument order cannot evade three identical prepare rejections (140.030166ms)
+✖ full RunService recovery reuses an accepted PNG, reads the bound producing Result and never regenerates (273.695459ms)
+✔ Assessment receives generated/checked status and the actual source gap after bounded redundant reads (47.397708ms)
+✔ text identity rejects changes during observation rather than attaching a mismatched hash (3.93125ms)
+✔ a second recovery preserves delete/recreate order instead of replaying an older refresh last (2.910917ms)
+ℹ tests 50
+ℹ suites 0
+ℹ pass 44
+ℹ fail 6
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 9775.094375
+
+✖ failing tests:
+
+test at packages/agentloop/tests/candidate-recovery-chain.test.ts:15:3
+✖ a blocked source follows the canonical Recovery chain with its failed Result: stop (548.046667ms)
+  AssertionError [ERR_ASSERTION]: [{"seq":28,"type":"action.failed","data":{"actionId":"021846ff-57f4-43bb-b105-655c428c3f00","fence":1,"effectState":"unknown","code":"TOOL_OPERATION_FAILED","resultRef":"rr_818e7c3f-891b-412f-a7ab-abf5e11bd682"},"createdAt":1796358215809}]
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/candidate-recovery-chain.test.ts:88:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/candidate-recovery-chain.test.ts:15:3
+✖ a blocked source follows the canonical Recovery chain with its failed Result: alternate (269.302667ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/candidate-recovery-chain.test.ts:90:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/candidate-recovery-chain.test.ts:174:3
+✖ revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can complete (137.470875ms)
+  AssertionError [ERR_ASSERTION]: []
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/candidate-recovery-chain.test.ts:282:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/candidate-recovery-chain.test.ts:174:3
+✖ revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can stop (60.571167ms)
+  AssertionError [ERR_ASSERTION]: []
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/candidate-recovery-chain.test.ts:281:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/candidate-recovery-chain.test.ts:302:1
+✖ a recovery exception reports later committed receipts rather than the original leaf's stale draft (162.540041ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/candidate-recovery-chain.test.ts:342:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/run-9f15bb4f-kernel.test.ts:174:1
+✖ full RunService recovery reuses an accepted PNG, reads the bound producing Result and never regenerates (273.695459ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  false !== true
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/run-9f15bb4f-kernel.test.ts:236:37)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

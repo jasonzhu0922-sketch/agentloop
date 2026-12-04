@@ -509,6 +509,28 @@ export class AppDatabase implements SqlConnection {
         FOREIGN KEY(plan_id, step_id) REFERENCES plan_steps(plan_id, step_id) ON DELETE CASCADE
       );
 
+      -- A recovery revision may explicitly carry a prior committed Result
+      -- into a replacement leaf.  This is an authorization/lineage record,
+      -- not a copied Result or a synthetic tool invocation.
+      CREATE TABLE IF NOT EXISTS recovery_result_handoffs (
+        run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+        plan_id TEXT NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+        plan_version INTEGER NOT NULL,
+        step_id TEXT NOT NULL,
+        result_ref TEXT NOT NULL,
+        source_plan_id TEXT NOT NULL REFERENCES plans(id) ON DELETE RESTRICT,
+        source_step_id TEXT NOT NULL,
+        source_action_id TEXT,
+        owner_user_id TEXT NOT NULL,
+        payload_sha256 TEXT NOT NULL,
+        recovery_action_id TEXT NOT NULL REFERENCES runtime_actions(id) ON DELETE RESTRICT,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY(plan_id, step_id, result_ref),
+        FOREIGN KEY(plan_id, step_id) REFERENCES plan_steps(plan_id, step_id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS recovery_result_handoffs_result_idx
+        ON recovery_result_handoffs(run_id, result_ref);
+
       CREATE TABLE IF NOT EXISTS plan_revision_assessments (
         id TEXT PRIMARY KEY,
         recovery_decision_id TEXT NOT NULL UNIQUE REFERENCES recovery_decisions(id) ON DELETE CASCADE,
@@ -546,6 +568,16 @@ export class AppDatabase implements SqlConnection {
       );
       CREATE INDEX IF NOT EXISTS skill_assessment_step_idx
         ON skill_compliance_assessments(plan_id, step_id, attempt DESC);
+
+      CREATE TABLE IF NOT EXISTS registered_artifacts (
+        run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+        artifact_id TEXT NOT NULL,
+        owner_user_id TEXT NOT NULL,
+        conversation_id TEXT,
+        descriptor_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY(run_id, artifact_id)
+      );
 
       CREATE TABLE IF NOT EXISTS run_outcomes (
         run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,

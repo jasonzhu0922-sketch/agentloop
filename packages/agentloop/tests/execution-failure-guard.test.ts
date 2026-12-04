@@ -35,6 +35,21 @@ test("classifies execution failures without treating prepare rejection or cancel
   assert.equal(classifyExecutionFailure({ operationStatus: "failed", exitCode: null, signal: "SIGTERM", failurePhase: "operation" }), "terminated");
   assert.equal(classifyExecutionFailure({ operationStatus: "unknown", failurePhase: "prepare" }), undefined);
   assert.equal(classifyExecutionFailure({ operationStatus: "failed", reason: "cancelled", userCancelled: true }), undefined);
+  assert.equal(classifyExecutionFailure({ operationStatus: "unknown", failurePhase: "execute", recoverableRead: true }), undefined);
+});
+
+test("a structured read_result correction remains visible without consuming the shared failure budget", () => {
+  const guard = new ExecutionFailureGuard();
+  const result = guard.observe({
+    ...call({ toolName: "read_result", toolCallId: "correct-pointer" }),
+    operationStatus: "unknown",
+    failurePhase: "execute",
+    recoverableRead: true,
+    result: "BAD_REQUEST: sourcePointer; use suggestedRead",
+  });
+  assert.equal(result.summary.totalFailures, 0);
+  assert.equal(result.state, "closed");
+  assert.equal(result.shouldRecover, false);
 });
 
 test("quarantines the same operation after two actual failures and blocks the third before execution", () => {
@@ -334,7 +349,7 @@ test("an unrelated successful command is not material progress", () => {
   })), false);
 });
 
-test("observed file changes and authored receipts count as material progress", () => {
+test("file product changes preserve progress while an undeclared evidence receipt alone cannot prove it", () => {
   assert.equal(materialProgressFromToolEvidence(toolEvidence({
     exitCode: 0,
     executionReceipt: {
@@ -344,14 +359,14 @@ test("observed file changes and authored receipts count as material progress", (
       workspaceFileChanges: { coverage: "complete", count: 2 },
     },
     fileChanges: [{ path: "src/app.ts", changeType: "modified" }],
-  })), true);
+  })), false);
   assert.equal(materialProgressFromToolEvidence(toolEvidence(
-    { artifactReceipt: { schema: "agentloop.artifactReceipt/v1" } },
+    { artifactReceipt: { schema: "agentloop.artifactReceipt/v1", artifact: { path: "src/app.ts", sha256: "a".repeat(64), bytes: 3 } } },
     { toolName: "computer_write_file" },
   )), true);
   assert.equal(materialProgressFromToolEvidence(toolEvidence({
     evidenceReceipt: { schema: "agentloop.evidenceReceipt/v1" },
-  })), true);
+  })), false);
 });
 
 test("failed or blocked results never count as progress", () => {

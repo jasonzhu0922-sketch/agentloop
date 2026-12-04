@@ -223,7 +223,11 @@ function renderMarkdownChart(source: string): string {
   const yLabel = label(value.yLabel ?? "");
   if (!Array.isArray(value.labels) || value.labels.length < 1 || value.labels.length > 48) fail("需要 1–48 个标签，请明确聚合或使用表格");
   const labels: string[] = value.labels.map((item: unknown) => label(item));
-  if (!Array.isArray(value.series) || value.series.length < 1 || value.series.length > 6) fail("需要 1–6 个系列");
+  // Series are data, not a rendering admission limit.  The SVG renderer
+  // already assigns deterministic colours beyond the initial palette and the
+  // inspectable table retains every value; rejecting a dense chart here turns
+  // a presentation preference into lost access to observed data.
+  if (!Array.isArray(value.series) || value.series.length < 1) fail("至少需要一个系列");
   const series: { name: string; values: (number | null)[] }[] = value.series.map((item: any) => {
     if (!item || !Array.isArray(item.values) || item.values.length !== labels.length) fail("每个系列的数值必须与标签一一对应");
     return {

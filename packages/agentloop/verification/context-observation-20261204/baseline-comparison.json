@@ -1,0 +1,36 @@
+{
+  "unit": {
+    "baseline": {
+      "tests": 579,
+      "pass": 554,
+      "fail": 25,
+      "skipped": 0
+    },
+    "current": {
+      "tests": 579,
+      "pass": 554,
+      "fail": 25,
+      "skipped": 0
+    },
+    "introduced_failures": [],
+    "baseline_only": [],
+    "common_failures": 25
+  },
+  "kernel": {
+    "baseline": {
+      "tests": 919,
+      "pass": 871,
+      "fail": 48,
+      "skipped": 0
+    },
+    "current": {
+      "tests": 935,
+      "pass": 887,
+      "fail": 48,
+      "skipped": 0
+    },
+    "introduced_failures": [],
+    "baseline_only": [],
+    "common_failures": 48
+  }
+}

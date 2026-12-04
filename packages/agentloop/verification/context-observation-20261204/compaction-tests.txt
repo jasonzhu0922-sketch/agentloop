@@ -1,0 +1,73 @@
+✔ ContextAssembler rejects an unclosed ToolCall instead of cutting an invalid provider transcript (1.034125ms)
+✔ ContextAssembler projects structured Tool evidence instead of raw read content (8.472125ms)
+✔ ContextAssembler retains bounded JSON and Result reads across complementary tool calls (2.711334ms)
+✔ large JSON projections retain complete small query values within one shared budget (2.6025ms)
+✔ ContextAssembler keeps the latest bounded read_result window exact for completion preparation (0.394834ms)
+✔ ContextAssembler carries bounded tool-provided delivery facts with the durable content reference (0.41125ms)
+✔ ContextAssembler carries existing Result selectors for file continuation without creating a second identity (0.6785ms)
+✔ ContextAssembler preserves the existing file Result navigation after compaction (6.099541ms)
+✔ ContextAssembler bounds oversized tool-provided delivery facts (3.04875ms)
+✔ ContextAssembler exposes a durable aggregation result reference without inlining groups (0.482458ms)
+✔ ContextAssembler preserves a bounded web-page preview in structured evidence (0.296791ms)
+✔ web source text beyond navigation reaches execution and assessment with truthful completeness (2000) (8.027042ms)
+✔ web source text beyond navigation reaches execution and assessment with truthful completeness (15000) (3.413375ms)
+✔ ContextAssembler preserves structured MCP route facts in projected evidence (0.3715ms)
+✔ ContextAssembler preserves uploaded source chunk content and read_source semantics (0.291375ms)
+✔ ContextAssembler keeps search evidence groups and limits source ref samples (0.536083ms)
+✔ ContextAssembler projects large directory listings as structured counts (0.914875ms)
+✔ ContextAssembler projects generic written artifact receipts before raw inspection enters context (0.245292ms)
+✔ ContextAssembler projects generic written artifact receipts before file samples enter context (0.183792ms)
+✔ ContextAssembler preserves the exact completed write and its native result for the next action (0.30425ms)
+✔ native write exchanges compact as complete exchanges and preserve the latest write (3.74425ms)
+✔ ContextAssembler defers proactive compaction after artifact evidence while context fits (1.005ms)
+✔ ContextAssembler keeps projected file workflow context below a large model budget (0.752125ms)
+✔ ContextAssembler projects artifact acceptance receipts without losing caveated evidence kinds (0.294584ms)
+✔ ContextAssembler projects artifact acceptance JSON emitted on command stdout (0.358ms)
+✔ ContextAssembler summarizes structured evidence as a receipt ledger (3.624833ms)
+✔ ContextAssembler reduces an overlong persisted summary before treating compaction as successful (1.344958ms)
+✔ completion repair keeps the best valid summary above the target when the protected context has room (1.766208ms)
+✔ a malformed reduction preserves an admissible valid summary without repeating the same failed input (1.757875ms)
+✔ failed compaction preserves the accepted summary, epoch, and newly acquired transcript (2.271292ms)
+✔ replacement compaction budgets the new summary without double counting the old summary (0.52025ms)
+✔ compaction rejects a summary whose actual projected invocation exceeds the budget without committing it (0.38375ms)
+✔ a large closed exchange is split without losing trailing receipts and intermediate summaries stay bounded (7.453958ms)
+✔ length-truncated compaction preserves the original transcript and does not retry unchanged input and limits (2.166042ms)
+✔ ContextAssembler rejects an unstructured refusal without synthesizing a replacement summary (1.481292ms)
+✖ ContextAssembler skips failed proactive compaction when context still fits the model (1.551041ms)
+✔ ContextAssembler summarizes an oversized terminal candidate instead of retaining an over-budget tail (2.006292ms)
+✔ ContextAssembler projects large ToolResults before they pollute the next model turn (3.364041ms)
+✔ ContextAssembler preserves requested workspace line bodies through execution and assessment projection (0.257791ms)
+✔ ContextAssembler delivers a large explicit file read before aging it into a revision receipt (0.60875ms)
+✔ explicit selected JSON values survive an oversized envelope before first consumption and after restart (0.573333ms)
+✔ an explicit next-decision read that exceeds capacity fails visibly rather than silently omitting values (1.262708ms)
+✔ ContextAssembler applies step prompt projection thresholds to large ToolResult previews (0.183459ms)
+✔ ContextAssembler expands the default projection when the model has input headroom (1.727625ms)
+✔ the Loop prunes old Tool output and compacts complete exchanges while protecting the selected Skill body (9.441208ms)
+✔ RunService persists complete compaction attempts before validation and exposes only diagnostic references (81.538375ms)
+ℹ tests 46
+ℹ suites 0
+ℹ pass 45
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 463.052125
+
+✖ failing tests:
+
+test at packages/agentloop/tests/context-assembler.test.ts:1679:1
+✖ ContextAssembler skips failed proactive compaction when context still fits the model (1.551041ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  1 !== 2
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/context-assembler.test.ts:1709:10)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

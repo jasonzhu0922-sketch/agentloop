@@ -139,6 +139,12 @@ interface SkillWorkflowEvidenceBinding {
   readonly producesEvidenceKinds: readonly string[];
 }
 
+interface WorkflowEvidenceFailure {
+  readonly kind: "input_changed";
+  readonly remedy: "repair_workflow_evidence";
+  readonly sourcePaths: readonly string[];
+}
+
 interface DirectoryFieldProfile {
   readonly field: string;
   readonly observed: number;
@@ -1578,6 +1584,7 @@ export class ComputerExecutor {
     cwd: string;
     timeoutMs: number;
     computationInputs?: readonly CommandComputationInput[];
+    workflowEvidenceInputs?: readonly CommandComputationInput[];
     outputBindings?: readonly { readonly targetId: string; readonly path: string }[];
     workflowEvidenceBinding?: SkillWorkflowEvidenceBinding;
     signal?: AbortSignal;
@@ -1599,6 +1606,8 @@ export class ComputerExecutor {
     evidenceReceipt?: Record<string, unknown>;
     computationReceipt?: Record<string, unknown>;
     workflowEvidenceReceipt?: Record<string, unknown>;
+    workflowEvidenceError?: string;
+    workflowEvidenceFailure?: WorkflowEvidenceFailure;
     computationEvidenceError?: string;
     computationEvidenceFailure?: CommandComputationFailure;
     /** Facts parsed from a computation envelope whose source binding was not accepted. */
@@ -1623,6 +1632,7 @@ export class ComputerExecutor {
     cwd: string;
     timeoutMs: number;
     computationInputs?: readonly CommandComputationInput[];
+    workflowEvidenceInputs?: readonly CommandComputationInput[];
     workflowEvidenceBinding?: SkillWorkflowEvidenceBinding;
   }): Promise<void> {
     const args = this.resolveCommandArgumentAliases(input.args);
@@ -1650,7 +1660,8 @@ export class ComputerExecutor {
         }
       }
     }
-    await this.captureCommandComputationInputs(input.computationInputs ?? []);
+    await this.captureCommandInputs(input.computationInputs ?? []);
+    await this.captureCommandInputs(input.workflowEvidenceInputs ?? []);
   }
 
   private async runCommandAfterPreflight(input: {
@@ -1659,6 +1670,7 @@ export class ComputerExecutor {
     cwd: string;
     timeoutMs: number;
     computationInputs?: readonly CommandComputationInput[];
+    workflowEvidenceInputs?: readonly CommandComputationInput[];
     outputBindings?: readonly { readonly targetId: string; readonly path: string }[];
     workflowEvidenceBinding?: SkillWorkflowEvidenceBinding;
     signal?: AbortSignal;
@@ -1678,6 +1690,8 @@ export class ComputerExecutor {
     evidenceReceipt?: Record<string, unknown>;
     computationReceipt?: Record<string, unknown>;
     workflowEvidenceReceipt?: Record<string, unknown>;
+    workflowEvidenceError?: string;
+    workflowEvidenceFailure?: WorkflowEvidenceFailure;
     computationEvidenceError?: string;
     computationEvidenceFailure?: CommandComputationFailure;
     computationObservation?: Record<string, unknown>;
@@ -1691,7 +1705,8 @@ export class ComputerExecutor {
   }> {
     const cwdResolution = await this.resolveCommandCwd(input.cwd);
     const args = this.resolveCommandArgumentAliases(input.args);
-    const computationInputs = await this.captureCommandComputationInputs(input.computationInputs ?? []);
+    const computationInputs = await this.captureCommandInputs(input.computationInputs ?? []);
+    const workflowEvidenceInputs = await this.captureCommandInputs(input.workflowEvidenceInputs ?? []);
     const cwd = cwdResolution.path;
     const launch = this.commandSandbox === undefined ? undefined : await sandboxCommand({
       command: this.executableAliases.get(input.command) ?? input.command, args,
@@ -1735,7 +1750,7 @@ export class ComputerExecutor {
       });
       const workflowEvidence = await this.bindSkillWorkflowEvidence({
         binding: input.workflowEvidenceBinding,
-        inputs: computationInputs,
+        inputs: workflowEvidenceInputs,
         command: input.command,
         args: input.args,
         exitCode: timedOut || cancelled ? null : exitCode,
@@ -1775,7 +1790,9 @@ export class ComputerExecutor {
         ...(computationEvidence.error === undefined ? {} : { computationEvidenceError: computationEvidence.error }),
         ...(computationEvidence.failure === undefined ? {} : { computationEvidenceFailure: computationEvidence.failure }),
         ...(computationEvidence.observation === undefined ? {} : { computationObservation: computationEvidence.observation }),
-        ...(workflowEvidence === undefined ? {} : { workflowEvidenceReceipt: workflowEvidence }),
+        ...(workflowEvidence.receipt === undefined ? {} : { workflowEvidenceReceipt: workflowEvidence.receipt }),
+        ...(workflowEvidence.error === undefined ? {} : { workflowEvidenceError: workflowEvidence.error }),
+        ...(workflowEvidence.failure === undefined ? {} : { workflowEvidenceFailure: workflowEvidence.failure }),
       } as const;
     };
     // A host transport cannot bypass an explicitly configured OS sandbox.
@@ -1871,14 +1888,32 @@ export class ComputerExecutor {
     });
   }
 
-  private async captureCommandComputationInputs(
+  /** Captures only explicit authorized files; independent of computation envelopes. */
+  async captureInputDependencies(paths: readonly (string | ObservationInputReference)[]): Promise<readonly { path: string; sha256: string; bytes: number; captureFence: string; selection?: ObservationInputReference["selection"] }[]> {
+    return Promise.all(paths.map(async reference => {
+      const { path, selection } = typeof reference === "string" ? { path: reference, selection: undefined } : reference;
+      const resolved = await this.resolveReadablePath(commandEvidencePath(path));
+      const before = await fs.stat(resolved.absolutePath, { bigint: true });
+      if (!before.isFile()) throw badRequest(`immutable observation input must be a file: ${path}`);
+      const fence = (stat: typeof before) => [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+      const selected = selection === undefined ? undefined : selectObservationText(await fs.readFile(resolved.absolutePath, "utf8"), selection);
+      if (selection !== undefined && selected === undefined) throw badRequest(`Observation dependency selection is absent: ${path}`);
+      const sha256 = selected === undefined ? await sha256File(resolved.absolutePath) : createHash("sha256").update(selected).digest("hex");
+      const after = await fs.stat(resolved.absolutePath, { bigint: true });
+      if (fence(before) !== fence(after)) throw badRequest(`Observation input changed while being captured: ${path}`);
+      return { path: resolved.workspacePath, sha256, bytes: selected === undefined ? Number(after.size) : Buffer.byteLength(selected),
+        captureFence: fence(after), ...(selection === undefined ? {} : { selection }) };
+    }));
+  }
+
+  private async captureCommandInputs(
     inputs: readonly CommandComputationInput[],
   ): Promise<readonly CapturedCommandComputationInput[]> {
     const captured: CapturedCommandComputationInput[] = [];
     for (const input of inputs) {
       const resolved = await this.resolveReadablePath(commandEvidencePath(input.path));
       const stat = await fs.stat(resolved.absolutePath);
-      if (!stat.isFile()) throw badRequest(`computation input must be a file: ${input.path}`);
+      if (!stat.isFile()) throw badRequest(`immutable command input must be a file: ${input.path}`);
       const sha256 = await sha256File(resolved.absolutePath);
       captured.push({ path: resolved.workspacePath, sha256, bytes: stat.size });
     }
@@ -2002,14 +2037,21 @@ export class ComputerExecutor {
     readonly truncated: boolean;
     readonly stdout: string;
     readonly stdoutRef?: CommandOutputReference;
-  }): Promise<Record<string, unknown> | undefined> {
-    if (input.binding === undefined || input.exitCode !== 0 || input.signal !== null || input.truncated) return undefined;
+  }): Promise<{ readonly receipt?: Record<string, unknown>; readonly error?: string; readonly failure?: WorkflowEvidenceFailure }> {
+    if (input.binding === undefined || input.exitCode !== 0 || input.signal !== null || input.truncated) return {};
+    const changedPaths: string[] = [];
     for (const source of input.inputs) {
-      const resolved = await this.resolveReadablePath(source.path);
-      if (await sha256File(resolved.absolutePath) !== source.sha256) return undefined;
+      const currentSha256 = await this.resolveReadablePath(source.path)
+        .then(resolved => sha256File(resolved.absolutePath))
+        .catch(() => undefined);
+      if (currentSha256 !== source.sha256) changedPaths.push(source.path);
     }
+    if (changedPaths.length > 0) return {
+      error: `Workflow evidence input changed during command execution: ${changedPaths.join(", ")}. The operation may have succeeded, but Runtime cannot publish trusted workflow provenance for the captured source bytes.`,
+      failure: { kind: "input_changed", remedy: "repair_workflow_evidence", sourcePaths: changedPaths },
+    };
     const reported = extractStdoutEvidenceReceipt(input.stdout);
-    if (reported === undefined) return undefined;
+    if (reported === undefined) return {};
     const reportedKinds = runtimeEvidenceKindArrays(reported);
     const declared = new Set(input.binding.producesEvidenceKinds);
     const evidenceKinds = {
@@ -2017,7 +2059,7 @@ export class ComputerExecutor {
       caveated: reportedKinds.caveated.filter(kind => declared.has(kind)),
       failed: reportedKinds.failed.filter(kind => declared.has(kind)),
     };
-    if (Object.values(evidenceKinds).every(kinds => kinds.length === 0)) return undefined;
+    if (Object.values(evidenceKinds).every(kinds => kinds.length === 0)) return {};
     const output = {
       stream: "stdout",
       sha256: createHash("sha256").update(input.stdout).digest("hex"),
@@ -2025,7 +2067,7 @@ export class ComputerExecutor {
       ...(input.stdoutRef === undefined ? {} : { path: input.stdoutRef.path }),
     };
     const material = JSON.stringify({ binding: input.binding, inputs: input.inputs, output, command: input.command, args: input.args });
-    return {
+    return { receipt: {
       schema: "agentloop.skillWorkflowEvidenceReceipt/v1",
       receiptId: createHash("sha256").update(material).digest("hex"),
       sourceType: "skill_workflow_action",
@@ -2039,7 +2081,7 @@ export class ComputerExecutor {
       output,
       evidenceKinds,
       ...(Array.isArray(reported.caveats) ? { caveats: reported.caveats } : {}),
-    };
+    } };
   }
 
   /** Store an audit copy without changing the canonical Tool Result's streams. */
@@ -3133,3 +3175,4 @@ async function physicalFileIdentity(path: string): Promise<{ sha256: string; byt
   if (textReadable) { try { decoder.decode(); } catch { textReadable = false; } }
   return { sha256: hash.digest("hex"), bytes, textReadable };
 }
+import { selectObservationText, type ObservationInputReference } from "../runtime/observation-identity.ts";

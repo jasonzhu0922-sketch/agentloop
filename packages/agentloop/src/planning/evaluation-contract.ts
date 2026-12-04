@@ -130,6 +130,17 @@ export function evaluateArtifactRequirement(contract: GoalEvaluationContract, cr
         && artifact.versionId === binding.versionId && artifact.bytes === binding.bytes)) {
         outcomes.push({ status: "unverified", reason: "stale_evidence", detail: `${target.id}: candidate does not claim the current artifact version` }); continue;
       }
+      const registration = evidence.toolCalls.find(call => !call.isError && call.toolName === "register_artifacts"
+        && runtimeEvidenceRecordsFromToolResult(call.result).some(record => record.schema === "agentloop.artifactRegistration/v1"
+          && Array.isArray(record.artifacts) && record.artifacts.some(artifact => artifact.path === binding.path
+            && artifact.sha256 === binding.sha256 && artifact.bytes === binding.bytes && artifact.registration?.status === "registered")));
+      if (registration && requirement.checks.every(check => ["artifact_path", "artifact_non_empty", "artifact_integrity", "artifact_readable"].includes(check))) {
+        refs.add(registration.resultRef?.resultId ?? registration.toolCallId);
+        for (const check of requirement.checks) outcomes.push(check === "artifact_non_empty" && binding.bytes === 0
+          ? { status: "conflict", reason: "observed_violation", detail: `${target.id}: requested non-empty content is empty` }
+          : { status: "satisfied", detail: `${target.id}: ${check} established by immutable file registration` });
+        continue;
+      }
       const receipts = evidence.toolCalls.flatMap(call => call.isError || call.toolName !== "verify_artifact_acceptance"
         || (!(call.admittedEvidenceKinds?.length) && call.resultRef?.schema !== "agentloop.resultRef/v1") ? [] : runtimeEvidenceRecordsFromToolResult(call.result)
           .filter(record => record.schema === "agentloop.artifactAcceptance/v1" && record.evaluationContractDigest === contract.digest
@@ -165,9 +176,11 @@ export function evaluateArtifactRequirement(contract: GoalEvaluationContract, cr
     rationale: outcomes.map(outcome => outcome.detail).join("; "), evidenceRefs: [...refs] };
 }
 
-export async function assertCurrentArtifactBytes(contract: GoalEvaluationContract, evidence: StepEvidence, executor: Pick<ComputerExecutor, "inspectFile">): Promise<void> {
+export async function assertCurrentArtifactBytes(contract: GoalEvaluationContract, evidence: StepEvidence, executor: Pick<ComputerExecutor, "inspectFile">,
+  registeredSnapshot?: (artifact: import("../runtime/contracts.ts").RuntimeDeliveryArtifact) => Promise<boolean>): Promise<void> {
   const artifacts = evidence.deliveryCandidate?.deliveryClaims.flatMap(claim => claim.artifacts ?? (claim.artifact === undefined ? [] : [claim.artifact])) ?? [];
   for (const artifact of artifacts) {
+    if (artifact.registrationToolCallId && await registeredSnapshot?.(artifact)) continue;
     const inspected = await executor.inspectFile(artifact.path).catch(() => undefined);
     if (inspected === undefined || inspected.sha256 !== artifact.sha256 || inspected.bytes !== artifact.bytes) {
       throw new AppError("ASSESSMENT_ERROR", `Artifact changed after assessment: ${artifact.path}`, 409, { reason: "stale_evidence", evaluationContractDigest: contract.digest });
