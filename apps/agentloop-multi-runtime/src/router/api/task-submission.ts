@@ -11,12 +11,14 @@ export interface RouterAttachmentBroker {
 
 /** Authenticated task construction. Browser input becomes a Router-neutral dispatch contract here. */
 export async function taskFromRequest(
-  body: unknown, principal: Principal, attachments: RouterAttachmentBroker | undefined, requireV2 = false,
+  body: unknown, principal: Principal, attachments: RouterAttachmentBroker | undefined, requireV2: boolean | "v3" = false,
 ): Promise<SubmitConversationTask> {
   const value = record(body, "request body");
-  if (requireV2 && value.schema !== "agentloop.task/v2") throw new TypeError("schema must be agentloop.task/v2");
+  if (requireV2 === "v3" && (value.schema !== "agentloop.task/v3" || typeof value.agentId !== "string" || !value.agentId)) throw new TypeError("agentloop.task/v3 requires agentId");
+  if (requireV2 !== "v3" && value.agentId !== undefined && value.agentId !== "general-agent") throw new TypeError("business agents require agentloop.task/v3");
+  if (requireV2 === true && value.schema !== "agentloop.task/v2") throw new TypeError("schema must be agentloop.task/v2");
   if (requireV2 && (value.executionTarget === undefined || value.dataPolicy === undefined)) throw new TypeError("agentloop.task/v2 requires executionTarget and dataPolicy");
-  for (const field of ["tenantId", "ownerUserId", "userId"]) if (Object.hasOwn(value, field)) throw new TypeError(`${field} is derived from the authenticated session`);
+  for (const field of ["tenantId", "ownerUserId", "userId", "releaseId", "storageDomainId", "binding", "subject", "authorization"]) if (Object.hasOwn(value, field)) throw new TypeError(`${field} is derived from the authenticated session`);
   if (Object.hasOwn(value, "visibleDirectories")) throw new TypeError("visibleDirectories are disabled for the cloud multi-runtime application");
   if (Object.hasOwn(value, "conversationIntent")) throw new TypeError("conversationIntent is Runtime-owned and cannot be supplied by callers");
   if (Object.hasOwn(value, "resourceRefs")) throw new TypeError("resourceRefs are Router-owned; submit attachmentIds instead");
@@ -32,12 +34,12 @@ export async function taskFromRequest(
   const conversationId = stringValue(value.conversationId, "conversationId");
   const resourceRefs = await (attachments?.resolveForTask({ ...identity, conversationId, attachmentIds }) ?? []);
   return {
-    ...identity, conversationId, clientMessageId: stringValue(value.clientMessageId, "clientMessageId"), input: stringValue(value.input, "input"), executionTarget, dataPolicy,
+    ...identity, agentId: requireV2 === "v3" ? stringValue(value.agentId, "agentId") : "general-agent", conversationId, clientMessageId: stringValue(value.clientMessageId, "clientMessageId"), input: stringValue(value.input, "input"), executionTarget, dataPolicy,
     ...(value.requestedRuntimeId === undefined ? {} : { requestedRuntimeId: stringValue(value.requestedRuntimeId, "requestedRuntimeId") }),
     ...(value.requestedProfile === undefined ? {} : { requestedProfile: value.requestedProfile as SubmitConversationTask["requestedProfile"] }),
     ...(value.requiredCapabilities === undefined ? {} : { requiredCapabilities: stringArray(value.requiredCapabilities, "requiredCapabilities") }),
     ...(value.requestedModelKey === undefined ? {} : { requestedModelKey: stringValue(value.requestedModelKey, "requestedModelKey") }),
-    allowDangerousTools: value.allowDangerousTools !== false, resourceRefs,
+    allowDangerousTools: false, resourceRefs,
   };
 }
 

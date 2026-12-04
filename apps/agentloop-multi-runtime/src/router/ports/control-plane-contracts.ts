@@ -119,6 +119,7 @@ export interface ControlPlaneRepository {
   markDispatchFailure(assignmentId: string, failure: DispatchFailure, now?: number): Promise<void>;
   createContinuationAssignment(parentAssignmentId: string, remoteRunId: string, now?: number): Promise<StoredAssignment>;
   observeRun(assignmentId: string, run: RuntimeRunStatus, now?: number): Promise<void>;
+  authorizeAssignment?(id: string, tenantId: string, userId: string): Promise<StoredAssignment | undefined>;
   assignment(id: string): Promise<StoredAssignment | undefined>;
   unsettledAssignments(afterId: string, limit: number): Promise<readonly StoredAssignment[]>;
 }

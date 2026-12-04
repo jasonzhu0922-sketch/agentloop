@@ -1,3 +1,4 @@
+import type { AgentExecutionBinding } from "../platform/contracts.ts";
 export type RuntimeProfile = "general" | "artifact";
 export type RuntimeStatus = "ready" | "draining" | "offline";
 export type RuntimeKind = "cloud" | "local";
@@ -42,8 +43,7 @@ export interface ConversationAttachmentSnapshot {
   readonly byteSize: number;
 }
 
-export interface RuntimeDispatchEnvelope {
-  readonly schema: "agentloop.runtimeDispatch/v1";
+interface RuntimeDispatchBase {
   readonly assignmentId: string;
   readonly dispatchKey: string;
   readonly subject: { readonly tenantId: string; readonly userId: string };
@@ -57,6 +57,12 @@ export interface RuntimeDispatchEnvelope {
   readonly allowDangerousTools: boolean;
   readonly resourceRefs: readonly PortableResourceRef[];
 }
+
+/** v1 is an explicit general-agent adapter; v2 requires complete execution ownership. */
+export type RuntimeDispatchEnvelope = RuntimeDispatchBase & (
+  | { readonly schema: "agentloop.runtimeDispatch/v1"; readonly binding?: never }
+  | { readonly schema: "agentloop.runtimeDispatch/v2"; readonly binding: AgentExecutionBinding }
+);
 
 export interface FinalTurnSummary {
   readonly assignmentId: string;
@@ -289,6 +295,8 @@ export interface RouterIntegrationResult {
 }
 
 export interface SubmitConversationTask {
+  /** v3 user protocol supplies only agentId; Release and storage domain are server-owned. */
+  readonly agentId?: string;
   readonly tenantId: string;
   readonly ownerUserId: string;
   readonly conversationId: string;
@@ -306,6 +314,7 @@ export interface SubmitConversationTask {
 }
 
 export interface RuntimeAssignment {
+  readonly binding?: AgentExecutionBinding;
   readonly id: string;
   readonly runtimeId: string;
   readonly dispatchKey: string;

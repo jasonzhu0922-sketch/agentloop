@@ -52,6 +52,11 @@ export class RouterService {
     this.onDispatchFailure = input.onDispatchFailure;
   }
 
+  async authorizeAssignment(id: string, tenantId: string, userId: string): Promise<boolean> {
+    if (!this.store.authorizeAssignment) throw new Error("persistent_authorization_not_configured");
+    return (await this.store.authorizeAssignment(id, tenantId, userId)) !== undefined;
+  }
+
   async submit(task: SubmitConversationTask): Promise<StoredAssignment> {
     assertCloudTask(task);
     let assignment = await this.store.reserve(task, {
@@ -431,7 +436,7 @@ function stringValue(value: unknown): string | undefined {
 
 function toEnvelope(task: SubmitConversationTask, assignment: StoredAssignment): RuntimeDispatchEnvelope {
   return {
-    schema: "agentloop.runtimeDispatch/v1",
+    ...(assignment.binding ? { schema: "agentloop.runtimeDispatch/v2" as const, binding: assignment.binding } : { schema: "agentloop.runtimeDispatch/v1" as const }),
     assignmentId: assignment.id,
     dispatchKey: assignment.dispatchKey,
     subject: { tenantId: task.tenantId, userId: task.ownerUserId },

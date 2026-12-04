@@ -9,6 +9,7 @@ import { identityFromRequest, taskFromRequest, type RouterAttachmentBroker } fro
 export { taskFromRequest } from "./task-submission.ts";
 
 interface RouterTaskApi {
+  authorizeAssignment?(id: string, tenantId: string, userId: string): Promise<boolean>;
   inputMessages?(id: string): Promise<readonly RuntimeRunInputMessage[]>;
   submitInput?(id: string, input: { requestId: string; text: string }): Promise<RuntimeRunInputMessage>;
 
@@ -179,6 +180,16 @@ export function createRouterHttpServer(router: RouterTaskApi, options: {
         });
         return json(response, 204, undefined);
       }
+      // Check persisted ownership/current policy before any Host request, including recovery and SSE.
+      const protectedAssignment = url.pathname.match(/^\/v1\/assignments\/([^/]+)(?:\/|$)/);
+      if (protectedAssignment) {
+        if (!router.authorizeAssignment) return json(response, 503, { error: "persistent_authorization_not_configured" });
+        if (!await router.authorizeAssignment(decodeURIComponent(protectedAssignment[1]), principal!.tenantId, principal!.userId)) return json(response, 404, { error: "assignment_not_found" });
+      }
+      if (request.method === "POST" && url.pathname === "/v3/tasks") {
+        const task = await taskFromRequest(await readJson(request), principal!, options.attachments, "v3");
+        return json(response, 202, { assignment: await router.submit(task) });
+      }
       if (request.method === "POST" && url.pathname === "/v1/tasks") {
         const body = await readJson(request);
         const task = await taskFromRequest(body, principal!, options.attachments, false);
@@ -336,7 +347,11 @@ export function createRouterHttpServer(router: RouterTaskApi, options: {
         if (initial === undefined || initial.assignment.tenantId !== identity.tenantId || initial.assignment.ownerUserId !== identity.ownerUserId) {
           return json(response, 404, { error: "assignment_not_found" });
         }
-        return streamEvents(request, response, bindRouterEvents(router), assignmentId, initial.events,
+        return streamEvents(request, response, async (id, afterSeq) => {
+          const current = await options.identity!.authenticate(request.headers.authorization);
+          if (!await router.authorizeAssignment!(id, current.tenantId, current.userId)) return undefined;
+          return router.events!(id, afterSeq);
+        }, assignmentId, initial.events,
           Number(url.searchParams.get("afterSeq") ?? 0), async (id) => (await router.assignment(id))?.run);
       }
       if (request.method === "GET" && latestEventMatch !== null) {

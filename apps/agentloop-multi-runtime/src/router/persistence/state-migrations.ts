@@ -1,3 +1,4 @@
+import { installPlatformSchema } from "../../platform/registry.ts";
 import type { SqlConnection } from "@zhujun/agentloop";
 import { installArtifactCatalogSchema } from "../artifacts/shared-workspace-artifact-catalog.ts";
 import { installAttachmentSchema } from "../attachments/shared-filesystem-attachment-broker.ts";
@@ -111,6 +112,10 @@ const MIGRATIONS: readonly SchemaMigration[] = [{
   apply: async (database) => {
     if (database.dialect === "postgres") await detachPostgresDeviceIdentityForeignKeys(database);
   },
+}, {
+  id: "router/0008_agent_platform_bindings",
+  definition: "platform-records;immutable-task-assignment-session-bindings:v1",
+  apply: installPlatformSchema,
 }];
 
 async function detachPostgresDeviceIdentityForeignKeys(database: SqlConnection): Promise<void> {
