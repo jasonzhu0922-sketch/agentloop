@@ -716,9 +716,21 @@ function parsePlanProposal(value: unknown, canonicalState: CanonicalRunState, cu
   // Parse reference shapes before expansion; malformed model fields remain diagnostics.
   const stepReplacements = record.stepReplacements === undefined ? undefined : parseStepReplacements(record.stepReplacements);
   const basePlanVersion = record.basePlanVersion === undefined ? undefined : parsePlanVersion(record.basePlanVersion);
-  if (currentPlan !== undefined) record = inheritRecoveryContracts({ ...record, stepReplacements, basePlanVersion,
-    steps: record.steps as Record<string, unknown>[] }, currentPlan);
-  const steps = (record.steps as unknown[]).map((step, index) => parseStep(step, index, canonicalState, currentPlan, trusted));
+  // Bind model basis metadata once before comparing it with persisted authority.
+  // A model omission of Runtime-owned provenance is not a semantic difference;
+  // an explicitly supplied forged provenance field is still rejected here.
+  const preparedFacts = new Map<string, NonNullable<PlanStepProposal["requiredFacts"]>>();
+  const preparedSteps = (record.steps as Record<string, unknown>[]).map(step => {
+    if (step.requiredFacts === undefined) return step;
+    const preserved = trusted?.steps.find(original => original.requiredFacts !== undefined
+      && observationHash(original.requiredFacts) === observationHash(step.requiredFacts));
+    const facts = preserved?.requiredFacts ?? parseRecoveryRequiredFacts(step.requiredFacts, canonicalState);
+    preparedFacts.set(String(step.id), facts!);
+    return { ...step, requiredFacts: facts };
+  });
+  record = currentPlan === undefined ? { ...record, steps: preparedSteps }
+    : inheritRecoveryContracts({ ...record, stepReplacements, basePlanVersion, steps: preparedSteps }, currentPlan);
+  const steps = (record.steps as Record<string, unknown>[]).map((step, index) => parseStep(step, index, canonicalState, currentPlan, trusted, preparedFacts.get(String(step.id))));
   for (const id of retainedStepIds) {
     if (!currentPlan?.steps.some(step => step.id === id && step.retiredAt === undefined)) throw badRequest(`Cannot retain unknown or retired Step ${id}`);
   }
@@ -766,7 +778,7 @@ function parseStepReplacements(value: unknown): NonNullable<PlanProposal["stepRe
   });
 }
 
-function parseStep(value: unknown, index: number, canonicalState: CanonicalRunState, currentPlan?: RecoveryPlannerInput["plan"], trusted?: PlanProposal): PlanStepProposal {
+function parseStep(value: unknown, index: number, canonicalState: CanonicalRunState, currentPlan?: RecoveryPlannerInput["plan"], trusted?: PlanProposal, preparedFacts?: PlanStepProposal["requiredFacts"]): PlanStepProposal {
   const record = requireRecord(value, `planRevision.steps[${index}]`);
   if (!Array.isArray(record.targetIds)) {
     throw badRequest(`planRevision.steps[${index}].targetIds must be an array; use [] for a prerequisite that owns no canonical target`);
@@ -821,7 +833,9 @@ function parseStep(value: unknown, index: number, canonicalState: CanonicalRunSt
     ...(record.requiredFacts === undefined ? {} : { requiredFacts: (() => {
       const preserved = [...(trusted?.steps ?? []), ...(currentPlan?.steps ?? [])].find(step => step.requiredFacts !== undefined
         && observationHash(step.requiredFacts) === observationHash(record.requiredFacts));
-      return preserved === undefined ? parseRecoveryRequiredFacts(record.requiredFacts, canonicalState) : structuredClone(preserved.requiredFacts);
+      if (preserved !== undefined) return structuredClone(preserved.requiredFacts);
+      if (preparedFacts !== undefined && observationHash(preparedFacts) === observationHash(record.requiredFacts)) return preparedFacts;
+      return parseRecoveryRequiredFacts(record.requiredFacts, canonicalState);
     })() }),
     ...(record.evidenceContract === undefined ? {} : { evidenceContract: (() => {
       const original = currentPlan?.steps.find(step => observationHash(step.evidenceContract) === observationHash(record.evidenceContract));

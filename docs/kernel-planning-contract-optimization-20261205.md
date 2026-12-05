@@ -40,3 +40,9 @@
 模型输入升级为 `agentloop.outcomePlan/v3`：每个 leaf 只提交 `skillBindings:[{skillId,role,reason}]`，不再同时填顶层 selectedSkillRoles 和 leaf.skillIds。Runtime 从实际叶绑定编译既有 v2 PlanProposal 的 selectedSkillIds / selectedSkillRoles / steps[].skillIds；保留同 Skill 的不同角色，不把候选表当选择。schema、固定规则和动态 planning_context 使用同一 v3 标识。
 
 旧 v2 模型提案、无 schema 的旧输入、Host 固定计划、持久化 ExecutionPlan/历史数据仍使用原接口。混填 v2/v3 字段明确拒绝。用户指定 Skill 的原准入仍要求实际步骤绑定；格式本身只参与能力候选，不成为指定 Skill；未绑定的旧 v2 汇总仍拒绝，不自动删除。Data Agent 固定问数 Planner 没有改动，多 Skill 模型规划仍保留。planning*.test.ts 共 27 项通过，涵盖 v2/v3 迁移、候选未选、必选能力不能省略和 native PDF 路径。
+
+## 全量回归新增断点的兼容修复
+
+原有 `goal-loop-contract` 暴露一个次序问题：旧完整提案的 requiredFacts 只含模型 basis metadata，而权威定义还含 Runtime 绑定的 intentId/requirement。现在先按原规则校验并绑定模型 facts，再进入同一契约差异校验；不把 provenance 缺省当作业务变化，也不接受模型伪造 provenance。对应旧消费回归和新 schema 读取路径已通过。历史新目标/refresh/scopeChanges 也成为输入继承链的停止边界，避免重做新范围时绕回更早的旧 Result。
+
+最终标准套件与 `950a1fe` 基线对照：unit 609 项，590 通过、19 失败；kernel 1123 项，1086 通过、35 失败、2 跳过。本轮没有新增失败名称。基线分别 19 / 37 个失败；基线多出的两项 Redis 失败没有归因为本次收益。现存失败主要包括既有 Assessment/HIL/历史 Result 场景、时钟/产物评估预期、worktree 中未携带的自定义 Skill；详细名单见实验记录 JSON。仍不能宣称全量通过。

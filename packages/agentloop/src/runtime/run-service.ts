@@ -10445,7 +10445,7 @@ function inheritedResultForRun(
   while (currentRunId !== undefined && !seen.has(currentRunId)) {
     seen.add(currentRunId);
     const intent = intents.get(currentRunId);
-    if (intent?.inputMode === "refresh_sources" || intent?.scopeChanges?.length) return undefined;
+    if (intent?.relation === "new_goal" || intent?.inputMode === "refresh_sources" || intent?.scopeChanges?.length) return undefined;
     if (intent?.targetResult !== undefined) return workset?.resultCards?.some(card => card.result.resultId === intent.targetResult!.resultId) ? intent.targetResult : undefined;
     currentRunId = intent?.targetRunId;
   }

@@ -1156,14 +1156,14 @@ test("Recovery resubmits explicit ownership and downstream fact provenance throu
       limits: { contextWindowTokens: 40_000, maxOutputTokens: 4_096 },
       complete: async (request) => {
         const schema = request.tools[0]!.inputSchema as any;
-        const stepSchema = schema.properties.planRevision.properties.steps.items;
+        const stepSchema = schema.properties.planRevision.properties.steps.items.oneOf.find((variant: any) => variant.properties.contractMode.const === "define");
         assert.ok(stepSchema.required.includes("targetIds"));
         assert.ok(stepSchema.required.includes("dependencies"));
         assert.ok(stepSchema.properties.requiredFacts.items.required.includes("basis"));
         assert.equal(Object.hasOwn(stepSchema.properties.requiredFacts.items.properties.basis.properties, "requirement"), false);
         assert.equal(Object.hasOwn(stepSchema.properties.successCriteria.items.properties.basis.properties, "requirement"), false);
         assert.match(request.systemPrompt, /executionBinding.targetIds/);
-        assert.match(request.systemPrompt, /steps contains only new Step definitions/);
+        assert.match(request.systemPrompt, /contractMode=inherit_replacement/);
         const context = JSON.parse(request.runtimeContext!.content);
         assert.deepEqual(context.currentPlan.steps.map((step: any) => step.executionBinding.targetIds), [[], ["webpage-summary"]]);
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "correct-contract", name: "submit_recovery_decision", arguments: {
@@ -1201,7 +1201,7 @@ test("Recovery resubmits explicit ownership and downstream fact provenance throu
     try { decision = await recovery.decide(input); }
     catch (error) {
       if (binding === "explicit") throw error;
-      assert.match(String(error), /changes an admitted definition|canonical targets|canonical delivery targets|unknown.*target|canonical intent|execution method/i);
+      assert.match(String(error), /changes an admitted definition|explicit criterionChanges|changes requiredFacts|changes targetIds|canonical targets|canonical delivery targets|unknown.*target|canonical intent|execution method/i);
       continue;
     }
     const readmit = () => admitPlan({ ...fixture.task, proposal: decision.planRevision!, availableToolNames: new Set(fixture.task.availableToolNames) });
