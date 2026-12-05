@@ -1,3 +1,4 @@
+import { readBoundedJson } from "../../shared/http-json.ts";
 import type { RuntimeRunInputMessage } from "../../shared/contracts.ts";
 import { createServer, type Server } from "node:http";
 import { assertUploadedSourceContent } from "@zhujun/agentloop";
@@ -72,6 +73,7 @@ interface RouterTaskApi {
 export function createRouterHttpServer(router: RouterTaskApi, options: {
   readonly platformAdmin?: (principal: Principal, method: string | undefined, path: string, body?: unknown) => Promise<unknown>;
   readonly authorizeConversation?: (tenantId: string, userId: string, conversationId: string, agentId?: string, bind?: boolean) => Promise<unknown>;
+  readonly moduleAccess?: (body: unknown, authorization: string | undefined) => Promise<unknown>;
   readonly authorizeRuntime?: (runtimeId: string, authorization: string | undefined, binding: unknown) => void | Promise<void>;
   readonly authorizeRuntimeDispatch?: (envelope: RuntimeDispatchEnvelope, authorization: string | undefined) => Promise<void>;
   readonly authorizeRuntimeAttachment?: (id: string, authorization: string | undefined, binding: string | undefined) => Promise<void>;
@@ -112,6 +114,10 @@ export function createRouterHttpServer(router: RouterTaskApi, options: {
         return json(response, 200, { user: { id: principal!.userId, email: principal!.email }, tenant: { id: principal!.tenantId } });
       }
       if (request.method === "GET" && url.pathname === "/v1/agents") return json(response, 200, { agents: await router.agents?.(principal!.tenantId, principal!.userId) ?? [] });
+      if (request.method === "POST" && url.pathname === "/v1/internal/module-access") {
+        if (!options.moduleAccess) return json(response, 503, { error: "module_access_unavailable" });
+        return json(response, 200, await options.moduleAccess(await readJson(request), request.headers.authorization));
+      }
       if (request.method === "POST" && url.pathname === "/v1/internal/agent-authorization") {
         if (!options.authorizeRuntimeDispatch) return json(response, 503, { error: "platform_authorization_unavailable" });
         await options.authorizeRuntimeDispatch(await readJson(request) as RuntimeDispatchEnvelope, request.headers.authorization);
@@ -411,9 +417,7 @@ export function createRouterHttpServer(router: RouterTaskApi, options: {
 }
 
 async function readJson(request: import("node:http").IncomingMessage): Promise<unknown> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of request) chunks.push(Buffer.from(chunk));
-  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  return readBoundedJson(request, 36 * 1024 * 1024);
 }
 
 function sessionResponse(session: import("../identity/service.ts").IdentitySession) {

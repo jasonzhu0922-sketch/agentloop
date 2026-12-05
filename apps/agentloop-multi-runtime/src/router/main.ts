@@ -1,3 +1,4 @@
+import { IsolatedArtifactCatalog } from "./artifacts/isolated-artifact-catalog.ts";
 import { platformAdminRequest } from "../platform/admin-api.ts";
 import { readPlatformConfig, registerPlatformConfig } from "../platform/deployment-config.ts";
 import { AgentRegistry } from "../platform/registry.ts";
@@ -77,7 +78,12 @@ const router = new RouterService({
   },
   heartbeatTtlMs: positiveInteger(process.env.RUNTIME_HEARTBEAT_TTL_MS, 15_000),
   reservationTtlMs: positiveInteger(process.env.RUNTIME_RESERVATION_TTL_MS, 30_000),
-  artifactsCatalog,
+  artifactsCatalog: new IsolatedArtifactCatalog({ registry, store, root: resolve(appRoot, process.env.PLATFORM_ARTIFACT_ARCHIVE_ROOT ?? "./data/platform-artifact-archive"), legacy: artifactsCatalog,
+    endpoint: assignment => {
+      const deployment = deployments.find(d => d.runtimeId === assignment.runtimeId); const token = deployment ? process.env[deployment.serviceTokenEnv] : runtimeDispatchToken;
+      if (!token) throw new PlatformError("service_identity_unavailable", 503);
+      return new HttpRuntimeControl(assignment.runtimeEndpoint, `Bearer ${token}`, assignment.binding ? controlBinding({ schema: "agentloop.runtimeDispatch/v2", binding: assignment.binding, assignmentId: assignment.controlAssignmentId ?? assignment.id, dispatchKey: assignment.controlDispatchKey ?? assignment.dispatchKey, subject: { tenantId: assignment.tenantId, userId: assignment.ownerUserId }, conversationId: assignment.conversationId }) : undefined);
+    } }),
   onDispatchFailure: (event) => process.stderr.write(`${JSON.stringify({ event: "router.dispatch_failed", ...event })}\n`),
 });
 // Attachment metadata is shared with every Router through the state database;
@@ -89,13 +95,19 @@ const server = createRouterHttpServer(router, {
   attachments,
   runtimeAttachmentToken,
   runtimeDispatchToken,
-  platformAdmin: (principal, method, path, body) => platformAdminRequest(registry, principal, JSON.parse(process.env.PLATFORM_ADMIN_SUBJECTS ?? "[]"), method, path, body),
+  platformAdmin: (principal, method, path, body) => platformAdminRequest(registry, principal, JSON.parse(process.env.PLATFORM_ADMIN_SUBJECTS ?? "[]"), method, path, body, async (agentId, releaseId) => { for (const deployment of deployments.filter(d => d.agentId === agentId && d.releaseId === releaseId)) if (await store.deploymentReady(deployment.runtimeId)) return true; return false; }),
   authorizeConversation: (tenant, user, conversation, agent, bind) => bind ? store.bindUploadSession(tenant, user, conversation, agent ?? "general-agent") : store.authorizeConversation(tenant, user, conversation, agent),
   authorizeRuntime: (runtimeId, authorization, binding) => {
     const deployment = authenticateRuntime(runtimeId, authorization);
     if (deployment && canonicalJson({ ...executionScope(deployment), runtimeId: deployment.runtimeId, protocolVersion: 2 }) !== canonicalJson(binding)) throw new PlatformError("heartbeat_binding_mismatch", 403);
   },
   authorizeRuntimeDispatch: authorizeEnvelope,
+  moduleAccess: async (body, authorization) => {
+    const request = body as { runtimeId: string; subject: { tenantId: string; userId: string } };
+    const deployment = authenticateRuntime(request.runtimeId, authorization);
+    if (!deployment || !request.subject?.tenantId || !request.subject.userId) throw new PlatformError("module_subject_denied", 403);
+    return await registry.moduleAccess(request.subject.tenantId, request.subject.userId, deployment);
+  },
   authorizeRuntimeAttachment: async (id, authorization, header) => {
     if (!header) { if (platformConfig?.legacyGeneral === false || authorization !== `Bearer ${runtimeAttachmentToken}`) throw new PlatformError("attachment_binding_required", 403); return; }
     const envelope = JSON.parse(Buffer.from(header, "base64url").toString("utf8")) as RuntimeDispatchEnvelope;

@@ -1,7 +1,8 @@
+import { modelPolicyFingerprint } from "../platform/release-policy.ts";
 import { executionScope } from "../platform/contracts.ts";
 import { createAgentRuntime } from "../platform/runtime-factory.ts";
 import { loadAgentHostConfig } from "../platform/deployment-config.ts";
-import { stat } from "node:fs/promises";
+import { stat, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertPromptLayout, colorizeTerminalLogLabel, colorizeTerminalLogLine, createStepExecutionStrategyProfile, createWebTools, DEFAULT_MAX_PLANNING_TURNS, DEFAULT_MAX_STEPS, LlmProviderRegistry, loadOptionalMcpToolsFromConfigFile, MAX_SUPPORTED_PLANNING_TURNS, MAX_SUPPORTED_STEP_TURNS, AppDatabase, openRuntimeState, type RuntimeStateConfig } from "@zhujun/agentloop";
@@ -86,6 +87,13 @@ const stateConfig: RuntimeStateConfig = backend === "sqlite" ? { backend, filena
 const database = new AppDatabase(resolve(appRoot, process.env.RUNTIME_CATALOGUE_FILE ?? `./data/${runtimeId}/catalogue.db`));
 const runtimeState = await openRuntimeState(stateConfig);
 
+const policyFingerprint = modelPolicyFingerprint(JSON.parse(await readFile(providerConfigPath, "utf8")));
+if (agentHostConfig) {
+  const scope = "platform-release-model-policy/v1", id = agentHostConfig.release.releaseId;
+  const prior = (await runtimeState.records.find("runtime_observations", { scope, id }))[0];
+  if (prior && JSON.parse(prior.payload_json).fingerprint !== policyFingerprint) throw new Error("immutable_release_model_policy_changed");
+  if (!prior) await runtimeState.records.insert("runtime_observations", { scope, id, category: "config", created_at: Date.now(), payload_json: JSON.stringify({ fingerprint: policyFingerprint }) });
+}
 let providers = await LlmProviderRegistry.fromConfigFile(providerConfigPath);
 let providerConfigMtimeMs = (await stat(providerConfigPath)).mtimeMs;
 // MCP connections are Host-owned deployment integrations. The Router selects a
@@ -108,6 +116,7 @@ const runtime = await createAgentRuntime({ runtimeId, state: runtimeState, catal
     ...(assessmentMode === undefined ? {} : { assessmentMode }),
     ...(process.env.AGENTLOOP_PROMPT_LAYOUT === undefined ? {} : { promptLayout: process.env.AGENTLOOP_PROMPT_LAYOUT as "legacy" | "stable-prefix-v1" | "history-prefix-v1" }),
     requireExplicitModel: true,
+    ...(process.env.AGENT_TIME_ZONE ? { timeZone: process.env.AGENT_TIME_ZONE } : {}),
     modelFactory: (onRetry, modelKey) => { if (!modelKey) throw new Error("model_required"); return providers.create(modelKey, onRetry); },
     maxPlanningTurns: planningMaxTurns, maxSteps: stepMaxTurns, modelKeys: providers.modelKeys(),
     stepExecutionStrategy, practiceProfileCatalog, tools: [...integrationTools, ...mcpIntegration.tools],
@@ -119,7 +128,11 @@ const runtime = await createAgentRuntime({ runtimeId, state: runtimeState, catal
     timeoutMs: positiveInteger(process.env.RUNTIME_HISTORY_TIMEOUT_MS, 3000), connectionLimit: positiveInteger(process.env.RUNTIME_HISTORY_CONNECTION_LIMIT, 2),
     batchSize: positiveInteger(process.env.RUNTIME_HISTORY_BATCH_SIZE, 100), intervalMs: positiveInteger(process.env.RUNTIME_HISTORY_INTERVAL_MS, 1000),
     retryBaseMs: positiveInteger(process.env.RUNTIME_HISTORY_RETRY_BASE_MS, 1000), retryMaxMs: positiveInteger(process.env.RUNTIME_HISTORY_RETRY_MAX_MS, 60000) } } : {}),
-  ...(agentHostConfig ? { ...agentHostConfig, authorize: async envelope => {
+  ...(agentHostConfig ? { ...agentHostConfig, moduleAccess: async subject => {
+    const response = await fetch(new URL("/v1/internal/module-access", routerUrl), { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${runtimeDispatchToken}` },
+      body: JSON.stringify({ runtimeId, subject }), signal: AbortSignal.timeout(5000) });
+    if (!response.ok) throw new Error("module_access_denied"); return await response.json();
+  }, authorize: async envelope => {
     const response = await fetch(new URL("/v1/internal/agent-authorization", routerUrl), { method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${runtimeDispatchToken}` }, body: JSON.stringify(envelope), signal: AbortSignal.timeout(5000) });
     if (!response.ok) throw new Error("agent_authorization_denied");
@@ -129,6 +142,7 @@ const { runs, ledger: dispatchStore, host: runtimeHost, skillSync: skillDirector
 async function refreshProviderConfiguration(): Promise<LlmProviderRegistry> {
   const currentMtimeMs = (await stat(providerConfigPath)).mtimeMs;
   if (currentMtimeMs === providerConfigMtimeMs) return providers;
+  if (agentHostConfig && modelPolicyFingerprint(JSON.parse(await readFile(providerConfigPath, "utf8"))) !== policyFingerprint) throw new Error("immutable_release_model_policy_changed");
   const next = await LlmProviderRegistry.fromConfigFile(providerConfigPath);
   providers = next;
   providerConfigMtimeMs = currentMtimeMs;
@@ -156,7 +170,7 @@ server.listen(port, host, () => {
     }
   }
 });
-const heartbeatTimer = setInterval(() => { void sendHeartbeat(); }, heartbeatIntervalMs);
+const heartbeatTimer = setInterval(() => { void sendHeartbeat(closing ? "draining" : "ready"); }, heartbeatIntervalMs);
 let reconciliationInFlight = false;
 const reconciliationTimer = setInterval(() => {
   if (reconciliationInFlight) return;
@@ -170,14 +184,21 @@ let closing = false;
 function shutdown(): void {
   if (closing) return;
   closing = true;
-  clearInterval(heartbeatTimer);
-  clearInterval(reconciliationTimer);
   runtime.drain();
   void sendHeartbeat("draining");
-  server.close(() => {
-    void runtime.close().then(() => planTemplateObserver?.close()).then(() => runtimeState.close()).then(() => database.close())
-      .then(() => { process.exitCode = 0; }).catch(error => { process.stderr.write(`Runtime retained: ${String(error)}\n`); process.exitCode = 1; });
-  });
+  // Keep controls/HIL/SSE reachable while draining. Never silently retire paused or recoverable Runs.
+  const drainTimer = setInterval(() => {
+    void runtime.canRetire().then(async ready => {
+      await sendHeartbeat("draining");
+      if (!ready) return;
+      clearInterval(drainTimer); clearInterval(heartbeatTimer); clearInterval(reconciliationTimer);
+      server.close(() => {
+        void runtime.close().then(() => planTemplateObserver?.close()).then(() => runtimeState.close()).then(() => database.close())
+          .then(() => { process.exitCode = 0; }).catch(error => { process.stderr.write(`Runtime retained: ${String(error)}\n`); process.exitCode = 1; });
+      });
+    }).catch(error => process.stderr.write(`Runtime drain check failed: ${String(error)}\n`));
+  }, 1000);
+
 }
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);

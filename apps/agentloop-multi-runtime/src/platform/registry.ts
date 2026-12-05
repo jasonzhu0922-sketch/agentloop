@@ -51,7 +51,7 @@ export class AgentRegistry {
     await this.release(agentId, releaseId);
     await this.db.transaction(async () => {
       const before = await this.get("active", agentId);
-      await this.put("active", agentId, { releaseId, enabled: true });
+      await this.put("active", agentId, { agentId, releaseId, enabled: true });
       await this.audit(actor, "release.activate", agentId, { before, releaseId });
     });
   }
@@ -59,7 +59,7 @@ export class AgentRegistry {
     await this.db.transaction(async () => {
       const prior = await this.get<{ releaseId: string }>("active", agentId);
       if (!prior) throw new PlatformError("unknown_agent", 404);
-      await this.put("active", agentId, { ...prior, enabled: false });
+      await this.put("active", agentId, { ...prior, agentId, enabled: false });
       await this.audit(actor, "agent.disable", agentId, {});
     });
   }
@@ -68,19 +68,26 @@ export class AgentRegistry {
   }
   async grant(grant: AgentGrant, actor: string): Promise<void> {
     assertScope({ ...grant, releaseId: "check" });
+    if (grant.skillNames !== undefined && (!Array.isArray(grant.skillNames) || grant.skillNames.some(name => typeof name !== "string" || !name))) throw new PlatformError("invalid_skill_grant", 400);
     if (!await this.get("manifest", grant.agentId)) throw new PlatformError("unknown_agent", 404);
     await this.db.transaction(async () => {
       await this.put("grant", grantKey(grant.tenantId, grant.userId, grant.agentId), grant);
-      await this.audit(actor, "grant.update", grant.agentId, { tenantId: grant.tenantId, userId: grant.userId, enabled: grant.enabled, storageDomainId: grant.storageDomainId });
+      await this.audit(actor, "grant.update", grant.agentId, { tenantId: grant.tenantId, userId: grant.userId, enabled: grant.enabled, storageDomainId: grant.storageDomainId, skillNames: grant.skillNames ?? [] });
     });
   }
   async authorize(tenantId: string, userId: string, scope: AgentExecutionScope): Promise<void> {
-    if (this.legacyGeneral && canonicalJson(executionScope(scope)) === canonicalJson(LEGACY_GENERAL_SCOPE)) return;
+    if (this.legacyGeneral && canonicalJson(executionScope(scope)) === canonicalJson(LEGACY_GENERAL_SCOPE) && !await this.get("manifest", "general-agent")) return;
     const active = await this.get<{ releaseId: string; enabled: boolean }>("active", scope.agentId);
     const grant = await this.get<AgentGrant>("grant", grantKey(tenantId, userId, scope.agentId));
     if (!active?.enabled || !grant?.enabled || grant.storageDomainId !== scope.storageDomainId) throw new PlatformError("agent_not_authorized", 403);
     await this.release(scope.agentId, scope.releaseId); // Existing sessions may retain a prior immutable Release.
   }
+  async moduleAccess(tenantId: string, userId: string, scope: AgentExecutionScope): Promise<{ skillNames: readonly string[] }> {
+    await this.authorize(tenantId, userId, scope);
+    const grant = await this.get<AgentGrant>("grant", grantKey(tenantId, userId, scope.agentId));
+    return { skillNames: grant?.skillNames ?? [] };
+  }
+
   async resolve(tenantId: string, userId: string, agentId: string): Promise<AgentExecutionScope> {
     if (agentId === "general-agent" && this.legacyGeneral && !await this.get("active", agentId)) return LEGACY_GENERAL_SCOPE;
     const active = await this.get<{ releaseId: string; enabled: boolean }>("active", agentId);
@@ -101,7 +108,7 @@ export class AgentRegistry {
   async setRuntimeState(runtimeId: string, status: "ready" | "draining" | "offline", actor: string): Promise<void> {
     if (!await this.get("deployment", runtimeId)) throw new PlatformError("unknown_runtime", 404);
     if (!["ready", "draining", "offline"].includes(status)) throw new PlatformError("invalid_runtime_status", 400);
-    await this.db.transaction(async () => { await this.put("runtime-state", runtimeId, { status }); await this.audit(actor, "runtime.state", runtimeId, { status }); });
+    await this.db.transaction(async () => { await this.put("runtime-state", runtimeId, { runtimeId, status }); await this.audit(actor, "runtime.state", runtimeId, { runtimeId, status }); });
   }
 
   async audit(actor: string, action: string, agentId: string, detail: unknown): Promise<void> {

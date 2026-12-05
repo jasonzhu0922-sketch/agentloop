@@ -1,0 +1,49 @@
+import { createHash } from "node:crypto";
+import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { dirname, resolve, relative, isAbsolute, sep } from "node:path";
+import { canonicalJson, PlatformError } from "./contracts.ts";
+
+interface ModuleInventory { schema: "agentloop.moduleInventory/v1"; entry: string; files: readonly { path: string; sha256: string }[] }
+const digest = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
+function inside(root: string, path: string): string {
+  if (!path || isAbsolute(path) || path.includes("\\") || path.split("/").some(p => !p || p === "." || p === "..")) throw new PlatformError("invalid_module_path", 400);
+  const result = resolve(root, path); if (!result.startsWith(root + sep)) throw new PlatformError("invalid_module_path", 400); return result;
+}
+/** Explicit reviewed source allowlist only. Never bundles config/secrets/state or a whole business app. */
+export async function materializeExternalModule(input: { sourceRoot: string; destination: string; files: readonly string[]; entry: { path: string; content: string }; generatedFiles?: readonly { path: string; content: string }[] }): Promise<{ inventorySha256: string; inventoryPath: string; entryPath: string }> {
+  const sourceRoot = await realpath(input.sourceRoot); let destination = resolve(input.destination);
+  await mkdir(destination, { mode: 0o700 }); // exclusive destination: no overwrite of previous releases
+  destination = await realpath(destination);
+  const inventory: Array<{ path: string; sha256: string }> = [];
+  if (new Set([...input.files, input.entry.path, ...(input.generatedFiles ?? []).map(f => f.path)]).size !== input.files.length + 1 + (input.generatedFiles?.length ?? 0)) throw new PlatformError("duplicate_module_file", 400);
+  for (const path of input.files) {
+    if (/(^|\/)(?:\.env[^/]*|node_modules|\.venv|\.git|outputs?|data|config|__pycache__)(\/|$)|(?:secrets?|credentials?|\.db|\.sqlite|\.pyc)(?:\.|$)/i.test(path)) throw new PlatformError("private_state_not_package_source", 400);
+    const source = inside(sourceRoot, path);
+    if (!(await lstat(source)).isFile() || await realpath(source) !== source) throw new PlatformError("module_source_symlink_denied", 400);
+    const content = await readFile(source); const target = inside(destination, path);
+    await mkdir(dirname(target), { recursive: true, mode: 0o700 }); await writeFile(target, content, { flag: "wx", mode: 0o600 });
+    inventory.push({ path, sha256: digest(content) });
+  }
+  for (const file of input.generatedFiles ?? []) {
+    const path = inside(destination, file.path); await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+    await writeFile(path, file.content, { flag: "wx", mode: 0o600 }); inventory.push({ path: file.path, sha256: digest(file.content) });
+  }
+  const entryPath = inside(destination, input.entry.path);
+  await mkdir(dirname(entryPath), { recursive: true, mode: 0o700 }); await writeFile(entryPath, input.entry.content, { flag: "wx", mode: 0o600 });
+  inventory.push({ path: input.entry.path, sha256: digest(input.entry.content) });
+  const document: ModuleInventory = { schema: "agentloop.moduleInventory/v1", entry: input.entry.path, files: inventory.sort((a, b) => a.path.localeCompare(b.path)) };
+  const raw = canonicalJson(document); const inventoryPath = resolve(destination, "module-inventory.json");
+  await writeFile(inventoryPath, raw, { flag: "wx", mode: 0o600 });
+  return { inventorySha256: digest(raw), inventoryPath, entryPath };
+}
+export async function verifyExternalModule(inventoryPath: string, expectedSha256: string): Promise<string> {
+  const path = await realpath(inventoryPath); const root = dirname(path); const raw = await readFile(path);
+  if (digest(raw) !== expectedSha256) throw new PlatformError("module_inventory_mismatch", 503);
+  const inventory = JSON.parse(raw.toString("utf8")) as ModuleInventory;
+  if (inventory.schema !== "agentloop.moduleInventory/v1" || !Array.isArray(inventory.files) || !inventory.files.some(f => f.path === inventory.entry) || new Set(inventory.files.map(f => f.path)).size !== inventory.files.length) throw new PlatformError("invalid_module_inventory", 503);
+  for (const file of inventory.files) {
+    const filename = inside(root, file.path);
+    if (await realpath(filename) !== filename || digest(await readFile(filename)) !== file.sha256) throw new PlatformError("module_file_integrity_mismatch", 503);
+  }
+  return inside(root, inventory.entry);
+}

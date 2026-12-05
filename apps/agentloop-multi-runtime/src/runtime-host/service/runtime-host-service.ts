@@ -30,6 +30,7 @@ export class RuntimeHostService implements RuntimeControlPort {
   private readonly authorize?: (envelope: RuntimeDispatchEnvelope) => Promise<void>;
   private readonly fingerprints = new Map<string, string>();
   private draining = false;
+  private readonly allowCommands: boolean;
   private admissionTail: Promise<void> = Promise.resolve();
 
   constructor(
@@ -43,6 +44,7 @@ export class RuntimeHostService implements RuntimeControlPort {
     this.resourceImporter = resourceImporter;
     this.capacity = capacity;
     this.dispatchStore = dispatchStore;
+    this.allowCommands = policy?.allowCommands ?? false;
     this.deployment = policy ? { ...executionScope(policy.deployment), runtimeId: policy.deployment.runtimeId, protocolVersion: 2 } : undefined;
     this.authorize = policy ? async envelope => {
       if (!envelope.requestedModelKey || !policy.modelKeys.includes(envelope.requestedModelKey)) throw new PlatformError("model_not_authorized", 403);
@@ -274,7 +276,7 @@ export class RuntimeHostService implements RuntimeControlPort {
       return await this.runs.startConversation(actor, envelope.input, {
           conversationId: envelope.conversationId,
           sourceIds,
-          allowDangerousTools: envelope.allowDangerousTools,
+          allowDangerousTools: this.deployment ? this.allowCommands : envelope.allowDangerousTools,
           ...(envelope.requestedModelKey === undefined ? {} : { modelKey: envelope.requestedModelKey }),
         }, { persist: async record => { await this.dispatchStore?.accept(envelope.dispatchKey, record.id); } });
     });

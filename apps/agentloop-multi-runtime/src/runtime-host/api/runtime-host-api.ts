@@ -1,3 +1,4 @@
+import { readBoundedJson } from "../../shared/http-json.ts";
 import { createServer, type Server } from "node:http";
 import { assertRuntimeDispatchEnvelope, type RuntimeHostService } from "../service/runtime-host-service.ts";
 import type { LlmProviderRegistry } from "@zhujun/agentloop";
@@ -182,9 +183,7 @@ async function resolveProviders(value: ProviderSource | undefined): Promise<LlmP
 }
 
 async function readJson(request: import("node:http").IncomingMessage): Promise<unknown> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of request) chunks.push(Buffer.from(chunk));
-  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  return readBoundedJson(request, 16 * 1024 * 1024);
 }
 function readRecord(value: unknown): Record<string, unknown> { if (!value || typeof value !== "object" || Array.isArray(value)) throw new TypeError("request body must be an object"); return value as Record<string, unknown>; }
 

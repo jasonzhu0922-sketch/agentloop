@@ -305,6 +305,12 @@ export class ControlPlaneStore implements ControlPlaneRepository {
     });
   }
 
+  async deploymentReady(runtimeId: string, now = Date.now(), ttlMs = 15_000): Promise<boolean> {
+    const heartbeat = this.runtimeHeartbeats.get(runtimeId);
+    const administrative = await this.registry.get<{ status: string }>("runtime-state", runtimeId);
+    return !!heartbeat && heartbeat.status === "ready" && heartbeat.observedAt >= now - ttlMs && (!administrative || administrative.status === "ready");
+  }
+
   async heartbeat(heartbeat: RuntimeHeartbeat): Promise<void> {
     if (!Number.isSafeInteger(heartbeat.activeRunCount) || heartbeat.activeRunCount < 0) throw new TypeError("activeRunCount must be a non-negative integer");
     if (!Number.isSafeInteger(heartbeat.queuedRunCount) || heartbeat.queuedRunCount < 0) throw new TypeError("queuedRunCount must be a non-negative integer");
@@ -836,7 +842,8 @@ export class ControlPlaneStore implements ControlPlaneRepository {
       throw new ConversationRuntimeBindingError(affinity.runtime_id, "conflict");
     }
     const eligible = eligibleCandidates
-      .filter(node => (matching.some(d => d.runtimeId === node.id) || (legacy && !deployments.some(d => d.runtimeId === node.id)))
+      .filter(node => (!scoped || legacy || !affinity || node.id === affinity.runtime_id)
+        && (matching.some(d => d.runtimeId === node.id) || (legacy && !deployments.some(d => d.runtimeId === node.id)))
         && (selectedRuntimeId === null || node.id === selectedRuntimeId)
         && (task.requested_profile === null || node.profile === task.requested_profile)
         && required.every(capability => (JSON.parse(node.capabilities_json) as string[]).includes(capability)))

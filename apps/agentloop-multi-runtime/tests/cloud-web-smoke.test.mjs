@@ -19,11 +19,12 @@ test('cloud Web boots, uploads through Router, dispatches and renders a terminal
     await page.route(url => url.pathname.startsWith('/api/'), async route => {
       const request = route.request(), url = new URL(request.url()); requests.push(url.pathname);
       let body = {};
-      if (url.pathname === '/api/v1/auth/me') body = { user: { id: 'owner', email: 'owner@example.test' }, tenant: { id: 'tenant' } };
+      if (url.pathname === '/api/v1/agents') body = { agents: [{ agentId: 'general-agent', displayName: 'General fixture' }, { agentId: 'third-example', displayName: 'Third fixture' }] };
+      else if (url.pathname === '/api/v1/auth/me') body = { user: { id: 'owner', email: 'owner@example.test' }, tenant: { id: 'tenant' } };
       else if (url.pathname === '/api/v1/models') body = { models: [{ key: 'model', displayName: 'Fixture model' }] };
       else if (url.pathname === '/api/v1/conversations') body = { conversations: [], hasMore: false };
       else if (url.pathname === '/api/v1/attachments') body = { attachment: { id: 'attachment', originalName: 'brief.txt', byteSize: 5, mediaType: 'text/plain' } };
-      else if (url.pathname === '/api/v2/tasks') { tasks.push(request.postDataJSON()); body = { assignment: { id: 'assignment', runtimeId: 'cloud-1', remoteRunId: 'run', status: 'accepted' } }; }
+      else if (url.pathname === '/api/v3/tasks') { tasks.push(request.postDataJSON()); body = { assignment: { id: 'assignment', runtimeId: 'cloud-1', remoteRunId: 'run', status: 'accepted' } }; }
       else if (url.pathname.endsWith('/artifacts')) body = { artifacts: [] };
       else if (url.pathname.endsWith('/rounds')) body = { rounds: [] };
       else if (url.pathname.endsWith('/human-loop/current')) body = {};
@@ -42,6 +43,8 @@ test('cloud Web boots, uploads through Router, dispatches and renders a terminal
     await page.locator('#input').fill('Run cloud fixture');
     await page.locator('#submit').click();
     await page.getByText('Cloud fixture completed', { exact: true }).first().waitFor();
+    assert.equal(tasks[0].schema, 'agentloop.task/v3');
+    assert.equal(tasks[0].agentId, 'general-agent');
     assert.deepEqual(tasks[0].executionTarget, { kind: 'cloud_pool' });
     assert.deepEqual(tasks[0].dataPolicy, { mode: 'cloud' });
     assert.deepEqual(tasks[0].attachmentIds, ['attachment']);

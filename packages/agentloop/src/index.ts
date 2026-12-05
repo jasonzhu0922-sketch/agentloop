@@ -478,5 +478,5 @@ export type { RuntimeObservation, ObservationSelector, ObservationSelection, Obs
   ToolObservationAdapter, SkillObservationRecipe, ObservationInputReference } from "./runtime/observation-identity.ts";
 export { projectObservationResult } from "./runtime/observation-identity.ts";
 
-export { assertModelPromptSections, legacyModelInvocation } from "./runtime/prompt-sections.ts";
+export { assertModelPromptSections, legacyModelInvocation, appendDynamicPromptSection } from "./runtime/prompt-sections.ts";
 export { assertPromptLayout, withPromptLayout } from "./runtime/prompt-configuration.ts";

@@ -39,6 +39,7 @@ export interface AgentGrant {
   readonly agentId: string;
   readonly storageDomainId: string;
   readonly enabled: boolean;
+  readonly skillNames?: readonly string[];
 }
 export interface AgentSummary extends AgentManifest {
   readonly activeReleaseId: string;

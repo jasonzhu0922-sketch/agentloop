@@ -1,0 +1,28 @@
+✔ all assignment HTTP routes reject another principal before contacting Runtime, including recovery/HIL/preview/SSE (140.867791ms)
+✔ v2 Host validates exact deployment and persistent request content; restart retains run controls and wrong service binding has no side effect (13.699208ms)
+✔ separate Host processes run three modules through one authenticated Router; SSE reconnects and controls stay pinned (4342.628667ms)
+✔ platform JSON survives nested persistence and immutable Release rejects drift (24.250458ms)
+✔ Agent/Release/domain/model capacity selection and durable endpoint survive deployment changes (14.113542ms)
+✔ session Release persists after activate/rollback; permission revocation blocks existing bindings (10.921292ms)
+✔ unknown dispatch is retried with original instance and key after lease expiry (10.159125ms)
+✔ administrator grant and drain operations are authorized, audited, and survive bootstrap (8.139875ms)
+✔ public factory assembles a third module on the real Kernel, isolates tenant actors and drains (162.912708ms)
+✔ registered artifacts archive through bound transport and remain readable after Host retirement (61.930834ms)
+✔ external modules pin the complete reviewed inventory, reject state, and detect dependency drift (24.356667ms)
+✔ Release model policy allows credential rotation and rejects semantic/endpoint drift (0.927ms)
+✔ proxy negotiates old Host and preserves NDJSON cache zero and unknown (4.913208ms)
+✔ proxy negotiates new Host and preserves NDJSON cache zero and unknown (0.350875ms)
+✔ proxy ingress rejects stale sections before model execution and never rewrites the complete content (0.138334ms)
+✔ a valid request enlarged past 16 MiB only by sections uses the complete legacy representation (62.575333ms)
+✔ stable-prefix-v1: authenticated HTTP Host validates sections before provider execution and returns actual adopted layout and cache usage (49.781583ms)
+✔ history-prefix-v1: authenticated HTTP Host validates sections before provider execution and returns actual adopted layout and cache usage (11.836833ms)
+✔ Runtime policy negotiation preserves the requested layout only on a capable peer (false) (0.48375ms)
+✔ Runtime policy negotiation preserves the requested layout only on a capable peer (true) (0.44175ms)
+ℹ tests 20
+ℹ suites 0
+ℹ pass 20
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 7951.328917

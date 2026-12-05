@@ -7,21 +7,7 @@ import { AppDatabase, runtimePersistence, type ModelAdapter, type ModelInvocatio
 import { createAgentRuntime } from "../src/platform/runtime-factory.ts";
 import type { AgentModule } from "../src/platform/agent-module.ts";
 
-const model: ModelAdapter = {
-  limits: { contextWindowTokens: 128000, maxOutputTokens: 8192 },
-  async complete(input: ModelInvocation) {
-    if (input.tools.some(tool => tool.name === "resolve_conversation_turn")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
-      mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: "Reply with a greeting.",
-      taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: false, deliverables: [{ targetId: "greeting", purpose: "Reply with a greeting.", expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
-      evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-    } }] };
-    const assessment = input.tools.find(tool => tool.name === "submit_assessment");
-    if (assessment) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "assessment", name: "submit_assessment", arguments: {
-      criteria: (assessment.inputSchema as any).properties.criteria.items.properties.criterionId.enum.map((criterionId: string) => ({ criterionId, satisfied: true, rationale: "Greeting is present", evidenceRefs: ["candidateOutput"], contractCheck: { status: "valid", rationale: "Greeting requires no artifact" } })), skills: [], feedback: "", failedBoundary: null,
-    } }] };
-    return { content: "Synthetic greeting.", finishReason: "stop", toolCalls: [] };
-  },
-};
+import { model } from "./fixtures/platform-synthetic-model.ts";
 
 test("public factory assembles a third module on the real Kernel, isolates tenant actors and drains", async () => {
   const root = await mkdtemp(join(tmpdir(), "agent-platform-factory-")); const db = new AppDatabase(":memory:");
@@ -44,6 +30,12 @@ test("public factory assembles a third module on the real Kernel, isolates tenan
     assert.equal(rows.length, 2); assert.notEqual(rows[0].owner_user_id, rows[1].owner_user_id);
     assert.ok(rows.every(r => r.status === "completed"), JSON.stringify(rows.map(r => ({ status: r.status, error: r.error_code }))));
     assert.equal((await runtime.host.getRun(a.remoteRunId)).output, "Synthetic greeting.");
+    assert.equal(await runtime.canRetire(), true);
+    await state.records.insert("run_checkpoints", { id: "pending-checkpoint", run_id: a.remoteRunId, reason: "execution_authority_lost", snapshot_json: "{}", created_at: Date.now() });
+    assert.equal(await runtime.canRetire(), false);
+    await assert.rejects(runtime.close(), /runtime_not_drained/);
+    await state.records.update("run_checkpoints", { id: "pending-checkpoint" }, () => ({ consumed_at: Date.now() }));
+    assert.equal(await runtime.canRetire(), true);
     runtime.drain(); await assert.rejects(runtime.host.dispatch(envelope("tenant-a", "c")), /runtime_draining/);
   } finally { await runtime.close(); await db.close(); await rm(root, { recursive: true, force: true }); }
 });

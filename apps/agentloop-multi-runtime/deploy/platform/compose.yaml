@@ -1,0 +1,98 @@
+# Explicit private deployment template. Supply prebuilt immutable images/configs.
+# Router is the only service bridging the two Agent networks. No shared Agent mounts.
+name: agentloop-platform
+x-host-security: &host-security
+  read_only: true
+  user: "1000:1000"
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 128
+  mem_limit: 2g
+  cpus: 2
+  init: true
+  tmpfs: [/tmp:rw,nosuid,size=128m]
+  stop_grace_period: 120s
+  restart: unless-stopped
+services:
+  router:
+    <<: *host-security
+    image: ${PLATFORM_ROUTER_IMAGE:?immutable Router image required}
+    command: [node, src/router/main.ts]
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8788
+      IDENTITY_SERVICE_URL: ${IDENTITY_SERVICE_URL:?existing unified account service required}
+      RUNTIME_CONFIG_PATH: /run/config/legacy-runtimes.json
+      AGENT_PLATFORM_CONFIG_PATH: /run/config/platform.json
+      CONTROL_PLANE_DATABASE_PATH: /state/control.sqlite
+      PLATFORM_ARTIFACT_ARCHIVE_ROOT: /state/archive
+      ATTACHMENT_ROOT: /state/attachments
+      ATTACHMENT_BASE_URL: http://router:8788
+    env_file: [./private/router.env]
+    volumes:
+      - ./private/router-config:/run/config:ro
+      - router-state:/state
+    networks: [ingress, report, hr]
+  web:
+    <<: *host-security
+    image: ${PLATFORM_WEB_IMAGE:?immutable Web image required}
+    command: [node, web/server.mjs]
+    environment: {WEB_HOST: 0.0.0.0, WEB_PORT: 5174, ROUTER_URL: "http://router:8788"}
+    ports: ["127.0.0.1:5174:5174"]
+    networks: [ingress]
+  report-host:
+    <<: *host-security
+    image: ${REPORT_RUNTIME_IMAGE:?private immutable Report image required}
+    command: [node, src/runtime-host/main.ts]
+    environment:
+      HOST: 0.0.0.0
+      RUNTIME_ID: report-host-r1
+      ROUTER_URL: http://router:8788
+      AGENT_HOST_CONFIG_PATH: /run/config/agent-host.json
+      AGENTLOOP_RUNTIME_STATE_BACKEND: sqlite
+      DATABASE_PATH: /state/runtime.sqlite
+      RUNTIME_CATALOGUE_FILE: /state/catalogue.sqlite
+      WORKSPACE_ROOT: /state/workspace
+      SKILL_PACKAGE_STORE_ROOT: /state/skill-packages
+      RUNTIME_ARCHIVE_ROOT: /state/archive
+      LLM_PROVIDER_CONFIG_PATH: /run/config/models.json
+      SKILL_DIRECTORIES_CONFIG_PATH: /run/config/skills.json
+      AGENTLOOP_PROMPT_LAYOUT: ${AGENT_PROMPT_LAYOUT:-legacy}
+    env_file: [./private/report.env]
+    volumes:
+      - ./private/report-config:/run/config:ro
+      - ./private/report-module:/opt/agent-module:ro
+      - report-state:/state
+    networks: [report]
+  hr-host:
+    <<: *host-security
+    image: ${HR_RUNTIME_IMAGE:?private immutable HR image required}
+    command: [node, src/runtime-host/main.ts]
+    environment:
+      HOST: 0.0.0.0
+      RUNTIME_ID: hr-host-r1
+      ROUTER_URL: http://router:8788
+      AGENT_HOST_CONFIG_PATH: /run/config/agent-host.json
+      AGENTLOOP_RUNTIME_STATE_BACKEND: sqlite
+      DATABASE_PATH: /state/runtime.sqlite
+      RUNTIME_CATALOGUE_FILE: /state/catalogue.sqlite
+      WORKSPACE_ROOT: /state/workspace
+      SKILL_PACKAGE_STORE_ROOT: /state/skill-packages
+      RUNTIME_ARCHIVE_ROOT: /state/archive
+      LLM_PROVIDER_CONFIG_PATH: /run/config/models.json
+      SKILL_DIRECTORIES_CONFIG_PATH: /run/config/skills.json
+      AGENTLOOP_PROMPT_LAYOUT: ${AGENT_PROMPT_LAYOUT:-legacy}
+    env_file: [./private/hr.env]
+    volumes:
+      - ./private/hr-config:/run/config:ro
+      - ./private/hr-module:/opt/agent-module:ro
+      - hr-state:/state
+    networks: [hr]
+networks:
+  ingress: {}
+  report: {internal: true}
+  hr: {internal: true}
+volumes:
+  router-state: {}
+  report-state: {}
+  hr-state: {}

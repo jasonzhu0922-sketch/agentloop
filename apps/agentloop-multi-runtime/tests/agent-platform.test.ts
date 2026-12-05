@@ -87,3 +87,21 @@ test("unknown dispatch is retried with original instance and key after lease exp
     assert.equal(result.remoteRunId, "one-run"); assert.deepEqual(envelopes[0], envelopes[1]);
   } finally { await f.db.close(); }
 });
+
+test("administrator grant and drain operations are authorized, audited, and survive bootstrap", async () => {
+  const f = await fixture();
+  const { platformAdminRequest } = await import("../src/platform/admin-api.ts");
+  const principal = { tenantId: "tenant", userId: "user", email: "fixture@example.test" };
+  try {
+    await assert.rejects(platformAdminRequest(f.registry, principal, [], "POST", "/v1/platform/admin/disable", { agentId: "report" }), /platform_admin_required/);
+    const admins = [{ tenantId: "tenant", userId: "user" }];
+    await assert.rejects(platformAdminRequest(f.registry, principal, admins, "POST", "/v1/platform/admin/activate", { agentId: "report", releaseId: "r1" }, async () => false), /release_has_no_ready_deployment/);
+    await platformAdminRequest(f.registry, principal, admins, "POST", "/v1/platform/admin/runtime-state", { runtimeId: "report-a", status: "draining" });
+    const assignment = await f.store.reserve(f.task("drain"), { heartbeatTtlMs: 1000, reservationTtlMs: 1000, now: 101 });
+    assert.equal(assignment.runtimeId, "report-b");
+    await platformAdminRequest(f.registry, principal, admins, "POST", "/v1/platform/admin/grant", { tenantId: "tenant", userId: "user", agentId: "report", storageDomainId: "domain", enabled: false, skillNames: [] });
+    await f.registry.initializeGrant({ tenantId: "tenant", userId: "user", agentId: "report", storageDomainId: "domain", enabled: true, skillNames: ["*"] });
+    await assert.rejects(f.registry.resolve("tenant", "user", "report"), /agent_not_authorized/);
+    assert.ok((await f.registry.list("audit")).length >= 3);
+  } finally { await f.db.close(); }
+});

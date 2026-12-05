@@ -36,6 +36,7 @@ export function staticFilePath(pathname) {
     ? "pages/app.html"
     : (decodedPathname === "/login" || decodedPathname === "/register" || decodedPathname === "/login.html"
       ? "pages/login.html"
+        : decodedPathname === "/platform-admin" ? "pages/platform-admin.html"
         : decodedPathname === "/cloud-models" || decodedPathname === "/cloud-models/" ? "pages/cloud-models.html"
         : decodedPathname === "/cloud-skills" || decodedPathname === "/cloud-skills/" ? "pages/cloud-skills.html"
           : decodedPathname === "/cloud-mcp" || decodedPathname === "/cloud-mcp/" ? "pages/cloud-mcp.html" : decodedPathname.slice(1));

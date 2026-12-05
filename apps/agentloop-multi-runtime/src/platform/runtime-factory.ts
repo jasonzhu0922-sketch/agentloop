@@ -16,28 +16,33 @@ export async function createAgentRuntime(input: {
   runOptions: Omit<RunOptions, "database" | "skills" | "executionRuntimeId" | "workspaceRoot" | "artifactArchiveStore">;
   maxConcurrentRuns: number; attachmentToken: string; attachmentBaseUrl?: string;
   historyConfig?: RuntimeHistoryConfig; module?: AgentModule; deployment?: AgentDeployment; release?: AgentRelease;
+  moduleConfig?: Readonly<Record<string, unknown>>;
+  moduleAccess?(subject: RuntimeDispatchEnvelope["subject"]): Promise<{ skillNames: readonly string[] }>;
   authorize?(envelope: RuntimeDispatchEnvelope): Promise<void>;
   resourceImporter?(runs: RunService): ResourceImporter;
 }) {
   const module = input.module ?? generalAgentModule;
   if (input.deployment && (!input.release || !input.authorize || module.manifest.agentId !== input.deployment.agentId || input.release.releaseId !== input.deployment.releaseId)) throw new PlatformError("module_deployment_mismatch", 503);
   assertRequiredRuntimeCommands(module.requirements?.commands ?? []);
-  assertRequiredRuntimePythonModules(module.requirements?.pythonModules ?? [], module.requirements?.python);
+
   const ledger = new HostDispatchStore(input.state, input.runtimeId);
-  const contributions: AgentContributions = input.deployment ? await module.prepare({ deployment: input.deployment, release: input.release!, state: input.state, workspaceRoot: input.workspaceRoot,
+  const contributions: AgentContributions = input.deployment ? await module.prepare({ deployment: input.deployment, release: input.release!, state: input.state, workspaceRoot: input.workspaceRoot, moduleConfig: input.moduleConfig,
+    accessForActor: async actor => { const subject = await ledger.subjectForActor(actor); if (!subject || !input.moduleAccess) throw new PlatformError("module_authorization_unavailable", 403); return { subject, ...await input.moduleAccess(subject) }; },
     subjectForActor: async actor => { const subject = await ledger.subjectForActor(actor); if (!subject) throw new PlatformError("trusted_subject_unavailable", 403); return subject; } }) : await generalAgentModule.prepare({} as never);
+  assertRequiredRuntimePythonModules(module.requirements?.pythonModules ?? [], contributions.runOptions?.computerExecutableAliases?.python3 ?? module.requirements?.python);
   await mkdir(input.workspaceRoot, { recursive: true, mode: 0o700 });
   const archive = new FileRuntimeArchiveStore(input.archiveRoot);
   const skills = new SkillService(input.catalogue, { ...input.skillOptions, ...contributions.skillOptions,
     ...(contributions.selectSkills ? { selectVisibleSkills: async ({ userId, skills: candidates }) => {
       const subject = await ledger.subjectForActor(userId); if (!subject) return [];
-      return contributions.selectSkills!(subject, candidates);
+      return contributions.selectSkills!(subject, candidates, userId);
     } } : {}),
   });
   const skillSync = await skills.syncSkillDirectories();
   const domainOptions: NonNullable<AgentContributions["runOptions"]> = contributions.runOptions ?? {};
   const originalPlanner = domainOptions.plannerFactory ?? input.runOptions.plannerFactory;
   const runs = new RunService({ ...input.runOptions, ...domainOptions, database: input.state, skills,
+    modelFactory: (retry, key) => { const model = (domainOptions.modelFactory ?? input.runOptions.modelFactory)(retry, key); return contributions.wrapModel?.(model) ?? model; },
     workspaceRoot: input.workspaceRoot, executionRuntimeId: input.runtimeId, artifactArchiveStore: archive,
     ...(input.deployment ? { ownerScopedWorkspace: true, computerCommandSandbox: domainOptions.computerCommandSandbox ?? { mode: "required" as const },
       plannerFactory: model => {
@@ -68,15 +73,24 @@ export async function createAgentRuntime(input: {
     artifacts: async runId => { const row = (await input.state.records.find("runs", { id: runId }))[0]; return row ? runs.processArtifacts(row.owner_user_id, runId) : []; },
     artifactContent: async artifact => { const row = (await input.state.records.find("runs", { id: artifact.runId }))[0]; if (!row) throw new Error("Run unavailable"); return (await runs.readProcessArtifact(row.owner_user_id, artifact.runId, artifact.id)).content; },
   });
-  await contributions.startup?.();
+  await contributions.startup?.({ skills, runs });
   await runs.reconcileInterruptedRuns(await ledger.ownedRunIds());
   const host = new RuntimeHostService(new AgentLoopRuntimeRunPort(runs, historyView), input.resourceImporter?.(runs) ?? new HttpResourceImporter(runs, input.attachmentToken, input.attachmentBaseUrl),
     { maxConcurrentRuns: input.maxConcurrentRuns, activeRunCount: () => ledger.activeRunCount() }, ledger,
-    input.deployment ? { deployment: input.deployment, modelKeys: input.deployment.modelKeys, authorize: input.authorize! } : undefined);
+    input.deployment ? { deployment: input.deployment, modelKeys: input.deployment.modelKeys, allowCommands: contributions.authorizeTool !== undefined, authorize: input.authorize! } : undefined);
   history.worker?.start(); maintenance.start();
-  return { runs, skills, ledger, archive, history, historyView, maintenance, host, skillSync,
-    /** Stops new admissions first; caller waits for active runs or retains the old instance for recovery. */
+  const canRetire = async (): Promise<boolean> => {
+    for (const id of await ledger.ownedRunIds()) {
+      const run = (await input.state.records.find("runs", { id }))[0];
+      if (run?.status === "running" || (await input.state.records.find("human_loop_requests", { run_id: id, status: "open" })).length
+        || (await input.state.records.find("run_recovery_states", { run_id: id })).length
+        || (await input.state.records.find("run_checkpoints", { run_id: id, consumed_at: null })).length) return false;
+    }
+    return true;
+  };
+  return { runs, skills, ledger, archive, history, historyView, maintenance, host, skillSync, canRetire,
+    /** Stop admissions first while retaining the original control endpoint until all recovery/HIL is settled. */
     drain: () => host.drain(),
-    close: async () => { host.drain(); if (await ledger.activeRunCount() > 0) throw new PlatformError("runtime_not_drained"); await runs.closeRunEvents(); await maintenance.close(); await history.close(); await contributions.close?.(); },
+    close: async () => { host.drain(); if (!await canRetire()) throw new PlatformError("runtime_not_drained"); await runs.closeRunEvents(); await maintenance.close(); await history.close(); await contributions.close?.(); },
   };
 }

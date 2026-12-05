@@ -179,7 +179,9 @@ export class RouterService {
     if (assignment === undefined) return undefined;
     if (assignment.remoteRunId.length === 0) return { assignment, artifacts: [] };
     const catalogued = await this.artifactsCatalog?.list(assignment.id) ?? [];
-    const artifacts = await this.endpointFactory(assignment.runtimeEndpoint, assignment).artifacts?.(assignment.remoteRunId) ?? [];
+    let artifacts: readonly RuntimeArtifact[];
+    try { artifacts = await this.endpointFactory(assignment.runtimeEndpoint, assignment).artifacts?.(assignment.remoteRunId) ?? []; }
+    catch (error) { if (assignment.binding && catalogued.length) return { assignment, artifacts: catalogued }; throw error; }
     const current = await this.captureArtifacts(assignment, artifacts);
     const ids = new Set(current.map(item => item.id));
     return { assignment, artifacts: [...current, ...catalogued.filter(item => !ids.has(item.id))] };
@@ -211,6 +213,10 @@ export class RouterService {
   async readArtifact(id: string, artifactId: string): Promise<{ readonly assignment: StoredAssignment; readonly artifact: RuntimeArtifact; readonly content: Uint8Array } | undefined> {
     const assignment = await this.store.assignment(id);
     if (assignment === undefined || assignment.remoteRunId.length === 0) return undefined;
+    if (assignment.binding && ["completed", "failed", "cancelled"].includes(assignment.status)) {
+      const archived = await this.artifactsCatalog?.read(assignment.id, artifactId);
+      if (archived) return { assignment, ...archived };
+    }
     const endpoint = this.endpointFactory(assignment.runtimeEndpoint, assignment);
     const registered = (await endpoint.artifacts?.(assignment.remoteRunId) ?? []).some(item => item.id === artifactId && item.registration?.status === "registered");
     if (registered) {
@@ -226,6 +232,7 @@ export class RouterService {
   async previewArtifact(id: string, artifactId: string): Promise<{ readonly assignment: StoredAssignment; readonly preview: unknown } | undefined> {
     const assignment = await this.store.assignment(id);
     if (assignment === undefined || assignment.remoteRunId.length === 0) return undefined;
+    if (assignment.binding && ["completed", "failed", "cancelled"].includes(assignment.status)) { const archived = await this.artifactsCatalog?.preview(assignment.id, artifactId); if (archived !== undefined) return { assignment, preview: archived }; }
     const endpoint = this.endpointFactory(assignment.runtimeEndpoint, assignment);
     const registered = (await endpoint.artifacts?.(assignment.remoteRunId) ?? []).some(item => item.id === artifactId && item.registration?.status === "registered");
     if (registered) {
@@ -338,6 +345,7 @@ export class RouterService {
 
   private async captureArtifacts(assignment: StoredAssignment, artifacts: readonly RuntimeArtifact[]): Promise<readonly RuntimeArtifact[]> {
     if (this.artifactsCatalog === undefined || artifacts.length === 0) return artifacts;
+    if (assignment.binding) return await this.artifactsCatalog.capture({ assignmentId: assignment.id, tenantId: assignment.tenantId, ownerUserId: assignment.ownerUserId, conversationId: assignment.conversationId, remoteRunId: assignment.remoteRunId, artifacts });
     const registered = artifacts.filter(item => item.registration?.status === "registered");
     const legacy = artifacts.filter(item => item.registration?.status !== "registered");
     const captured = await this.artifactsCatalog.capture({

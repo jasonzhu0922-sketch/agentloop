@@ -3,7 +3,7 @@ import { PlatformError, type AgentGrant } from "./contracts.ts";
 import type { Principal } from "../router/identity/service.ts";
 
 /** Account service establishes identity. Deployment assigns administrators; the request never assigns roles. */
-export async function platformAdminRequest(registry: AgentRegistry, principal: Principal, administrators: readonly { tenantId: string; userId: string }[], method: string | undefined, path: string, body?: unknown): Promise<unknown> {
+export async function platformAdminRequest(registry: AgentRegistry, principal: Principal, administrators: readonly { tenantId: string; userId: string }[], method: string | undefined, path: string, body?: unknown, canActivate?: (agentId: string, releaseId: string) => Promise<boolean>): Promise<unknown> {
   if (!administrators.some(actor => actor.tenantId === principal.tenantId && actor.userId === principal.userId)) throw new PlatformError("platform_admin_required", 403);
   const actor = `${principal.tenantId}/${principal.userId}`;
   if (method === "GET" && path === "/v1/platform/admin") return {
@@ -19,13 +19,14 @@ export async function platformAdminRequest(registry: AgentRegistry, principal: P
     const agentId = text("agentId"), releaseId = text("releaseId");
     const deployments = await registry.list<import("./contracts.ts").AgentDeployment>("deployment");
     if (!deployments.some(d => d.agentId === agentId && d.releaseId === releaseId)) throw new PlatformError("release_has_no_deployment");
+    if (!canActivate || !await canActivate(agentId, releaseId)) throw new PlatformError("release_has_no_ready_deployment");
     await registry.activate(agentId, releaseId, actor); return { activated: true };
   }
   if (method === "POST" && path === "/v1/platform/admin/disable") { only(["agentId"]); await registry.disable(text("agentId"), actor); return { disabled: true }; }
   if (method === "POST" && path === "/v1/platform/admin/grant") {
-    only(["tenantId", "userId", "agentId", "storageDomainId", "enabled"]);
+    only(["tenantId", "userId", "agentId", "storageDomainId", "enabled", "skillNames"]);
     if (typeof value.enabled !== "boolean") throw new PlatformError("invalid_enabled", 400);
-    await registry.grant({ tenantId: text("tenantId"), userId: text("userId"), agentId: text("agentId"), storageDomainId: text("storageDomainId"), enabled: value.enabled }, actor);
+    await registry.grant({ tenantId: text("tenantId"), userId: text("userId"), agentId: text("agentId"), storageDomainId: text("storageDomainId"), enabled: value.enabled, ...(value.skillNames === undefined ? {} : { skillNames: value.skillNames as string[] }) }, actor);
     return { updated: true };
   }
   if (method === "POST" && path === "/v1/platform/admin/runtime-state") {

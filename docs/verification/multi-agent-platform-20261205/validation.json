@@ -1,0 +1,134 @@
+{
+  "date": "2026-12-05",
+  "mainBaseline": "950a1fe81449d5f068b4144431a910d661ab4ea5",
+  "mergeCommit": "529f61e",
+  "syntheticDataOnly": true,
+  "realProviderExecuted": false,
+  "realEnterpriseConnectorsExecuted": false,
+  "productionDeployed": false,
+  "verification": {
+    "platform-focused": {
+      "tests": 20,
+      "pass": 20,
+      "fail": 0
+    },
+    "prefix-history-package": {
+      "tests": 37,
+      "pass": 37,
+      "fail": 0,
+      "skipped": 0
+    },
+    "desktop": {
+      "tests": 229,
+      "pass": 229,
+      "fail": 0,
+      "skipped": 0
+    },
+    "local-model-settings": {
+      "tests": 17,
+      "pass": 17,
+      "fail": 0,
+      "skipped": 0
+    },
+    "multi-runtime-contracts": {
+      "tests": 2,
+      "pass": 2,
+      "fail": 0,
+      "skipped": 0
+    },
+    "container-environment": {
+      "tests": 1,
+      "pass": 1,
+      "fail": 0,
+      "skipped": 0
+    },
+    "dev-control-recheck": {
+      "tests": 3,
+      "pass": 3,
+      "fail": 0,
+      "skipped": 0
+    },
+    "browser-smoke": {
+      "tests": 1,
+      "pass": 1,
+      "fail": 0
+    }
+  },
+  "fullMultiRuntime": {
+    "main": {
+      "tests": 280,
+      "pass": 247,
+      "fail": 33,
+      "skipped": 0
+    },
+    "current": {
+      "tests": 291,
+      "pass": 258,
+      "fail": 33,
+      "skipped": 0
+    },
+    "currentOnlyFailures": [
+      "development cloud Skill control validates and persists a ZIP without invoking production operations"
+    ],
+    "mainOnlyFailures": [
+      "Web scrollbars hide after 800ms, reset on scrolling, and cover dynamic nested scrollers"
+    ],
+    "note": "dev-control ENOTEMPTY failed once in full run, passed standalone recheck"
+  },
+  "kernel": {
+    "main": {
+      "tests": 1110,
+      "pass": 1071,
+      "fail": 37,
+      "skipped": 2
+    },
+    "current": {
+      "tests": 1110,
+      "pass": 1073,
+      "fail": 35,
+      "skipped": 2
+    },
+    "currentOnlyFailures": [],
+    "mainOnlyFailures": [
+      "Redis: explicit empty initialization starts without legacy history and preserves source commits",
+      "Redis: offline CLI exports legacy changesets read-only, maps host receipts and verifies native import"
+    ],
+    "note": "Main temporary checkout reused the current installed dependency tree; Kernel implementation is unchanged except an additive export"
+  },
+  "privateBusinessPackages": {
+    "report": {
+      "sourceFiles": 154,
+      "inventorySha256": "79062e93d57e4b76516c341bc69dfbf6abdd3881e387a155547ce1c140ecf12f",
+      "kernelRunStatus": "completed",
+      "registeredFinalArtifactCount": 1,
+      "pythonScriptTestsPassed": 14,
+      "htmlScript": {
+        "exitCode": 0,
+        "status": "success",
+        "dataMode": "mock",
+        "htmlBytes": 11882,
+        "auxiliaryJsonPresent": true,
+        "htmlDocument": true
+      }
+    },
+    "hr": {
+      "sourceFiles": 154,
+      "inventorySha256": "607768e868baabf099996ebd9462370644ea6c3f386c9dc4a614a5b7cc24f749",
+      "kernelSalaryRunStatus": "completed",
+      "hilCreated": true,
+      "staleHilRevisionRejected": true,
+      "registeredFinalArtifactCount": 1,
+      "pythonSkillTestsPassed": 264,
+      "pythonSubtestsPassed": 9
+    }
+  },
+  "unverified": [
+    "Report HTML full Kernel delivery (script generation checked only)",
+    "HR upload full Kernel delivery (Python workflow tests checked)",
+    "Report and HR complete business containers running together through Router",
+    "real providers and enterprise connectors",
+    "complete Python lock/image/kernel content attestation",
+    "full live release rollback and multi-router concurrency",
+    "real Router browser business workflow validation in progress; mock Router browser upload/terminal smoke passed"
+  ]
+}

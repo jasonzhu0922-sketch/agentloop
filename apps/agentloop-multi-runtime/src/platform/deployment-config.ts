@@ -1,3 +1,4 @@
+import { verifyExternalModule } from "./module-package.ts";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
@@ -32,8 +33,8 @@ export async function registerPlatformConfig(registry: AgentRegistry, config: Ag
   // Never resurrect revoked grants on restart. Changes use audited administration.
   for (const grant of config.grants) await registry.initializeGrant(grant);
 }
-export async function loadAgentHostConfig(path: string, runtimeId: string): Promise<{ deployment: AgentDeployment; release: AgentRelease; module: AgentModule }> {
-  const config = JSON.parse(await readFile(path, "utf8")) as { schema: string; deployment: AgentDeployment; release: AgentRelease; modulePath?: string };
+export async function loadAgentHostConfig(path: string, runtimeId: string): Promise<{ deployment: AgentDeployment; release: AgentRelease; module: AgentModule; moduleConfig?: Readonly<Record<string, unknown>> }> {
+  const config = JSON.parse(await readFile(path, "utf8")) as { schema: string; deployment: AgentDeployment; release: AgentRelease; modulePath?: string; moduleConfig?: Readonly<Record<string, unknown>> };
   if (config.schema !== "agentloop.agentHost/v1") throw new PlatformError("invalid_host_config", 400);
   assertScope(config.deployment);
   if (config.deployment.runtimeId !== runtimeId || config.deployment.agentId !== config.release.agentId || config.deployment.releaseId !== config.release.releaseId) throw new PlatformError("host_release_mismatch", 503);
@@ -41,9 +42,7 @@ export async function loadAgentHostConfig(path: string, runtimeId: string): Prom
   if (config.release.module.specifier === "builtin:general-agent") module = generalAgentModule;
   else {
     if (!config.modulePath) throw new PlatformError("module_path_required", 503);
-    const modulePath = resolve(dirname(path), config.modulePath);
-    const digest = createHash("sha256").update(await readFile(modulePath)).digest("hex");
-    if (digest !== config.release.module.sha256) throw new PlatformError("module_integrity_mismatch", 503);
+    const modulePath = await verifyExternalModule(resolve(dirname(path), config.modulePath), config.release.module.sha256);
     module = (await import(pathToFileURL(modulePath).href)).default;
   }
   if (!module || typeof module.prepare !== "function" || module.manifest.agentId !== config.deployment.agentId) throw new PlatformError("invalid_agent_module", 503);

@@ -74,3 +74,46 @@ P1 模块/公共装配/注册；P2 持久调度/授权/协议/UI；P3 Report 私
 ## 当前未完成/未验证
 
 Report/HR 外部业务包装配与正式文件/HIL、浏览器选择及产物流程、跨进程并行与故障测试、生产容器权限/网络/资源隔离、完整发布/回退操作说明、真实供应商与企业接口验收仍未完成。没有发布制品、修改原业务项目、读取生产配置、推送或重启生产。
+
+## P3/P4 外部业务包增量（2026-12-05）
+
+- 私有源文件按明确目录/扩展名白名单物化在 `.private-agent-modules/`，该目录加入 Git ignore。没有修改 Report/HR 原项目。通用物化器拒绝实际 config/secrets、数据库、node_modules、历史和输出，只接受审查文件及独立生成配置；库存逐文件 SHA256 验证整个所列依赖树。
+- 私有模块采用 `AgentModule.prepare`，保留原 Prompt、Skill、规划扩展、Python、正式输出合同。用户授权通过标准 module-access 读取，按 Skill 过滤，规划重新读取授权目录，执行时再鉴权。HR 可信身份按平台 tenant/user 解析配置键，不能从聊天代替；原来源校验策略保留。
+- 私有适配器修复了 command delegate 第二次鉴权的动作身份解析：Kernel 同时评估 named action 和 underlying command；后者按精确 skill/package/executor/action 重新绑定，未放行任意命令。
+- Report 实际 DOCX 场景经过公共工厂 → 真实 Kernel → 受权 Skill action → required OS sandbox → 确定性 Python → 注册/核验/终态提交。使用合成业务 fixture、测试模型与测试 Planner；Run completed，最终 DOCX 已 registered，无 tool.failed。曾遇 Python dylib 被沙箱拒绝，已在私有部署配置声明解释器标准库的只读树，未关闭沙箱。
+- 统一 Router 本地验收进程中 Report 与 HR 并行运行，分别固定 `report-qa-host` / `hr-qa-host`；Report 正式 DOCX 注册，HR 本轮仅合成对话（不能称 HR 文件/HIL 迁移验收）。
+- Report 私有包原确定性脚本测试 14/14 通过。HR 第一次打包缺少静态 PDF/DOC/XLSX 模板与合成 Connector 字段，补齐后 264 tests + 9 subtests 通过，5 个既有 Python 警告。测试包含薪资 revision、needs_confirmation、上传材料、退休材料集、来源和 mock/live 分离。
+- 模块 Prompt wrapper 使用内核已有 `appendDynamicPromptSection` 同步 content/sections/hash；仅新增公共导出，不改 Kernel 语义。保留静态规则和动态追加的配对验证；prefix/history 及模块库存相关 37 项回归通过。
+- 新增隔离 Host 产物归档：Router 从原绑定 Host 拉取 registered bytes，校验 version/bytes/hash，保存自有不可变对象。无需挂载各业务 workspace；Host 离线后可读已归档文件，不重跑旧代码。
+- 三个独立进程模块通过同一 Router 和真实 Kernel 完成，SSE 终态重连返回原 Run snapshot，测试通过。不是独立容器内业务运行验收。
+- 两个一次性 Docker 容器环境测试通过：各自独立只读合成挂载、无对方文件/凭据、非 root、根只读、network none、cap-drop ALL/no-new-privileges、128MiB/0.5 CPU/64 PIDs。该测试只验证容器约束，不等于业务 Runtime 容器验收。
+- `npm run build` 全仓构建已通过。第二轮全 Multi Runtime：291 tests，258 pass / 33 fail；与 main 同名 32 failures，另 dev-control 清理 ENOTEMPTY 为波动，单独复测待记录；main 的 scrollbar 失败本轮消失。
+
+## 最新阶段结果与验证边界（2026-12-05）
+
+- Report 与 HR 的私有适配源码已分别物化（各 154 个审查源文件；不含实际业务 config/凭据/历史），最终库存摘要及可复查测试统计见 [验证索引](verification/multi-agent-platform-20261205/validation.json)。私有构建/验证脚本保存在 `.private-agent-modules/`，不提交公开仓库。
+- Report DOCX 和 HR 薪资 DOCX 都通过真实 Kernel、原业务脚本、OS sandbox、产物注册与 completed 终态。HR 路径经历 needs_confirmation → Kernel HIL → 拒绝旧 revision → 正确回答 → 原 state/revision complete → 注册交付。
+- Report 企业 HTML 脚本生成 11,882 bytes 自包含 HTML 和辅助 JSON，明确 dataMode=mock；该 HTML 尚未走完整 Kernel/工作台链路。用不存在的合成企业名尝试 detail 时，原脚本返回 failed（list/get 类型错误），未产生假报告；这是已发现但未修复的业务空结果边界，原项目未修改。
+- 两业务模块通过同一 Router 并行执行已核对：Report 正式 DOCX + HR 合成对话，绑定不同独立 Host。HR 薪资完整文件/HIL 验证另在公共工厂上执行，不能合称为双业务文件端到端验收。
+- 新平台同 Agent 新会话按容量分布；业务会话首个 Run 后固定同一实例，保留该实例本地 Kernel 历史。现阶段不支持跨实例的同会话新轮迁移，也不假设多个独立 SQLite 有共享历史；原 Run 控制严格依持久绑定。
+- 管理 API/页面已提供 Agent/Release、授权、实例排空与审计；激活必须有已注册且心跳有效的 ready 实例，失败不切 active。页面尚未浏览器验收。
+- 新 Host 固定模型语义指纹；重启和热加载时模型/endpoint/策略变化拒绝，apiKey 值轮换不影响指纹。完整 Python lock、镜像 digest 与 Kernel 内容校验仍须私有制品构建补齐，不能把字符串引用当作完整可复现证明。
+- SIGTERM 排空保留 HTTP 控制服务，等待活跃 Run/HIL/恢复/未消费 Checkpoint 结清才关闭；未消费 Checkpoint 阻止退役的回归通过。部署编排器必须尊重保留条件，不能依靠超时强杀替代退役验收。
+- 公共 Kernel 仅新增 `appendDynamicPromptSection` 导出，已有接口和实现不变；业务 wrapper 使用同一结构化追加维护 sections/hash。未调整默认布局；部署模板默认显式 legacy，非 legacy 需按供应商验证后选择。
+- 全仓 `npm run build` 通过；Multi Runtime typecheck 通过；原 Report/HR typecheck 均通过（各自当前依赖，不代表原应用已切换新 Kernel）。
+- Desktop 229/229；Local model-settings 17/17；Multi Runtime 指定契约 11+5+2 全通过。初次 sandbox EPERM 后在允许本地监听环境重跑，日志保留在验证目录。
+- Kernel 全套当前 1110 tests：1073 pass / 35 fail；main 对照 1071 pass / 37 fail。当前独有失败名称为 0，两个 Redis 用例只在 main 对照失败。共享现有依赖树，这不是独立重装基线。整体 Kernel 套件仍未通过。
+- Multi Runtime 全套当前 291 tests：258 pass / 33 fail；main 280 tests：247 pass / 33 fail。32 个共同失败，1 个当前独有 dev-control ENOTEMPTY 单测重跑 3/3 通过；main-only scrollbar 本轮通过。没有把既有失败消音或删除。
+- Docker 环境隔离 smoke 通过，Compose 模板通过 `config --no-env-resolution --no-path-resolution` 静态解析；未构建/发布新镜像，未启动完整业务容器。
+- 浏览器目前只打开本轮临时统一工作台登录页，尚未完成登录、Agent 切换、上传、HIL、产物或管理后台操作验收；无截图证据，不能据此称界面验收通过。
+
+## 阶段结论
+
+P0 完成；P1/P2 通用平台主要源码及合成协议链路已实现；P3 Report 私有适配和 DOCX Kernel 场景已验证，HTML 完整消费路径与空结果修复未完成；P4 HR 私有适配、全部 Skill Python 回归及薪资 Kernel HIL/DOCX 已验证，上传的完整平台消费路径未完成；P5 管理源码/后端回归已实现，页面和部署发布回退未验收；P6 部分故障/权限/重启/进程/兼容测试完成，仍有上述未验证项。整个平台尚未达到用户全部关键验收条件。
+
+### 后续验证更新
+
+- 最终平台/归档/独立进程/新旧 Prompt 代理集中回归 20/20 通过（新增模型语义固定、排空/未消费 Checkpoint、后台准入检查）。
+- 既有 headless 工作台浏览器 smoke 已适配 Agent 列表与 task/v3，1/1 通过，覆盖上传、提交、终态渲染及移动溢出检查；这里的 Router 响应为合成 mock，不冒充实际业务运行。
+- 真实本地 Router/Host 工作台的浏览器 E2E 正在核对，首轮定位器命中折叠过程中的文件名导致等待超时，尚不能称业务界面验收完成。
+- 两个独立 Runtime 的完整容器业务网络/模型/Connector 流程、真实供应商与企业接口、生产发布均未执行。没有推送或合并 main。
