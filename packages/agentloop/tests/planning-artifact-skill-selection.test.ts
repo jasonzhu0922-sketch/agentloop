@@ -134,3 +134,57 @@ test("prior PDF transformation repairs the missing native Skill binding and pass
   assert.equal(calls, 2);
   assert.deepEqual(plan.steps[0]?.skillIds, ["discovered:pdf"]);
 });
+
+test("OutcomePlan v3 binds actual Skills once per leaf and derives the legacy summary without selecting candidates", async () => {
+  const goal = "Explain the supplied value with the explicit workflow.";
+  const understanding = understandTask({ objective: goal, resolvedTaskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: true,
+    deliverables: [{ targetId: "answer", purpose: goal, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] } });
+  const skills = [{ id: "required", name: "explicit-workflow", description: "Explain supplied values." }, { id: "candidate", name: "candidate-workflow", description: "Optional alternative." }] as PrivateSkill[];
+  const task: TaskSpec = { runId: "skill-binding-v3", canonicalState: createCanonicalRunState({ runId: "skill-binding-v3", userInput: goal, understanding }),
+    availableSkills: skills, availableToolNames: ["load_skill"], selectedSkillRoles: skills.map(skill => ({ skillId: skill.id, role: "support", reason: "Candidate only" })) };
+  let calls = 0;
+  const planner = new ModelPlanner({ limits: { contextWindowTokens: 50000, maxOutputTokens: 4000 }, complete: async request => {
+    calls++;
+    const schema = request.tools[0]!.inputSchema as any;
+    assert.equal(schema.properties.selectedSkillRoles, undefined);
+    assert.ok(schema.properties.leaves.items.properties.skillBindings);
+    assert.match(request.systemPrompt, /using agentloop.outcomePlan\/v3/);
+    assert.ok(request.runtimeContext!.content.includes('"schema":"agentloop.outcomePlan/v3"'));
+    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: {
+      schema: "agentloop.outcomePlan/v3", goal, shape: "single_leaf", roundScope: null,
+      leaves: [{ id: "explain", objective: goal, requiredFacts: [], dependsOn: [], role: "produce",
+        skillBindings: [{ skillId: "required", role: "support", reason: "Execute the requested explanation workflow" }],
+        requiredCapabilities: [], sourceConstraint: null, evidenceContract: null, targetIds: ["answer"], resultRequirements: [] }],
+    } }] };
+  } }, { maxPlanningTurns: 1 });
+  const result = await planner.plan(task);
+  assert.equal(calls, 1);
+  assert.deepEqual(result.selectedSkillIds, ["required"]);
+  assert.deepEqual(result.steps[0]!.skillIds, ["required"]);
+  assert.deepEqual(result.selectedSkillRoles, [{ skillId: "required", role: "support", reason: "Execute the requested explanation workflow" }]);
+  assert.equal(result.schema, "agentloop.outcomePlan/v2", "persisted/public PlanProposal stays compatible");
+});
+
+for (const version of ["v2", "v3"] as const) test(`explicit Skill remains mandatory and unbound candidates fail admission (${version})`, async () => {
+  const goal = "Use the chosen workflow to explain the supplied value.";
+  const resolution: ConversationTurnResolution = { schema: "agentloop.conversationTurnResolution/v1", mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
+    taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: true, deliverables: [{ targetId: "answer", purpose: goal, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
+    evidenceStrategy: "none", evidenceDemand: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], source: "model",
+    requiredCapabilityReferences: [{ kind: "skill", reference: "required" }] };
+  const skills = [{ id: "required", name: "required", description: "Required workflow." }, { id: "candidate", name: "candidate", description: "Optional workflow." }] as PrivateSkill[];
+  const state = createCanonicalRunState({ runId: "mandatory", userInput: goal, understanding: understandTask({ objective: goal, resolvedTaskIntent: resolution.taskIntent }), turnResolution: resolution });
+  let calls = 0;
+  const planner = new ModelPlanner({ limits: { contextWindowTokens: 50000, maxOutputTokens: 4000 }, complete: async () => {
+    calls++;
+    const bindings = calls === 1 ? [] : [{ skillId: "required", role: "support", reason: "User required this workflow" }];
+    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: { schema: `agentloop.outcomePlan/${version}`, goal, shape: "single_leaf", roundScope: null,
+      ...(version === "v2" ? { selectedSkillRoles: calls === 1 ? [{ skillId: "candidate", role: "support", reason: "Unbound candidate" }] : bindings } : {}),
+      leaves: [{ id: "explain", objective: goal, requiredFacts: [], dependsOn: [], role: "produce", requiredCapabilities: [], sourceConstraint: null, evidenceContract: null, targetIds: ["answer"], resultRequirements: [],
+        ...(version === "v2" ? { skillIds: calls === 1 ? [] : ["required"] } : { skillBindings: bindings }) }],
+    } }] };
+  } }, { maxPlanningTurns: 2 });
+  const proposal = await planner.plan({ runId: state.runId, canonicalState: state, availableSkills: skills, availableToolNames: ["load_skill"] });
+  assert.equal(calls, 2);
+  assert.deepEqual(proposal.steps[0]!.skillIds, ["required"]);
+  assert.deepEqual(proposal.selectedSkillIds, ["required"]);
+});

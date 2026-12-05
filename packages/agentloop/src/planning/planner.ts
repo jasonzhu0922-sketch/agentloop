@@ -193,39 +193,31 @@ const OUTCOME_LEAF_SCHEMA = {
   },
 } as const;
 
+// The model chooses each actual Skill once, at the leaf that executes it.
+// Parsing v2 remains supported; persisted PlanProposal continues to use v2.
+const { skillIds: _legacySkillIds, ...outcomeLeafProperties } = OUTCOME_LEAF_SCHEMA.properties;
 const SUBMIT_OUTCOME_PLAN_TOOL = {
   name: "submit_outcome_plan",
   description: "Submit the minimal OutcomePlan. This is the only valid first-round planning response.",
   strict: true,
   inputSchema: {
-    type: "object",
-    additionalProperties: false,
-    required: ["schema", "goal", "shape", "selectedSkillRoles", "leaves", "roundScope"],
+    type: "object", additionalProperties: false,
+    required: ["schema", "goal", "shape", "leaves", "roundScope"],
     properties: {
-      schema: { type: "string", enum: ["agentloop.outcomePlan/v2"] },
-      goal: { type: "string" },
-      roundScope: ROUND_SCOPE_SCHEMA,
+      schema: { type: "string", enum: ["agentloop.outcomePlan/v3"] },
+      goal: { type: "string" }, roundScope: ROUND_SCOPE_SCHEMA,
       shape: { type: "string", enum: ["single_leaf", "fact_then_produce", "multi_deliverable", "pipeline", "recovery_patch"] },
-      selectedSkillRoles: {
-        type: "array",
-        maxItems: 20,
-        items: {
-          type: "object",
-          additionalProperties: false,
-          required: ["skillId", "role", "reason"],
-          properties: {
-            skillId: { type: "string" },
-            role: { type: "string", enum: ["primary_builder", "source_provider", "support", "qa"] },
-            reason: { type: "string" },
-          },
+      leaves: { type: "array", minItems: 1, maxItems: 20, items: {
+        ...OUTCOME_LEAF_SCHEMA,
+        required: [...OUTCOME_LEAF_SCHEMA.required.filter(field => field !== "skillIds"), "skillBindings"],
+        properties: { ...outcomeLeafProperties,
+          skillBindings: { type: "array", maxItems: 20, description: "Actual execution Skills for this leaf only. Relevance candidates are not selections. Use [] when none executes here.", items: {
+            type: "object", additionalProperties: false, required: ["skillId", "role", "reason"], properties: {
+              skillId: { type: "string" }, role: { enum: ["primary_builder", "source_provider", "support", "qa"] }, reason: { type: "string" },
+            },
+          } },
         },
-      },
-      leaves: {
-        type: "array",
-        minItems: 1,
-        maxItems: 20,
-        items: OUTCOME_LEAF_SCHEMA,
-      },
+      } },
     },
   },
 } as const;
@@ -359,7 +351,7 @@ export class ModelPlanner implements Planner {
       contractLines: [
         USER_AUTHORITY_INSTRUCTION,
         USER_DELIVERY_SCOPE_INSTRUCTION,
-        "Fill the smallest Outcome Plan using agentloop.outcomePlan/v2 so Runtime can start useful work.",
+        "Fill the smallest Outcome Plan using agentloop.outcomePlan/v3 so Runtime can start useful work.",
         "Use the supplied TaskProfile shape as the default. When further planning depends on source facts not yet available, explicitly scope a prerequisite Round with purpose, supported canonical targetIds, completionBoundary and continuation. Plan only assessable source work for this Round; later Rounds will plan from its committed results. Otherwise use roundScope=null or an explicit delivery scope. A required planTopology applies within delivery Rounds.",
         "Use one leaf for ordinary answers/artifacts; split only for reusable source facts.",
         "When a conversation TaskProfile has shape single_leaf and no prerequisite Round is necessary, submit exactly one deliver leaf for its owned targets. Gather source evidence inside that leaf; do not split merely to rewrite the same findings.",
@@ -374,7 +366,7 @@ export class ModelPlanner implements Planner {
         REQUIRED_FACT_TARGET_GUIDANCE,
         "Preserve every fact, role, measure, scope and time requested by the user. Source-provider fields and related concepts are not substitutes for the requested concepts. If a provider does not cover one requested fact, plan the complementary acquisition needed for that fact instead of redefining the deliverable to fit the provider; mark genuinely unavailable facts as gaps without claiming they were answered.",
         "Leaves are durable evidence boundaries, not workflow scripts or internal tool checklists.",
-        "selectedSkillRoles is an execution-selection list, not a candidate list: every listed Skill, regardless of role, must also appear in at least one concrete leaf.skillIds; otherwise omit it.",
+        "Select actual execution Skills once in leaves[].skillBindings with skillId, role and reason. Runtime derives the Plan summary from those bindings. Candidates are not dependencies; every explicitly required Skill must be bound to a concrete leaf.",
         "Keep local receipt, export, and readback evidence inside the producing leaf.",
         "For requested files, require observed workspace paths and non-empty current files. Preserve requested format/content in canonical targets and requested_goal assessment. Tool availability never adds an acceptance or openability obligation; declare professional checks only when justified by the user request or a loaded Skill workflow. Runtime retains its unified current-version evidence entrypoint independently of these criteria.",
         TARGET_OWNERSHIP_GUIDANCE,
@@ -798,7 +790,7 @@ function plannerSourceConstraintNamespaceDirective(planningError: AppError, task
     "Your previous submit_outcome_plan call was rejected because sourceConstraint IDs crossed resource namespaces.",
     `Validation error: ${summarizePlanningError(planningError.message)}.`,
     "Submit exactly one corrected submit_outcome_plan call for the same user goal.",
-    "A Skill is not a ToolSource, uploaded file, or visible directory. Bind Skills through skillIds and source-provider capabilities. In sourceConstraint.bindings, use kind=uploaded_source only for uploaded file IDs, kind=tool_source only for registered ToolSource IDs, and kind=visible_directory only for visible directory IDs.",
+    "A Skill is not a ToolSource, uploaded file, or visible directory. Bind Skills through leaf.skillBindings and source-provider capabilities. In sourceConstraint.bindings, use kind=uploaded_source only for uploaded file IDs, kind=tool_source only for registered ToolSource IDs, and kind=visible_directory only for visible directory IDs.",
     "Do not copy one ID into more than one binding kind. Omit sourceConstraint when no binding is needed.",
     `Authorized uploaded source IDs: ${JSON.stringify([...new Set(uploadedSourceIds)].sort())}.`,
     `Authorized ToolSource IDs: ${JSON.stringify([...new Set(toolSourceIds)].sort())}.`,
@@ -821,7 +813,7 @@ function nativeTransformationSkillBindingRepair(
       `Validation error: ${summarizePlanningError(planningError.message)}.`,
       "The prior OutcomePlan attempted a native artifact transformation without binding its primary format Skill.",
       `Eligible primary-builder Skill IDs: ${JSON.stringify(candidateSkillIds)}.`,
-      "Select exactly the Skill that owns the native input format, include it in selectedSkillRoles as primary_builder, and bind that same ID to the single producer leaf.",
+      "Bind exactly the Skill that owns the native input format in the single producer leaf.skillBindings with role=primary_builder.",
       "Do not create a source-summary/fact-acquisition leaf, and do not copy an eligible Skill into the Plan unless that leaf executes it.",
     ].join("\n"),
   };
@@ -1079,15 +1071,15 @@ function plannerOutcomePlanAdmissionDirective(
     "Treat operation profiles, execution capabilities, evidence kinds, Skills, Tools, and ToolSources as separate namespaces. requiredCapabilities may contain only IDs from the execution capability catalog.",
     `Authorized execution capability IDs: ${JSON.stringify([...new Set(allowedCapabilityIds)].sort())}.`,
     "A Skill's role describes its responsibility, not whether it may be selected initially. Every selected Skill, including support or qa, must be bound to and executed by a concrete leaf.",
-    "selectedSkillRoles[].skillId and leaves[].skillIds may contain only IDs in planning_context.availableSkillIds. Do not place capability IDs, Tool names, ToolSource IDs, or evidence kinds in either Skill field; use leaves[].requiredCapabilities for capabilities. If availableSkillIds is empty, both Skill fields must be empty arrays.",
-    "planning_context.candidateSkillRoles are relevance suggestions, not preselected dependencies. Omit any candidate that is not bound to and executed by a concrete leaf.",
+    "leaves[].skillBindings[].skillId may contain only IDs in planning_context.availableSkillIds. Do not place capability IDs, Tool names, ToolSource IDs or evidence kinds there; use leaves[].requiredCapabilities for capabilities. If availableSkillIds is empty, use skillBindings: [].",
+    "planning_context.candidateSkillRoles are relevance suggestions, not preselected dependencies. Select only what each concrete leaf executes in its skillBindings. Output format alone is not a user-mandated Skill identity.",
     "Every selected primary_builder Skill must be bound to at least one concrete leaf that uses it.",
     "Every dependsOn entry must name a leaf id present in the current submit_outcome_plan.leaves array. Do not reference leaf ids from earlier rejected attempts.",
     TARGET_OWNERSHIP_GUIDANCE,
     REQUIRED_FACT_TARGET_GUIDANCE,
     "Every requiredFact must retain id, description, evidenceKinds, and basis when correcting the plan. Do not submit basis.intentId or basis.requirement: Runtime binds them from canonicalRunState.intent. Resolver userConstraints, Plan paraphrases, and Skill instructions are not provenance. Explain any necessary preservation condition in basis.rationale using kind necessary_condition.",
     "A terminal leaf that only proposes options or waits for Human-in-the-Loop cannot satisfy a requested artifact. Keep the artifact-producing obligation in the same resumed leaf or add a dependent production leaf with observable artifact evidence.",
-    "If a Skill is only a style/reference fallback and is not needed for execution, omit it from selectedSkillRoles instead of selecting it as support.",
+    "If a Skill is only a style/reference fallback and is not needed for execution, do not bind it as an execution dependency.",
     "Keep QA, verification, readback, and local acceptance inside the producing leaf unless TaskProfile.planShape is recovery_patch.",
   ].join("\n");
 }
@@ -1111,7 +1103,7 @@ function plannerOutcomePlanArgumentsDirective(call: ModelToolCall, planningError
     `Observed argument type: ${plannerArgumentType(call.arguments)}.`,
     "Call submit_outcome_plan again with arguments as a structured object, not as a JSON string or prose.",
     "Do not embed raw double quotes inside string fields; escape quotation marks or omit them.",
-    "The arguments object must include schema, goal, shape, selectedSkillRoles, and leaves.",
+    "The arguments object must include schema=agentloop.outcomePlan/v3, goal, shape, leaves and roundScope. Each leaf supplies skillBindings; do not submit the legacy top-level selectedSkillRoles or leaf.skillIds.",
   ].join("\n");
 }
 
@@ -1436,7 +1428,7 @@ function planningRuntimeContext(
           "Compare relevant Skill descriptions and declared source coverage with generic tools. Use web_research when it fits the required evidence, not merely because tools or a search budget are available. Capability availability alone does not prove source access or fact coverage.",
           "Candidate lexical matches are recall hints, never evidence of domain or freshness coverage. A current-events analysis needs current external observations; a generic analysis operation does not imply a database workflow. Preserve the requested facts when choosing sources, and report unavailableReason from runtime capability metadata when relevant.",
         ],
-        candidateSkillRolePolicy: "These are relevance candidates, not selected Plan dependencies. Include a Skill in submit_outcome_plan.selectedSkillRoles only when a concrete leaf binds and executes that Skill; otherwise omit it.",
+        candidateSkillRolePolicy: "These are relevance candidates, not selected Plan dependencies. Select actual execution only in the concrete leaf.skillBindings. Runtime derives summaries.",
         ...(task.continuationSkillIds === undefined || task.continuationSkillIds.length === 0
           ? {}
           : {
@@ -1467,7 +1459,7 @@ function planningRuntimeContext(
             evidenceReusePolicy: "Use bounded completed source summaries as prior evidence for downstream production. Do not repeat acquisition solely to recreate them; seek new sources only for an explicit request for updated, additional, or stricter verification.",
           }),
         outcomePlanContract: {
-          schema: "agentloop.outcomePlan/v2",
+          schema: "agentloop.outcomePlan/v3",
           callablePlanningTool: SUBMIT_OUTCOME_PLAN_TOOL.name,
           capabilityCatalogSemantics: "requiredCapabilities accepts only IDs from capabilityCatalog.allowedIds. Runtime Admission resolves those authorized execution capabilities to tools after the Plan is submitted; identifiers from other planning namespaces are not capabilities.",
           skillIdPolicy: "Only availableSkillIds are Skills; capabilities, Tools, ToolSources, and evidence IDs use requiredCapabilities. Empty availableSkillIds means no Skills.",
@@ -1482,9 +1474,9 @@ function planningRuntimeContext(
             "submit exactly one OutcomePlan",
             "do not submit plan patches",
             "do not create QA or repair leaves unless TaskProfile.planShape is recovery_patch",
-            "candidateSkillRoles are suggestions only; do not copy them into selectedSkillRoles unless a concrete leaf binds and executes that Skill",
+            "candidateSkillRoles are suggestions only; actual selection is declared once in each leaf.skillBindings",
             "A Skill explicitly required by the user's canonical turn must be selected and bound to a concrete leaf, even if it has no optional role metadata; do not substitute another Skill for it.",
-            "initial selectedSkillRoles may use any declared role when the Skill is bound to and executed by a concrete leaf",
+            "leaf.skillBindings may use any declared role when that Skill actually executes on the leaf",
             "every initially selected Skill, regardless of role, must be bound to a concrete leaf that uses it",
           ],
         },
@@ -1507,9 +1499,9 @@ function submitOutcomePlanToolForTask(task: TaskSpec): ModelInvocation["tools"][
   const allowedCapabilityIds = planningCapabilitiesForTask(task).map((capability) => capability.id).sort();
   const allowedArtifactTargetIds = Object.keys(task.canonicalState.targets).sort();
   const leafSchema = {
-    ...OUTCOME_LEAF_SCHEMA,
+    ...SUBMIT_OUTCOME_PLAN_TOOL.inputSchema.properties.leaves.items,
     properties: {
-      ...OUTCOME_LEAF_SCHEMA.properties,
+      ...SUBMIT_OUTCOME_PLAN_TOOL.inputSchema.properties.leaves.items.properties,
       ...(singleConversationDelivery ? {
         dependsOn: { type: "array", maxItems: 0, items: { type: "string" } },
         role: { type: "string", enum: ["deliver"] },
@@ -1931,7 +1923,7 @@ function assertInitialOutcomePlanShape(proposal: PlanProposal, task: TaskSpec): 
     if (!ownsNativeTransformation) {
       throw new AppError(
         "PLANNING_ERROR",
-        `An artifact transformation must bind its native primary-builder Skill in both selectedSkillRoles and the producer leaf's skillIds; eligible primary-builder Skills: ${primaryBuilderSkillIds.join(", ")}`,
+        `An artifact transformation must bind its native primary-builder Skill in the producer leaf.skillBindings; eligible primary-builder Skills: ${primaryBuilderSkillIds.join(", ")}`,
         422,
         { planningContract: "native_transformation_skill_binding", eligibleSkillIds: primaryBuilderSkillIds,
           artifactKind: taskIntent.artifactKind, deliverySurface: taskIntent.deliverySurface },
@@ -2712,11 +2704,29 @@ function normalizePlannerText(value: string): string {
 function parseOutcomePlanProposal(call: ModelToolCall, task: TaskSpec): PlanProposal {
   try {
     const value = requireRecord(call.arguments, "submit_outcome_plan arguments");
-    parseOutcomePlanSchema(value.schema);
+    const schema = parseOutcomePlanSchema(value.schema);
     const shape = parseOutcomePlanShape(value.shape);
-    const selectedSkillRoles = parseSelectedSkillRoles(value.selectedSkillRoles);
     if (!Array.isArray(value.leaves) || value.leaves.length === 0 || value.leaves.length > 20) {
       throw badRequest("leaves must contain between 1 and 20 entries");
+    }
+    let selectedSkillRoles: readonly SelectedSkillRole[];
+    let leaves = value.leaves;
+    if (schema === "agentloop.outcomePlan/v3") {
+      if (value.selectedSkillRoles !== undefined || value.selectedSkillIds !== undefined) throw badRequest("OutcomePlan v3 selects Skills only in leaves[].skillBindings; top-level selection is not supported");
+      const roles: SelectedSkillRole[] = [];
+      leaves = leaves.map((item, index) => {
+        const leaf = requireRecord(item, `leaves[${index}]`);
+        if (leaf.skillIds !== undefined) throw badRequest(`leaves[${index}].skillIds is a v2 field; v3 uses skillBindings once`);
+        if (!Array.isArray(leaf.skillBindings)) throw badRequest(`leaves[${index}].skillBindings must be an array`);
+        const bindings = parseSelectedSkillRoles(leaf.skillBindings);
+        roles.push(...bindings);
+        const { skillBindings: _bindings, ...rest } = leaf;
+        return { ...rest, skillIds: [...new Set(bindings.map(binding => binding.skillId))] };
+      });
+      selectedSkillRoles = [...new Map(roles.map(selection => [`${selection.skillId}:${selection.role}`, selection])).values()];
+    } else {
+      selectedSkillRoles = parseSelectedSkillRoles(value.selectedSkillRoles);
+      if (leaves.some(leaf => requireRecord(leaf, "leaf").skillBindings !== undefined)) throw badRequest("OutcomePlan v2 uses selectedSkillRoles and skillIds; skillBindings requires v3");
     }
     return {
       schema: "agentloop.outcomePlan/v2",
@@ -2725,7 +2735,7 @@ function parseOutcomePlanProposal(call: ModelToolCall, task: TaskSpec): PlanProp
       selectedSkillRoles,
       ...roundScopeProposal(value.roundScope),
       selectedSkillIds: [...new Set(selectedSkillRoles.map((selection) => selection.skillId))],
-      steps: value.leaves.map((item, index) => parseOutcomeLeaf(item, index, task)),
+      steps: leaves.map((item, index) => parseOutcomeLeaf(item, index, task)),
     };
   } catch (error) {
     if (error instanceof AppError && error.code === "BAD_REQUEST") {
@@ -2752,11 +2762,11 @@ function parseOutcomePlanShape(value: unknown): OutcomePlanShape {
   throw badRequest("shape is invalid");
 }
 
-function parseOutcomePlanSchema(value: unknown): "agentloop.outcomePlan/v2" {
+function parseOutcomePlanSchema(value: unknown): "agentloop.outcomePlan/v2" | "agentloop.outcomePlan/v3" {
   if (value === undefined) return "agentloop.outcomePlan/v2";
   const schema = requireString(value, "schema", { max: 128 });
-  if (schema !== "agentloop.outcomePlan/v2") {
-    throw badRequest("schema must be agentloop.outcomePlan/v2");
+  if (schema !== "agentloop.outcomePlan/v2" && schema !== "agentloop.outcomePlan/v3") {
+    throw badRequest("schema must be agentloop.outcomePlan/v2 or agentloop.outcomePlan/v3");
   }
   return schema;
 }

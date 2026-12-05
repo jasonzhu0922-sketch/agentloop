@@ -33,3 +33,10 @@
 恢复步骤新增可选 contractMode，仍通过同一个 planRevision、basePlanVersion、stepReplacements、retainedCriterionRefs / criterionChanges 和原准入边界展开：inherit_replacement 只暴露新执行策略字段，define 表达新增工作或明确差异。旧无 discriminator 的完整提案继续兼容。inherit 模式若再次提交业务字段会明确拒绝，不静默删除；定义模式的差异仍须声明。空 Result 列表与未绑定、空来源约束与 null 只按既有无绑定语义比较；非空来源变成 null 仍拒绝。补充了原始失败形状对应的合成测试。
 
 修复后 Qwen 恢复边界 3 样本：2/3 通过独立评估并精确保留原条件，首次通过 1/3；基线 2/3、首次 0/3。候选中位/P90 9.11/13.49 秒，基线 20.33/32.22 秒；请求分别 [2,3,3] / [6,4,4]。该样本只覆盖恢复规划、准入和独立评估，不能视为完整 Run 恢复成功。候选仍有 1 个模型选择 define 并重复填空 evidenceContract 的失败样本，已原样保存；不通过忽略字段制造成功。
+
+
+## 第三阶段：初始计划的单一能力绑定
+
+模型输入升级为 `agentloop.outcomePlan/v3`：每个 leaf 只提交 `skillBindings:[{skillId,role,reason}]`，不再同时填顶层 selectedSkillRoles 和 leaf.skillIds。Runtime 从实际叶绑定编译既有 v2 PlanProposal 的 selectedSkillIds / selectedSkillRoles / steps[].skillIds；保留同 Skill 的不同角色，不把候选表当选择。schema、固定规则和动态 planning_context 使用同一 v3 标识。
+
+旧 v2 模型提案、无 schema 的旧输入、Host 固定计划、持久化 ExecutionPlan/历史数据仍使用原接口。混填 v2/v3 字段明确拒绝。用户指定 Skill 的原准入仍要求实际步骤绑定；格式本身只参与能力候选，不成为指定 Skill；未绑定的旧 v2 汇总仍拒绝，不自动删除。Data Agent 固定问数 Planner 没有改动，多 Skill 模型规划仍保留。planning*.test.ts 共 27 项通过，涵盖 v2/v3 迁移、候选未选、必选能力不能省略和 native PDF 路径。
