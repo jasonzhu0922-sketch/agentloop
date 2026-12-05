@@ -10,6 +10,59 @@ engine and exposes it through the `@zhujun/agentloop` entry point only.
   `apps/agentloop-multi-runtime` for the multi-runtime application.
 - Bundled Skills live in `@zhujun/agentloop-skills`.
 
+## Prefix caching layouts
+
+Configure `promptLayout` on `RunService` (or `AgentLoopOptions` for a direct
+`runAgentLoop` call), uniformly across model profiles. For example:
+
+```ts
+const runs = new RunService({ ...options, promptLayout: "history-prefix-v1" });
+```
+
+The selected Runtime policy overrides legacy model/provider selectors, including
+an explicit `"legacy"`. Old model/provider fields remain read-compatible for hosts
+that have not migrated; they are no longer model editor settings. Without either
+configuration, the layout is `"legacy"`.
+`"stable-prefix-v1"` puts fixed rules and the current exact Skill before dynamic
+state. `"history-prefix-v1"` additionally places retained chronological history
+before a current Runtime system/developer tail. Both require
+system/developer Runtime state. Explicit Runtime selection supplies that state
+contract, including when an old model profile used user-envelope placement.
+
+Inputs without structured prompt sections still use the complete legacy form.
+Planning/recovery/assessment calls without sections therefore remain legacy.
+Skill changes, revocation, history release and compaction can rebuild the prefix;
+the layout never pins obsolete evidence or permissions. SDK encodings that lose
+the privileged Runtime tail are rejected before dispatch. Verify the endpoint's
+support and business workflow before enabling; cache hits do not guarantee lower
+latency and still consume context capacity. See
+`docs/history-prefix-implementation-results-20261205.md` in the source repository
+for provider measurements and compatibility boundaries.
+
+## Reasoning history and evidence
+
+Tool observations have the same semantic identity whether their assistant
+exchange contains reasoning or not. Native history transport is a separate
+adapter contract: `completedExchangePolicy: "releasable"` allows completed
+exchanges, and `reasoningHistoryPolicy: "releasable"` additionally guarantees
+that reasoning-bearing completed exchanges may be released. Custom adapters
+must forward both capabilities through wrappers. Missing capabilities retain
+native history; they never authorize dropping pending calls or unknown effects.
+
+The model/provider registry accepts the optional server-owned
+`reasoningHistoryPolicy` (`"retain"` or `"releasable"`). Chat Completions defaults
+to `"retain"`; use `"releasable"` only after verifying the endpoint's continuation
+protocol. Responses without encrypted continuation can release these exchanges;
+encrypted continuation requires retained history and rejects a conflicting
+release setting. This setting changes neither thinking strength nor visibility
+and is never sent as a provider generation parameter.
+
+With an authorized history reader, bounded exact evidence can replace a complete
+releasable exchange. Protocol-required native exchanges keep their exact tool
+results without another full copy in structured context. Canonical events and
+Result history remain unchanged. `context.assembled` includes bounded transport
+diagnostics (retention reasons and character counts), without private reasoning.
+
 ## Delivery to baowu-super-agent
 
 Only this directory is the integration artifact. Build and pack it with:
@@ -139,6 +192,14 @@ prior-Result inputs must be consumed through `read_result`; their identities are
 retained in the published answer's provenance. History summaries are not full
 Result content. Replies with Tool access use semantic assessment against the
 latest request and evidence rather than accepting any non-empty answer.
+
+Model assessment receives a writing contract derived from the submitted tool
+schema, with exact criterion/Skill identities and field-specific evidence rules.
+Runtime supplies structure, never preapproved judgments. Invalid root envelopes
+require complete resubmission; valid roots use a bounded field repair. Repeating
+the same invalid draft and diagnosis stops repair without approving the candidate.
+Saved legacy repair checkpoints are classified from their actual draft before
+retrying. See [protocol changes and verification boundaries](../../docs/assessment-submission-protocol-results-20261205.md).
 
 ## Reading files and committed evidence
 

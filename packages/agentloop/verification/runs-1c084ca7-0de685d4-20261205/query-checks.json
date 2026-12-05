@@ -1,0 +1,30 @@
+{
+  "same_sql": true,
+  "same_params": true,
+  "same_dataset": true,
+  "sum": 1380031.04,
+  "queries": [
+    {
+      "seq": 143,
+      "params": [
+        "2026-12-05"
+      ],
+      "sqlSha": "b0498b4dde4dd689914432ca61a39e81849e0b92a761b9abef75509588cc23ef",
+      "fileSha": "add6618c01ec902a861856ae8e78511d717ac00ad234ada19264324120c0a61d",
+      "sqlDuration": 408,
+      "semanticStatus": "consistent",
+      "planStatus": "verified"
+    },
+    {
+      "seq": 217,
+      "params": [
+        "2026-12-05"
+      ],
+      "sqlSha": "b0498b4dde4dd689914432ca61a39e81849e0b92a761b9abef75509588cc23ef",
+      "fileSha": "e4ccc155070bcca9f6a6f6ba963dbd4628b0c1ea7eaddc90df51393a4967a69a",
+      "sqlDuration": 379,
+      "semanticStatus": "consistent",
+      "planStatus": "verified"
+    }
+  ]
+}

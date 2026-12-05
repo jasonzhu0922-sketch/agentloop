@@ -1,0 +1,32 @@
+{
+  "scope": "Read-only installed-module reproduction from saved draft; no model call or Run mutation",
+  "out": [
+    {
+      "beforeKeys": [
+        "arguments"
+      ],
+      "selectedPath": "/criteria",
+      "afterKeys": [
+        "arguments",
+        "criteria"
+      ],
+      "criteriaIsArray": true,
+      "skillsIsArray": false,
+      "sameCombinedErrorWouldRemain": true
+    },
+    {
+      "beforeKeys": [
+        "arguments",
+        "criteria"
+      ],
+      "selectedPath": "/criteria",
+      "afterKeys": [
+        "arguments",
+        "criteria"
+      ],
+      "criteriaIsArray": true,
+      "skillsIsArray": false,
+      "sameCombinedErrorWouldRemain": true
+    }
+  ]
+}

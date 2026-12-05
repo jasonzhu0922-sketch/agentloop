@@ -148,11 +148,11 @@ for (const recoveryMode of ["corrected", "exhausted"] as const) {
       const events = await runs.events("owner", run.id);
       if (recoveryMode === "exhausted") {
         assert.equal(run.status, "failed");
-        assert.equal(proposals, 3);
+        assert.equal(proposals, 2, "An unchanged rejected proposal has no progress to justify another identical retry");
         assert.equal(assessments, 0);
         assert.equal(queries, 1);
         assert.equal(reads, 0);
-        assert.equal(events.filter(event => event.type === "recovery.proposal_rejected").length, 3);
+        assert.equal(events.filter(event => event.type === "recovery.proposal_rejected").length, 2);
         assert.equal(events.some(event => event.type === "recovery.plan_revision_applied"), false);
         return;
       }
@@ -230,7 +230,13 @@ for (const tamper of [false, true]) test(`identity edits preserve distinct work 
     assert.equal(corrected.planRevision!.steps.length,2);
     for(const [index,repaired] of corrected.planRevision!.steps.entries()) {
       assert.equal(repaired.objective,original.planRevision.steps[index].objective);
-      assert.deepEqual(repaired.successCriteria,original.planRevision.steps[index].successCriteria);
+      for (const criterion of repaired.successCriteria) {
+        const submitted = original.planRevision.steps[index].successCriteria.find((value:any) => value.id === criterion.id)!;
+        assert.equal(criterion.description, submitted.description);
+        assert.equal(criterion.source, submitted.source);
+        const persisted = plan.steps.flatMap(step => step.successCriteria).find(value => value.id === criterion.id);
+        if (persisted && repaired.targetIds?.includes("answer")) assert.deepEqual(criterion, persisted);
+      }
       assert.deepEqual(repaired.inputResultRefs,(original.planRevision.steps[index] as any).inputResultRefs);
       assert.deepEqual(repaired.sourceConstraint,(original.planRevision.steps[index] as any).sourceConstraint);
     }

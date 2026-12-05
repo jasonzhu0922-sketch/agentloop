@@ -1,3 +1,5 @@
+import { CanonicalRunStateRepository } from "../runtime/canonical-run-state-repository.ts";
+import { proposeTemporalScopeRevision, temporalReassessmentStepIds } from "../runtime/canonical-run-state.ts";
 import { RunInputRepository } from "../runtime/run-input-repository.ts";
 import { ascending, runtimePersistence, type RuntimePersistence, type RuntimePersistenceInput } from "../storage/runtime-records.ts";
 import { AppError, notFound } from "../shared/errors.ts";
@@ -59,6 +61,10 @@ interface StepRow {
 
 interface PlanRevisionInput {
   readonly planId: string;
+  readonly expectedVersion?: number;
+  /** Runtime-computed producers invalidated by an adopted temporal correction. */
+  readonly reassessmentStepIds?: readonly string[];
+  readonly temporalScopeRevision?: NonNullable<import("./contracts.ts").PlanProposal["temporalScopeRevision"]>;
   readonly proposal: ExecutionPlan;
   readonly retiredStepIds: readonly string[];
   readonly reason: string;
@@ -214,7 +220,14 @@ export class PlanRepository {
   async validateRevision(input: PlanRevisionInput): Promise<ExecutionPlan> {
     const current = await this.get(input.planId);
     const next = input.proposal;
+    if (input.expectedVersion !== undefined && current.version !== input.expectedVersion) throw new AppError("CONFLICT", "Plan revision base version is stale", 409);
     if (next.runId !== current.runId) throw invalidRevision("Plan revision must remain in the same Run");
+    if (input.reassessmentStepIds?.length) {
+      if (!input.temporalScopeRevision) throw invalidRevision("Completed-step reassessment requires a temporal correction, not a caller-supplied exemption");
+      const state = await new CanonicalRunStateRepository(this.database).get(current.runId);
+      const allowed = temporalReassessmentStepIds(proposeTemporalScopeRevision(state, input.temporalScopeRevision), current);
+      if (input.reassessmentStepIds.some(id => !allowed.includes(id))) throw invalidRevision("Completed-step reassessment is outside the corrected temporal target scope");
+    }
     if (input.steerMessageId !== undefined) {
       const message = (await this.database.records.find("run_input_messages", { id: input.steerMessageId, run_id: current.runId, status: "processing" }))[0];
       if (message === undefined) throw invalidRevision("Steer revision requires the current durable input decision");
@@ -230,7 +243,7 @@ export class PlanRepository {
       ) {
         throw invalidRevision(`Plan revision cannot alter existing step ${step.id}`);
       }
-      if (step.status === "completed" && proposed === undefined && input.steerMessageId === undefined) {
+      if (step.status === "completed" && proposed === undefined && input.steerMessageId === undefined && !input.reassessmentStepIds?.includes(step.id)) {
         throw invalidRevision(`Plan revision cannot remove completed step ${step.id}`);
       }
     }
@@ -239,11 +252,11 @@ export class PlanRepository {
       if (!input.retiredStepIds.includes(step.id)) {
         throw invalidRevision(`Plan revision must explicitly retire omitted step ${step.id}`);
       }
-      if (step.status === "completed" && input.steerMessageId === undefined) throw invalidRevision(`Plan revision cannot retire completed step ${step.id}`);
+      if (step.status === "completed" && input.steerMessageId === undefined && !input.reassessmentStepIds?.includes(step.id)) throw invalidRevision(`Plan revision cannot retire completed step ${step.id}`);
     }
     for (const stepId of input.retiredStepIds) {
       const step = currentById.get(stepId);
-      if (step === undefined || (step.status === "completed" && input.steerMessageId === undefined) || step.retiredAt !== undefined) {
+      if (step === undefined || (step.status === "completed" && input.steerMessageId === undefined && !input.reassessmentStepIds?.includes(step.id)) || step.retiredAt !== undefined) {
         throw invalidRevision(`Plan revision cannot retire step ${stepId}`);
       }
       if (proposedById.has(stepId)) throw invalidRevision(`Retired step ${stepId} is still in the revised Plan`);

@@ -1,0 +1,747 @@
+[
+  {
+    "seq": 9,
+    "phase": "planning",
+    "model": "deepseek-v4.1-flash",
+    "durationMs": 2239,
+    "timeToFirstEventMs": null,
+    "timeToFirstVisibleOutputMs": null,
+    "usage": {
+      "inputTokens": 11814,
+      "outputTokens": 402,
+      "cacheReadInputTokens": 3968,
+      "inputTokensNoCache": 7846
+    },
+    "cacheUsageReporting": "reported",
+    "request": {
+      "protocol": "chat-completions",
+      "model": "deepseek-v4.1-flash",
+      "phase": "planning",
+      "stream": false,
+      "canonicalMessageCount": 1,
+      "providerMessageCount": 2,
+      "toolCount": 1,
+      "toolChoice": "required",
+      "runtimeContextPlacement": "system",
+      "promptLayout": "legacy"
+    },
+    "promptDiagnostics": {
+      "promptLayout": "legacy",
+      "attempts": [
+        {
+          "requestAttempt": 1,
+          "comparisonScope": "same_adapter_run_phase_protocol_layout",
+          "unit": "bytes_lower_bound",
+          "comparisonAvailable": false,
+          "sampleLimitBytes": 262144,
+          "blockBytes": 1024,
+          "components": {
+            "tools": {
+              "bytes": 10934,
+              "sha256": "81df3ab58d840853ecc8b48c70c453a8de5443adb2485b085f9ec4b450da5600"
+            },
+            "instructions": {
+              "bytes": 44131,
+              "sha256": "acfefc86e857121158f1053080eb37b5d0860f3f55ce5a8c747872d21aa22cdf"
+            },
+            "history": {
+              "bytes": 76,
+              "sha256": "406d9ca25e42157094bb257bd3cebcca1d7eb1951fb7742807755299428ccae4"
+            }
+          },
+          "changedComponents": [],
+          "semantics": "component_comparisons_do_not_establish_provider_token_order_or_cache_hits",
+          "providerResponseId": "chatcmpl-5e92a395-63dd-9968-aef9-b6f1456a62c4",
+          "cacheUsageReporting": "reported",
+          "cacheReadInputTokens": 3968,
+          "inputTokensNoCache": 7846,
+          "usage": {
+            "inputTokens": 11814,
+            "outputTokens": 402,
+            "inputTokensNoCache": 7846,
+            "cacheReadInputTokens": 3968,
+            "cacheWriteInputTokens": 0
+          }
+        }
+      ]
+    },
+    "providerRequestId": "5e92a395-63dd-9968-aef9-b6f1456a62c4"
+  },
+  {
+    "seq": 17,
+    "phase": "planning",
+    "model": "deepseek-v4.1-flash",
+    "durationMs": 2253,
+    "timeToFirstEventMs": null,
+    "timeToFirstVisibleOutputMs": null,
+    "usage": {
+      "inputTokens": 12302,
+      "outputTokens": 380,
+      "cacheReadInputTokens": 3968,
+      "inputTokensNoCache": 8334
+    },
+    "cacheUsageReporting": "reported",
+    "request": {
+      "protocol": "chat-completions",
+      "model": "deepseek-v4.1-flash",
+      "phase": "planning",
+      "stream": false,
+      "canonicalMessageCount": 2,
+      "providerMessageCount": 3,
+      "toolCount": 1,
+      "toolChoice": "required",
+      "runtimeContextPlacement": "system",
+      "promptLayout": "legacy"
+    },
+    "promptDiagnostics": {
+      "promptLayout": "legacy",
+      "attempts": [
+        {
+          "requestAttempt": 1,
+          "comparisonScope": "same_adapter_run_phase_protocol_layout",
+          "unit": "bytes_lower_bound",
+          "comparisonAvailable": false,
+          "sampleLimitBytes": 262144,
+          "blockBytes": 1024,
+          "components": {
+            "tools": {
+              "bytes": 10934,
+              "sha256": "81df3ab58d840853ecc8b48c70c453a8de5443adb2485b085f9ec4b450da5600"
+            },
+            "instructions": {
+              "bytes": 44489,
+              "sha256": "db61a7a6baccd8f19c6a85624daf95c294a79acf31344bcef411563722a961ce"
+            },
+            "history": {
+              "bytes": 1966,
+              "sha256": "04f7530eb1311ad9d85536375234db85e2a4ecd91d4785183e840037875426aa"
+            }
+          },
+          "changedComponents": [],
+          "semantics": "component_comparisons_do_not_establish_provider_token_order_or_cache_hits",
+          "providerResponseId": "chatcmpl-4b4d8d53-12c0-94c1-b7d7-c33cd82d2727",
+          "cacheUsageReporting": "reported",
+          "cacheReadInputTokens": 3968,
+          "inputTokensNoCache": 8334,
+          "usage": {
+            "inputTokens": 12302,
+            "outputTokens": 380,
+            "inputTokensNoCache": 8334,
+            "cacheReadInputTokens": 3968,
+            "cacheWriteInputTokens": 0
+          }
+        }
+      ]
+    },
+    "providerRequestId": "4b4d8d53-12c0-94c1-b7d7-c33cd82d2727"
+  },
+  {
+    "seq": 54,
+    "phase": "execution",
+    "model": "deepseek-v4.1-flash",
+    "durationMs": 1403,
+    "timeToFirstEventMs": 1090,
+    "timeToFirstVisibleOutputMs": null,
+    "usage": {
+      "inputTokens": 21596,
+      "outputTokens": 118,
+      "cacheReadInputTokens": 2560,
+      "inputTokensNoCache": 19036
+    },
+    "cacheUsageReporting": "reported",
+    "request": {
+      "protocol": "chat-completions",
+      "model": "deepseek-v4.1-flash",
+      "phase": "execution",
+      "stream": true,
+      "canonicalMessageCount": 1,
+      "providerMessageCount": 2,
+      "toolCount": 16,
+      "toolChoice": "auto",
+      "runtimeContextPlacement": "system",
+      "promptLayout": "stable-prefix-v1"
+    },
+    "promptDiagnostics": {
+      "promptLayout": "stable-prefix-v1",
+      "attempts": [
+        {
+          "requestAttempt": 1,
+          "comparisonScope": "same_adapter_run_phase_protocol_layout",
+          "unit": "bytes_lower_bound",
+          "comparisonAvailable": false,
+          "sampleLimitBytes": 262144,
+          "blockBytes": 1024,
+          "components": {
+            "tools": {
+              "bytes": 31598,
+              "sha256": "0bc4a0642d3dc6a20bbd98414265e8dfda99494fba2539e2b4b1b71fe095a3de"
+            },
+            "instructions": {
+              "bytes": 60765,
+              "sha256": "abc945d3f34a0156030a4f655362d31f8485279cacefeed8987dd15d37a5c0d7"
+            },
+            "history": {
+              "bytes": 76,
+              "sha256": "406d9ca25e42157094bb257bd3cebcca1d7eb1951fb7742807755299428ccae4"
+            }
+          },
+          "changedComponents": [],
+          "semantics": "component_comparisons_do_not_establish_provider_token_order_or_cache_hits",
+          "cacheUsageReporting": "reported",
+          "cacheReadInputTokens": 2560,
+          "inputTokensNoCache": 19036,
+          "usage": {
+            "inputTokens": 21596,
+            "outputTokens": 118,
+            "inputTokensNoCache": 19036,
+            "cacheReadInputTokens": 2560,
+            "cacheWriteInputTokens": 0
+          }
+        }
+      ]
+    },
+    "providerRequestId": "c0db4cea-b02f-996b-835b-d1edfe626490"
+  },
+  {
+    "seq": 81,
+    "phase": "execution",
+    "model": "deepseek-v4.1-flash",
+    "durationMs": 2036,
+    "timeToFirstEventMs": 1443,
+    "timeToFirstVisibleOutputMs": null,
+    "usage": {
+      "inputTokens": 41416,
+      "outputTokens": 229,
+      "cacheReadInputTokens": 2304,
+      "inputTokensNoCache": 39112
+    },
+    "cacheUsageReporting": "reported",
+    "request": {
+      "protocol": "chat-completions",
+      "model": "deepseek-v4.1-flash",
+      "phase": "execution",
+      "stream": true,
+      "canonicalMessageCount": 3,
+      "providerMessageCount": 4,
+      "toolCount": 34,
+      "toolChoice": "auto",
+      "runtimeContextPlacement": "system",
+      "promptLayout": "stable-prefix-v1"
+    },
+    "promptDiagnostics": {
+      "promptLayout": "stable-prefix-v1",
+      "attempts": [
+        {
+          "requestAttempt": 1,
+          "comparisonScope": "same_adapter_run_phase_protocol_layout",
+          "unit": "bytes_lower_bound",
+          "comparisonAvailable": true,
+          "sampleLimitBytes": 262144,
+          "blockBytes": 1024,
+          "components": {
+            "tools": {
+              "bytes": 69921,
+              "sha256": "095d8bb2192e3a0d32a90fd3bc73ad81ab35324a6642b07b5d342fe7ed717c50",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 2048,
+              "sampleLimitReached": false
+            },
+            "instructions": {
+              "bytes": 93618,
+              "sha256": "2219ab44dc4735cd73a799478de64e5074abf3a6d97ac8ec8305dd2850fa73e5",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 12288,
+              "sampleLimitReached": false
+            },
+            "history": {
+              "bytes": 1397,
+              "sha256": "ead93e6ddccf18577c7720e0dea70fa71365b501fa947cee3007c4165e0166bf",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 0,
+              "sampleLimitReached": false
+            }
+          },
+          "changedComponents": [
+            "tools",
+            "instructions",
+            "history"
+          ],
+          "semantics": "component_comparisons_do_not_establish_provider_token_order_or_cache_hits",
+          "cacheUsageReporting": "reported",
+          "cacheReadInputTokens": 2304,
+          "inputTokensNoCache": 39112,
+          "usage": {
+            "inputTokens": 41416,
+            "outputTokens": 229,
+            "inputTokensNoCache": 39112,
+            "cacheReadInputTokens": 2304,
+            "cacheWriteInputTokens": 0
+          }
+        }
+      ]
+    },
+    "providerRequestId": "5622fd64-8c07-9546-8c9a-46b6df5cfe5a"
+  },
+  {
+    "seq": 108,
+    "phase": "execution",
+    "model": "deepseek-v4.1-flash",
+    "durationMs": 3044,
+    "timeToFirstEventMs": 2725,
+    "timeToFirstVisibleOutputMs": null,
+    "usage": {
+      "inputTokens": 48889,
+      "outputTokens": 323,
+      "cacheReadInputTokens": 9472,
+      "inputTokensNoCache": 39417
+    },
+    "cacheUsageReporting": "reported",
+    "request": {
+      "protocol": "chat-completions",
+      "model": "deepseek-v4.1-flash",
+      "phase": "execution",
+      "stream": true,
+      "canonicalMessageCount": 5,
+      "providerMessageCount": 6,
+      "toolCount": 34,
+      "toolChoice": "auto",
+      "runtimeContextPlacement": "system",
+      "promptLayout": "stable-prefix-v1"
+    },
+    "promptDiagnostics": {
+      "promptLayout": "stable-prefix-v1",
+      "attempts": [
+        {
+          "requestAttempt": 1,
+          "comparisonScope": "same_adapter_run_phase_protocol_layout",
+          "unit": "bytes_lower_bound",
+          "comparisonAvailable": true,
+          "sampleLimitBytes": 262144,
+          "blockBytes": 1024,
+          "components": {
+            "tools": {
+              "bytes": 69921,
+              "sha256": "095d8bb2192e3a0d32a90fd3bc73ad81ab35324a6642b07b5d342fe7ed717c50",
+              "unchanged": true,
+              "commonPrefixBytesLowerBound": 69921,
+              "sampleLimitReached": false
+            },
+            "instructions": {
+              "bytes": 99746,
+              "sha256": "8b783439eaf5e756257bf9500b35270d5f99b151dc44dd8afba9e508fb42db23",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 40960,
+              "sampleLimitReached": false
+            },
+            "history": {
+              "bytes": 21679,
+              "sha256": "bfc2b162a62dc14dcf6870bbebb2a77b60ebad568f9b849abd1bc6c1edccedbf",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 1024,
+              "sampleLimitReached": false
+            }
+          },
+          "changedComponents": [
+            "instructions",
+            "history"
+          ],
+          "semantics": "component_comparisons_do_not_establish_provider_token_order_or_cache_hits",
+          "cacheUsageReporting": "reported",
+          "cacheReadInputTokens": 9472,
+          "inputTokensNoCache": 39417,
+          "usage": {
+            "inputTokens": 48889,
+            "outputTokens": 323,
+            "inputTokensNoCache": 39417,
+            "cacheReadInputTokens": 9472,
+            "cacheWriteInputTokens": 0
+          }
+        }
+      ]
+    },
+    "providerRequestId": "81590264-7871-969b-9533-022617ebaaa4"
+  },
+  {
+    "seq": 135,
+    "phase": "execution",
+    "model": "deepseek-v4.1-flash",
+    "durationMs": 3643,
+    "timeToFirstEventMs": 2657,
+    "timeToFirstVisibleOutputMs": null,
+    "usage": {
+      "inputTokens": 49474,
+      "outputTokens": 318,
+      "cacheReadInputTokens": 9472,
+      "inputTokensNoCache": 40002
+    },
+    "cacheUsageReporting": "reported",
+    "request": {
+      "protocol": "chat-completions",
+      "model": "deepseek-v4.1-flash",
+      "phase": "execution",
+      "stream": true,
+      "canonicalMessageCount": 5,
+      "providerMessageCount": 6,
+      "toolCount": 34,
+      "toolChoice": "auto",
+      "runtimeContextPlacement": "system",
+      "promptLayout": "stable-prefix-v1"
+    },
+    "promptDiagnostics": {
+      "promptLayout": "stable-prefix-v1",
+      "attempts": [
+        {
+          "requestAttempt": 1,
+          "comparisonScope": "same_adapter_run_phase_protocol_layout",
+          "unit": "bytes_lower_bound",
+          "comparisonAvailable": true,
+          "sampleLimitBytes": 262144,
+          "blockBytes": 1024,
+          "components": {
+            "tools": {
+              "bytes": 69921,
+              "sha256": "095d8bb2192e3a0d32a90fd3bc73ad81ab35324a6642b07b5d342fe7ed717c50",
+              "unchanged": true,
+              "commonPrefixBytesLowerBound": 69921,
+              "sampleLimitReached": false
+            },
+            "instructions": {
+              "bytes": 118990,
+              "sha256": "88a941e88947d41afeb7616a566c8172b958fecd46588fe550eab9c219c9c18c",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 40960,
+              "sampleLimitReached": false
+            },
+            "history": {
+              "bytes": 4006,
+              "sha256": "e2b742f57f61ab169428f54ad360537332ada9b9909b3caa447d91118b02f638",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 1024,
+              "sampleLimitReached": false
+            }
+          },
+          "changedComponents": [
+            "instructions",
+            "history"
+          ],
+          "semantics": "component_comparisons_do_not_establish_provider_token_order_or_cache_hits",
+          "cacheUsageReporting": "reported",
+          "cacheReadInputTokens": 9472,
+          "inputTokensNoCache": 40002,
+          "usage": {
+            "inputTokens": 49474,
+            "outputTokens": 318,
+            "inputTokensNoCache": 40002,
+            "cacheReadInputTokens": 9472,
+            "cacheWriteInputTokens": 0
+          }
+        }
+      ]
+    },
+    "providerRequestId": "ab87087e-ec1a-960c-8209-d5fe054f1320"
+  },
+  {
+    "seq": 164,
+    "phase": "execution",
+    "model": "deepseek-v4.1-flash",
+    "durationMs": 2399,
+    "timeToFirstEventMs": 1505,
+    "timeToFirstVisibleOutputMs": null,
+    "usage": {
+      "inputTokens": 56528,
+      "outputTokens": 305,
+      "cacheReadInputTokens": 9472,
+      "inputTokensNoCache": 47056
+    },
+    "cacheUsageReporting": "reported",
+    "request": {
+      "protocol": "chat-completions",
+      "model": "deepseek-v4.1-flash",
+      "phase": "execution",
+      "stream": true,
+      "canonicalMessageCount": 7,
+      "providerMessageCount": 8,
+      "toolCount": 34,
+      "toolChoice": "auto",
+      "runtimeContextPlacement": "system",
+      "promptLayout": "stable-prefix-v1"
+    },
+    "promptDiagnostics": {
+      "promptLayout": "stable-prefix-v1",
+      "attempts": [
+        {
+          "requestAttempt": 1,
+          "comparisonScope": "same_adapter_run_phase_protocol_layout",
+          "unit": "bytes_lower_bound",
+          "comparisonAvailable": true,
+          "sampleLimitBytes": 262144,
+          "blockBytes": 1024,
+          "components": {
+            "tools": {
+              "bytes": 69921,
+              "sha256": "095d8bb2192e3a0d32a90fd3bc73ad81ab35324a6642b07b5d342fe7ed717c50",
+              "unchanged": true,
+              "commonPrefixBytesLowerBound": 69921,
+              "sampleLimitReached": false
+            },
+            "instructions": {
+              "bytes": 122705,
+              "sha256": "de5352ad2d833cdb2a2480388983c8a6352acdbf3390fb86cb3be11017cf38aa",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 40960,
+              "sampleLimitReached": false
+            },
+            "history": {
+              "bytes": 23742,
+              "sha256": "82b25758e45d5a8c6c555f4419ffa7dbf5522e8d492be1de661b54f5f3f03d47",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 3072,
+              "sampleLimitReached": false
+            }
+          },
+          "changedComponents": [
+            "instructions",
+            "history"
+          ],
+          "semantics": "component_comparisons_do_not_establish_provider_token_order_or_cache_hits",
+          "cacheUsageReporting": "reported",
+          "cacheReadInputTokens": 9472,
+          "inputTokensNoCache": 47056,
+          "usage": {
+            "inputTokens": 56528,
+            "outputTokens": 305,
+            "inputTokensNoCache": 47056,
+            "cacheReadInputTokens": 9472,
+            "cacheWriteInputTokens": 0
+          }
+        }
+      ]
+    },
+    "providerRequestId": "ae956b0b-a04e-9c69-a65a-cb4ef8efcbe0"
+  },
+  {
+    "seq": 193,
+    "phase": "execution",
+    "model": "deepseek-v4.1-flash",
+    "durationMs": 2736,
+    "timeToFirstEventMs": 1482,
+    "timeToFirstVisibleOutputMs": null,
+    "usage": {
+      "inputTokens": 60284,
+      "outputTokens": 408,
+      "cacheReadInputTokens": 9472,
+      "inputTokensNoCache": 50812
+    },
+    "cacheUsageReporting": "reported",
+    "request": {
+      "protocol": "chat-completions",
+      "model": "deepseek-v4.1-flash",
+      "phase": "execution",
+      "stream": true,
+      "canonicalMessageCount": 7,
+      "providerMessageCount": 8,
+      "toolCount": 34,
+      "toolChoice": "auto",
+      "runtimeContextPlacement": "system",
+      "promptLayout": "stable-prefix-v1"
+    },
+    "promptDiagnostics": {
+      "promptLayout": "stable-prefix-v1",
+      "attempts": [
+        {
+          "requestAttempt": 1,
+          "comparisonScope": "same_adapter_run_phase_protocol_layout",
+          "unit": "bytes_lower_bound",
+          "comparisonAvailable": true,
+          "sampleLimitBytes": 262144,
+          "blockBytes": 1024,
+          "components": {
+            "tools": {
+              "bytes": 69921,
+              "sha256": "095d8bb2192e3a0d32a90fd3bc73ad81ab35324a6642b07b5d342fe7ed717c50",
+              "unchanged": true,
+              "commonPrefixBytesLowerBound": 69921,
+              "sampleLimitReached": false
+            },
+            "instructions": {
+              "bytes": 143887,
+              "sha256": "aeee2ba3ae200c2500bdadc94107d9170c703da52360e2d43d833589fb41cb77",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 40960,
+              "sampleLimitReached": false
+            },
+            "history": {
+              "bytes": 16583,
+              "sha256": "31f5e6b67df44426227120d05cd8063cd0e0b481cb709b62d2c4e6b734aca8c8",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 3072,
+              "sampleLimitReached": false
+            }
+          },
+          "changedComponents": [
+            "instructions",
+            "history"
+          ],
+          "semantics": "component_comparisons_do_not_establish_provider_token_order_or_cache_hits",
+          "cacheUsageReporting": "reported",
+          "cacheReadInputTokens": 9472,
+          "inputTokensNoCache": 50812,
+          "usage": {
+            "inputTokens": 60284,
+            "outputTokens": 408,
+            "inputTokensNoCache": 50812,
+            "cacheReadInputTokens": 9472,
+            "cacheWriteInputTokens": 0
+          }
+        }
+      ]
+    },
+    "providerRequestId": "b4f4e7cc-8144-99af-9b8c-b065abc5f67a"
+  },
+  {
+    "seq": 216,
+    "phase": "execution",
+    "model": "deepseek-v4.1-flash",
+    "durationMs": 2123,
+    "timeToFirstEventMs": 1748,
+    "timeToFirstVisibleOutputMs": 1752,
+    "usage": {
+      "inputTokens": 67148,
+      "outputTokens": 47,
+      "cacheReadInputTokens": 9472,
+      "inputTokensNoCache": 57676
+    },
+    "cacheUsageReporting": "reported",
+    "request": {
+      "protocol": "chat-completions",
+      "model": "deepseek-v4.1-flash",
+      "phase": "execution",
+      "stream": true,
+      "canonicalMessageCount": 9,
+      "providerMessageCount": 10,
+      "toolCount": 34,
+      "toolChoice": "auto",
+      "runtimeContextPlacement": "system",
+      "promptLayout": "stable-prefix-v1"
+    },
+    "promptDiagnostics": {
+      "promptLayout": "stable-prefix-v1",
+      "attempts": [
+        {
+          "requestAttempt": 1,
+          "comparisonScope": "same_adapter_run_phase_protocol_layout",
+          "unit": "bytes_lower_bound",
+          "comparisonAvailable": true,
+          "sampleLimitBytes": 262144,
+          "blockBytes": 1024,
+          "components": {
+            "tools": {
+              "bytes": 69921,
+              "sha256": "095d8bb2192e3a0d32a90fd3bc73ad81ab35324a6642b07b5d342fe7ed717c50",
+              "unchanged": true,
+              "commonPrefixBytesLowerBound": 69921,
+              "sampleLimitReached": false
+            },
+            "instructions": {
+              "bytes": 146353,
+              "sha256": "5c0acd7c64a0e350468cccf82294803511d4a3b422baf827d17c7b4facb4470d",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 40960,
+              "sampleLimitReached": false
+            },
+            "history": {
+              "bytes": 37263,
+              "sha256": "1e1ebf656b3070a025fb7e7662975cc50852e244a37dd4faba2db10830f1572c",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 16384,
+              "sampleLimitReached": false
+            }
+          },
+          "changedComponents": [
+            "instructions",
+            "history"
+          ],
+          "semantics": "component_comparisons_do_not_establish_provider_token_order_or_cache_hits",
+          "cacheUsageReporting": "reported",
+          "cacheReadInputTokens": 9472,
+          "inputTokensNoCache": 57676,
+          "usage": {
+            "inputTokens": 67148,
+            "outputTokens": 47,
+            "inputTokensNoCache": 57676,
+            "cacheReadInputTokens": 9472,
+            "cacheWriteInputTokens": 0
+          }
+        }
+      ]
+    },
+    "providerRequestId": "c3c8f537-c31c-945e-b89e-29206a8c5c7b"
+  },
+  {
+    "seq": 226,
+    "phase": "assessment",
+    "model": "deepseek-v4.1-flash",
+    "durationMs": 7432,
+    "timeToFirstEventMs": 1364,
+    "timeToFirstVisibleOutputMs": null,
+    "usage": {
+      "inputTokens": 59877,
+      "outputTokens": 1689,
+      "cacheReadInputTokens": 2432,
+      "inputTokensNoCache": 57445
+    },
+    "cacheUsageReporting": "reported",
+    "request": {
+      "protocol": "chat-completions",
+      "model": "deepseek-v4.1-flash",
+      "phase": "assessment",
+      "stream": true,
+      "canonicalMessageCount": 1,
+      "providerMessageCount": 2,
+      "toolCount": 2,
+      "toolChoice": "auto",
+      "runtimeContextPlacement": "system",
+      "promptLayout": "legacy"
+    },
+    "promptDiagnostics": {
+      "promptLayout": "legacy",
+      "attempts": [
+        {
+          "requestAttempt": 1,
+          "comparisonScope": "same_adapter_run_phase_protocol_layout",
+          "unit": "bytes_lower_bound",
+          "comparisonAvailable": false,
+          "sampleLimitBytes": 262144,
+          "blockBytes": 1024,
+          "components": {
+            "tools": {
+              "bytes": 10138,
+              "sha256": "2d709ae8764cd94975f5d288f052b7515335f6ea53608a51b963121061acba11"
+            },
+            "instructions": {
+              "bytes": 205130,
+              "sha256": "b5a37aba7089e2cefb672a1cb915b102cb525744b41b0c16c3051322664dbb43"
+            },
+            "history": {
+              "bytes": 76,
+              "sha256": "406d9ca25e42157094bb257bd3cebcca1d7eb1951fb7742807755299428ccae4"
+            }
+          },
+          "changedComponents": [],
+          "semantics": "component_comparisons_do_not_establish_provider_token_order_or_cache_hits",
+          "cacheUsageReporting": "reported",
+          "cacheReadInputTokens": 2432,
+          "inputTokensNoCache": 57445,
+          "usage": {
+            "inputTokens": 59877,
+            "outputTokens": 1689,
+            "inputTokensNoCache": 57445,
+            "cacheReadInputTokens": 2432,
+            "cacheWriteInputTokens": 0
+          }
+        }
+      ]
+    },
+    "providerRequestId": "d20e8673-f68c-975e-a357-6f0fa98a0d3b"
+  }
+]

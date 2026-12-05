@@ -181,13 +181,16 @@ test('missing or corrupt stored bytes reject only the affected snapshot identity
 });
 
 for (const invalidClaim of [false, true]) test(`conversation-only production assessment preserves registration (invalid claim=${invalidClaim})`, async t => {
-  const f = await fixture(t); let execution = 0, assessments = 0, snapshotRef = '';
+  const f = await fixture(t); let execution = 0, assessments = 0, snapshotRef = '', retrying = false;
   const runs = new RunService({ database: f.db, workspaceRoot: f.workspaceRoot, artifactArchiveStore: f.archive, skills: new SkillService(f.db), assessmentMode: 'model',
     plannerFactory: () => ({ plan: async task => ({ goal: task.canonicalState.intent.userInput, selectedSkillIds: [], steps: [{ id: 'answer', objective: 'Answer from supplied counts', dependencies: [], skillIds: [],
       requiredCapabilities: ['conversation_delivery'], successCriteria: [{ id: 'answer', description: 'Answer using supplied counts', source: 'task', verification: 'model_judged' }] }] }) }),
     modelFactory: () => ({ limits: TEST_MODEL_LIMITS, async complete(request) {
       if (request.phase === 'assessment') {
         assessments++; const view = contextOf(request); const snapshot = view.artifactReferenceContract.registeredSnapshots[0]; snapshotRef = snapshot.artifactRef;
+        if (retrying) return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'repair', name: 'repair_assessment', arguments: {
+          path: '/claimDependencies/0/versions/0', replacementJson: JSON.stringify({ artifactRef: snapshotRef }),
+        } }] };
         const args = submission(view, [{ artifactRef: invalidClaim ? 'ar_forged' : snapshotRef }], true, snapshotRef);
         fromJSONSchema(request.tools.find(tool => tool.name === 'submit_assessment')!.inputSchema as any).parse(args);
         const schema = (request.tools.find(tool => tool.name === 'submit_assessment')!.inputSchema as any).properties.claimDependencies.items.properties.versions.items;
@@ -204,7 +207,8 @@ for (const invalidClaim of [false, true]) test(`conversation-only production ass
     assert.equal(invalidClaim, true); assert.ok(error instanceof AppError); assert.equal(error.code, 'ASSESSMENT_ERROR');
     run = await runs.get('owner', error.details!.runId as string);
   }
-  assert.equal(run.status, invalidClaim ? 'failed' : 'completed'); assert.equal(assessments, invalidClaim ? 3 : 1);
+  assert.equal(run.status, invalidClaim ? 'running' : 'completed');
+  if (invalidClaim) { assert.equal(run.assessment?.label, '评估未完成'); assert.match(run.assessment!.candidateOutput, /35/); } assert.equal(assessments, invalidClaim ? 2 : 1);
   const events = await runs.events('owner', run.id);
   assert.equal(events.filter(event => event.type === 'tool.completed' && event.data.toolName === 'register_artifacts').length, 1);
   assert.equal(events.some(event => ['bind_delivery_target', 'verify_artifact_acceptance'].includes(String(event.data.toolName))), false);
@@ -219,4 +223,12 @@ for (const invalidClaim of [false, true]) test(`conversation-only production ass
   }
   const files = await runs.processArtifacts('owner', run.id); assert.equal(files[0]!.artifactRef, snapshotRef);
   assert.equal((await runs.readProcessArtifact('owner', run.id, files[0]!.id)).content.toString(), 'organization,count\nA,35\n');
+  if (invalidClaim) {
+    await writeFile(join(f.workspaceRoot, 'complete.csv'), 'changed after registration');
+    retrying = true;
+    const retried = await runs.retryAssessment('owner', run.id);
+    assert.equal(retried.status, 'completed'); assert.equal(execution, 3); assert.equal(assessments, 3);
+    assert.equal((await runs.processArtifacts('owner', run.id))[0]!.artifactRef, snapshotRef);
+    assert.equal((await runs.readProcessArtifact('owner', run.id, files[0]!.id)).content.toString(), 'organization,count\nA,35\n');
+  }
 });

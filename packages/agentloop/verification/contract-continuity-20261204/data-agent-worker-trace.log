@@ -1,0 +1,26 @@
+FIXTURE_EXCEPTION ModuleNotFoundError No module named 'pymysql'
+✖ declared SQL producer preserves observations through named Skill, Python, Results and event rebuild (143.156375ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 497.943458
+
+✖ failing tests:
+
+test at tests/query-observation-integration.test.ts:62:1
+✖ declared SQL producer preserves observations through named Skill, Python, Results and event rebuild (143.156375ms)
+  Error [AppError]: Python worker stopped; execution was not replayed
+      at fail (file:///private/tmp/data-agent-continuity-consumer/src/shared-python.ts:125:23)
+      at ChildProcess.<anonymous> (file:///private/tmp/data-agent-continuity-consumer/src/shared-python.ts:128:48)
+      at Object.onceWrapper (node:events:631:12)
+      at ChildProcess.emit (node:events:521:24)
+      at maybeClose (node:internal/child_process:1108:16)
+      at ChildProcess._handle.onexit (node:internal/child_process:305:5) {
+    code: 'TOOL_EXECUTION_ERROR',
+    status: 503,
+    details: undefined
+  }

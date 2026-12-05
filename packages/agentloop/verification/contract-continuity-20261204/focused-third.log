@@ -1,0 +1,82 @@
+✔ calendar years, quarters and rolling years are distinct at leap/year boundaries (10.718667ms)
+✔ day/month compatibility preserves DST, month end and explicit historical/domain intervals (6.167667ms)
+✔ scope corrections preserve immutable clock and prior interpretations across reconstruction (2.509875ms)
+✔ general recovery copies host conditions exactly and permits explicit assessed changes (8.112041ms)
+✔ paged read state distinguishes final-window values from whole-source coverage (0.921667ms)
+✔ unexecuted resolver rejections reach real HTTP wire as diagnostics, never invalid tool arguments (33.912ms)
+✖ a temporal correction crosses actual recovery, canonical commit, execution and independent assessment (334.433666ms)
+✔ Planner previews a proposal against the selected Skill capability closure (11.2505ms)
+✔ Planner records response and proposal failure boundaries without retaining model content (2.824833ms)
+✔ submit_outcome_plan uses the provider-supported strict schema subset for dynamic bindings (1.803584ms)
+✔ deterministic response plan owns every canonical conversation delivery target (0.432833ms)
+✔ Admission scopes artifact evidence to the leaf that owns the workspace target (1.6905ms)
+✔ ModelPlanner honors the configured contract-repair turn limit while preserving the default (6.5195ms)
+✔ ModelPlanner rejects an unsafe configured planning turn limit (0.10275ms)
+✔ Planner schema exposes no sourceConstraint namespace when canonical inputs contain only a ToolSource (1.360584ms)
+✔ externally grounded data analysis cannot collapse acquisition and delivery into one leaf (7.210291ms)
+✔ source-grounded lookup permits research Rounds while preserving one canonical delivery target (1.545125ms)
+✔ Recovery Planner rejects duplicate criteria for the shared Runtime correction loop (0.8375ms)
+✔ Recovery Planner retains referenced evidence outside the recent event window (1.989375ms)
+✔ Recovery Planner rejects a blocking execution method for the shared Runtime correction loop (0.256375ms)
+✔ Recovery Planner requires a complete plan revision for revise_plan (0.1715ms)
+▶ webpage summary provenance is Runtime-bound and both live paraphrases are rejected as model fields
+  ✔ model omits the Runtime-owned field (1.261708ms)
+  ✔ 向用户提供该网页内容的中文摘要 (1.58625ms)
+  ✔ 输出为中文摘要 (1.053416ms)
+✔ webpage summary provenance is Runtime-bound and both live paraphrases are rejected as model fields (4.142709ms)
+✔ Planner repairs independent basis and target-ownership violations without dropping prerequisite provenance (1.512166ms)
+✔ bounded acquisition preserves an unverified fact as a gap without approving an incomplete final answer (1.119917ms)
+▶ Planner stops repeated ownership failures and respects the total turn budget across distinct failures
+  ✔ same violation stops early (3.681417ms)
+  ✔ different violations cannot exceed turn limit (0.937583ms)
+✔ Planner stops repeated ownership failures and respects the total turn budget across distinct failures (4.756625ms)
+✔ Recovery resubmits explicit ownership and downstream fact provenance through Plan admission (3.238208ms)
+✔ Planner repair uses a bound prior Result instead of recreating its fact-acquisition leaf (1.797792ms)
+✔ a bound-Result producer leaves ToolSource selection to canonical Runtime intent (0.7215ms)
+✔ Planner retains a current source capability without a model-owned ToolSource binding (0.472333ms)
+✔ Planner rejects a ToolSource ID masquerading as a visible directory (0.344959ms)
+✔ File delivery composes domain work and preserves optional source selection (database workflow) (1.203333ms)
+✔ File delivery composes domain work and preserves optional source selection (web alternative) (0.480917ms)
+✔ recovery correction identifies the exact invalid revision field (6.553583ms)
+✔ a delivery Gap excludes independent and downstream replacement leaves from its repair scope (1.719042ms)
+✔ recovery preserves authorized prior-round Result reads through two persisted revisions (10.777083ms)
+✔ Recovery cannot inherit a different Run's Plan or accept model-authored Result bindings (0.553875ms)
+✔ repair selects a committed tool Result without granting sibling leaves or another owner access (8.025417ms)
+✔ direct recovery reads the original query Result and delivers without querying again (108.26ms)
+✔ planned recovery reads the original query Result and delivers without querying again (42.78975ms)
+✔ recovery retains the exact persisted definition, criteria, provenance and completed evidence (4.078333ms)
+✔ a preservation claim cannot rewrite or omit completed Steps, reference foreign Steps, or bypass Admission (0.466584ms)
+✔ the model exposes the rejected preservation proposal to the Runtime coordinator without hidden retries (0.457416ms)
+✔ revised production recovers to completion without rerunning its accepted prerequisite (59.68725ms)
+✔ explicit replacements rewire unfinished dependents while preserving contracts and immutable completed facts (0.63525ms)
+✔ repair provenance never becomes parentId while an active milestone ancestor remains legal (0.485ms)
+✔ duplicate ids report all exact paths without mutating distinct work (7.311792ms)
+✔ duplicate Step ids corrected: bounded automatic correction preserves the original Result (105.63025ms)
+✔ duplicate Step ids exhausted: bounded automatic correction preserves the original Result (33.518542ms)
+✔ only structural rejections omit historical payloads; assessment keeps its evidence context (1.485ms)
+✔ identity edits preserve distinct work and reject business-field edits; tamper=false (0.550458ms)
+✔ identity edits preserve distinct work and reject business-field edits; tamper=true (0.334458ms)
+ℹ tests 56
+ℹ suites 0
+ℹ pass 55
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 714.190541
+
+✖ failing tests:
+
+test at packages/agentloop/tests/contract-continuity.test.ts:137:1
+✖ a temporal correction crosses actual recovery, canonical commit, execution and independent assessment (334.433666ms)
+  Error [AppError]: Canonical terminal state is immutable
+      at conflict (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/canonical-run-state.ts:837:10)
+      at assertMutable (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/canonical-run-state.ts:833:43)
+      at proposeTemporalScopeRevision (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/canonical-run-state.ts:363:3)
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/contract-continuity.test.ts:206:20)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    code: 'CONFLICT',
+    status: 409,
+    details: undefined
+  }

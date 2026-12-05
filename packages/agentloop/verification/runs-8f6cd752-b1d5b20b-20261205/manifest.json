@@ -1,0 +1,21 @@
+{
+  "date": "2026-12-05",
+  "source": "Read-only Redis native Run events and existing workspace receipts",
+  "hashes": {
+    "8f6cd752-requests.json": "7429abab1e00339e35dcc62c905c404179b5af7393662ff4e66c206e1331a259",
+    "8f6cd752-summary.json": "23d4170415bc7dc07499b41b9746dfa11647b9b528c1cd62870730358e2a8bb9",
+    "8f6cd752-tools.json": "a1229c5278a61ce72b43fa4be6f05e694a58208b516f0edc587381df42f25906",
+    "b1d5b20b-requests.json": "38f2e02753c7a152731016b145807b0b9bcdeacf19b32281ab5164bf6786cba1",
+    "b1d5b20b-summary.json": "936b6b815d8d7b21be436eabf7fc4894bb9bf62e8881e2429e559def87877316",
+    "b1d5b20b-tools.json": "9722b18af556745684be7319b6294d74c7a64a472ce68d7b91484a82bfd227bd",
+    "comparison.json": "ea658f17a3f8486628d8d7873e0743a6990efd2b3af5d01422644e8b3b48c302",
+    "evidence.json": "b66f66ab8cb27dcaef5ce73ad3fbe2d2b9f5ab9302b86936afdb4142ad2cb87d",
+    "output-checks.json": "b1a72abfbf219752eddbe3353f407ea479e8f49be5eec3622eccfedd38cb6584"
+  },
+  "limits": [
+    "No new model or SQL execution",
+    "No configuration/source changes or restart",
+    "Both new Runs overlap",
+    "Rule auto-approval is not independent business acceptance"
+  ]
+}

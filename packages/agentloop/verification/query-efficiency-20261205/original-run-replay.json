@@ -1,0 +1,22 @@
+[
+  {
+    "run": "1c084ca7",
+    "originalStreamCharacters": 11904,
+    "streamComplete": true,
+    "structuredDatasetPresent": false,
+    "rowsComplete": true,
+    "rowCount": 10,
+    "projectedCharacters": 19901,
+    "integrityUnchanged": true
+  },
+  {
+    "run": "0de685d4",
+    "originalStreamCharacters": 12282,
+    "streamComplete": false,
+    "structuredDatasetPresent": true,
+    "rowsComplete": true,
+    "rowCount": 10,
+    "projectedCharacters": 17627,
+    "integrityUnchanged": true
+  }
+]

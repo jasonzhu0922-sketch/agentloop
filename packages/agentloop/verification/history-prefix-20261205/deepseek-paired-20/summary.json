@@ -1,0 +1,63 @@
+{
+  "experimentId": "f974662d-1641-40d7-8c95-84fc07738543",
+  "modelKey": "deepseek-v4-flash",
+  "groups": 20,
+  "rounds": 4,
+  "initialRows": 512,
+  "completeGroups": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+  ],
+  "summary": {
+    "stable-prefix-v1": {
+      "subsequentRequests": 60,
+      "qualityFailures": 0,
+      "failedRequests": 0,
+      "cacheReportingCoverage": 1,
+      "cacheReadRatio": 0.021480690872720195,
+      "meanUncachedInputTokens": 29154.2,
+      "p50FirstVisibleMs": 780.4756249999991,
+      "p95FirstVisibleMs": 1196.9047079999873,
+      "p50DurationMs": 873.7375830000019,
+      "p95DurationMs": 1309.0589590000018
+    },
+    "history-prefix-v1": {
+      "subsequentRequests": 60,
+      "qualityFailures": 0,
+      "failedRequests": 0,
+      "cacheReportingCoverage": 1,
+      "cacheReadRatio": 0.8310195411685432,
+      "meanUncachedInputTokens": 5048.933333333333,
+      "p50FirstVisibleMs": 800.6468329999916,
+      "p95FirstVisibleMs": 1281.734500000006,
+      "p50DurationMs": 898.6527090000018,
+      "p95DurationMs": 1417.4492089999985
+    }
+  },
+  "limitations": [
+    "Synthetic native tool transcripts; no real business tools or effects executed",
+    "Explicitly append-only fixture isolates layout from history projection and compaction",
+    "Initial provider cache state unknown; independent group/layout prefixes, no global cache flush",
+    "Different model token counts and pricing cannot be pooled",
+    "Quality checks only current state tag, tool non-invocation and stale tool injection; not full business acceptance",
+    "Monetary costs not calculated without provider price version"
+  ]
+}

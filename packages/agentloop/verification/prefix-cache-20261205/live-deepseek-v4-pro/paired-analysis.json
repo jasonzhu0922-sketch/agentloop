@@ -1,0 +1,25 @@
+{
+  "pairedGroupMeanFirstVisibleImprovement": 0.07500472329814689,
+  "bootstrap95PercentInterval": [
+    -0.013997766266962808,
+    0.15406897430446287
+  ],
+  "groups": 20,
+  "method": "paired group resampling; 10000 bootstrap draws; deterministic seed 20261205",
+  "usage": {
+    "legacy": {
+      "inputTokens": 563922,
+      "cacheReadTokens": 0,
+      "outputTokens": 60,
+      "reportedRequests": 60,
+      "requests": 60
+    },
+    "stable-prefix-v1": {
+      "inputTokens": 545196,
+      "cacheReadTokens": 491520,
+      "outputTokens": 60,
+      "reportedRequests": 60,
+      "requests": 60
+    }
+  }
+}

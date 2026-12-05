@@ -1,0 +1,23 @@
+✔ installed JSON reader preserves profile, root, escaped keys and raw scalar values (28.787583ms)
+✔ copy nextRead unchanged: source continuation is version pinned and Result offsets are local (8.568458ms)
+✔ JSON selectors reject old units and oversized batches; children retain exact large definitions (3.288416ms)
+✔ generated receipt calls execute without command path aliases and retain every batch (107.0665ms)
+✔ generated long-string route reads exact original file through pinned character continuation (83.921625ms)
+✔ editing and reloading a hosted model preserves its native provider and SDK options (27.605875ms)
+✔ the settings boundary rejects legacy fields and SDK-incompatible protocol without writing (3.586167ms)
+✔ changing service identity requires new credentials and retains the requested SDK kind (2.318292ms)
+✔ external configuration edits cannot be overwritten by a stale settings snapshot (1.362667ms)
+✔ fixed package policy admits declared entrypoints and keeps credentials private (28.775458ms)
+✔ optional Skill files and declared commands require a current step binding (2.144209ms)
+✔ data-analysis command scenario must match the Run owner binding (2.895667ms)
+✔ turn budgets are optional when the environment is unset (0.563834ms)
+✔ turn budgets accept configured values within the Runtime ceiling (0.08325ms)
+✔ turn budgets reject malformed and out-of-range values (0.178917ms)
+ℹ tests 15
+ℹ suites 0
+ℹ pass 15
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 635.205333

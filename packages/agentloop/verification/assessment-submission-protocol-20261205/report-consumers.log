@@ -1,0 +1,21 @@
+✔ editing and reloading a hosted model preserves its native provider and SDK options (30.151667ms)
+✔ the settings boundary rejects legacy fields and SDK-incompatible protocol without writing (11.589458ms)
+✔ changing service identity requires new credentials and retains the requested SDK kind (6.477667ms)
+✔ external configuration edits cannot be overwritten by a stale settings snapshot (1.888791ms)
+✔ report planning context exposes domain workflow without granting execution (1.786416ms)
+✔ report planning context follows the authorized Skill catalog (0.134916ms)
+✔ directory Skill is a reusable source provider, not a report producer (0.096792ms)
+✔ mixed report Skills are not promoted to separate source prerequisites (0.110792ms)
+✔ planning contracts are bounded and Skill-owned (0.078125ms)
+✔ report plan seed preserves canonical facts and minimal workflow (0.2165ms)
+✔ resolver model receives report-specific planning contract (0.327917ms)
+✔ report Skill catalog discovers future packages without a host code change (12.375916ms)
+✔ assignable local extensions exclude Kernel skills, private skills and identity lookalikes (0.309667ms)
+ℹ tests 13
+ℹ suites 0
+ℹ pass 13
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 455.569334

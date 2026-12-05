@@ -1,0 +1,73 @@
+✔ calendar years, quarters and rolling years are distinct at leap/year boundaries (11.477875ms)
+✔ day/month compatibility preserves DST, month end and explicit historical/domain intervals (4.930875ms)
+✔ scope corrections preserve immutable clock and prior interpretations across reconstruction (2.511208ms)
+✔ general recovery copies host conditions exactly and permits explicit assessed changes (7.734375ms)
+✔ paged read state distinguishes final-window values from whole-source coverage (3.251042ms)
+✖ unexecuted resolver rejections reach real HTTP wire as diagnostics, never invalid tool arguments (4.688ms)
+✔ a temporal correction crosses actual recovery, canonical commit, execution and independent assessment (336.278834ms)
+WORKING_SET_REPLAY [{"steps":10,"baseline":17451,"current":10976},{"steps":100,"baseline":147053,"current":10992},{"steps":1000,"baseline":1445755,"current":11008}]
+✔ normal committed turns reconcile generic research facts, conflicts, unknowns and promises without changing user authority (7.351542ms)
+✔ rejects future handoffs and retains the exact source (0.774709ms)
+✔ rejects unknown-ref handoffs and retains the exact source (0.498625ms)
+✔ rejects wrong-step handoffs and retains the exact source (0.332459ms)
+✔ rejects wrong-revision handoffs and retains the exact source (0.349ms)
+✔ rejects absorption-with-uncommitted-evidence handoffs and retains the exact source (0.283792ms)
+✔ rejects unproven-resolution handoffs and retains the exact source (0.401459ms)
+✔ unknown effects, native reasoning, partial batches, Skills and unknown adapters cannot be released (1.967333ms)
+✔ resolved model items require new evidence; unresolved conflicts and promises cannot silently change kind (0.575417ms)
+✔ versioned code diagnostics retire on replacement/deletion and new validation binds to its observed version (0.640334ms)
+✔ fixed-task A/B replay: completed history grows 100x while the effective model working set stays bounded (55.626792ms)
+✔ research preserves necessary content and scope while exact history stays discoverable (0.51925ms)
+✔ analysis preserves necessary content and scope while exact history stays discoverable (0.231459ms)
+✔ document preserves necessary content and scope while exact history stays discoverable (0.2065ms)
+✔ history index is navigation, never evidence that a bound original Result was consumed (0.126209ms)
+✔ restart and HIL reconstruction preserve the same items, native pairs and committed effect boundaries (0.7695ms)
+✔ a resumed committed write is consumed without repeating the effect, with exact HIL still visible (7.080833ms)
+✔ native context metadata preserves exact provider arguments, is stripped from host execution, and reconstructs after restart (1.331542ms)
+✔ first decision carries an action purpose but has no reconciliation schema or authority from a previous Run answer (0.114708ms)
+✔ compact native schemas keep typed required fields while durable bounds reject oversized content (0.192166ms)
+✔ recovery planning consumes the same persisted semantic items and exact unresolved effect boundary (5.384833ms)
+✖ RunService preserves provider release capability through action and interrupt wrappers for a non-file task (56.346125ms)
+✔ failed writes retain their native boundary even when a model claims the error is absorbed (0.851333ms)
+NATIVE_60_PERCENT_REPLAY [{"steps":100,"characters":10945},{"steps":160,"characters":10950}]
+✔ RunService pins the presented native item revision and reconstructs a same-id update without an extra turn (33.151041ms)
+✔ a corrected rejected revision closes only the declaration gap and repeated reads reconcile into one stable item (0.367375ms)
+✔ a renamed current finding explicitly retires the old item; stale request revisions cannot revive it (0.238042ms)
+✔ native context discriminator is syntax; missing disposition never infers content release (0.15675ms)
+✔ same-id native updates use presented versions; stale or unbound checkpoints cannot overwrite state (0.406ms)
+✔ 60 percent more resolved native turns keep a fixed effective set and restart basis (115.097083ms)
+✔ a model can revise its interpretation of the same evidence without inventing a new observation (0.292833ms)
+✔ streamed completed receipts survive both checkpoint orders and reconstruction (3.623833ms)
+✔ streamed reused call IDs require exact incarnation and preserve failed write warnings (0.233917ms)
+✔ orphan, mismatched, other-Step and cancelled receipts cannot attach to a later call (0.92475ms)
+✔ legacy name mappings recover only through the exact canonical Result producer (0.520125ms)
+ℹ tests 41
+ℹ suites 0
+ℹ pass 39
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 751.045583
+
+✖ failing tests:
+
+test at packages/agentloop/tests/contract-continuity.test.ts:120:1
+✖ unexecuted resolver rejections reach real HTTP wire as diagnostics, never invalid tool arguments (4.688ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at packages/agentloop/tests/decision-working-set.test.ts:297:1
+✖ RunService preserves provider release capability through action and interrupt wrappers for a non-file task (56.346125ms)
+  TypeError: Cannot read properties of undefined (reading 'phase')
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/decision-working-set.test.ts:330:23)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7)

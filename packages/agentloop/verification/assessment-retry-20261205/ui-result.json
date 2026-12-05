@@ -1,0 +1,8 @@
+{
+  "retries": 1,
+  "messages": 0,
+  "errors": [],
+  "draftTableRows": 2,
+  "statusBefore": "评估未完成",
+  "statusAfter": "已完成"
+}

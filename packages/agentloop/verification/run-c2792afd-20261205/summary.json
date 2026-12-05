@@ -1,0 +1,58 @@
+{
+  "runId": "c2792afd-2f79-4556-8114-358a936a4d8d",
+  "eventCount": 545,
+  "firstSeq": 1,
+  "lastSeq": 545,
+  "wallMs": 132707,
+  "status": "completed",
+  "stages": {
+    "planning": {
+      "requests": 2,
+      "inputTokens": 23734,
+      "cacheReadInputTokens": 6144,
+      "cacheReadRatio": 0.25886913288952557,
+      "modelDurationMs": 7244
+    },
+    "execution": {
+      "requests": 15,
+      "inputTokens": 835246,
+      "cacheReadInputTokens": 279552,
+      "cacheReadRatio": 0.3346942098495533,
+      "modelDurationMs": 91648
+    },
+    "assessment": {
+      "requests": 4,
+      "inputTokens": 294748,
+      "cacheReadInputTokens": 174080,
+      "cacheReadRatio": 0.5906062127648025,
+      "modelDurationMs": 27845
+    }
+  },
+  "totalInputTokens": 1153728,
+  "totalCacheReadInputTokens": 459776,
+  "totalOutputTokens": 7379,
+  "modelDurationMs": 126737,
+  "reportedRequests": 21,
+  "layoutCounts": {
+    "legacy": 21
+  },
+  "installedPackage": "file:vendor/zhujun-agentloop-0.1.0-local-757919218955.tgz",
+  "installedDistComparison": {
+    "files": 460,
+    "added": 0,
+    "removed": 0,
+    "changed": 0
+  },
+  "currentModelConfig": {
+    "key": "model-2e312fa2",
+    "providerModel": "qwen3.8-flash",
+    "kind": "openai-compatible",
+    "protocol": "chat-completions",
+    "promptLayoutExplicit": false
+  },
+  "notes": [
+    "Current installed package/configuration inspected after the Run; the Run layout itself is proven by all persisted request events.",
+    "No full raw provider request was retained in these archives. Component hash comparisons are lower bounds, not tokenized provider input order.",
+    "No new provider requests, SQL execution, package installation, model configuration change or restart were performed."
+  ]
+}

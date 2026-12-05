@@ -1,0 +1,94 @@
+[
+  {
+    "seq": 11,
+    "type": "conversation.turn.resolution_rejected",
+    "data": {
+      "resolverAttempt": 1,
+      "category": "shape_contract",
+      "feedback": "temporalScope: Relative scopes use offsets, not model-invented absolute dates. temporalScope is for one continuous interval; put recurring conditions in recurringTime and omit temporalScope if no continuous interval was requested.",
+      "toolCallCount": 1,
+      "toolCallNames": [
+        "resolve_conversation_turn"
+      ],
+      "mode": "execute",
+      "relation": "new_goal",
+      "inputMode": "none",
+      "memoryAction": "none",
+      "memoryIntentCount": 0,
+      "capabilityReferenceShape": "array",
+      "capabilityReferenceCount": 0,
+      "capabilityReferenceUngroundedCount": 0,
+      "temporalScopeFields": [
+        "expression",
+        "basis",
+        "alignment",
+        "endAtReferenceInstant",
+        "endExclusive"
+      ],
+      "recurringTimePresent": false,
+      "deliverableKinds": [
+        "none"
+      ],
+      "deliverableExpectedArtifactCounts": [
+        1
+      ]
+    },
+    "createdAt": 1796432103374
+  },
+  {
+    "seq": 170,
+    "type": "derived.read-completeness",
+    "createdAt": 1796432119958,
+    "data": {
+      "toolCallId": "call_5c8a2e51cfa04cbc81011cf6",
+      "valuesOmitted": false,
+      "projection": {
+        "schema": "agentloop.jsonReadProjection/v1",
+        "valuesComplete": true,
+        "instruction": "For stored data use only continuation.result.calls with read_result and its resultPointer. For the original file use continuation.source.nextRead or continuation.source.calls with computer_read_file; those calls keep the source pointer and exact file sha256. Do not substitute one pointer namespace for the other."
+      },
+      "queries": [
+        {
+          "pointer": "/decision/query_packet/time_options",
+          "found": true,
+          "complete": true,
+          "valueSha256": "72ee43431de51b010c5a5e0716f4b455452ed25b6291f73f6500334e93fda080"
+        },
+        {
+          "pointer": "/decision/query_packet/relationships",
+          "found": true,
+          "complete": true,
+          "valueSha256": "caeea4d4cd6695f60f95adba0d8f74a34d137afe5b03879e2bdb121029db454d"
+        },
+        {
+          "pointer": "/decision/query_packet/gaps",
+          "found": true,
+          "complete": true,
+          "valueSha256": "6364b64503ff4b25044413dd8d5cfbec77e07549e81dfc49ee3f89d38041bc63"
+        },
+        {
+          "pointer": "/decision/query_packet/execute",
+          "found": true,
+          "complete": true,
+          "valueSha256": "08045f697597ab9beae52110646009a27ba85e7ff918f8dd1fba534faf270057"
+        },
+        {
+          "pointer": "/decision/query_packet/coverage",
+          "found": true,
+          "complete": true,
+          "valueSha256": "e056357fe9d70d7c263666842733ac2088d2bfea9b25cf56d4b0643b84ac77fa"
+        }
+      ]
+    }
+  },
+  {
+    "seq": 233,
+    "type": "run.completed",
+    "data": {
+      "runId": "19188995-d8f2-4dcf-ada1-95dcf8b81d1e",
+      "planId": "d2ec727e-aa51-4eb4-9385-ca5f403cb0c9",
+      "output": "今年（2026年1月1日至12月5日）营收为 21,787,485.28 元，按科目6001（主营业务收入）贷方发生额合计、记账日期口径统计。"
+    },
+    "createdAt": 1796432132978
+  }
+]

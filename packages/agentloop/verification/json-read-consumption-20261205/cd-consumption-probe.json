@@ -1,0 +1,21 @@
+{
+  "scope": "One real-provider saved-evidence continuation with current assembler and current action schemas; reconstructed context, not original seq197 wire or business SQL acceptance. No returned tool was executed. No prompt strengthening or repeated-read blocking.",
+  "durationMs": 6114,
+  "finishReason": "tool_calls",
+  "toolNames": [
+    "skill_20cae3793d4d0a1e8af1f0d1573afbb484514631"
+  ],
+  "actionIds": [
+    "execute-inline"
+  ],
+  "choseDeclaredExecute": true,
+  "usage": {
+    "inputTokens": 47145,
+    "outputTokens": 637,
+    "cacheReadInputTokens": 0,
+    "inputTokensNoCache": 47145
+  },
+  "projectedMessageCount": 11,
+  "originalSeq196ProjectedMessageCount": 5,
+  "classification": "native-history control; NOT a real-provider validation of the original mixed working-set projection"
+}

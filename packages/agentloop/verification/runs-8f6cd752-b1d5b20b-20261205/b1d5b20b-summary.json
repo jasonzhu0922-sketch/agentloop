@@ -1,0 +1,112 @@
+{
+  "runId": "b1d5b20b-b1ca-4d7f-b4d7-0ebf83611dde",
+  "input": "最近一年各生产线的计划产量和合格产量趋势",
+  "status": "completed",
+  "createdAt": 1796435614145,
+  "finishedAt": 1796435815812,
+  "lastEventAt": 1796435815821,
+  "durationMs": 201667,
+  "eventCount": 444,
+  "continuousSequence": true,
+  "output": "最近一年（2025-12-05 至 2026-12-05，含当日）8 条生产线的计划产量与合格产量按月明细如下（单位：件，目录未声明跨产品统一计量单位）。\n\n**计划产量（按生产计划日期 plan_date 归月）**\n\n| 月份 | L1 | L2 | L3 | L4 | L5 | L6 | L7 | L8 |\n|---|---|---|---|---|---|---|---|---|\n| 2025-12 | 1464 | 1694 | 1708 | 1722 | 1464 | 1694 | 1708 | 1722 |\n| 2026-01 | 2504 | 2302 | 2672 | 2688 | 2504 | 2302 | 2672 | 2688 |\n| 2026-02 | 2296 | 2310 | 2268 | 2282 | 2296 | 2310 | 2268 | 2282 |\n| 2026-03 | 2144 | 2160 | 1876 | 2128 | 2144 | 2160 | 1876 | 2128 |\n| 2026-04 | 2148 | 2441 | 2458 | 2237 | 2052 | 2634 | 2652 | 2432 |\n| 2026-05 | 3472 | 3114 | 3448 | 3468 | 3488 | 2941 | 3432 | 3452 |\n| 2026-06 | 2832 | 2852 | 2556 | 2574 | 2848 | 2868 | 2414 | 2431 |\n| 2026-07 | 1904 | 2512 | 2532 | 2552 | 2016 | 2428 | 2448 | 2468 |\n| 2026-08 | 3648 | 3077 | 3592 | 3612 | 3632 | 3258 | 3608 | 3628 |\n| 2026-09 | 3008 | 3028 | 2550 | 2567 | 2992 | 3012 | 2700 | 2718 |\n| 2026-10 | 2160 | 2388 | 2408 | 2428 | 2040 | 2372 | 2392 | 2412 |\n| 2026-11 | 408 | 303 | 306 | 309 | 512 | 202 | 204 | 206 |\n\n**合格产量（按订单完工日期 completed_date 归月）**\n\n| 月份 | L1 | L2 | L3 | L4 | L5 | L6 | L7 | L8 |\n|---|---|---|---|---|---|---|---|---|\n| 2025-12 | 1736 | 1464 | 1680 | 1680 | 1680 | 1416 | 1624 | 1624 |\n| 2026-01 | 2504 | 2504 | 2288 | 2640 | 2440 | 2440 | 2232 | 2576 |\n| 2026-02 | 2296 | 2296 | 2296 | 2240 | 2240 | 2240 | 2240 | 2184 |\n| 2026-03 | 2144 | 2144 | 2144 | 1848 | 2080 | 2080 | 2080 | 1792 |\n| 2026-04 | 2148 | 2048 | 2424 | 2424 | 1992 | 1992 | 2544 | 2544 |\n| 2026-05 | 3472 | 3472 | 3096 | 3408 | 3408 | 3408 | 2856 | 3312 |\n| 2026-06 | 2448 | 2832 | 2832 | 2520 | 2520 | 2768 | 2768 | 2312 |\n| 2026-07 | 2288 | 1904 | 2492 | 2492 | 2192 | 1944 | 2328 | 2328 |\n| 2026-08 | 3648 | 3648 | 3060 | 3552 | 3552 | 3552 | 3168 | 3488 |\n| 2026-09 | 2736 | 3008 | 3008 | 2516 | 2516 | 2912 | 2912 | 2592 |\n| 2026-10 | 2432 | 2160 | 2368 | 2368 | 2368 | 1972 | 2272 | 2272 |\n| 2026-11 | 408 | 508 | 300 | 300 | 492 | 492 | 192 | 192 |\n\n**趋势解读**\n\n- 各产线形态高度一致：1 月冲高（计划 2300–2700），2–3 月温和回落，5 月出现第一波高峰（约 2900–3500），6–7 月回落，**8 月为全年最高月**（计划 3060–3648、合格 3060–3648），9 月维持高位，10 月回落到 2000–2400。\n- 产线差异：L1、L5 在 7 月明显偏低（计划 1904/2016，合格仍达 2288/2192）；L3、L7 的高峰月（5 月、8 月、9 月）合格产量低于同月计划较多；L2、L6 计划量全年最平稳，基本在 2300–3200 区间波动。\n- 合格产量与计划产量多数月份接近，但 2026-03、2026-07、2026-09、2026-10 等月合格量低于同月计划量，而 2026-06 的 L2、L6 和 2026-11 的 L2、L5 合格量高于计划量。\n\n**口径说明（影响解读）**\n\n- 计划产量按 `plan_date` 归月、合格产量按订单完工日期 `completed_date` 归月，两者不是同一批计划的“计划—完成”对照，不能直接相除算完成率。\n- 2025-12 仅覆盖 12 月 5 日之后，2026-11 仅覆盖到数据实际截止（完工日期最晚约 2026-11-06），这两个月为不完整月，不宜与整月比较；2026-12 暂无记录。\n- 合格产量取已完工生产订单的 SUM(produced_qty)，不含不合格量 rejected_qty；数量单位依各产线关联产品而定，目录未声明统一换算口径。\n\n数据来源：当前场景的生产计划、生产订单与生产线主数据。",
+  "phases": {
+    "execution": {
+      "requests": 11,
+      "durationMs": 166030,
+      "inputTokens": 737305,
+      "outputTokens": 15965,
+      "cacheReadInputTokens": 429568,
+      "inputTokensNoCache": 307737,
+      "cacheRatio": 0.5826191331945396,
+      "layouts": {
+        "history-prefix-v1": 11
+      },
+      "cacheReporting": {
+        "reported": 11
+      }
+    },
+    "planning": {
+      "requests": 2,
+      "durationMs": 27860,
+      "inputTokens": 23814,
+      "outputTokens": 3086,
+      "cacheReadInputTokens": 6144,
+      "inputTokensNoCache": 17670,
+      "cacheRatio": 0.2579994960947342,
+      "layouts": {
+        "legacy": 2
+      },
+      "cacheReporting": {
+        "reported": 2
+      }
+    }
+  },
+  "toolCounts": {
+    "load_skill": 1,
+    "computer_run_command": 7,
+    "computer_read_file": 3,
+    "read_result": 1
+  },
+  "toolErrors": 2,
+  "eventCounts": {
+    "run.started": 1,
+    "runtime.capability_snapshot.created": 1,
+    "conversation.turn.resolution_started": 1,
+    "conversation.turn.attempt_started": 2,
+    "action.created": 25,
+    "action.leased": 25,
+    "action.dispatched": 25,
+    "model.request.started": 13,
+    "model.request.completed": 13,
+    "action.result_committed": 23,
+    "conversation.turn.resolution_rejected": 1,
+    "conversation.turn.resolved": 1,
+    "conversation.intent.classified": 1,
+    "skill.directory.resolved": 1,
+    "skill.package.verified": 1,
+    "canonical_run_state.initialized": 1,
+    "planning.task.understood": 1,
+    "planning.skills.selected": 1,
+    "planning.skills.role_selected": 1,
+    "planning.extension.decision": 2,
+    "planning.started": 1,
+    "planning.turn.started": 1,
+    "planning.turn.completed": 1,
+    "plan.proposed": 1,
+    "plan.admitted": 1,
+    "plan.step.started": 1,
+    "runtime.bound_results.prepared": 2,
+    "loop.started": 1,
+    "skill.activation.available": 1,
+    "step.started": 11,
+    "step_execution.policy_applied": 11,
+    "context.assembled": 11,
+    "model.stream.first_event": 11,
+    "assistant.streaming": 111,
+    "assistant.tool_call.committed": 12,
+    "model.stream.awaiting_completion": 12,
+    "tool.planned": 12,
+    "tool.effect_pending": 12,
+    "tool.dispatched": 12,
+    "tool.result_committed": 12,
+    "tool.completed": 12,
+    "assistant.committed": 11,
+    "skill.activated": 1,
+    "step.completed": 10,
+    "runtime.evidence_facts_committed": 5,
+    "context.tool_outputs_projected": 6,
+    "loop.provisional_output_observed": 5,
+    "runtime.observation_lineage": 3,
+    "context.history.read": 1,
+    "action.failed": 2,
+    "execution.failure_observed": 2,
+    "execution.failure_circuit_recovered": 2,
+    "context.assessment_evidence_selected": 1,
+    "skill.compliance.assessed": 1,
+    "candidate.approved": 1,
+    "loop.completed": 1,
+    "plan.step.completed": 1,
+    "terminal.delivery_committed": 1,
+    "run.completed": 1
+  }
+}

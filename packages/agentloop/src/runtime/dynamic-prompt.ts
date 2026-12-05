@@ -1,3 +1,4 @@
+import { renderPromptBlocks, type PromptBlock } from "./prompt-sections.ts";
 import { practiceGuidanceForPrompt, type PracticeProfileSelection } from "./practice-profiles.ts";
 
 export type DynamicPromptPhase = "planning" | "execution" | "assessment" | "compaction";
@@ -121,27 +122,32 @@ export function buildTaskProfile(input: {
   };
 }
 
-export function buildDynamicSystemPrompt(input: {
+type DynamicSystemPromptInput = {
   readonly phase: DynamicPromptPhase;
   readonly baseInstructions: readonly string[];
   readonly contractLines: readonly string[];
   readonly taskProfile?: TaskProfile;
   readonly extraLines?: readonly string[];
-}): string {
-  const sections = [
-    input.baseInstructions.join("\n\n"),
-    [
+};
+
+export function buildDynamicSystemPrompt(input: DynamicSystemPromptInput): string {
+  return buildDynamicSystemPromptRepresentation(input).content;
+}
+
+export function buildDynamicSystemPromptRepresentation(input: DynamicSystemPromptInput) {
+  const blocks: PromptBlock[] = [
+    { key: "system.base", stability: "stable", content: input.baseInstructions.join("\n\n") },
+    { key: "system.contract", stability: "stable", content: [
       "<runtime_contract>",
       ...input.contractLines,
       "Prompt profiles shape attention only; Runtime owns authorization, evidence, assessment, Plan progression, and terminal completion.",
       "</runtime_contract>",
-    ].join("\n"),
-    taskProfileSystemSection(input.taskProfile),
+    ].join("\n") },
+    { key: "system.profile", content: taskProfileSystemSection(input.taskProfile) },
     ...(input.extraLines === undefined || input.extraLines.length === 0
-      ? []
-      : [input.extraLines.join("\n")]),
-  ].filter((section) => section.trim().length > 0);
-  return sections.join("\n\n");
+      ? [] : [{ key: "system.extra", content: input.extraLines.join("\n") }]),
+  ];
+  return renderPromptBlocks(blocks.filter(block => block.content.trim().length > 0), "\n\n");
 }
 
 /** Shared model projection: practice guidance belongs in the system section. */

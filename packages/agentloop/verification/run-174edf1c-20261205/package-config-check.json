@@ -1,0 +1,14 @@
+{
+  "package": "zhujun-agentloop-0.1.0-local-8c290a0622d1.tgz",
+  "sha256": "8c290a0622d1def801b716cd80afb2a6e986edd7032d23bf2e57b479ed605f2f",
+  "installedFilesChecked": 464,
+  "installedMismatches": [],
+  "currentConfig": {
+    "modelKey": "model-2e312fa2",
+    "providerModel": "qwen3.8-flash",
+    "modelPromptLayout": null,
+    "inheritedProviderPromptLayout": "stable-prefix-v1",
+    "runtimeContextPlacement": "system"
+  },
+  "observation": "Current on-disk package/config checked after the Run; actual Run layout independently proven by events"
+}

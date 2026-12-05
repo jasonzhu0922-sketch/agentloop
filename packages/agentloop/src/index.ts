@@ -455,6 +455,7 @@ export { RuntimeRecordMaintenance, FileRuntimeArchiveStore, SqlRuntimeSummarySin
 export { exportRuntimeRecords, importRuntimeRecords, validateRuntimeTransfer, writeRuntimeTransfer, readRuntimeTransfer, type RuntimeTransferManifest } from "./storage/runtime-record-transfer.ts";
 
 export { streamRuntimeRun } from "./runtime/runtime-run-stream.ts";
+export type { IncompleteAssessment } from "./runtime/assessment-checkpoint.ts";
 
 export * from "./storage/runtime-history.ts";
 export * from "./storage/runtime-history-factory.ts";
@@ -476,3 +477,6 @@ export type { AssessmentArtifactFacts, AssessmentRegisteredArtifact } from "./ru
 export type { RuntimeObservation, ObservationSelector, ObservationSelection, ObservationDependency, ObservationRequest,
   ToolObservationAdapter, SkillObservationRecipe, ObservationInputReference } from "./runtime/observation-identity.ts";
 export { projectObservationResult } from "./runtime/observation-identity.ts";
+
+export { assertModelPromptSections, legacyModelInvocation } from "./runtime/prompt-sections.ts";
+export { assertPromptLayout, withPromptLayout } from "./runtime/prompt-configuration.ts";

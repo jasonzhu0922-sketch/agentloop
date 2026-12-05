@@ -1,0 +1,27 @@
+npm warn Unknown builtin config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> agentloop-monorepo@0.1.0 typecheck
+> npm run typecheck --workspaces --if-present
+
+npm warn Unknown builtin config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "electron-mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @zhujun/agentloop-identity@0.1.0 typecheck
+> tsc -p tsconfig.json --noEmit
+
+
+> @zhujun/agentloop-local-runtime@0.1.0 typecheck
+> tsc -p tsconfig.json --noEmit
+
+
+> agentloop-account-service@0.1.0 typecheck
+> tsc -p tsconfig.json --noEmit
+
+
+> agentloop-desktop@0.1.10 typecheck
+> tsc -p tsconfig.test.json
+
+
+> agentloop-multi-runtime@0.1.9 typecheck
+> tsc -p tsconfig.json
+

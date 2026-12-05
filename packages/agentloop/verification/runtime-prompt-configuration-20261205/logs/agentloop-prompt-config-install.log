@@ -1,0 +1,4 @@
+Building AgentLoop kernel from /Users/zhujun/coding/agentloop
+Installing ./vendor/zhujun-agentloop-0.1.0-local-f6d57214c55e.tgz (sha256 f6d57214c55e4ccfbe88862d52b15ecc9fef674b3ce33354fc1f91f2d2cd0b94)
+Updated @zhujun/agentloop to file:vendor/zhujun-agentloop-0.1.0-local-f6d57214c55e.tgz.
+A running data-agent process still needs its normal restart to load this package.

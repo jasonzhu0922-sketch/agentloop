@@ -1,0 +1,375 @@
+✔ broad document targets admit the same physical formats and explicit receipt kinds (1.139291ms)
+✔ code artifacts are classified by source extension while generic files stay distinct (0.192ms)
+✔ computer paths cannot escape the workspace lexically or through a symbolic link (11.990208ms)
+✔ computer_read_file reports a missing path as actionable NOT_FOUND (1.147167ms)
+✔ computer_read_file resolves a missing bare filename from a nested evidence file (6.19925ms)
+✔ computer_read_file returns structured pointer windows for durable artifacts (33.803625ms)
+✔ computer_read_file reports continuation in the source array and stops at its last page (108.65425ms)
+✔ computer_read_file distinguishes root values from profiles and preserves bounded root windows (52.601333ms)
+✔ computer_read_file prefers ranked evidence paths over lower-priority duplicate basenames (5.950792ms)
+✔ computer_read_file reports same-priority duplicate basenames as an explicit conflict (5.6065ms)
+✔ computer discovery tools normalize empty root paths to workspace root (3.134ms)
+✔ dangerous computer tools remain unavailable until the Run grant explicitly includes them (9.6285ms)
+✔ computer_write_file rejects read-only artifact evidence projections as executable arguments (0.847958ms)
+✖ convert_artifact converts an existing workspace artifact and returns a standard artifact receipt (4.592625ms)
+✔ convert_artifact converts a Markdown artifact to every supported non-PDF target (1067.827583ms)
+✔ convert_artifact converts PPTX to PDF without routing through LibreOffice (382.980792ms)
+✔ convert_artifact rejects unsupported PPTX target formats before spawning a converter (0.96575ms)
+✔ convert_artifact falls back to lightweight ReportLab PDF generation when WeasyPrint fails (1391.352958ms)
+✔ convert_artifact validates source and target paths before spawning converters (1.392167ms)
+✔ computer_write_file remains the general HTML delivery path (1.919458ms)
+✔ verify_artifact_acceptance preserves workspace escape rejection (1.310292ms)
+✔ computer command execution uses an enforced timeout instead of an unbounded child process (105.388125ms)
+✔ computer_write_file reports an existing target as an actionable conflict (1.895458ms)
+✔ computer_write_file appends chunks and receipts the final file state (3.728459ms)
+✖ computer_patch_file transactionally applies exact revision-bound hunks and receipts the patched artifact (1.0495ms)
+✔ computer_patch_file resolves a unique expected-lines anchor without model-computed line numbers (4.25325ms)
+✔ computer_patch_file rejects a non-unique anchor without changing the file (3.6155ms)
+✔ computer_patch_file preserves indentation, trailing spaces, and blank lines across multiple hunks (3.00875ms)
+✔ computer_patch_file fails closed for stale revisions, cross-file handles, mismatched lines, and invalid hunks (8.61325ms)
+✖ computer_write_file append fails closed when the target is missing (0.609333ms)
+✔ computer_write_file rejects ambiguous mode and legacy overwrite arguments (0.625583ms)
+✔ server-owned executable aliases expose a safe name instead of an arbitrary binary path (48.693083ms)
+✔ computer_run_command binds a standard computation artifact to immutable inputs (231.002584ms)
+✔ computer command arguments preserve long workspace paths while rejecting outside absolute paths (103.750167ms)
+✔ file-producing command records omitted and unknown output bindings without blocking writes (172.326959ms)
+✔ computer_write_file returns bounded write-after-inspection evidence (2.287ms)
+✔ computer_run_command treats empty cwd as the workspace root (47.634708ms)
+✔ computer_run_command stores large stdout as reusable content-addressed evidence (45.983584ms)
+✔ computer_run_command binds a zero-input external-source Skill action without treating its script as source data (56.866ms)
+✔ computer_run_command preserves validated HIL signals from a registered Skill command root (47.96125ms)
+✔ computer_run_command does not promote workspace stdout to a control signal (46.5645ms)
+✔ computer_run_command preserves complete structured stdout before Runtime Result commit (46.067542ms)
+✔ computer_run_command preserves oversized delivery candidates and their original rows (44.165834ms)
+✔ computer_run_command promotes structured stdout evidence receipts to the tool result (42.763125ms)
+✔ computer_run_command reports bounded workspace file changes as structured evidence (43.432416ms)
+✔ computer_run_command accepts the provider-sized timeout and exposes its bounds (0.39975ms)
+✔ computer command names remain bare executable names (0.271542ms)
+✔ computer_run_command rejects structured data files as interpreter entry points (46.462208ms)
+✔ computer_run_command can use only Runtime-authorized Skill execution roots as cwd (151.319708ms)
+✔ computer read tools share authorized Skill root path semantics with command cwd (3.564333ms)
+✔ computer_run_command can use an authorized visible directory as read-only cwd (46.335667ms)
+✔ computer_search_text walks recursively and skips .git/node_modules (1.514917ms)
+✔ computer_read_file supports small line windows (3.677667ms)
+✔ read_file schemas reject mixed single-window and range-window arguments (0.583917ms)
+✔ computer_read_file reads line windows beyond the default byte prefix (28.131792ms)
+✔ computer_read_file preserves trailing spaces and blank lines in patchable line windows (1.114042ms)
+✔ computer_read_file supports multiple evidence ranges in one call (2.082416ms)
+✔ computer_find_files finds files by glob without dumping directory trees (5.306083ms)
+✔ computer_find_files treats an empty path as the workspace root (0.723166ms)
+✖ visible directory tools read only from explicitly granted local directories (2.834666ms)
+✔ visible directory indexing creates source summary evidence for large directory analysis (2.626834ms)
+✔ visible directory indexing does not claim complete record counts after a bounded scan (0.929042ms)
+✔ visible directory indexing profiles spreadsheet structure generically (5.031208ms)
+✔ profileSpreadsheets reads multiple workbooks with bounded concurrency (5.162584ms)
+✔ visible_extract_tables writes durable generic spreadsheet extraction evidence (3.201708ms)
+✔ computer_inspect_table inspects extracted table structure and bounded samples without statistics (2.175208ms)
+✔ computer_compute_table derives complete group counts from structured records (5.4865ms)
+✔ visible_find_files reports total matches when returned paths are truncated (1.100042ms)
+✔ visible_search_text normalizes empty path and caps broad maxMatches (1.235333ms)
+✔ visible_search_text auto-compacts broad results unless full matches are requested (13.551334ms)
+✔ visible_read_files reads bounded windows from multiple discovered files (1.541667ms)
+✔ ComputerExecutor.readFiles uses bounded file-level concurrency while preserving result order (30.630375ms)
+✔ computer_search_text searches a single file path (0.54325ms)
+✔ computer_search_text returns bounded context windows and read ranges (0.887666ms)
+✔ computer_search_text rejects invalid line and match bounds with structured diagnostics (0.405458ms)
+✔ computer_search_text description routes structured results and distinguishes line windows from character windows (0.187084ms)
+✔ computer search executor rejects out-of-range windows instead of truncating them (0.286542ms)
+✔ computer_search_text delegates to a trusted grep and matches the JS walk (4.152583ms)
+✔ parseRgJsonLine extracts fields without colon ambiguity (0.0835ms)
+✔ parseGrepLine strips a search root containing ':' before splitting fields (0.027166ms)
+✔ buildCommandEnvironment is platform-aware and lets server env override (0.038125ms)
+✔ ContextAssembler rejects an unclosed ToolCall instead of cutting an invalid provider transcript (1.063833ms)
+✔ ContextAssembler projects structured Tool evidence instead of raw read content (15.036541ms)
+✔ ContextAssembler retains bounded JSON and Result reads across complementary tool calls (4.97ms)
+✔ large JSON projections retain complete small query values within one shared budget (2.752292ms)
+✔ ContextAssembler keeps the latest bounded read_result window exact for completion preparation (0.287375ms)
+✔ ContextAssembler carries bounded tool-provided delivery facts with the durable content reference (0.350667ms)
+✔ ContextAssembler carries existing Result selectors for file continuation without creating a second identity (0.487833ms)
+✔ ContextAssembler preserves the existing file Result navigation after compaction (42.659208ms)
+✔ ContextAssembler bounds oversized tool-provided delivery facts (3.250875ms)
+✔ ContextAssembler exposes a durable aggregation result reference without inlining groups (0.588042ms)
+✔ ContextAssembler preserves a bounded web-page preview in structured evidence (0.910542ms)
+✔ web source text beyond navigation reaches execution and assessment with truthful completeness (2000) (11.324084ms)
+✔ web source text beyond navigation reaches execution and assessment with truthful completeness (15000) (10.351458ms)
+✔ ContextAssembler preserves structured MCP route facts in projected evidence (0.452708ms)
+✔ ContextAssembler preserves uploaded source chunk content and read_source semantics (0.320375ms)
+✔ ContextAssembler keeps search evidence groups and limits source ref samples (3.966792ms)
+✔ ContextAssembler projects large directory listings as structured counts (1.729583ms)
+✔ ContextAssembler projects generic written artifact receipts before raw inspection enters context (0.309208ms)
+✔ ContextAssembler projects generic written artifact receipts before file samples enter context (0.220125ms)
+✔ ContextAssembler preserves the exact completed write and its native result for the next action (0.350125ms)
+✔ native write exchanges compact as complete exchanges and preserve the latest write (14.477125ms)
+✔ ContextAssembler defers proactive compaction after artifact evidence while context fits (2.631209ms)
+✔ ContextAssembler keeps projected file workflow context below a large model budget (3.596084ms)
+✔ ContextAssembler projects artifact acceptance receipts without losing caveated evidence kinds (2.151208ms)
+✔ ContextAssembler projects artifact acceptance JSON emitted on command stdout (0.193083ms)
+✔ ContextAssembler summarizes structured evidence as a receipt ledger (5.860042ms)
+✔ ContextAssembler reduces an overlong persisted summary before treating compaction as successful (1.340208ms)
+✔ completion repair keeps the best valid summary above the target when the protected context has room (1.722792ms)
+✔ a malformed reduction preserves an admissible valid summary without repeating the same failed input (1.602833ms)
+✔ failed compaction preserves the accepted summary, epoch, and newly acquired transcript (2.530375ms)
+✔ replacement compaction budgets the new summary without double counting the old summary (0.4225ms)
+✔ compaction rejects a summary whose actual projected invocation exceeds the budget without committing it (0.465542ms)
+✔ a large closed exchange is split without losing trailing receipts and intermediate summaries stay bounded (15.780708ms)
+✔ length-truncated compaction preserves the original transcript and does not retry unchanged input and limits (4.91925ms)
+✔ ContextAssembler rejects an unstructured refusal without synthesizing a replacement summary (4.613792ms)
+✔ ContextAssembler skips failed proactive compaction when context still fits the model (1.255917ms)
+✔ ContextAssembler summarizes an oversized terminal candidate instead of retaining an over-budget tail (2.055083ms)
+✔ ContextAssembler projects large ToolResults before they pollute the next model turn (8.044958ms)
+✔ ContextAssembler preserves requested workspace line bodies through execution and assessment projection (1.176708ms)
+✔ ContextAssembler delivers a large explicit file read before aging it into a revision receipt (2.013375ms)
+✔ explicit selected JSON values survive an oversized envelope before first consumption and after restart (1.17625ms)
+✔ an explicit next-decision read that exceeds capacity fails visibly rather than silently omitting values (1.54175ms)
+✔ ContextAssembler applies step prompt projection thresholds to large ToolResult previews (0.345209ms)
+✔ ContextAssembler expands the default projection when the model has input headroom (1.9245ms)
+✔ the Loop prunes old Tool output and compacts complete exchanges while protecting the selected Skill body (21.922083ms)
+✔ calendar years, quarters and rolling years are distinct at leap/year boundaries (25.429667ms)
+✔ day/month compatibility preserves DST, month end and explicit historical/domain intervals (7.14725ms)
+✔ scope corrections preserve immutable clock and prior interpretations across reconstruction (4.942083ms)
+✔ general recovery copies host conditions exactly and permits explicit assessed changes (18.37825ms)
+✔ paged read state distinguishes final-window values from whole-source coverage (2.851917ms)
+✔ unexecuted resolver rejections reach real HTTP wire as diagnostics, never invalid tool arguments (38.501792ms)
+✔ a resolved new goal keeps its execution contract without history reconstruction (history=false): 分析提供的数据，分析结果进入最终生成的 html 格式报告。 (69.00775ms)
+✔ a resolved new goal keeps its execution contract without history reconstruction (history=true): 分析提供的数据，分析结果进入最终生成的 html 格式报告。 (57.559916ms)
+✔ a resolved new goal keeps its execution contract without history reconstruction (history=false): 分析提供的数据，把分析结果生成一份 HTML 报告。 (15.046125ms)
+✔ a resolved new goal keeps its execution contract without history reconstruction (history=true): 分析提供的数据，把分析结果生成一份 HTML 报告。 (26.552333ms)
+✔ a resolved new goal keeps its execution contract without history reconstruction (history=false): Analyze the uploaded data and create an HTML report with this analysis. (9.613458ms)
+✔ a resolved new goal keeps its execution contract without history reconstruction (history=true): Analyze the uploaded data and create an HTML report with this analysis. (22.494875ms)
+✔ a resolved new goal keeps its execution contract without history reconstruction (history=false): 分析文本中“上一轮的分析结果”这个短语的含义，生成 HTML 报告。 (9.019375ms)
+✔ a resolved new goal keeps its execution contract without history reconstruction (history=true): 分析文本中“上一轮的分析结果”这个短语的含义，生成 HTML 报告。 (26.626125ms)
+✔ unsatisfiable image format is repaired before canonical target admission (chart) (8.976458ms)
+✔ unsatisfiable image format is repaired before canonical target admission (dashboard) (7.921ms)
+✔ unsatisfiable image format is repaired before canonical target admission (pdf) (7.30775ms)
+✔ one calendar-month scope survives resolver admission, planning, execution and persistence (22.962584ms)
+✔ history reconstruction carries the latest output and exact prior Result to a new Plan (none) (57.065667ms)
+✔ history reconstruction carries the latest output and exact prior Result to a new Plan (html) (25.499ms)
+✔ unresolved history preserves boundaries (model_clarifies) (18.251542ms)
+✔ unresolved history preserves boundaries (binding_unresolved) (15.54925ms)
+✔ unresolved history preserves boundaries (invalid_shape) (8.754166ms)
+✔ Planner previews a proposal against the selected Skill capability closure (20.191667ms)
+✔ Planner records response and proposal failure boundaries without retaining model content (3.649167ms)
+✔ submit_outcome_plan uses the provider-supported strict schema subset for dynamic bindings (3.913ms)
+✔ deterministic response plan owns every canonical conversation delivery target (0.488958ms)
+✔ Admission scopes artifact evidence to the leaf that owns the workspace target (1.8485ms)
+✔ ModelPlanner honors the configured contract-repair turn limit while preserving the default (6.658916ms)
+✔ ModelPlanner rejects an unsafe configured planning turn limit (0.091ms)
+✔ Planner schema exposes no sourceConstraint namespace when canonical inputs contain only a ToolSource (1.232833ms)
+✔ externally grounded data analysis cannot collapse acquisition and delivery into one leaf (9.069166ms)
+✔ source-grounded lookup permits research Rounds while preserving one canonical delivery target (1.016875ms)
+✔ Recovery Planner rejects duplicate criteria for the shared Runtime correction loop (0.86025ms)
+✔ Recovery Planner retains referenced evidence outside the recent event window (2.092875ms)
+✔ Recovery Planner rejects a blocking execution method for the shared Runtime correction loop (0.26975ms)
+✔ Recovery Planner requires a complete plan revision for revise_plan (0.163208ms)
+▶ webpage summary provenance is Runtime-bound and both live paraphrases are rejected as model fields
+  ✔ model omits the Runtime-owned field (6.318375ms)
+  ✔ 向用户提供该网页内容的中文摘要 (3.051625ms)
+  ✔ 输出为中文摘要 (3.932125ms)
+✔ webpage summary provenance is Runtime-bound and both live paraphrases are rejected as model fields (13.645709ms)
+✔ Planner repairs independent basis and target-ownership violations without dropping prerequisite provenance (1.65475ms)
+✔ bounded acquisition preserves an unverified fact as a gap without approving an incomplete final answer (3.104834ms)
+▶ Planner stops repeated ownership failures and respects the total turn budget across distinct failures
+  ✔ same violation stops early (2.495708ms)
+  ✔ different violations cannot exceed turn limit (1.779041ms)
+✔ Planner stops repeated ownership failures and respects the total turn budget across distinct failures (4.519041ms)
+✖ Recovery resubmits explicit ownership and downstream fact provenance through Plan admission (6.119875ms)
+✔ Planner repair uses a bound prior Result instead of recreating its fact-acquisition leaf (1.935666ms)
+✔ a bound-Result producer leaves ToolSource selection to canonical Runtime intent (0.511542ms)
+✔ Planner retains a current source capability without a model-owned ToolSource binding (0.372167ms)
+✔ Planner rejects a ToolSource ID masquerading as a visible directory (0.394ms)
+✔ File delivery composes domain work and preserves optional source selection (database workflow) (1.846917ms)
+✔ File delivery composes domain work and preserves optional source selection (web alternative) (0.52ms)
+✔ recovery correction identifies the exact invalid revision field (8.80325ms)
+✔ a delivery Gap excludes independent and downstream replacement leaves from its repair scope (1.779833ms)
+✔ recovery preserves authorized prior-round Result reads through two persisted revisions (14.976792ms)
+✔ Recovery cannot inherit a different Run's Plan or accept model-authored Result bindings (3.498584ms)
+✔ repair selects a committed tool Result without granting sibling leaves or another owner access (6.659667ms)
+✔ direct recovery reads the original query Result and delivers without querying again (121.539417ms)
+✔ planned recovery reads the original query Result and delivers without querying again (43.409083ms)
+✔ recovery retains the exact persisted definition, criteria, provenance and completed evidence (4.217ms)
+✔ a preservation claim cannot rewrite or omit completed Steps, reference foreign Steps, or bypass Admission (0.507625ms)
+✔ the model exposes the rejected preservation proposal to the Runtime coordinator without hidden retries (0.49025ms)
+✔ revised production recovers to completion without rerunning its accepted prerequisite (66.678125ms)
+✔ explicit replacements rewire unfinished dependents while preserving contracts and immutable completed facts (0.611833ms)
+✔ repair provenance never becomes parentId while an active milestone ancestor remains legal (0.455042ms)
+✔ duplicate ids report all exact paths without mutating distinct work (8.927625ms)
+✔ duplicate Step ids corrected: bounded automatic correction preserves the original Result (108.444833ms)
+✖ duplicate Step ids exhausted: bounded automatic correction preserves the original Result (33.081833ms)
+✔ only structural rejections omit historical payloads; assessment keeps its evidence context (1.751375ms)
+✔ identity edits preserve distinct work and reject business-field edits; tamper=false (0.576667ms)
+✔ identity edits preserve distinct work and reject business-field edits; tamper=true (0.336125ms)
+✔ prior time provenance repairs binding (continue_prior, prior=completed, invalidQuote=false) (69.102209ms)
+✔ prior time provenance repairs binding (correct_prior, prior=completed, invalidQuote=false) (16.976084ms)
+✔ prior time provenance repairs binding (refine_prior, prior=completed, invalidQuote=false) (15.937041ms)
+✔ prior time provenance repairs binding (challenge_prior, prior=completed, invalidQuote=false) (18.861334ms)
+✔ prior time provenance repairs binding (continue_prior, prior=failed, invalidQuote=false) (14.508875ms)
+✔ prior time provenance repairs binding (refine_prior, prior=completed, invalidQuote=true) (11.711375ms)
+✔ relative calendar bounds use the Run's local date, not UTC or the model's guessed year (5.565709ms)
+✔ calendar-month scopes preserve exact month buckets across year, leap day and DST boundaries (4.2205ms)
+✔ calendar days preserve DST boundaries and historical references do not mutate the clock (1.862667ms)
+✔ calendar windows through now include the current partial day without guessed exclusive-midnight offsets (1.070625ms)
+✔ coverage is interval-based for arbitrary ranges and unions; text-only and truncated receipts cannot prove zero (2.066666ms)
+✖ all model phases use one persisted clock across midnight; derived bounds remain separate from user constraints (45.42875ms)
+✔ the frozen clock is also projected into compaction invocations (0.412375ms)
+✔ recurring time condition must be grounded in the user's exact words (0.0775ms)
+✔ recurring condition survives resolver repair, persistence and model phases (date range=false) (19.549041ms)
+✔ recurring condition survives resolver repair, persistence and model phases (date range=true) (27.27225ms)
+✔ bounded resolver repair preserves validation context (simultaneous=false) (24.533375ms)
+✔ bounded resolver repair preserves validation context (simultaneous=true) (16.383708ms)
+✔ streamed completed receipts survive both checkpoint orders and reconstruction (1.776917ms)
+✔ streamed reused call IDs require exact incarnation and preserve failed write warnings (0.188625ms)
+✔ orphan, mismatched, other-Step and cancelled receipts cannot attach to a later call (0.836917ms)
+✔ ordinary evidence-input actions preserve byte lineage without opting into computation (516.218709ms)
+✔ explicit computation declaration keeps command computation validation strict (108.293375ms)
+✔ ordinary workflow input mutation preserves execution facts but rejects trusted workflow provenance (53.335292ms)
+✔ partial declared workflow receipts retain satisfied, caveated and failed kinds independently (51.611417ms)
+✔ invalid parameters report precise pointers and not_started before any command or workflow evidence (4.084666ms)
+✔ Skill tools cannot bypass canonical command policy or Run, step, Skill and command grants (19.820208ms)
+✔ mutated packages, traversal and symlink escapes are rejected before effect (8.550666ms)
+✔ the configured Host transport receives exactly the resolved standard request with the same evidence pipeline (14.186417ms)
+✔ strict manifests reject legacy declarations, invalid schemas, placeholders, collisions and unsafe optional layouts (6.375333ms)
+✔ large workflow receipts preserve an exact object pointer and action provenance in the existing Result projection (0.52275ms)
+✔ normal model turns carry prepare diagnostics, preserve canonical file/workflow facts and replay the same interface without a second execution (96.42875ms)
+✔ structured actions retain native timeout, cancellation, unsafe replay and unknown Host effect boundaries (274.381125ms)
+✔ an OS-sandboxed Skill action never invokes the configured Host transport (63.287417ms)
+✔ a structured action obeys exact committed decision inputs using manifest templates rather than script or flag heuristics (50.823333ms)
+✔ explicit package action identity disambiguates equivalent argv without publishing another action's workflow receipt (50.256791ms)
+✔ cancelled-before-launch actions prove not_started and never enter Host transport (5.153375ms)
+✔ a formal Skill output binds the real version in one execution, leaving support files unbound (51.277042ms)
+✔ formal output missing stays unbound (49.626375ms)
+✔ formal output failed stays unbound (44.615ms)
+✔ formal multi-file output advances same-path versions atomically and preserves an unchanged attachment (93.37025ms)
+✔ one formal Skill execution is bound and independently verified before the next model decision (66.361916ms)
+✔ named Skill -> command -> persisted Result -> history survives restart (streaming=true) (79.949916ms)
+✔ named Skill -> command -> persisted Result -> history survives restart (streaming=false) (70.337042ms)
+ℹ tests 242
+ℹ suites 0
+ℹ pass 235
+ℹ fail 7
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 4857.863333
+
+✖ failing tests:
+
+test at packages/agentloop/tests/computer-tools.test.ts:417:1
+✖ convert_artifact converts an existing workspace artifact and returns a standard artifact receipt (4.592625ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /verify_artifact_acceptance/. Input:
+  
+  'Convert an existing artifact under the workspace root to another document format; requires dangerous-tool consent. inputPath and outputPath must be relative to the workspace root; absolute paths and @skills/@visible aliases are rejected. Supported source formats are auto, markdown, html, docx, pptx, and txt. Supported target formats are docx, pdf, html, markdown, and txt. A Markdown input artifact can be converted to DOCX, PDF, HTML, normalized Markdown, or plain text through this single conversion contract. If the source currently exists only as model-generated Markdown text, first create a .md artifact with computer_write_file, then pass that artifact through inputPath. PPTX sources currently support PDF output through the portable python-pptx/reportlab renderer; LibreOffice is not required. PDF output uses a portable baseline typography profile with an embedded tool-owned CJK font and deterministic page/table CSS; it does not depend on Host font discovery. PDF output is rendered through an HTML pipeline when possible, avoiding direct LaTeX-dependent Markdown-to-PDF conversion. The result includes schema agentloop.artifactConversion/v1 and an embedded artifactReceipt for the converted output. To deliver the converted file, call register_artifacts. Task- or Skill-required content/render checks remain independent of registration. When this conversion is the final instance of one Runtime-admitted delivery target, pass its deliveryTargetId. Omit it for intermediate conversions.'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/computer-tools.test.ts:455:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Convert an existing artifact under the workspace root to another document format; requires dangerous-tool consent. inputPath and outputPath must be relative to the workspace root; absolute paths and @skills/@visible aliases are rejected. Supported source formats are auto, markdown, html, docx, pptx, and txt. Supported target formats are docx, pdf, html, markdown, and txt. A Markdown input artifact can be converted to DOCX, PDF, HTML, normalized Markdown, or plain text through this single conversion contract. If the source currently exists only as model-generated Markdown text, first create a .md artifact with computer_write_file, then pass that artifact through inputPath. PPTX sources currently support PDF output through the portable python-pptx/reportlab renderer; LibreOffice is not required. PDF output uses a portable baseline typography profile with an embedded tool-owned CJK font and deterministic page/table CSS; it does not depend on Host font discovery. PDF output is rendered through an HTML pipeline when possible, avoiding direct LaTeX-dependent Markdown-to-PDF conversion. The result includes schema agentloop.artifactConversion/v1 and an embedded artifactReceipt for the converted output. To deliver the converted file, call register_artifacts. Task- or Skill-required content/render checks remain independent of registration. When this conversion is the final instance of one Runtime-admitted delivery target, pass its deliveryTargetId. Omit it for intermediate conversions.',
+    expected: /verify_artifact_acceptance/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/computer-tools.test.ts:938:1
+✖ computer_patch_file transactionally applies exact revision-bound hunks and receipts the patched artifact (1.0495ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /verify_artifact_acceptance/. Input:
+  
+  'Patch an existing UTF-8 text file under the workspace root as one validated transaction of exact, revision-bound line hunks; requires dangerous-tool consent. Use this for local repairs to an existing artifact or generated source file instead of rewriting the whole file with computer_write_file. path must be relative to the workspace root; absolute paths and read-only virtual roots are rejected. baseRevisionId is required. Obtain it by reading or writing this exact workspace file in the current Run; it is an opaque server handle, never a content hash. Each hunk has exact expectedLines copied from that read and exact replacementLines. Normally provide a 1-indexed startLine; for a non-empty expectedLines block whose location may have shifted, use match="unique" and the Runtime will apply it only when that block occurs exactly once. Line strings are preserved byte-for-byte, including indentation, trailing spaces, and empty strings. Do not include newline characters inside a line string. All hunks are validated against the same revision before any write; they must be ordered by strictly increasing startLine and must not overlap. Any mismatch rejects the entire patch without changing the file. This is a surgical edit: at most 64 hunks and 50000 total expected/replacement characters are accepted. For a larger new file body, use computer_write_file with the complete intended replacement or a purpose-built materialization Tool. Do not pass a hash or derive a version from any tool-result hash. If the revision is stale, reread the file and use its new revisionId. A failed patch may return patchRecovery with bounded current content, exact anchor candidates, and current.revisionId. Review that content and form new hunks; do not replay old hunks by swapping their revision. Read only missing target ranges if recovery content is insufficient. Successful patches return the next revisionId. When this patch advances the final instance of one Runtime-admitted delivery target, pass its deliveryTargetId; omit it for process/support files. The result includes schema agentloop.filePatch/v2, before/after sha256 and byte counts, hunk line metadata, final inspection, and a standard artifactReceipt. To deliver the patched version, call register_artifacts. Run any content or render checks required by the task or Skill independently.'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/computer-tools.test.ts:959:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Patch an existing UTF-8 text file under the workspace root as one validated transaction of exact, revision-bound line hunks; requires dangerous-tool consent. Use this for local repairs to an existing artifact or generated source file instead of rewriting the whole file with computer_write_file. path must be relative to the workspace root; absolute paths and read-only virtual roots are rejected. baseRevisionId is required. Obtain it by reading or writing this exact workspace file in the current Run; it is an opaque server handle, never a content hash. Each hunk has exact expectedLines copied from that read and exact replacementLines. Normally provide a 1-indexed startLine; for a non-empty expectedLines block whose location may have shifted, use match="unique" and the Runtime will apply it only when that block occurs exactly once. Line strings are preserved byte-for-byte, including indentation, trailing spaces, and empty strings. Do not include newline characters inside a line string. All hunks are validated against the same revision before any write; they must be ordered by strictly increasing startLine and must not overlap. Any mismatch rejects the entire patch without changing the file. This is a surgical edit: at most 64 hunks and 50000 total expected/replacement characters are accepted. For a larger new file body, use computer_write_file with the complete intended replacement or a purpose-built materialization Tool. Do not pass a hash or derive a version from any tool-result hash. If the revision is stale, reread the file and use its new revisionId. A failed patch may return patchRecovery with bounded current content, exact anchor candidates, and current.revisionId. Review that content and form new hunks; do not replay old hunks by swapping their revision. Read only missing target ranges if recovery content is insufficient. Successful patches return the next revisionId. When this patch advances the final instance of one Runtime-admitted delivery target, pass its deliveryTargetId; omit it for process/support files. The result includes schema agentloop.filePatch/v2, before/after sha256 and byte counts, hunk line metadata, final inspection, and a standard artifactReceipt. To deliver the patched version, call register_artifacts. Run any content or render checks required by the task or Skill independently.',
+    expected: /verify_artifact_acceptance/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/computer-tools.test.ts:1321:1
+✖ computer_write_file append fails closed when the target is missing (0.609333ms)
+  AssertionError [ERR_ASSERTION]: The validation function is expected to return "true". Received false
+  
+  Caught error:
+  
+  AppError: Path not found: reports/missing.md
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/computer-tools.test.ts:1331:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: AppError: Path not found: reports/missing.md
+        at file:///Users/zhujun/coding/agentloop/packages/agentloop/src/computer/computer-executor.ts:2292:15
+        at async ComputerExecutor.resolveExisting (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/computer/computer-executor.ts:2290:23)
+        at async ComputerExecutor.resolveReadablePath (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/computer/computer-executor.ts:2215:26)
+        at async ComputerExecutor.resolveReadableFile (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/computer/computer-executor.ts:2188:14)
+        at async ComputerExecutor.inspectFile (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/computer/computer-executor.ts:555:26)
+        at async Object.preflight (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/tools/computer-tools.ts:408:38)
+        at async Object.execute (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/tools/tool-registry.ts:323:13)
+        at async waitForActual (node:assert:615:5)
+        at async strict.rejects (node:assert:738:25)
+        at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/computer-tools.test.ts:1331:5),
+    operator: 'rejects',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/computer-tools.test.ts:2839:1
+✖ visible directory tools read only from explicitly granted local directories (2.834666ms)
+  AssertionError [ERR_ASSERTION]: Missing expected rejection.
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/computer-tools.test.ts:2925:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    operator: 'rejects',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/planner-source-constraints.test.ts:1140:1
+✖ Recovery resubmits explicit ownership and downstream fact provenance through Plan admission (6.119875ms)
+  Error [AppError]: Criterion required_fact:webpage-content changes an admitted definition; use retainedCriterionRefs or an explicit criterionChanges entry
+      at ModelRecoveryPlanner.decide (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/recovery-planning.ts:273:13)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/planner-source-constraints.test.ts:1200:22)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    code: 'PLANNING_ERROR',
+    status: 422,
+    details: { recoveryStage: 'parse', rejectedProposal: { actionId: 'review-webpage-contract', expectedActionRevision: 1, decision: 'revise_plan', rationale: 'Retain source evidence and repair only the unsupported artifact criterion.', evidenceRefs: [Array], planRevision: [Object] } }
+  }
+
+test at packages/agentloop/tests/recovery-step-identity.test.ts:65:3
+✖ duplicate Step ids exhausted: bounded automatic correction preserves the original Result (33.081833ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  2 !== 3
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/recovery-step-identity.test.ts:151:16)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 2,
+    expected: 3,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/runtime-clock.test.ts:180:1
+✖ all model phases use one persisted clock across midnight; derived bounds remain separate from user constraints (45.42875ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  
+    assert.ok(calls.some((request) => request.phase === "assessment"))
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/runtime-clock.test.ts:221:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }

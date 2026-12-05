@@ -1,0 +1,172 @@
+[
+  {
+    "protocol": "chat-completions",
+    "boundary": "saved events → reconstruction → current ContextAssembler → real SDK transport (intercepted before network)",
+    "notOriginalWire": true,
+    "sourceToolCallId": "call_548d465095ff4a879cf997d7",
+    "nativeReceiptCharacters": 10875,
+    "protectedSkillInstructions": [
+      {
+        "characters": 13651,
+        "bodySha256": "441de22209179eb0c110a178bd917827176723c0c8146c56b802334b863ec7e2"
+      }
+    ],
+    "canonicalMessages": 11,
+    "projectedMessages": 5,
+    "windowCount": 6,
+    "windows": [
+      {
+        "pointerSha256": "a50a132bbc552dc5106fdf064e646a616481206d1951f6c8063cdcf80591739e",
+        "found": true,
+        "complete": true,
+        "valuesOmitted": false,
+        "valueSha256": "d9a67f96b14460c9d80b38f9e76716ff21947244c004eca0f67d63feb6c1076b",
+        "equalOriginal": true
+      },
+      {
+        "pointerSha256": "2225e86e04c24f5632fc196896d3c6c996647c41902b862d75e64c4b4491870d",
+        "found": true,
+        "complete": true,
+        "valuesOmitted": false,
+        "valueSha256": "9a43138cdaee6692e377fd5f73dd1cbbc77a79892ee6abd7a8dad0c93cf62893",
+        "equalOriginal": true
+      },
+      {
+        "pointerSha256": "c90f5e542358a03a457bbe9294f694258d68c027bd0c30ba4d478145e6883a14",
+        "found": true,
+        "complete": true,
+        "valuesOmitted": false,
+        "valueSha256": "24b9745c056571d466b513c73f55f9553985ae2d7166d5ff115f7767b22e448a",
+        "equalOriginal": true
+      },
+      {
+        "pointerSha256": "b23d123fd314a4183b2f80959457c3a23e161484f1a91c63db51364b4d2a9b20",
+        "found": true,
+        "complete": true,
+        "valuesOmitted": false,
+        "valueSha256": "4610a8bd5ce2edf06645fd72970c2fc948baec8663250b39d70e5eda029ca6e8",
+        "equalOriginal": true
+      },
+      {
+        "pointerSha256": "ffc622d317b5ccbd12b3f446ab7eda07e75d46f450fdd6b59d458a5c10d1302d",
+        "found": true,
+        "complete": true,
+        "valuesOmitted": false,
+        "valueSha256": "881166e9911f0a39217d637d14bcc5e68ac1f44433279df2811b38daafc7adff",
+        "equalOriginal": true
+      },
+      {
+        "pointerSha256": "69b48a6395c696dd71aba4edaf150dbaee8008a09a9e4cccf73cb55a5ca4319b",
+        "found": true,
+        "complete": true,
+        "valuesOmitted": false,
+        "valueSha256": "a42dbce9ad3eff014c774664ea373e715cd4485032475878fae91752ed3db2b4",
+        "equalOriginal": true
+      }
+    ],
+    "runtimeHasActionHistory": true,
+    "materializedObservationCount": 3,
+    "currentEvidenceCount": 3,
+    "materializedViews": [
+      {
+        "toolCallId": "call_948809b1deae4f3d9ea37d27",
+        "characters": 6577
+      },
+      {
+        "toolCallId": "call_a2d03bfb663149f3a07c8c90",
+        "characters": 13140
+      },
+      {
+        "toolCallId": "call_d9005f4d7322459c830ef978",
+        "resultSchema": "agentloop.jsonRead/v1",
+        "characters": 11600
+      }
+    ],
+    "pendingCount": 1
+  },
+  {
+    "protocol": "responses",
+    "boundary": "saved events → reconstruction → current ContextAssembler → real SDK transport (intercepted before network)",
+    "notOriginalWire": true,
+    "sourceToolCallId": "call_548d465095ff4a879cf997d7",
+    "nativeReceiptCharacters": 10875,
+    "protectedSkillInstructions": [
+      {
+        "characters": 13651,
+        "bodySha256": "441de22209179eb0c110a178bd917827176723c0c8146c56b802334b863ec7e2"
+      }
+    ],
+    "canonicalMessages": 11,
+    "projectedMessages": 5,
+    "windowCount": 6,
+    "windows": [
+      {
+        "pointerSha256": "a50a132bbc552dc5106fdf064e646a616481206d1951f6c8063cdcf80591739e",
+        "found": true,
+        "complete": true,
+        "valuesOmitted": false,
+        "valueSha256": "d9a67f96b14460c9d80b38f9e76716ff21947244c004eca0f67d63feb6c1076b",
+        "equalOriginal": true
+      },
+      {
+        "pointerSha256": "2225e86e04c24f5632fc196896d3c6c996647c41902b862d75e64c4b4491870d",
+        "found": true,
+        "complete": true,
+        "valuesOmitted": false,
+        "valueSha256": "9a43138cdaee6692e377fd5f73dd1cbbc77a79892ee6abd7a8dad0c93cf62893",
+        "equalOriginal": true
+      },
+      {
+        "pointerSha256": "c90f5e542358a03a457bbe9294f694258d68c027bd0c30ba4d478145e6883a14",
+        "found": true,
+        "complete": true,
+        "valuesOmitted": false,
+        "valueSha256": "24b9745c056571d466b513c73f55f9553985ae2d7166d5ff115f7767b22e448a",
+        "equalOriginal": true
+      },
+      {
+        "pointerSha256": "b23d123fd314a4183b2f80959457c3a23e161484f1a91c63db51364b4d2a9b20",
+        "found": true,
+        "complete": true,
+        "valuesOmitted": false,
+        "valueSha256": "4610a8bd5ce2edf06645fd72970c2fc948baec8663250b39d70e5eda029ca6e8",
+        "equalOriginal": true
+      },
+      {
+        "pointerSha256": "ffc622d317b5ccbd12b3f446ab7eda07e75d46f450fdd6b59d458a5c10d1302d",
+        "found": true,
+        "complete": true,
+        "valuesOmitted": false,
+        "valueSha256": "881166e9911f0a39217d637d14bcc5e68ac1f44433279df2811b38daafc7adff",
+        "equalOriginal": true
+      },
+      {
+        "pointerSha256": "69b48a6395c696dd71aba4edaf150dbaee8008a09a9e4cccf73cb55a5ca4319b",
+        "found": true,
+        "complete": true,
+        "valuesOmitted": false,
+        "valueSha256": "a42dbce9ad3eff014c774664ea373e715cd4485032475878fae91752ed3db2b4",
+        "equalOriginal": true
+      }
+    ],
+    "runtimeHasActionHistory": true,
+    "materializedObservationCount": 3,
+    "currentEvidenceCount": 3,
+    "materializedViews": [
+      {
+        "toolCallId": "call_948809b1deae4f3d9ea37d27",
+        "characters": 6577
+      },
+      {
+        "toolCallId": "call_a2d03bfb663149f3a07c8c90",
+        "characters": 13140
+      },
+      {
+        "toolCallId": "call_d9005f4d7322459c830ef978",
+        "resultSchema": "agentloop.jsonRead/v1",
+        "characters": 11600
+      }
+    ],
+    "pendingCount": 1
+  }
+]

@@ -550,6 +550,10 @@ export interface RequiredFact {
 
 export interface PlanStepProposal {
   readonly id: string;
+  /** Recovery references copy exact admitted definitions, including provenance. */
+  readonly retainedCriterionRefs?: readonly { readonly stepId: string; readonly criterionId: string }[];
+  /** Explicit semantic edits to a previously admitted condition. */
+  readonly criterionChanges?: readonly { readonly stepId: string; readonly criterionId: string; readonly rationale: string; readonly targetIds: readonly string[] }[];
   /** Select existing Results; this declaration cannot create read authority. */
   readonly inputResultRefs?: readonly RuntimeResultRef[];
   readonly kind?: PlanStepKind;
@@ -570,6 +574,14 @@ export interface PlanStepProposal {
 
 export interface PlanProposal {
   readonly goal: string;
+  /** Optional for legacy full proposals; reference-based changes require it. */
+  readonly basePlanVersion?: number;
+  readonly temporalScopeRevision?: {
+    readonly expectedVersion: number;
+    readonly scope: Readonly<Record<string, unknown>>;
+    readonly reason: string;
+    readonly evidenceRefs: readonly string[];
+  };
   readonly schema?: "agentloop.outcomePlan/v2";
   readonly shape?: OutcomePlanShape;
   readonly selectedSkillRoles?: readonly SelectedSkillRole[];
@@ -809,6 +821,8 @@ export interface Planner {
 }
 
 export interface StepAssessmentInput {
+  /** Retained invalid model submission. This grants no approval or evidence authority. */
+  readonly assessmentRepair?: import("./assessment-repair.ts").AssessmentRepairState;
   readonly reviewSnapshot?: import("../runtime/step-lifecycle.ts").StepReviewSnapshot;
   readonly reviewContents?: readonly {
     readonly path: string; readonly sha256: string; readonly content: string; readonly truncated: boolean;

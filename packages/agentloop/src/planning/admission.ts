@@ -1,3 +1,4 @@
+import { temporalReassessmentStepIds } from "../runtime/canonical-run-state.ts";
 import { randomUUID } from "node:crypto";
 import { AppError } from "../shared/errors.ts";
 import { buildSkillReferenceMap } from "../skills/skill-identity.ts";
@@ -142,8 +143,9 @@ export function admitPlan(input: {
       reject(`Existing Step ${step.id} must be retained by reference; a replacement requires a new Step id`);
     }
   }
+  const reassessmentStepIds = input.currentPlan === undefined ? [] : temporalReassessmentStepIds(input.canonicalState, input.currentPlan);
   for (const step of input.currentPlan?.steps ?? []) {
-    if (step.status === "completed" && step.retiredAt === undefined && !retained.has(step.id)) {
+    if (!reassessmentStepIds.includes(step.id) && step.status === "completed" && step.retiredAt === undefined && !retained.has(step.id)) {
       reject(`Completed Step ${step.id} must be retained by reference`);
     }
   }

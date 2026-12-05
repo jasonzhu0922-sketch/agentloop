@@ -1,0 +1,32 @@
+{
+  "experimentId": "e8615a51-e512-4e9f-b656-da4e027a7062",
+  "modelKey": "deepseek-v4-pro",
+  "groups": 20,
+  "rounds": 4,
+  "summary": {
+    "legacy": {
+      "subsequentRequests": 60,
+      "cacheReportingCoverage": 1,
+      "cacheReadRatio": 0,
+      "p50FirstVisibleMs": 1797.6192079999892,
+      "p95FirstVisibleMs": 3048.664665999997,
+      "p50DurationMs": 1926.1816250000265,
+      "qualityFailures": 0
+    },
+    "stable-prefix-v1": {
+      "subsequentRequests": 60,
+      "cacheReportingCoverage": 1,
+      "cacheReadRatio": 0.9015473334360486,
+      "p50FirstVisibleMs": 1562.0651249999937,
+      "p95FirstVisibleMs": 2793.3213749999995,
+      "p50DurationMs": 1763.7587919999787,
+      "qualityFailures": 0
+    }
+  },
+  "limitations": [
+    "synthetic fixed-input test; not downstream business acceptance",
+    "initial cache state unknown; no global cache flush",
+    "no pricing configured; no monetary savings calculated",
+    "request quantiles are descriptive; paired group analysis required before changing defaults"
+  ]
+}

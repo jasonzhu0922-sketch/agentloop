@@ -1,0 +1,61 @@
+{
+  "scope": "Synthetic real-provider continuation smoke only; not business acceptance or a speed benchmark.",
+  "output": [
+    {
+      "mode": "retain",
+      "configuredReasoning": "medium",
+      "firstReasoningCharacters": 121,
+      "firstToolCalled": true,
+      "secondToolCalled": true,
+      "exactValue": true,
+      "exactLimitation": true,
+      "nativeToolMessages": 1,
+      "currentEvidenceCount": 0,
+      "releasedExchangeCount": 0,
+      "modelRequests": 2,
+      "durationMs": 2639,
+      "usage": [
+        {
+          "inputTokens": 325,
+          "outputTokens": 40,
+          "cacheReadInputTokens": 0,
+          "inputTokensNoCache": 325
+        },
+        {
+          "inputTokens": 2578,
+          "outputTokens": 99,
+          "cacheReadInputTokens": 0,
+          "inputTokensNoCache": 2578
+        }
+      ]
+    },
+    {
+      "mode": "releasable",
+      "configuredReasoning": "medium",
+      "firstReasoningCharacters": 118,
+      "firstToolCalled": true,
+      "secondToolCalled": true,
+      "exactValue": true,
+      "exactLimitation": true,
+      "nativeToolMessages": 0,
+      "currentEvidenceCount": 1,
+      "releasedExchangeCount": 1,
+      "modelRequests": 2,
+      "durationMs": 5273,
+      "usage": [
+        {
+          "inputTokens": 325,
+          "outputTokens": 40,
+          "cacheReadInputTokens": 0,
+          "inputTokensNoCache": 325
+        },
+        {
+          "inputTokens": 3230,
+          "outputTokens": 333,
+          "cacheReadInputTokens": 0,
+          "inputTokensNoCache": 3230
+        }
+      ]
+    }
+  ]
+}

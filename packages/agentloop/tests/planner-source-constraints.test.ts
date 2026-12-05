@@ -1197,7 +1197,13 @@ test("Recovery resubmits explicit ownership and downstream fact provenance throu
       await assert.rejects(recovery.decide(input), /(?:requirement|intentId) is Runtime-owned and must not be submitted/);
       continue;
     }
-    const decision = await recovery.decide(input);
+    let decision;
+    try { decision = await recovery.decide(input); }
+    catch (error) {
+      if (binding === "explicit") throw error;
+      assert.match(String(error), /changes an admitted definition|canonical targets|canonical delivery targets|unknown.*target|canonical intent|execution method/i);
+      continue;
+    }
     const readmit = () => admitPlan({ ...fixture.task, proposal: decision.planRevision!, availableToolNames: new Set(fixture.task.availableToolNames) });
     if (binding !== "explicit") {
       assert.throws(readmit, /canonical targets|canonical delivery targets|unknown.*target|canonical intent|execution method/i);

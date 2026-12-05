@@ -1,0 +1,47 @@
+✔ calendar years, quarters and rolling years are distinct at leap/year boundaries (7.285583ms)
+✔ day/month compatibility preserves DST, month end and explicit historical/domain intervals (4.591542ms)
+✔ scope corrections preserve immutable clock and prior interpretations across reconstruction (2.248459ms)
+✖ general recovery copies host conditions exactly and permits explicit assessed changes (7.815625ms)
+✔ paged read state distinguishes final-window values from whole-source coverage (0.87275ms)
+✖ unexecuted resolver rejections reach real HTTP wire as diagnostics, never invalid tool arguments (4.912458ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 4
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 251.556209
+
+✖ failing tests:
+
+test at packages/agentloop/tests/contract-continuity.test.ts:76:1
+✖ general recovery copies host conditions exactly and permits explicit assessed changes (7.815625ms)
+  Error [AppError]: Criterion change host-result-scope needs rationale and owned targetIds
+      at reject (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/planning/recovery-revision.ts:52:54)
+      at file:///Users/zhujun/coding/agentloop/packages/agentloop/src/planning/recovery-revision.ts:72:127
+      at Array.map (<anonymous>)
+      at resolveRecoveryCriteria (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/planning/recovery-revision.ts:62:47)
+      at buildRecoveryRevision (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/planning/recovery-revision.ts:7:14)
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/contract-continuity.test.ts:89:16)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19) {
+    code: 'PLAN_NOT_ADMITTED',
+    status: 422,
+    details: { recoveryStage: 'admission' }
+  }
+
+test at packages/agentloop/tests/contract-continuity.test.ts:111:1
+✖ unexecuted resolver rejections reach real HTTP wire as diagnostics, never invalid tool arguments (4.912458ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }

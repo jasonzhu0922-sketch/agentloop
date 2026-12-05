@@ -1,0 +1,834 @@
+npm warn Unknown builtin config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> agentloop-monorepo@0.1.0 test:desktop
+> npm run test --workspace agentloop-desktop
+
+npm warn Unknown builtin config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "electron-mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> agentloop-desktop@0.1.10 test
+> node --test --test-isolation=process tests/*.test.ts tests/*.test.mjs
+
+✖ Skill forms and requirement operations validate revisions and remain account isolated (200.703959ms)
+✖ Desktop upload uses the account's saved model order, persists recognition, and bypasses models for package declarations (4.943917ms)
+✖ upload and diagnosis preserve Runtime choices; multiple Runtimes independently select a shared Skill (175.432417ms)
+✖ native storage selection remains account scoped and survives restart (89.309042ms)
+✖ account configuration, vaults and Runtime management stay isolated across switching and restart (1.612667ms)
+✖ legacy owner data migrates once without copying another account or unowned shared credentials (2115.816375ms)
+✖ one account's active or unwinding Run cannot partially close another account (141.4ms)
+✔ failed legacy file migration is atomic and a child-only account retains its default Runtime (1225.608375ms)
+✔ host tool search paths cannot grant filesystem root or account databases to commands (32.500125ms)
+✖ Skill replacement keeps bindings and removal enforces account and reference boundaries (37.090125ms)
+✔ workspace rejects stale reads across file, Run and Runtime switches and releases media URLs (38.312083ms)
+✖ Desktop uses the standalone cloud service for registration, login, revocation, account isolation and restart (50.80175ms)
+✖ a cloud outage does not prevent an authenticated browser from logging out locally (511.797ms)
+✖ missing or unavailable cloud authentication never falls back to a development identity (135.050875ms)
+✔ cloud revocation, identity mutation and outages respect the local session boundary (0.717917ms)
+✔ connector choices survive reload and remain scoped to account, runtime and conversation (3.600459ms)
+✔ last model choice survives reload and storage failures do not block choices (0.11ms)
+✖ Desktop retains built-in Connectors and readable account metadata after losing the credential master key (365.664625ms)
+✔ a broken Connector remains visible with repair guidance and requires explicit authorization (6.626834ms)
+✔ login restores an unaccepted send whose conversation does not exist and retries the same request (4.225333ms)
+✔ pending restoration still reads an existing conversation (1.970875ms)
+✔ an uncreated pending conversation can be left without attempting to delete it (1.314166ms)
+✔ a missing Run inside an existing pending conversation is still a history failure (1.636834ms)
+✔ pending restoration preserves a real history failure (desktop_operation_failed) (1.587916ms)
+✔ pending restoration preserves a real history failure (route_not_found) (1.471583ms)
+✔ sidebar conversations use a dot and highlight the selected conversation (1.98775ms)
+✔ sidebar deletion cancellation and failure preserve the selected conversation and draft (2.541333ms)
+✔ a running conversation permits navigation and reconnects when selected again (1.833042ms)
+✔ clicking a robot removes an empty conversation and starts the selected Runtime (45.265042ms)
+✔ more than three Runtimes use the compact arc launcher (2.65225ms)
+✔ uploading an attachment binds the new conversation to its runtime (3.906375ms)
+✔ a new conversation can start a run while another conversation is running (4.940167ms)
+✔ deleting another conversation preserves current state; deleting the active one clears it (2.95375ms)
+✔ composer restores conversation connectors after reload and keeps the chosen model across sessions (163.26775ms)
+✔ cumulative public streaming replaces rather than duplicates text; replay is per Run and idempotent (0.886ms)
+✔ process preserves ordered cumulative messages and tools, then collapses behind the durable final answer (408.946583ms)
+✔ readable progress stays ordered while each tool updates in place and technical events update the footer (1.779042ms)
+✔ consecutive progress events share one line and stay separated by visible content (0.31125ms)
+✔ adjacent tool events form collapsed, expandable groups without crossing visible text (0.313916ms)
+✔ accepted steer stays at its event position and remains visible when the process is collapsed (0.386958ms)
+✔ streaming text after an accepted steer appears after the user message without repeating its prefix (0.293292ms)
+✔ routine execution updates between tool calls stay inside one ordered group (0.295042ms)
+✔ protocol-shaped model text remains inspectable as model output rather than a tool call (0.29ms)
+✔ assistant cards identify the Runtime that handled the Run (0.314166ms)
+✔ plan steps appear beside goal rounds and remain available without round history (0.496ms)
+✔ complete event replay retains early Plan state beyond the diagnostic display limit (3.948917ms)
+✔ durable terminal output is authoritative and a failed report is never rendered as success (55.090709ms)
+✔ failed report renders once without generic notices on event replay or snapshot reload (12.734459ms)
+✔ failed Run without a report retains a concise failure message and never exposes a draft (0.316959ms)
+✔ interrupted safe model streams render a recovery wait instead of a terminal failure (0.131875ms)
+✔ cancelled and interrupted Runs cannot leave active tool/Plan or successful delivery badges (0.529167ms)
+✔ tool calls retain arguments, real result/error and sequence without manufacturing success (0.196334ms)
+✔ one collapsed row per call retains complete arguments and escaped output across lifecycle updates (1.15225ms)
+✔ terminal reconciliation clears stale waiting state and keeps every artifact visible (0.992292ms)
+✔ artifact list shows three files by default and expands the remaining files (0.923125ms)
+✔ three-file limit spans final and stage groups, with final files first (0.6035ms)
+✔ polling retains artifacts during execution and shows them on completion (0.923791ms)
+✔ failed and cancelled runs expose retained artifacts without claiming delivery (0.281833ms)
+✔ polling drains a racing terminal commit and does not mutate a turn before its scope is checked (0.363416ms)
+✔ templates escape untrusted labels, streaming HTML and Markdown while preserving rich final output (4.437083ms)
+✔ scroll follow and composer shortcuts match Multi Runtime boundaries (0.23325ms)
+✔ pure presentation snapshots remain exactly aligned with Multi Runtime, not its transport (201.006875ms)
+✔ configuration failure reason and repair instruction survive live projection and history replay (0.544458ms)
+✔ Skill load diagnostics stay out of live and replayed conversation content (0.986042ms)
+✔ artifact cards offer independent preview and scoped download actions (0.358292ms)
+✔ only artifact buttons bind the conversation preview action (1.111084ms)
+✔ registered file card remains available during running without claiming task success (0.127042ms)
+✔ registered file card remains available during failed without claiming task success (0.15975ms)
+✔ registered file card remains available during cancelled without claiming task success (0.229583ms)
+✔ module identity tracks content and executable mode, independently of config and other modules (321.76175ms)
+✔ publication reuses content objects and refuses a changed packaged baseline (25.106792ms)
+✔ staging reuses the installed baseline and verifies only the changed download (414.939208ms)
+✔ update journal retains active version after interruption and rejects rollback (363.246459ms)
+✔ signed release binds exact target, bootstrap version and rollback-compatible data (19.735042ms)
+✔ release publisher signs packaged module identity without publishing private configuration (2245.321875ms)
+✔ Desktop command uses one documented fixed port and rejects malformed launch arguments (5.567917ms)
+✔ root development scripts pin the Account Service and Desktop topology (71.288583ms)
+✔ Desktop host approves the built-in Connector modules (0.5705ms)
+✔ Desktop built-in Connector registrations load their real modules (276.003834ms)
+✖ Desktop Connector API exposes its host-approved built-ins (381.7365ms)
+✖ Desktop MCP catalog applies to every account Runtime and survives restart (28.038833ms)
+✖ Runtime startup survives an MCP failure and reports its sanitized diagnostic (68.528ms)
+✖ legacy Runtime-scoped Connector accounts migrate to the device-wide catalog (83.992458ms)
+✖ Desktop terminal logging summarizes operations without exposing submitted content (121.396875ms)
+✖ Desktop admits write and command tools into the Kernel and logs failed Runs (52.875666ms)
+✖ Desktop general settings persist custom local storage and reload an idle Runtime (78.743792ms)
+✖ loopback HTTP enforces Host, Origin, Session, CSRF and trusted request fields (25.596709ms)
+✖ Desktop serves its own Multi Runtime presentation without importing the cloud application (21.632833ms)
+✖ local model settings require Session/CSRF and a saved configuration drives a real HTTP adapter Run (0.726459ms)
+✔ CLI/API model endpoint policy accepts HTTP gateways but not URL credentials or non-HTTP protocols (0.266666ms)
+✖ non-loopback HTTP model settings persist through the public API and reopen without a provider request (27.20875ms)
+✖ model settings reject URL credentials/non-HTTP endpoints/invalid parameters without reflecting secrets (91.286959ms)
+✖ Desktop accepts attachments up to 4 MiB and rejects larger files (129.517625ms)
+✖ HTTP Run retries, attachment bindings and event cursors survive application restart (88.307541ms)
+✖ Desktop conversation deletion is authenticated, scoped and durable, including retry tombstones (29.915125ms)
+✖ Desktop rejects deleting an active conversation and retains its history (23.148958ms)
+✖ a new Desktop conversation accepts a local upload before its first Run (125.266083ms)
+✖ repeated launch reuses the ready instance without initializing a second Runtime (261.706291ms)
+✖ simultaneous processes elect one owner and a second process only reopens its page (4224.766292ms)
+✔ unknown instance locks are retained and never treated as safe to reclaim (1552.227458ms)
+✖ a published lock with a proven-dead owner is preserved then safely recovered (53.7055ms)
+✖ port binding failure releases only its own lock and does not initialize a Runtime (0.324916ms)
+✖ a persisted artifact fixture is served as an attachment, never active same-origin HTML (46.866542ms)
+✖ close refuses a cancelled-but-unwinding Run and keeps the local API usable (45.624333ms)
+✖ development mode must be explicit and browser failure does not tear down a ready host (58.666625ms)
+✔ Desktop refuses to adopt unrelated nonempty data directories (76.146666ms)
+✖ Runtime initialization failure releases the listener and lock without replacing damaged data (16.469208ms)
+✖ Desktop Human Loop validates, persists and resumes the same real Run through its authenticated API (17.24175ms)
+✖ a cancelled Desktop Run cannot accept an old Human Loop answer (41.727084ms)
+✖ model editor schema and draft probe use account auth, CSRF and the persisted configuration revision (55.417125ms)
+✖ development resolves installed dependencies into isolated Skill and workspace commands (668.217458ms)
+✔ an explicitly selected missing Python fails instead of falling back to another installation (4.778667ms)
+✔ schema-driven selection/form/confirm UI escapes content, never preselects an answer, and preserves typed response shape (255.576958ms)
+✔ submission waits for an explicit submit, prevents double click, and retains draft after failure (0.599ms)
+✔ authoritative request polling removes stale waiting events and restores a new request after reconnect (0.739083ms)
+✔ logout reaches the login page with the actual page controls (HTTP 200) (3.523625ms)
+✔ logout reaches the login page with the actual page controls (HTTP 401) (1.226458ms)
+✔ upgrade stops only this installed channel, backend before tray, preserving other copies (4612.635709ms)
+✔ supervised upgrade asks only the supervisor to close its active backend (3865.549292ms)
+✔ upgrade stops the old installation and preserves its bundle after new startup (6372.526875ms)
+✔ unexpected old application identity aborts without stopping processes (16.680916ms)
+✔ busy backend aborts upgrade without killing tray or forcing task termination (3902.163708ms)
+✔ process inspection failure aborts upgrade rather than treating it as an empty process list (538.563292ms)
+✔ installation to another volume does not stop or launch local processes (21.328417ms)
+✔ postinstall launches only in the logged-in user session and confirms installed processes (2140.754417ms)
+✔ no login session skips startup, launch errors fail postinstall (2902.526084ms)
+✔ Connector settings preserve catalog and account actions when a credential key is missing (72.252084ms)
+✔ MCP catalog shows rows and row actions, and probes saved credentials without runtime selection (2.484375ms)
+✔ OntoFlow fields round trip without losing tool policy, capability evidence, identity or saved credentials (5.876291ms)
+✔ Amap query credentials and aliases survive form/JSON switching and draft testing never saves (7.183333ms)
+✔ JSON import handles smart delimiters, keeps saved identity, and rejects invalid or unsupported input (7.986542ms)
+✔ new service form imports full OntoFlow config and does not accept a forged identity (12.575083ms)
+✔ partial header replacement cannot silently erase another saved credential (6.302958ms)
+✔ new entry cancellation and confirmed deletion operate on the intended service (11.442375ms)
+✔ probe shows immediate progress, reports failures in the right row, and clears stale results (1.482708ms)
+✔ probe results expire after ten seconds, and a new probe cancels the old timer (2.309584ms)
+✖ the independent memory page serves authenticated, account-scoped read-only queries (290.389541ms)
+✔ memory queries preserve scope, source, revisions and exact evidence with read-only pagination (690.539417ms)
+✔ old memory databases remain queryable without creating application-review tables (445.955459ms)
+✔ missing memory stays missing; stopped child Runtime evidence is still queryable (378.591958ms)
+✔ a database symlink cannot cross the account boundary (81.633333ms)
+✔ rebuild stages canonical evidence then atomically replaces only the selected account's experiences (383.952291ms)
+✔ rebuild rejects changed canonical evidence and concurrent experience writes without partially switching memory (258.128125ms)
+✔ an interrupted rebuild resumes its private copy without overwriting the original backup (202.322833ms)
+✔ concurrent appended experiences remain intact while the selected old versions are replaced (298.978125ms)
+✔ ordinary edits preserve unknown extensions, zero values and omitted defaults (4.763416ms)
+✔ saved thinking remains intact until a level is selected, which directly replaces it (176.725416ms)
+✔ selecting service defaults also removes phase and effort overrides (29.844917ms)
+✔ field errors are actionable and extensions cannot overwrite connection or managed fields (1.972833ms)
+✔ SDK options stay in their namespace and readonly forms retain every value (0.596ms)
+✔ switching services and models retains drafts, and probing never saves (2.371958ms)
+✔ stale saves preserve entered credentials and model edits (1.080375ms)
+✔ acknowledged save immediately drops entered credentials even if catalog refresh fails (0.764375ms)
+✔ host-owned configuration disables editing, test calls and save actions (0.418542ms)
+✔ testing the selected model works while another new model is still incomplete (0.990375ms)
+✔ SiliconFlow thinking edits use its switch and preserve unrelated extensions (2.653792ms)
+✔ platform presets choose the connection driver without changing existing model protocols (0.869583ms)
+✔ new SiliconFlow service exposes a thinking toggle and inherits Chat Completions (0.901542ms)
+✔ supervisor entry executes when invoked through a symlinked path (434.083959ms)
+Desktop update staged: downloaded 11 bytes
+✔ trusted supervisor preserves active version and sequence through update/recovery (0.2.0) (976.81925ms)
+Desktop update staged: downloaded 11 bytes
+✔ trusted supervisor preserves active version and sequence through update/recovery (0.1.0) (403.173125ms)
+✔ module resources, packaging scripts and version changes retain the verified installed identity (696.583541ms)
+✔ macOS resource signing and bundle versions do not change the installed native identity (792.91575ms)
+Desktop update staged: downloaded 0 bytes
+✔ a resource-only packaged upgrade selects modules with an unchanged installed supervisor (726.428041ms)
+✔ native package download reports real bytes, verifies the signed digest and rechecks cached installers (22.392ms)
+✔ corrupt, truncated, oversized, redirected and cancelled installer downloads never become installable (22.831417ms)
+✔ a changed native host installs the full PKG; success requires the newly installed baseline to report ready (323.026292ms)
+Desktop installer launch failed: launch failed
+✔ failure to launch Installer preserves the running app and exposes a retry without a success receipt (172.216333ms)
+Desktop installer launch failed: desktop_installer_invalid
+✔ native packages are rechecked before opening; staging cannot bypass replay protection (145.469041ms)
+✔ a newer bootstrap protocol routes through Installer even when the native fingerprint is unchanged (56.062625ms)
+Desktop update download failed: desktop_update_sequence_conflict
+✔ a native release cannot replace already staged content under the same sequence, even with a valid signature (74.598167ms)
+✔ cancelling a live download preserves the running version and reports cancellation distinctly from failure (253.353291ms)
+✔ startup diagnostics identify missing data markers without exposing arbitrary errors (0.613125ms)
+✔ packaged hosts require explicit authentication and prebuilt resources before claiming data (41.056ms)
+✔ packaged data survives reopen and cannot be adopted by the development host (71.060875ms)
+✔ packaged backend sends operational summaries to the host log, separate from tray messages (508.101917ms)
+✔ packaging requires standalone Python; missing payload never falls back to host Python (23.625791ms)
+✔ packaged darwin tools override host paths without inheriting Python configuration (209.660041ms)
+✔ packaged win32 tools override host paths without inheriting Python configuration (57.498875ms)
+✔ update package configuration requires a separately supplied Ed25519 trust root (91.47075ms)
+✔ package accepts optional search defaults and does not accept insecure endpoints (27.59575ms)
+✔ package snapshots only validated turn limits from Desktop environment (47.335625ms)
+✔ macOS tray starts Node with system trust and preserves a configured CA bundle (0.908458ms)
+✔ local and production packages keep endpoints and identities distinct (0.717542ms)
+✔ dependency closure preserves nested versions and excludes workspace secrets and source files (348.999833ms)
+✔ package requirements follow selected extras, transitive dependencies, markers and cycles (512.237542ms)
+✔ an installed top-level distribution cannot hide a missing binary extra (748.669917ms)
+✔ package requirements reject incompatible versions and misspelled extras (1345.86225ms)
+✔ package requirements reject dependencies supplied by an external prefix (435.993459ms)
+✔ package requirements reject missing root dependencies even if import inventory omitted them (548.675333ms)
+✔ restart waits for the old host and refuses to continue when it cannot exit (2676.96675ms)
+✔ explicit legacy model recovery targets one account, re-encrypts credentials and survives reopening without overwrite (1148.139ms)
+✔ packaged Python pruning removes build artifacts without removing runtime modules (340.421083ms)
+✔ packaged Local Runtime can invoke Skill-owned Node scripts without host node_modules (5859.767333ms)
+✔ Desktop packaged runtime versions and interpreter paths are stable (0.351458ms)
+✔ bound unavailable Skills can be unchecked while new invalid bindings stay disabled (347.213667ms)
+✔ unchecking a healthy Skill saves the exact selection even with an unavailable binding retained (2.607084ms)
+✔ Skill cards distinguish model recognition, failed recognition, missing models and package declarations (2.46675ms)
+✔ account Sessions expire, reject duplicate cookies and bound live sessions (3.144292ms)
+✔ instance discovery accepts only canonical plain IPv4 loopback origins (0.166625ms)
+✖ Desktop login and model reads remain available with a malformed bundled Skill (374.393458ms)
+✔ Runtime settings show quarantined Skill details while retaining the ready state (10.135417ms)
+✔ the form covers every schema field and preserves readonly execution and missing Skill dependencies (19.030167ms)
+✔ the default view has one optional field and preserves all collapsed values when saving (123.773458ms)
+✔ invalid enum selection and list lengths produce field errors without a save payload being admitted (33.153ms)
+✔ semantic tags are selected from valid existing options and preserve package-specific values (7.080667ms)
+✔ tag selection enforces the schema limit while allowing selected tags to be removed (5.057167ms)
+✔ clearing an optional Python version removes it and duplicate lines are normalized (2.146917ms)
+✔ readonly packages cannot change any schema field through the form (1.435084ms)
+✔ unknown submission retains immutable identity and original Run across reload and lost response (84.417958ms)
+✔ terminal conflict preserves draft; accounts, Runtime and conversations have separate queues (1.832667ms)
+✔ two windows preserve each other drafts and cannot edit a message submitted elsewhere (0.255833ms)
+✔ Desktop terminal output uses Multi-Runtime event colors without changing redirected logs (1.53ms)
+✔ purple theme supplies mascot and completion accents without changing other themes (2.759458ms)
+✔ Desktop cycles three themes and restores the chosen theme (64.690375ms)
+✔ Multi Runtime cycles three themes and restores the chosen theme (20.112958ms)
+✔ signed feed selects only newer releases for the exact installed target (2.393875ms)
+✔ client verifies signed feed, rejects replay, and reuses verified chunks (455.139833ms)
+✔ corrupt downloaded chunk never creates an installer (4.460959ms)
+✔ publication signs installer and refuses replacing an existing sequence (876.15825ms)
+✔ rejects tampering, wrong key, expired feed, invalid URL and duplicate sequence (2.180792ms)
+✖ Desktop login, models and ordinary Runs survive a missing saved search credential (107.359125ms)
+✔ development reads the environment from the Desktop application directory (36.998292ms)
+✔ Desktop search requires explicit opt-in and reads only search settings (23.736084ms)
+✔ installed turn defaults can be overridden independently by device configuration (3.352ms)
+✔ packaged search defaults can be disabled or configured on the device (2.95025ms)
+✔ incomplete legacy Bocha environment does not block Desktop startup (2.629458ms)
+✔ Desktop backend selection is explicit and provides isolated Runtime namespaces (4.191667ms)
+ℹ tests 228
+ℹ suites 0
+ℹ pass 184
+ℹ fail 44
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 26107.427083
+
+✖ failing tests:
+
+test at tests/account-isolation.test.ts:29:1
+✖ Skill forms and requirement operations validate revisions and remain account isolated (200.703959ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/account-isolation.test.ts:61:1
+✖ Desktop upload uses the account's saved model order, persists recognition, and bypasses models for package declarations (4.943917ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/account-isolation.test.ts:119:1
+✖ upload and diagnosis preserve Runtime choices; multiple Runtimes independently select a shared Skill (175.432417ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/account-isolation.test.ts:184:1
+✖ native storage selection remains account scoped and survives restart (89.309042ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/account-isolation.test.ts:216:1
+✖ account configuration, vaults and Runtime management stay isolated across switching and restart (1.612667ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/account-isolation.test.ts:283:1
+✖ legacy owner data migrates once without copying another account or unowned shared credentials (2115.816375ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/account-isolation.test.ts:335:1
+✖ one account's active or unwinding Run cannot partially close another account (141.4ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/account-isolation.test.ts:420:1
+✖ Skill replacement keeps bindings and removal enforces account and reference boundaries (37.090125ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/cloud-auth.test.ts:18:1
+✖ Desktop uses the standalone cloud service for registration, login, revocation, account isolation and restart (50.80175ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/cloud-auth.test.ts:106:1
+✖ a cloud outage does not prevent an authenticated browser from logging out locally (511.797ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/cloud-auth.test.ts:126:1
+✖ missing or unavailable cloud authentication never falls back to a development identity (135.050875ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/connector-credential-recovery.test.ts:12:1
+✖ Desktop retains built-in Connectors and readable account metadata after losing the credential master key (365.664625ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/desktop.test.ts:54:1
+✖ Desktop Connector API exposes its host-approved built-ins (381.7365ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/desktop.test.ts:68:1
+✖ Desktop MCP catalog applies to every account Runtime and survives restart (28.038833ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/desktop.test.ts:104:1
+✖ Runtime startup survives an MCP failure and reports its sanitized diagnostic (68.528ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/desktop.test.ts:119:1
+✖ legacy Runtime-scoped Connector accounts migrate to the device-wide catalog (83.992458ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/desktop.test.ts:138:1
+✖ Desktop terminal logging summarizes operations without exposing submitted content (121.396875ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/desktop.test.ts:154:1
+✖ Desktop admits write and command tools into the Kernel and logs failed Runs (52.875666ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/desktop.test.ts:176:1
+✖ Desktop general settings persist custom local storage and reload an idle Runtime (78.743792ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/desktop.test.ts:233:1
+✖ loopback HTTP enforces Host, Origin, Session, CSRF and trusted request fields (25.596709ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/desktop.test.ts:260:1
+✖ Desktop serves its own Multi Runtime presentation without importing the cloud application (21.632833ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/desktop.test.ts:302:1
+✖ local model settings require Session/CSRF and a saved configuration drives a real HTTP adapter Run (0.726459ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/desktop.test.ts:335:1
+✖ non-loopback HTTP model settings persist through the public API and reopen without a provider request (27.20875ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/desktop.test.ts:362:1
+✖ model settings reject URL credentials/non-HTTP endpoints/invalid parameters without reflecting secrets (91.286959ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/desktop.test.ts:379:1
+✖ Desktop accepts attachments up to 4 MiB and rejects larger files (129.517625ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/desktop.test.ts:390:1
+✖ HTTP Run retries, attachment bindings and event cursors survive application restart (88.307541ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/desktop.test.ts:417:1
+✖ Desktop conversation deletion is authenticated, scoped and durable, including retry tombstones (29.915125ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/desktop.test.ts:445:1
+✖ Desktop rejects deleting an active conversation and retains its history (23.148958ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/desktop.test.ts:459:1
+✖ a new Desktop conversation accepts a local upload before its first Run (125.266083ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/desktop.test.ts:477:1
+✖ repeated launch reuses the ready instance without initializing a second Runtime (261.706291ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/desktop.test.ts:486:1
+✖ simultaneous processes elect one owner and a second process only reopens its page (4224.766292ms)
+  Error: child_start_failed
+      at ChildProcess.<anonymous> (file:///Users/zhujun/coding/agentloop/apps/agentloop-desktop/tests/desktop.test.ts:498:82)
+      at Object.onceWrapper (node:events:631:12)
+      at ChildProcess.emit (node:events:509:20)
+      at ChildProcess._handle.onexit (node:internal/child_process:294:12)
+
+test at tests/desktop.test.ts:517:1
+✖ a published lock with a proven-dead owner is preserved then safely recovered (53.7055ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/desktop.test.ts:528:1
+✖ port binding failure releases only its own lock and does not initialize a Runtime (0.324916ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/desktop.test.ts:538:1
+✖ a persisted artifact fixture is served as an attachment, never active same-origin HTML (46.866542ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/desktop.test.ts:577:1
+✖ close refuses a cancelled-but-unwinding Run and keeps the local API usable (45.624333ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/desktop.test.ts:592:1
+✖ development mode must be explicit and browser failure does not tear down a ready host (58.666625ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/desktop.test.ts:614:1
+✖ Runtime initialization failure releases the listener and lock without replacing damaged data (16.469208ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/desktop.test.ts:624:1
+✖ Desktop Human Loop validates, persists and resumes the same real Run through its authenticated API (17.24175ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/desktop.test.ts:670:1
+✖ a cancelled Desktop Run cannot accept an old Human Loop answer (41.727084ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/desktop.test.ts:689:1
+✖ model editor schema and draft probe use account auth, CSRF and the persisted configuration revision (55.417125ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/development-tools.test.ts:9:1
+✖ development resolves installed dependencies into isolated Skill and workspace commands (668.217458ms)
+  AssertionError [ERR_ASSERTION]: sandbox-exec: sandbox_apply: Operation not permitted
+  
+  
+  71 !== 0
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/apps/agentloop-desktop/tests/development-tools.test.ts:43:10)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 71,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/memory-page.test.ts:12:1
+✖ the independent memory page serves authenticated, account-scoped read-only queries (290.389541ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/skill-load-isolation.test.ts:12:1
+✖ Desktop login and model reads remain available with a malformed bundled Skill (374.393458ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+
+test at tests/web-search-configuration.test.ts:14:1
+✖ Desktop login, models and ordinary Runs survive a missing saved search credential (107.359125ms)
+  Error: listen EPERM: operation not permitted 127.0.0.1
+      at Server.setupListenHandle [as _listen2] (node:net:1986:21)
+      at listenInCluster (node:net:2065:12)
+      at node:net:2274:7
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '127.0.0.1'
+  }
+npm error Lifecycle script `test` failed with error:
+npm error code 1
+npm error path /Users/zhujun/coding/agentloop/apps/agentloop-desktop
+npm error workspace agentloop-desktop@0.1.10
+npm error location /Users/zhujun/coding/agentloop/apps/agentloop-desktop
+npm error command failed
+npm error command sh -c node --test --test-isolation=process tests/*.test.ts tests/*.test.mjs

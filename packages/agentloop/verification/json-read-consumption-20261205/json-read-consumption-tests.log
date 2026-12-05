@@ -1,0 +1,13 @@
+✔ OpenAICompatibleModel: six complete selected windows survive assembly and actual SDK encoding and can satisfy the next action's dependencies (34.078667ms)
+✔ ResponsesModel: six complete selected windows survive assembly and actual SDK encoding and can satisfy the next action's dependencies (7.57ms)
+✔ wire read diagnostics distinguish omitted/absent from empty values and stay bounded (0.294834ms)
+✔ found/sourceComplete with model_projection_limit is a reading gap, not action-ready evidence (0.119958ms)
+✔ nonoverlapping pages stay separately usable; a complete last page does not erase its prerequisite page (0.097666ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 224.994083

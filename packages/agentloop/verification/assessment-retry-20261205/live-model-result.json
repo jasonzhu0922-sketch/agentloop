@@ -1,0 +1,22 @@
+{
+  "model": "qwen3.8-flash",
+  "calls": 1,
+  "elapsedMs": 1241,
+  "tools": [
+    [
+      "repair_assessment"
+    ]
+  ],
+  "approved": true,
+  "preservedCriterionRationale": true,
+  "repairedVersions": [],
+  "usage": [
+    {
+      "inputTokens": 7872,
+      "outputTokens": 37,
+      "cacheReadInputTokens": 0,
+      "inputTokensNoCache": 7872
+    }
+  ],
+  "scope": "Synthetic frozen protocol fixture only; no original Run mutation, SQL or service restart."
+}

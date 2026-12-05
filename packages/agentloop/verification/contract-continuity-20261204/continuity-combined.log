@@ -1,0 +1,41 @@
+✔ calendar years, quarters and rolling years are distinct at leap/year boundaries (9.533083ms)
+✔ day/month compatibility preserves DST, month end and explicit historical/domain intervals (4.302708ms)
+✔ scope corrections preserve immutable clock and prior interpretations across reconstruction (3.161875ms)
+✔ general recovery copies host conditions exactly and permits explicit assessed changes (7.684083ms)
+✔ paged read state distinguishes final-window values from whole-source coverage (0.888125ms)
+✔ unexecuted resolver rejections reach real HTTP wire as diagnostics, never invalid tool arguments (31.186458ms)
+✔ a temporal correction crosses actual recovery, canonical commit, execution and independent assessment (331.244583ms)
+✔ streamed completed receipts survive both checkpoint orders and reconstruction (2.460125ms)
+✔ streamed reused call IDs require exact incarnation and preserve failed write warnings (0.513792ms)
+✔ orphan, mismatched, other-Step and cancelled receipts cannot attach to a later call (0.968417ms)
+✔ ordinary evidence-input actions preserve byte lineage without opting into computation (391.097875ms)
+✔ explicit computation declaration keeps command computation validation strict (111.765625ms)
+✔ ordinary workflow input mutation preserves execution facts but rejects trusted workflow provenance (57.235208ms)
+✔ partial declared workflow receipts retain satisfied, caveated and failed kinds independently (56.813ms)
+✔ invalid parameters report precise pointers and not_started before any command or workflow evidence (4.253875ms)
+✔ Skill tools cannot bypass canonical command policy or Run, step, Skill and command grants (21.401416ms)
+✔ mutated packages, traversal and symlink escapes are rejected before effect (10.349917ms)
+✔ the configured Host transport receives exactly the resolved standard request with the same evidence pipeline (6.55975ms)
+✔ strict manifests reject legacy declarations, invalid schemas, placeholders, collisions and unsafe optional layouts (6.335417ms)
+✔ large workflow receipts preserve an exact object pointer and action provenance in the existing Result projection (0.540584ms)
+✔ normal model turns carry prepare diagnostics, preserve canonical file/workflow facts and replay the same interface without a second execution (99.5205ms)
+✔ structured actions retain native timeout, cancellation, unsafe replay and unknown Host effect boundaries (271.054708ms)
+✔ an OS-sandboxed Skill action never invokes the configured Host transport (61.377125ms)
+✔ a structured action obeys exact committed decision inputs using manifest templates rather than script or flag heuristics (57.270166ms)
+✔ explicit package action identity disambiguates equivalent argv without publishing another action's workflow receipt (57.310875ms)
+✔ cancelled-before-launch actions prove not_started and never enter Host transport (4.711375ms)
+✔ a formal Skill output binds the real version in one execution, leaving support files unbound (53.156875ms)
+✔ formal output missing stays unbound (53.460375ms)
+✔ formal output failed stays unbound (47.000167ms)
+✔ formal multi-file output advances same-path versions atomically and preserves an unchanged attachment (105.040667ms)
+✔ one formal Skill execution is bound and independently verified before the next model decision (74.851208ms)
+✔ named Skill -> command -> persisted Result -> history survives restart (streaming=true) (91.676667ms)
+✔ named Skill -> command -> persisted Result -> history survives restart (streaming=false) (78.224125ms)
+ℹ tests 33
+ℹ suites 0
+ℹ pass 33
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1920.302667

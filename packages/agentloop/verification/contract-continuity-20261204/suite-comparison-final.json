@@ -1,0 +1,23 @@
+{
+  "baseline": [
+    "ℹ tests 1949",
+    "ℹ pass 1844",
+    "ℹ fail 97",
+    "ℹ cancelled 0",
+    "ℹ skipped 8"
+  ],
+  "current": [
+    "ℹ tests 1960",
+    "ℹ pass 1856",
+    "ℹ fail 96",
+    "ℹ cancelled 0",
+    "ℹ skipped 8"
+  ],
+  "newFailures": [
+    "computer command execution uses an enforced timeout instead of an unbounded child process"
+  ],
+  "baselineOnlyFailures": [
+    "data-analysis belongs to the multi-runtime custom catalog rather than bundled Skills",
+    "structured data lookup retains its source provider without nominating general research"
+  ]
+}

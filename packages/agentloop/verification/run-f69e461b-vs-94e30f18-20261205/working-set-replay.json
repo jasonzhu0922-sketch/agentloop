@@ -1,0 +1,50 @@
+{
+  "limitation": "Diagnostic projection control only; removing reasoning is not authorized as a provider-safe production fix. Original events were not modified.",
+  "output": [
+    {
+      "prefix": "f69e461b",
+      "controlWithoutReasoning": false,
+      "messageCount": 26,
+      "reasoningMessageCount": 11,
+      "archived": 0,
+      "materialized": 0,
+      "retained": 11,
+      "evidenceEntries": 0,
+      "releasedExchanges": 0
+    },
+    {
+      "prefix": "f69e461b",
+      "controlWithoutReasoning": true,
+      "messageCount": 26,
+      "reasoningMessageCount": 0,
+      "archived": 12,
+      "materialized": 3,
+      "retained": 2,
+      "evidenceEntries": 3,
+      "releasedExchanges": 9
+    },
+    {
+      "prefix": "94e30f18",
+      "controlWithoutReasoning": false,
+      "messageCount": 14,
+      "reasoningMessageCount": 0,
+      "archived": 2,
+      "materialized": 2,
+      "retained": 3,
+      "evidenceEntries": 2,
+      "releasedExchanges": 2
+    },
+    {
+      "prefix": "94e30f18",
+      "controlWithoutReasoning": true,
+      "messageCount": 14,
+      "reasoningMessageCount": 0,
+      "archived": 2,
+      "materialized": 2,
+      "retained": 3,
+      "evidenceEntries": 2,
+      "releasedExchanges": 2
+    }
+  ],
+  "implementation": "data-agent installed kernel dist, not later workspace ContextAssembler"
+}

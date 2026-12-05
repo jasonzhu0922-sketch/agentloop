@@ -1,0 +1,73 @@
+{
+  "date": "2026-12-05",
+  "scope": "Generic assessment submission protocol. No application installation, restart, SQL execution or historical Run mutation.",
+  "sourceSha256": {
+    "packages/agentloop/src/planning/assessor.ts": "324638d90e11653d2a0db8ddf68746ecd206a9e3bfa7d9ccb3443b29789f94ca",
+    "packages/agentloop/src/planning/assessment-repair.ts": "abca24a76969a00eb11f2b9ee3cc2fae245de479c1f04dbf6b33a2e870753f3f",
+    "packages/agentloop/src/planning/assessment-evidence-references.ts": "89b5be255ebccc5d2391c929772694c1a7ea4964fdc15d9f859d1faaac1fd352",
+    "packages/agentloop/tests/assessment-submission-protocol.test.ts": "8809be1f806d2cafb9750765ac106185d70a6e83824fb09c1f5d1d0e463bd39e",
+    "packages/agentloop/scripts/verify-assessment-protocol.mjs": "001c9e828560e1069bb91a83dde1f138394c378937d57fba03122c165104e6d3"
+  },
+  "checks": {
+    "kernelRegression": {
+      "passed": 213,
+      "failed": 0
+    },
+    "runtimeConsumers": {
+      "passed": 37,
+      "failed": 0
+    },
+    "dataConsumers": {
+      "passed": 20,
+      "failed": 0
+    },
+    "reportConsumers": {
+      "passed": 13,
+      "failed": 0
+    },
+    "hrConsumers": {
+      "passed": 4,
+      "failed": 0
+    },
+    "kernelBuild": true,
+    "localBuild": true,
+    "types": [
+      "multi-runtime",
+      "desktop",
+      "data-agent",
+      "report-agent",
+      "hr-agent"
+    ]
+  },
+  "liveFinal": {
+    "providerProfile": "model-2e312fa2",
+    "model": "qwen3.8-flash",
+    "transport": "SSE",
+    "firstGenerationSchemaPassed": 3,
+    "firstGenerationRuntimePassed": 3,
+    "samples": 3
+  },
+  "limits": [
+    "Historical outbound prompt was not recorded; candidate/evidence reconstruction only, with no history reader.",
+    "Small samples do not establish success-rate or latency improvement.",
+    "Report/HR live-model business flows, packaged Desktop and production Redis/TiDB unverified."
+  ],
+  "evidenceSha256": {
+    "offline-saved-draft.json": "985a9079cceb0a3d2f27e379d74da9267ce15bf84c7e2a261828f56b35294a77",
+    "qwen-json-before-field-policy-fix.json": "3933153e9c613e002649c4cb06d894da90ef04ae7208f9394f08e9583965af34",
+    "qwen-sse-before-field-policy-fix.json": "0cd186a818b85b8a30280a70f7769eb9d0366ed1cfad3197c51be2415e70efc4",
+    "qwen-sse-final.json": "3bab6710a31f1f9653a85ba7b3abddbbc34634647fd7a7dd1521915214c052ec",
+    "kernel-regression.log": "2f6eb68cc113ef1b4bf5456e3999b179b9e0c99743d08cae997a89c9b51bd207",
+    "kernel-build.log": "fcac852b82c30847ce170a33f5d0009f6bcd937c1df8e8de89de09f4582313c8",
+    "local-build.log": "a5d48a757c20c8d4e8d40d201276d0152fff4f908485e4efc2dfa719afdcae2d",
+    "multi-types.log": "a5c794f3d956c3ac3d454e2e604c5c73bde9cc79b5c7d507f3ba5e57358fbf32",
+    "desktop-types.log": "377e7cf54d4deac9974912db73ba06690dc58a212abfb28c3f3402123a5f843d",
+    "data-types.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "report-types.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "hr-types.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "runtime-consumers.log": "b7d7d5d5f3aaf2e253131f083117549de70bff00b8ddc307d98e728379801075",
+    "data-consumers.log": "374499e47d8dd90600e4aa9fbafe003105a7f04f4cc2e5b560efa5ff36cb1af1",
+    "report-consumers.log": "701d4dbc4256bf0f3d81722d0e2399614b6190bfef75391500cb0c529704737a",
+    "hr-consumers.log": "26525395602c7443f176ceb873720c9a34a24ae481c547aeea34ec2f13921779"
+  }
+}

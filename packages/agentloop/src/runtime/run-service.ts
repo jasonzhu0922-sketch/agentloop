@@ -1,4 +1,10 @@
+import { proposeTemporalScopeRevision, temporalReassessmentStepIds } from "./canonical-run-state.ts";
+import { assertPromptLayout, withPromptLayout } from "./prompt-configuration.ts";
+import { estimateModelInputTokens } from "./model-input-budget.ts";
+import { observationHash } from "./observation-identity.ts";
+import { resolverRepairMessages } from "./resolver-repair.ts";
 import { assessmentArtifactFacts } from "./artifact-reference.ts";
+import { AssessmentCheckpoints, ASSESSMENT_INCOMPLETE, type AssessmentCheckpoint, type IncompleteAssessment } from "./assessment-checkpoint.ts";
 import { ArtifactRegistrationService } from "./artifact-registration.ts";
 import { createArtifactRegistrationTool } from "../tools/artifact-registration-tool.ts";
 import { FileRuntimeArchiveStore, type RuntimeArchiveStore } from "../storage/runtime-record-maintenance.ts";
@@ -100,7 +106,7 @@ import { optionalPositiveInteger, requireRecord, requireString } from "../shared
 import { runAgentLoop, type ToolStepConvergenceContext } from "./agent-loop.ts";
 import { completeWithRequestTelemetry } from "./model-streaming.ts";
 import { createCapabilityGrant } from "./capability-grant.ts";
-import { buildDynamicSystemPrompt, buildTaskProfile, formatPracticePromptAugmentation, type ArtifactKind, type DynamicPromptProfile, type TaskProfile } from "./dynamic-prompt.ts";
+import { buildDynamicSystemPromptRepresentation, buildDynamicSystemPrompt, buildTaskProfile, formatPracticePromptAugmentation, type ArtifactKind, type DynamicPromptProfile, type TaskProfile } from "./dynamic-prompt.ts";
 import { resolvePracticeProfileResolution, type PracticeProfileCatalog, type PracticeProfileResolution } from "./practice-profiles.ts";
 import { buildStepRuntimeContextSnapshot, buildStepToolProgressPolicy } from "./execution-context-policy.ts";
 import { planningMemoryPromptAugmentation } from "./memory-guidance.ts";
@@ -232,7 +238,7 @@ import {
 } from "./canonical-run-state.ts";
 import { CanonicalRunStateRepository } from "./canonical-run-state-repository.ts";
 import type { AgentLoopMemoryPlugin, CurrentTurnMemoryCommitState, ExplicitMemoryCommitResult, InteractionMemoryProjection, MemoryIntentCandidate, PlanningMemoryProjection } from "./memory-plugin.ts";
-import { assertNoInferredCalendarDates, createRuntimeClock, parseRecurringTimeCondition, parseResolvedTemporalScope, resolveTemporalScope, withRuntimeClock, type RuntimeClock, type ResolvedTemporalScope, type RecurringTimeCondition } from "./runtime-clock.ts";
+import { assertNoInferredCalendarDates, createRuntimeClock, parseRecurringTimeCondition, parseResolvedTemporalScope, resolveTemporalScope, withRuntimeClock, type RuntimeClock, type ResolvedTemporalScope, type RecurringTimeCondition, TEMPORAL_SCOPE_SPEC_SCHEMA } from "./runtime-clock.ts";
 import { temporalEvidenceGap } from "./temporal-evidence.ts";
 import { CONVERSATION_TASK_INTENT_SCHEMA, parseConversationTaskIntent } from "./conversation-task-intent.ts";
 import { decideRoundProgress } from "./round-progress.ts";
@@ -363,6 +369,8 @@ const MAX_AUTOMATIC_REPAIRS_PER_GAP = 2;
 const MAX_RECOVERY_PROPOSALS = 3;
 
 export interface RunRecord {
+  /** Candidate content is unapproved and must be displayed as a draft. */
+  readonly assessment?: IncompleteAssessment;
   readonly id: string;
   readonly ownerUserId: string;
   readonly conversationId?: string;
@@ -555,6 +563,8 @@ export class RunService {
     /** Host-discovered packages excluded before they could reach SkillService. */
     skillLoadDiagnostics?: readonly SkillLoadDiagnostic[];
     modelFactory: ModelFactory;
+    /** Runtime-wide prefix layout, shared by every model profile and phase. */
+    promptLayout?: import("./contracts.ts").PromptLayout;
     /** Bounded Planner contract-repair turns for the default ModelPlanner. */
     maxPlanningTurns?: number;
     plannerFactory?: PlannerFactory;
@@ -607,7 +617,10 @@ export class RunService {
     this.database = runtimePersistence(options.database);
     this.executionRuntimeId = options.executionRuntimeId;
     this.skills = options.skills;
-    this.modelFactory = options.modelFactory;
+    const promptLayout = options.promptLayout;
+    const modelFactory = options.modelFactory;
+    if (promptLayout !== undefined) assertPromptLayout(promptLayout);
+    this.modelFactory = (...args) => withPromptLayout(modelFactory(...args), promptLayout);
     this.runToolProvider = options.runToolProvider;
     this.runtimeCapabilitySnapshotProvider = options.runtimeCapabilitySnapshotProvider;
     this.timeZone = options.timeZone;
@@ -987,6 +1000,7 @@ export class RunService {
       limits: model.limits, completeTimeoutMs: model.completeTimeoutMs, operationTimeoutMs: model.operationTimeoutMs,
       reasoningVisibility: model.reasoningVisibility,
       completedExchangePolicy: model.completedExchangePolicy,
+      reasoningHistoryPolicy: model.reasoningHistoryPolicy,
       estimateInputTokens: model.estimateInputTokens?.bind(model), requestLogContext: model.requestLogContext?.bind(model),
       complete: (request, signal) => invoke(request, signal, combined => model.complete(request, combined)),
       ...(model.streamComplete === undefined ? {} : {
@@ -1417,7 +1431,13 @@ export class RunService {
     const sources = await Promise.all(
       (await this.sources.listByRun(row.id)).map((source) => this.sourceIntake.summary(source)),
     );
-    return toRunRecord(row, sources);
+    const run = toRunRecord(row, sources);
+    const pending = row.status === "running" ? await new AssessmentCheckpoints(this.database).pending(row.id) : undefined;
+    return pending === undefined ? run : { ...run, assessment: {
+      status: "incomplete", label: "评估未完成", checkpointId: pending.id, stepId: pending.checkpoint.stepId,
+      candidateOutput: pending.checkpoint.candidate.output, feedback: pending.checkpoint.feedback, retryable: true,
+      retrying: pending.retrying,
+    } };
   }
 
   async plan(actorUserId: string, runId: string): Promise<{
@@ -1605,6 +1625,7 @@ export class RunService {
 
   private async advanceRecoveryOnce(actorUserId: string, runId: string): Promise<RecoveryDetail> {
     const run = await this.get(actorUserId, runId);
+    if (run.assessment) throw new AppError("CONFLICT", "Assessment is incomplete; retry the saved assessment instead of replanning", 409);
     if (run.status !== "running") throw new AppError("CONFLICT", "Only a running Run can advance recovery", 409);
     const state = await this.recovery.state(runId);
     if (state === undefined || state.state !== "waiting_recovery") {
@@ -1613,6 +1634,12 @@ export class RunService {
     const action = (await this.actions.list(runId)).find((item) => item.id === state.actionId);
     if (action === undefined || action.state !== "recovery_required") {
       throw new AppError("CONFLICT", "Recovery Action is no longer available", 409);
+    }
+    if (action.metadata.reason === "assessment_continuation") {
+      const decision = await this.recovery.submit(runId, { actionId: action.id, expectedActionRevision: action.revision,
+        decision: "resume_step", rationale: "Continue the remaining Plan after the saved candidate passed assessment.", evidenceRefs: [] });
+      await this.recovery.admit(decision.id, { kind: "ready_to_resume" });
+      return this.recoveryForRun(actorUserId, runId);
     }
 
     const actionScope = { planId: action.planId, stepId: action.stepId };
@@ -1699,8 +1726,128 @@ export class RunService {
     return this.recoveryForRun(actorUserId, runId);
   }
 
+  /** Reassess the saved candidate, with authorized history reads only. This
+   * entrance never plans, regenerates a reply, executes SQL or advances a leaf. */
+  async retryAssessment(actorUserId: string, runId: string): Promise<RunRecord> {
+    const run = await this.get(actorUserId, runId);
+    await this.assertExecutionOwner(runId);
+    if (run.status !== "running" || this.isRunExecuting(runId)) throw new AppError("CONFLICT", "Run cannot retry assessment while executing or terminal", 409);
+    const checkpoints = new AssessmentCheckpoints(this.database);
+    const pending = await checkpoints.pending(runId);
+    if (!pending) throw new AppError("CONFLICT", "Run has no incomplete assessment", 409);
+    const token = await checkpoints.claim(runId, pending.id);
+    const controller = new AbortController();
+    this.activeRunControllers.set(runId, controller);
+    let release!: () => void;
+    this.executionIdle.set(runId, new Promise<void>(resolve => { release = resolve; }));
+    const timer = setInterval(() => { void checkpoints.renew(runId, pending.id, token).catch(error => controller.abort(error)); }, 15_000);
+    let checkpointClosed = false;
+    const emit = async (event: RuntimeEvent) => {
+      controller.signal.throwIfAborted();
+      await checkpoints.renew(runId, pending.id, token);
+      await this.appendRunEvent(runId, event);
+    };
+    try {
+      const checkpoint = pending.checkpoint;
+      const plan = await this.plans.getByRun(runId);
+      const catalog = await this.recoveryExecutionCatalog(actorUserId, run);
+      const state = catalog.canonicalState;
+      if (plan.id !== checkpoint.planId || plan.version !== checkpoint.planVersion
+        || state.intent.revision !== checkpoint.intentRevision || state.assessmentMode === "auto_approve"
+        || !plan.steps.some(step => step.id === checkpoint.stepId && ["running", "completed"].includes(step.status) && step.retiredAt === undefined)) {
+        throw new AppError("CONFLICT", "Saved assessment scope changed; the candidate cannot be approved by assessment-only retry", 409);
+      }
+      for (const skill of checkpoint.skillHashes) {
+        if (!catalog.privateSkills.some(current => current.id === skill.id && current.contentHash === skill.contentHash))
+          throw new AppError("CONFLICT", "A saved assessment Skill changed or is unavailable", 409);
+      }
+      await this.skills.assertIntegrity(catalog.privateSkills.filter(skill => checkpoint.skillHashes.some(saved => saved.id === skill.id)));
+      const workspaceRoot = this.runWorkspaceRoot(run);
+      const executor = new ComputerExecutor(workspaceRoot);
+      for (const object of checkpoint.candidate.fullDecisionView?.workProducts.objects ?? []) {
+        if (object.presence !== "present" || !object.sha256 || object.registeredArtifactRefs?.length) continue;
+        const current = await executor.inspectFile(object.path).catch(() => undefined);
+        if (!current || current.sha256 !== object.sha256) throw new AppError("CONFLICT", "Saved workspace evidence changed; assessment-only retry cannot refresh it", 409);
+      }
+      // Snapshots remain immutable; a claim about current workspace bytes
+      // cannot reuse an earlier hash after an external edit.
+      for (const target of checkpoint.candidate.reviewSnapshot?.targets ?? []) {
+        const current = await executor.inspectFile(target.path).catch(() => undefined);
+        if (!current || current.sha256 !== target.sha256) throw new AppError("CONFLICT", "Saved assessment artifact changed; refresh its evidence before retry", 409);
+      }
+      const step = plan.steps.find(step => step.id === checkpoint.stepId)!;
+      if (step.status === "completed" && (step.evidence?.candidateOutput !== checkpoint.candidate.output
+        || !(await this.plans.assessments(plan.id)).filter(assessment => assessment.stepId === step.id).at(-1)?.approved))
+        throw new AppError("CONFLICT", "Published Step does not match the saved assessed candidate", 409);
+      if (step.executionBinding.evaluationContract) await assertCurrentArtifactBytes(step.executionBinding.evaluationContract, {
+        candidateOutput: checkpoint.candidate.output, deliveryCandidate: checkpoint.candidate.deliveryCandidate,
+        toolCalls: checkpoint.candidate.toolEvidence, modelSteps: checkpoint.candidate.modelSteps,
+      }, executor, async artifact => (await this.artifactRegistrations.assessmentSnapshots(actorUserId, runId))
+        .some(snapshot => snapshot.path === artifact.path && snapshot.sha256 === artifact.sha256 && snapshot.integrity === "verified"));
+      const grant = createCapabilityGrant({ actorUserId, runId, depth: run.depth, workspaceRoot,
+        ...(run.conversationId === undefined ? {} : { conversationId: run.conversationId }),
+        visibleDirectories: catalog.visibleDirectories, uploadedSources: catalog.sources,
+        allowedToolNames: [...catalog.availableToolNames], allowedSkillIds: catalog.privateSkills.map(skill => skill.id) });
+      const model = new ActionTrackedModel(this.modelFactory(this.retryReporter(runId), run.modelKey), this.actions, runId,
+        () => ({ planId: plan.id, stepId: checkpoint.stepId }), state.intent.runtimeClock,
+        state.intent.turnResolution?.temporalScope, state.intent.turnResolution?.recurringTime);
+      await emit({ type: "assessment.retry.started", data: { checkpointId: pending.id, planId: plan.id, stepId: checkpoint.stepId } });
+      const assessedPlan = step.status === "completed" ? plan : await this.executePlanStepsOnce({ actorUserId, runId, plan, canonicalState: state,
+        privateSkills: catalog.privateSkills, rootGrant: grant, model, assessor: this.assessorFactory(model),
+        defaultAssessmentPolicyEnabled: false, registry: new ToolRegistry(catalog.allTools, { plugins: this.toolExecutionPlugins }),
+        visibleDirectories: catalog.visibleDirectories, sources: catalog.sources, emit, signal: controller.signal,
+        assessmentRetry: checkpoint, onStepChanged: () => {} });
+      await checkpoints.renew(runId, pending.id, token);
+      clearInterval(timer);
+      await checkpoints.complete(runId, pending.id, token);
+      checkpointClosed = true;
+      if (isPlanLeafComplete(assessedPlan)) {
+        const output = finalPlanOutput(assessedPlan, await this.canonicalStates.get(runId));
+        const reasonCode = await commitCompletedPlan(this.terminal, await this.plans.assessments(plan.id), assessedPlan, runId, output);
+        await this.appendRunEvent(runId, { type: "terminal.delivery_committed", data: { runId, planId: plan.id, output, reasonCode } });
+        await this.appendRunEvent(runId, { type: "run.completed", data: { runId, planId: plan.id, output, assessmentRetried: true } });
+      } else {
+        const next = this.scheduler.nextReady(assessedPlan);
+        await this.actions.requireRecoveryReview({ runId, planId: plan.id, stepId: next?.id, reason: "assessment_continuation", replayPolicy: "safe" });
+      }
+      await this.appendRunEvent(runId, { type: "assessment.retry.completed", data: { checkpointId: pending.id, approved: true } });
+      return this.get(actorUserId, runId);
+    } catch (error) {
+      clearInterval(timer);
+      if (!(error instanceof AppError && error.details?.assessmentCompleted === true)) await checkpoints.release(runId, pending.id, token);
+      if (error instanceof AppError && error.details?.assessmentIncomplete === true) {
+        await this.appendRunEvent(runId, { type: "assessment.retry.interrupted", data: {
+          checkpointId: pending.id, message: "评估未完成，候选答案与证据已保留，可再次只重试评估。",
+        } });
+        return this.get(actorUserId, runId);
+      }
+      if (checkpointClosed && (await this.get(actorUserId, runId)).status === "running") {
+        await checkpoints.save(runId, { ...pending.checkpoint, feedback: error instanceof Error ? error.message : "Assessment completion interrupted" });
+      }
+      if (error instanceof AppError && error.details?.assessmentCompleted === true) {
+        clearInterval(timer);
+        await checkpoints.complete(runId, pending.id, token);
+        await this.plans.failStep(pending.checkpoint.planId, pending.checkpoint.stepId, error.message);
+        const output = "评估未通过，以下为未获确认的候选答案：\n\n" + pending.checkpoint.candidate.output;
+        await this.terminal.commitStopped({ runId, planId: pending.checkpoint.planId, status: "failed", reasonCode: error.code, output });
+        await this.appendRunEvent(runId, { type: "run.failed", data: { runId, code: error.code, message: error.message, output } });
+        return this.get(actorUserId, runId);
+      }
+      await this.appendRunEvent(runId, { type: "assessment.retry.interrupted", data: { checkpointId: pending.id,
+        message: error instanceof Error ? error.message : "Assessment retry interrupted" } });
+      throw error;
+    } finally {
+      clearInterval(timer);
+      await checkpoints.release(runId, pending.id, token);
+      if (this.activeRunControllers.get(runId) === controller) this.activeRunControllers.delete(runId);
+      this.executionIdle.delete(runId);
+      release();
+    }
+  }
+
   async resumeRecovery(actorUserId: string, runId: string): Promise<RunRecord> {
     await this.get(actorUserId, runId);
+    if (await new AssessmentCheckpoints(this.database).pending(runId)) return this.retryAssessment(actorUserId, runId);
     await this.assertExecutionOwner(runId);
     const run = await this.get(actorUserId, runId);
     if (run.status !== "running") throw new AppError("CONFLICT", "Only a running Run can resume recovery", 409);
@@ -1721,7 +1868,8 @@ export class RunService {
     const plan = await this.plans.getByRun(runId);
     if (plan.id !== action.planId) throw new AppError("CONFLICT", "Recovery Action belongs to a different Plan", 409);
     const targetStep = plan.steps.find((step) => step.id === action.stepId);
-    if (targetStep === undefined || targetStep.retiredAt !== undefined || targetStep.status !== "running") {
+    if (targetStep === undefined || targetStep.retiredAt !== undefined || (targetStep.status !== "running"
+      && !(targetStep.status === "pending" && action.metadata.reason === "assessment_continuation"))) {
       throw new AppError("CONFLICT", "Recovery Action does not target a running effective Plan step", 409);
     }
     const runWorkspaceRoot = run.conversationId === undefined
@@ -2032,6 +2180,16 @@ export class RunService {
     for (const item of interrupted) {
       const run = await this.runs.get(item.runId);
       if (run === undefined || run.status !== "running") continue;
+      const savedAssessment = await new AssessmentCheckpoints(this.database).pending(item.runId);
+      const interruptedAction = item.actionId === undefined ? undefined : (await this.actions.list(item.runId)).find(action => action.id === item.actionId);
+      if (savedAssessment && interruptedAction?.replayPolicy === "safe" && interruptedAction.metadata.phase === "assessment"
+        && interruptedAction.planId === savedAssessment.checkpoint.planId && interruptedAction.stepId === savedAssessment.checkpoint.stepId) {
+        await this.appendRunEvent(item.runId, { type: "assessment.retry.interrupted", data: {
+          checkpointId: savedAssessment.id, message: "Assessment worker was interrupted; the saved candidate remains available for assessment-only retry.",
+        } });
+        reconciled += 1;
+        continue;
+      }
       let plan: ExecutionPlan | undefined;
       try {
         plan = await this.plans.getByRun(item.runId);
@@ -3761,6 +3919,8 @@ export class RunService {
   }
 
   private async executePlanStepsOnce(input: {
+    /** Only rejudge the exact saved candidate; never enter the execution model loop. */
+    assessmentRetry?: AssessmentCheckpoint;
     actorUserId: string;
     runId: string;
     privateSkills: readonly PrivateSkill[];
@@ -3814,7 +3974,7 @@ export class RunService {
     ) {
       throw new AppError("CONFLICT", "Plan and Canonical Run State identities do not match", 409);
     }
-    let forcedStepId = input.initialRecovery?.resumeStepId;
+    let forcedStepId = input.assessmentRetry?.stepId ?? input.initialRecovery?.resumeStepId;
     while (!isPlanLeafComplete(plan)) {
       await new RunInputRepository(this.database).checkpoint(input.runId);
       if (forcedStepId === undefined) this.scheduler.assertProgressPossible(plan);
@@ -3918,7 +4078,7 @@ export class RunService {
         allowedSkillIds: stepSkillIds,
       });
       await input.emit({
-        type: "plan.step.started",
+        type: input.assessmentRetry ? "step.assessment_started" : "plan.step.started",
         data: {
           planId: plan.id,
           stepId: activeStep.id,
@@ -4078,7 +4238,7 @@ export class RunService {
         },
       );
       const finalConversationDelivery = !activeLeafSteps(plan).some((step) => step.dependencies.includes(activeStep.id));
-      const result = await runAgentLoop({
+      const loopOptions: import("./agent-loop.ts").AgentLoopOptions = {
         runId: input.runId,
         ...(executionFailureGuardState === undefined ? {} : { initialExecutionFailureGuardState: executionFailureGuardState }),
         currentDecisionContext: () => ({
@@ -4181,7 +4341,7 @@ export class RunService {
             });
           },
         },
-        systemPrompt: buildStepSystemPrompt(
+        ...buildStepPrompt(
           this.systemPrompt,
           stepTaskProfile,
           turnResolution?.mode === "clarify",
@@ -4556,7 +4716,19 @@ export class RunService {
               || !isPlainRecord(action.metadata.arguments)) continue;
             await bindAssessmentRead(action.metadata.arguments);
           }
+          let artifactFacts = assessmentArtifactFacts(input.runId, candidate.fullDecisionView,
+            await this.artifactRegistrations.assessmentSnapshots(input.actorUserId, input.runId));
+          if (input.assessmentRetry) {
+            const executor = new ComputerExecutor(input.rootGrant.workspaceRoot ?? this.workspaceRoot);
+            const current = await Promise.all(artifactFacts.liveVersions.map(async version => {
+              const observed = candidate.fullDecisionView?.workProducts.objects.find(object => object.path === version.path);
+              const inspected = await executor.inspectFile(version.path).catch(() => undefined);
+              return observed?.sha256 && inspected?.sha256 === observed.sha256 ? version : undefined;
+            }));
+            artifactFacts = { ...artifactFacts, liveVersions: current.filter((version): version is NonNullable<typeof version> => version !== undefined) };
+          }
           const assessmentInput = {
+            ...(input.assessmentRetry?.repair === undefined ? {} : { assessmentRepair: input.assessmentRetry.repair }),
             ...(!useAutomaticApproval && candidate.reviewSnapshot !== undefined ? {
               reviewSnapshot: candidate.reviewSnapshot,
               reviewContents: await this.reviewArtifactContents(input.actorUserId, input.runId, candidate.reviewSnapshot),
@@ -4573,8 +4745,7 @@ export class RunService {
             modelEvidence,
             decisionWorkingSet: candidate.decisionWorkingSet,
             currentDecisionView: candidate.currentDecisionView,
-            artifactFacts: assessmentArtifactFacts(input.runId, candidate.fullDecisionView,
-              await this.artifactRegistrations.assessmentSnapshots(input.actorUserId, input.runId)),
+            artifactFacts,
             ...(candidate.decisionWorkingSet?.history === undefined && boundResultEvidence.entries.length === 0 && assessmentReadSources.length === 0 ? {} : {
               contextReads: {
                 sources: assessmentReadSources,
@@ -4631,6 +4802,7 @@ export class RunService {
             decisionLedger,
             userAuthority,
             workflowEvidenceActions,
+            ...(input.assessmentRetry?.assessmentContext ?? {}),
           };
           if (!useAutomaticApproval && candidate.reviewSnapshot !== undefined && candidate.reviewSnapshot.targets.some(target =>
             !(assessmentInput.reviewContents ?? []).some(content => content.path === target.path
@@ -4643,7 +4815,8 @@ export class RunService {
             });
           }
           const assess = async () => assessor.assess(assessmentInput, input.signal, input.emit);
-          const assessed = useProfiledRuleAssessor
+          let assessed: SkillComplianceAssessment;
+          try { assessed = useProfiledRuleAssessor
             ? await this.actions.execute({
               runId: input.runId,
               planId: plan.id,
@@ -4654,6 +4827,27 @@ export class RunService {
               metadata: { phase: "assessment", assessmentProfile, assessmentMethod: "rule" },
             }, assess)
             : await assess();
+          } catch (error) {
+            if (!(error instanceof AppError) || !["ASSESSMENT_ERROR", "MODEL_ERROR"].includes(error.code)) throw error;
+            const checkpoint: AssessmentCheckpoint = {
+              schema: "agentloop.assessmentCheckpoint/v1", planId: plan.id, planVersion: plan.version,
+              stepId: activeStep.id, intentRevision: canonicalState.intent.revision,
+              candidate, feedback: error.message,
+              assessmentContext: {
+                runtimeCapabilitySnapshot: assessmentInput.runtimeCapabilitySnapshot,
+                runtimeSkillCatalog: assessmentInput.runtimeSkillCatalog,
+                runtimeCapabilityInventory: assessmentInput.runtimeCapabilityInventory,
+                confirmedResponseMemory: assessmentInput.confirmedResponseMemory,
+                currentTurnMemoryCommit: assessmentInput.currentTurnMemoryCommit,
+              },
+              ...(error.details?.assessmentRepair === undefined ? {} : {
+                repair: error.details.assessmentRepair as import("../planning/assessment-repair.ts").AssessmentRepairState,
+              }),
+              skillHashes: stepSkills.map(skill => ({ id: skill.id, contentHash: skill.contentHash })),
+            };
+            await new AssessmentCheckpoints(this.database).save(input.runId, checkpoint);
+            throw new AppError(error.code, error.message, error.status, { assessmentIncomplete: true });
+          }
           await new RunInputRepository(this.database).checkpoint(input.runId);
           const consumptionValid = boundResultsAvailable(boundResultEvidence)
             && boundResultInputs.bindingDigest === boundResultEvidence.bindingDigest
@@ -4714,7 +4908,17 @@ export class RunService {
             ...(assessment.failedBoundary === undefined ? {} : { failedBoundary: assessment.failedBoundary }),
           };
         },
-      });
+      };
+      let result: import("./contracts.ts").AgentLoopResult;
+      if (input.assessmentRetry) {
+        const candidate = input.assessmentRetry.candidate;
+        const evaluation = await loopOptions.evaluateCandidate!(candidate);
+        if (!evaluation.approved) throw new AppError("STEP_NOT_COMPLETED", "The saved candidate did not pass assessment", 422,
+          { assessmentCompleted: true, feedback: evaluation.feedback });
+        result = { output: candidate.output, toolEvidence: candidate.toolEvidence, steps: candidate.modelSteps,
+          messages: candidate.messages, activatedSkillNames: candidate.activatedSkillNames,
+          ...(candidate.deliveryCandidate === undefined ? {} : { deliveryCandidate: candidate.deliveryCandidate }) };
+      } else result = await runAgentLoop(loopOptions);
       const evidence: StepEvidence = {
         ...(lastReviewSnapshot === undefined ? {} : { reviewSnapshot: lastReviewSnapshot }),
         candidateOutput: result.output,
@@ -4751,6 +4955,7 @@ export class RunService {
           resultRef: publication.result.ref,
         },
       });
+      if (input.assessmentRetry) return plan;
     }
     await new RunInputRepository(this.database).checkpoint(input.runId);
     return plan;
@@ -4843,14 +5048,20 @@ export class RunService {
           feedback: stringField(error.details, "feedback") ?? error.message,
           evidenceRefs: Array.isArray(error.details?.evidenceRefs) ? error.details.evidenceRefs as string[] : [],
           proposal: proposal ?? error.details?.rejectedProposal,
+          definitionChanges: error.details?.criterionDifference,
           correction: recoveryRevisionCorrection(input.currentPlan, input.failedBoundary,
             stringField(error.details, "feedback") ?? error.message, catalog.canonicalState),
         };
+        const repeatedRejection = diagnostic.proposal !== undefined && feedback.some(previous => previous.code === diagnostic.code
+          && previous.feedback === diagnostic.feedback && observationHash(previous.proposal) === observationHash(diagnostic.proposal));
         feedback.push(diagnostic);
         await this.appendRunEvent(input.run.id, { type: "recovery.proposal_rejected", data: {
           actionId: input.action.id, expectedActionRevision: input.action.revision,
           ...(decision === undefined ? {} : { decisionId: decision.id }), ...diagnostic,
         } });
+        if (repeatedRejection) throw new AppError(error.code, "Recovery repeated the same rejected proposal without changed evidence or a correction", error.status, {
+          ...error.details, recoveryProposalNoProgress: true, lastRejection: { code: diagnostic.code, feedback: diagnostic.feedback },
+        });
         if (attempt === MAX_RECOVERY_PROPOSALS) throw new AppError(error.code, error.message, error.status, {
           ...error.details, recoveryProposalBudgetExhausted: true,
         });
@@ -4898,7 +5109,14 @@ export class RunService {
     if (input.currentPlan === undefined || input.decision.planRevision === undefined) {
       throw new AppError("PLAN_NOT_ADMITTED", "Plan revision requires the persisted current Plan", 422);
     }
-    const { privateSkills, visibleDirectories, sources, canonicalState, availableToolNames, availableToolSummaries } = input.catalog;
+    const { privateSkills, visibleDirectories, sources, availableToolNames, availableToolSummaries } = input.catalog;
+    let canonicalState = input.catalog.canonicalState;
+    const temporalRevision = input.decision.planRevision.temporalScopeRevision;
+    if (temporalRevision !== undefined) {
+      try { canonicalState = proposeTemporalScopeRevision(canonicalState, temporalRevision); }
+      catch (error) { throw new AppError("PLAN_NOT_ADMITTED", error instanceof Error ? error.message : "Invalid temporal correction", 422); }
+    }
+    const reassessmentStepIds = temporalReassessmentStepIds(canonicalState, input.currentPlan);
     const normalizedRevision = buildRecoveryRevision(input.decision.planRevision, input.currentPlan);
     let planRevision = { ...normalizedRevision, ...(normalizedRevision.roundScope !== undefined ? {} : input.currentPlan.roundScope === undefined ? {} : { roundScope: input.currentPlan.roundScope }) };
     const gapId = stringField(input.action.metadata, "canonicalGapId");
@@ -4969,6 +5187,8 @@ export class RunService {
     await this.plans.validateRevision({
       planId: input.currentPlan.id,
       proposal: admitted,
+      reassessmentStepIds,
+      temporalScopeRevision: planRevision.temporalScopeRevision,
       retiredStepIds,
       reason: input.decision.rationale,
       actionId: input.action.id,
@@ -5017,7 +5237,7 @@ export class RunService {
         recoveryStage: "assessment", feedback: assessment.feedback, evidenceRefs: assessment.evidenceRefs,
       });
     }
-    return { ...input.catalog, planRevision, repairGap, admitted, retiredStepIds, continuationIds, assessmentHandoffs };
+    return { ...input.catalog, canonicalState, reassessmentStepIds, planRevision, repairGap, admitted, retiredStepIds, continuationIds, assessmentHandoffs };
   }
 
   private async resolveRecoveryHandoffAudit(input: { runId: string; ownerUserId: string; proposal: ExecutionPlan; retiredStepIds: readonly string[]; replacementStepIds: readonly string[] }) {
@@ -5067,7 +5287,7 @@ export class RunService {
     setActionStep?: (stepId: string | undefined) => void;
   }): Promise<void> {
     const { privateSkills, visibleDirectories, sources, allTools, canonicalState, availableToolNames,
-      planRevision, repairGap, admitted, retiredStepIds, continuationIds, assessmentHandoffs } = input.prepared;
+      planRevision, repairGap, admitted, retiredStepIds, continuationIds, assessmentHandoffs, reassessmentStepIds } = input.prepared;
     const committedEvents: { seq: number; event: RuntimeEvent; createdAt: number }[] = [];
     const recordEvent = async (event: RuntimeEvent) => {
       const createdAt = Date.now();
@@ -5080,7 +5300,7 @@ export class RunService {
       const current = await this.plans.get(input.currentPlan.id);
       if (current.version !== input.currentPlan.version) throw new AppError("CONFLICT", "Plan version changed before revision commit", 409);
       const revised = await this.plans.revise({
-        planId: input.currentPlan!.id, proposal: admitted, retiredStepIds,
+        planId: input.currentPlan!.id, expectedVersion: input.currentPlan.version, proposal: admitted, retiredStepIds, reassessmentStepIds, temporalScopeRevision: planRevision.temporalScopeRevision,
         reason: input.decision.rationale, actionId: input.action.id,
       });
       const recoveryBindings = revised.steps
@@ -5119,6 +5339,7 @@ export class RunService {
           planId: revised.id,
           fromVersion: input.currentPlan.version,
           toVersion: revised.version,
+          ...(planRevision.temporalScopeRevision === undefined ? {} : { temporalScope: revisedCanonicalState.intent.turnResolution?.temporalScope }),
           retainedStepIds: planRevision.retainedStepIds ?? [],
           createdStepIds: planRevision.steps.map(step => step.id),
           retiredStepIds,
@@ -5152,6 +5373,7 @@ export class RunService {
       this.eventHub.publish(input.run.id, publicRunEvent({ seq, type: event.type, data: event.data, createdAt }));
       this.logRunEvent(input.run.id, seq, event, createdAt);
     }
+    if (input.model instanceof ActionTrackedModel) input.model.setTemporalScope(revisedCanonicalState.intent.turnResolution?.temporalScope, revisedCanonicalState.intent.turnResolution?.recurringTime);
     const continuationSteps = revised.steps.filter(step => continuationIds.includes(step.id));
     if (isEffectivelyComplete(revised)) {
       const completion = await this.finishPlanAfterInputs(input.actorUserId, input.run.id, revised, event => this.appendRunEvent(input.run.id, event));
@@ -5273,6 +5495,7 @@ export class RunService {
     completedRecoveryActionId?: string;
   }): Promise<boolean> {
     const error = input.error;
+    if (error instanceof AppError && error.details?.assessmentIncomplete === true) return true;
     if (!(error instanceof AppError) || error.code !== "STEP_NOT_COMPLETED"
       || input.planId === undefined || input.stepId === undefined) return false;
     let failedBoundary = failedBoundaryFromErrorDetails(error.details);
@@ -5397,7 +5620,8 @@ export class RunService {
     const transcripts = stepIds.map((stepId) => reconstructRecoveryTranscript({
       userInput: state.intent.userInput, stepId, events,
     }));
-    const lastRejection = events.findLast((event) => event.type === "candidate.rejected");
+    const failureTypes = new Set(["candidate.rejected", "recovery.proposal_rejected", "recovery.decision_rejected", "recovery.continuation_failed", "tool.failed", "model.request.failed"]);
+    const lastRejection = events.findLast(event => failureTypes.has(event.type));
     const gaps = state.gaps.filter((gap) => gap.status === "open");
     return {
       runtimeContext: {
@@ -5405,7 +5629,9 @@ export class RunService {
         content: JSON.stringify({
           schema: "agentloop.failureReportContext/v1",
           throughSeq: events.at(-1)?.seq ?? 0,
-          observedFailures: events.filter(event => event.type === "recovery.decision_rejected"
+          lastFailureBoundary: lastRejection === undefined ? undefined : { seq: lastRejection.seq, type: lastRejection.type,
+            code: lastRejection.data.code, actionId: lastRejection.data.actionId, message: lastRejection.data.message ?? lastRejection.data.feedback },
+          observedFailures: events.filter(event => event.type === "recovery.proposal_rejected" || event.type === "recovery.decision_rejected"
             || event.type === "recovery.continuation_failed"
             || event.type === "tool.failed" || event.type === "model.request.failed")
             .map(event => ({ seq: event.seq, type: event.type, code: event.data.code, message: event.data.message })),
@@ -5422,7 +5648,7 @@ export class RunService {
         { role: "user" as const, content: state.intent.userInput },
         ...transcripts.flatMap((transcript) => transcript.messages.slice(1)),
       ],
-      feedback: typeof lastRejection?.data.feedback === "string" ? lastRejection.data.feedback : "Execution stopped before final delivery.",
+      feedback: typeof lastRejection?.data.feedback === "string" ? lastRejection.data.feedback : typeof lastRejection?.data.message === "string" ? lastRejection.data.message : "Execution stopped before final delivery.",
       missingEvidenceKinds: [...new Set(gaps.flatMap((gap) => gap.missingEvidenceKinds))],
     };
   }
@@ -6161,6 +6387,9 @@ function terminalEventDetails(type: string, data: Readonly<Record<string, unknow
 }
 
 function appendModelRequestDetails(details: string[], data: Readonly<Record<string, unknown>>): void {
+  addString(details, "cacheUsageReporting", data.cacheUsageReporting);
+  const promptDiagnostics = asRecord(data.promptDiagnostics);
+  if (promptDiagnostics !== undefined) addString(details, "promptLayout", promptDiagnostics.promptLayout);
   const request = asRecord(data.request);
   if (request === undefined) return;
   addString(details, "requestPhase", request.phase);
@@ -7883,6 +8112,7 @@ function isInformativeCjkPlanningPhrase(phrase: string): boolean {
 class ActionTrackedModel implements ModelAdapter {
   readonly limits: ModelAdapter["limits"];
   readonly completedExchangePolicy: ModelAdapter["completedExchangePolicy"];
+  readonly reasoningHistoryPolicy: ModelAdapter["reasoningHistoryPolicy"];
   readonly completeTimeoutMs: number;
   readonly operationTimeoutMs: number;
   readonly reasoningVisibility: "visible" | "hidden" | undefined;
@@ -7912,13 +8142,14 @@ class ActionTrackedModel implements ModelAdapter {
     this.recurringTime = recurringTime;
     this.limits = model.limits;
     this.completedExchangePolicy = model.completedExchangePolicy;
+    this.reasoningHistoryPolicy = model.reasoningHistoryPolicy;
     this.completeTimeoutMs = model.completeTimeoutMs ?? model.operationTimeoutMs ?? 120_000;
     this.operationTimeoutMs = model.operationTimeoutMs ?? 120_000;
     this.reasoningVisibility = model.reasoningVisibility;
   }
 
   estimateInputTokens(invocation: ModelInvocation): number | undefined {
-    return this.model.estimateInputTokens?.(withRuntimeClock(invocation, this.runtimeClock, this.temporalScope, this.recurringTime));
+    return estimateModelInputTokens(this.model, withRuntimeClock(invocation, this.runtimeClock, this.temporalScope, this.recurringTime));
   }
 
   requestLogContext(invocation: ModelInvocation, stream: boolean): ModelRequestLogContext | undefined {
@@ -9268,13 +9499,22 @@ function executionArtifactFormatForStep(
   return undefined;
 }
 
-export function buildStepSystemPrompt(
+export function buildStepSystemPrompt(...args: Parameters<typeof buildStepPromptRepresentation>): string {
+  return buildStepPromptRepresentation(...args).content;
+}
+
+function buildStepPrompt(...args: Parameters<typeof buildStepPromptRepresentation>) {
+  const { content, promptSections } = buildStepPromptRepresentation(...args);
+  return { systemPrompt: content, systemPromptSections: promptSections };
+}
+
+function buildStepPromptRepresentation(
   systemPrompt: string,
   taskProfile: TaskProfile,
   clarificationOnly = false,
   finalDelivery = false,
-): string {
-  return buildDynamicSystemPrompt({
+) {
+  return buildDynamicSystemPromptRepresentation({
     phase: "execution",
     baseInstructions: [systemPrompt.trim()],
     contractLines: [
@@ -9834,24 +10074,7 @@ function conversationTurnTool(context: ConversationIntentExternalContext): Model
             },
           },
         },
-        temporalScope: {
-          type: "object", additionalProperties: false,
-          description: "A single continuous date/time interval shared by acquisition, aggregation and presentation. Use runtime_clock with calendar_month and integer month offsets for natural-month scopes, calendar_day and day offsets for day scopes, or elapsed_seconds for elapsed durations. Never approximate calendar months with fixed day counts. Use user_explicit and RFC3339 bounds for explicitly dated intervals. Omit for recurring conditions without a continuous interval; use recurringTime instead.",
-          required: ["expression", "basis"],
-          properties: {
-            expression: { type: "string", minLength: 1, maxLength: 240, description: "Verbatim contiguous quote from the user's time requirement, preserving spaces and punctuation. Do not paraphrase or append derived dates or interpretation." },
-            basis: { type: "string", enum: ["runtime_clock", "user_explicit"] },
-            alignment: { type: "string", enum: ["calendar_day", "calendar_month", "elapsed_seconds"] },
-            timeZone: { type: "string", maxLength: 100 },
-            startDayOffset: { type: "integer", minimum: -366000, maximum: 366000, description: "Inclusive local-day start relative to today: 0=today, -1=yesterday. An N-day calendar window including today starts at -(N-1)." },
-            endDayOffset: { type: "integer", minimum: -366000, maximum: 366000, description: "Exclusive local-day boundary: 0=START of today (excludes today), +1=START of tomorrow (includes today). Omit when endAtReferenceInstant=true." },
-            startMonthOffset: { type: "integer", minimum: -12000, maximum: 12000, description: "For calendar_month: inclusive local month start relative to the reference month (0=current month). N month buckets including the current month start at -(N-1); N completed months start at -N and end at endMonthOffset=0. Choose according to the user's scope, never a downstream stage's preference." },
-            endMonthOffset: { type: "integer", minimum: -12000, maximum: 12000, description: "For calendar_month: exclusive local month start, 0=START of current month, 1=START of next month. Omit when endAtReferenceInstant=true." },
-            endAtReferenceInstant: { type: "boolean", description: "For a calendar-day or calendar-month window through now, use true and omit the matching end offset. Runtime ends at the immutable Run reference instant, preserving the partial current period." },
-            startSecondOffset: { type: "integer" }, endSecondOffset: { type: "integer" },
-            startInclusive: { type: "string" }, endExclusive: { type: "string" },
-          },
-        },
+        temporalScope: TEMPORAL_SCOPE_SPEC_SCHEMA,
         recurringTime: {
           type: "object", additionalProperties: false, required: ["kind", "expression"],
           description: "A repeating time-of-day or calendar condition independent of the continuous date range. Copy the user's exact wording; do not invent clock hours or time zone. Use alongside temporalScope if both are requested.",
@@ -9939,12 +10162,7 @@ async function resolveConversationTurn(
     // Keep the rejected arguments next to their actual validation result.
     // A detached error alone makes the model regenerate (and regress) fields
     // it cannot see. No service operation is invoked by this resolver tool.
-    if (response.toolCalls.length > 0) {
-      repairMessages.push({ role: "assistant", content: response.content, toolCalls: response.toolCalls,
-        ...(response.reasoningContent === undefined ? {} : { reasoningContent: response.reasoningContent }) });
-      for (const call of response.toolCalls) repairMessages.push({ role: "tool", name: call.name, toolCallId: call.id,
-        content: JSON.stringify({ status: "rejected", feedback: repairFeedback, operationExecuted: false }), isError: true });
-    }
+    repairMessages.push(...resolverRepairMessages(response, repairFeedback));
   };
   let semanticFeedback: string | undefined;
   let nonExecutableArtifactResolution: ConversationTurnResolution | undefined;
@@ -10608,7 +10826,7 @@ function conversationTurnResolverPrompt(repairFeedback: string | undefined): str
       "Goal lineage and input ownership are separate: targetGoalCandidateId may identify a failed goal being continued while targetArtifact selects an earlier reusable file or resultCandidateId identifies the published Runtime Result supplying its content. Preserve both identities; the input producer need not be the goal being continued.",
       "For requests such as 'turn this analysis into a PDF', bind the prior result and use evidenceStrategy=none. For 'reanalyze the source and make a PDF', use refresh_sources with source_grounded evidence.",
       "Use runtimeContext as server-authored context and identity metadata, not as unverified source content.",
-      "runtimeClock is the authoritative current reference. Never invent today's date. Preserve relative time wording in effectiveGoal, taskIntent and userConstraints; do not insert inferred absolute dates there, even when the runtime clock gives the correct date. Put computed bounds only in temporalScope. Quote its expression verbatim from the current user input or selected prior user's input. For relative calendar days, return basis=runtime_clock, alignment=calendar_day and startDayOffset/endDayOffset from the runtime's local day; Runtime computes the actual timestamps. Zero endDayOffset EXCLUDES today. For a calendar-day window through now, use endAtReferenceInstant=true instead of endDayOffset. State whether the current partial day is included in the eventual answer. For elapsed-hour ranges use basis=runtime_clock, alignment=elapsed_seconds and startSecondOffset/endSecondOffset from the reference instant. For explicitly dated or hypothetical ranges return basis=user_explicit with offset-aware timestamps; do not change the runtime clock. Do not label runtime-derived dates as user_explicit.",
+      "runtimeClock is the authoritative current reference. Never invent today's date. Preserve relative time wording in effectiveGoal, taskIntent and userConstraints; do not insert inferred absolute dates there, even when the runtime clock gives the correct date. Put computed bounds only in temporalScope. Quote its expression verbatim from the current user input or selected prior user's input. For natural years/quarters choose calendar_year/calendar_quarter with startPeriodOffset/endPeriodOffset; for this year use startPeriodOffset=0 and endAtReferenceInstant=true. rolling_year means the previous local calendar anniversary through now. Preserve fiscal or domain definitions from authorized context; do not assume they are natural years. For relative calendar days, return basis=runtime_clock, alignment=calendar_day and startDayOffset/endDayOffset from the runtime's local day; Runtime computes the actual timestamps. Zero endDayOffset EXCLUDES today. For a calendar-day window through now, use endAtReferenceInstant=true instead of endDayOffset. State whether the current partial day is included in the eventual answer. For elapsed-hour ranges use basis=runtime_clock, alignment=elapsed_seconds and startSecondOffset/endSecondOffset from the reference instant. For explicitly dated or hypothetical ranges return basis=user_explicit with offset-aware timestamps; do not change the runtime clock. Do not label runtime-derived dates as user_explicit.",
       "temporalScope is only a single continuous interval. A recurring time-of-day or calendar condition belongs in recurringTime with a verbatim user quote, not a clock-derived interval. If a request contains both a continuous date range and a recurring condition, return both independently. Omit temporalScope when no continuous interval is requested. Do not invent clock boundaries, dates, timezone, or cross-day attribution for a recurring condition; preserve uncertainty for the task's authorized business workflow.",
       "You cannot load or execute Skills or Tools in this resolver phase. Use availableSkills and availableTools only as capability metadata; input schemas, credentials, and source content are not exposed here. Actual discovery, workflow selection and invocation belong to Planner and execution.",
       "A question about a Skill's presence, purpose, or declared capabilities can be answered from availableSkills metadata with mode=reply and evidenceStrategy=none. Mentioning a Skill does not request invocation; its sourceKinds and workflow describe what invocation would do, not evidence or execution obligations for this turn. Preserve requiredCapabilityReferences only for capabilities the user actually requires using.",

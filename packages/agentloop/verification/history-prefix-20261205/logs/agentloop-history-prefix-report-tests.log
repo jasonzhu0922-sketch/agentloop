@@ -1,0 +1,31 @@
+✔ stream artifact remains readable before terminal SQL projection and before archive projection (6.138583ms)
+✔ partial archive projection keeps remaining stream identities usable (2.013292ms)
+✔ archive corruption, version ambiguity and descriptor conflicts never use live content (10.446917ms)
+✔ pending artifacts require an owner-scoped Run and exact artifact identity (1.752541ms)
+✔ completed history row without artifact descriptors must not return Artifact 404 (1.479375ms)
+✔ SQL/history view preserves archives with query order reversed=false (52.691292ms)
+✔ SQL/history view preserves archives with query order reversed=true (17.19275ms)
+✔ references cannot upgrade or mutate archives; archive contradictions are explicit and deterministic (5.902834ms)
+✔ new step history emits references with separate identities for hash versions (0.28375ms)
+✔ invalid archive delivery state is diagnosed, and archive-looking step references never become deliveries (0.49875ms)
+✔ same SQL object ID in reference and archive kinds cannot select a winner by query concatenation (1.067625ms)
+✔ editing and reloading a hosted model preserves its native provider and SDK options (46.310958ms)
+✔ the settings boundary rejects legacy fields and SDK-incompatible protocol without writing (3.308708ms)
+✔ changing service identity requires new credentials and retains the requested SDK kind (1.965334ms)
+✔ external configuration edits cannot be overwritten by a stale settings snapshot (4.831ms)
+✔ local SQLite host lock excludes another instance and releases cleanly (42.219708ms)
+✔ application policy no longer narrows Kernel workspace authoring (0.218458ms)
+✔ runtime capabilities allow scoped Kernel loading and existing-file delivery selection (1.559334ms)
+✔ host exclusions match exact names and preserve separate Skill switches (3.622208ms)
+✔ report filenames support Unicode while preserving the reports directory and exact binding (0.218541ms)
+✔ turn budgets are optional when the environment is unset (0.6815ms)
+✔ turn budgets accept configured values within the Runtime ceiling (0.199583ms)
+✔ turn budgets reject malformed and out-of-range values (0.217542ms)
+ℹ tests 23
+ℹ suites 0
+ℹ pass 23
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 478.029375

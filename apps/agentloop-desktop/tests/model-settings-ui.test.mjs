@@ -35,6 +35,18 @@ test('ordinary edits preserve unknown extensions, zero values and omitted defaul
   assert.equal(Object.hasOwn(result, 'providerOptions'), false); assert.equal(Object.hasOwn(result, 'timeoutMs'), false);
 });
 
+test('reasoning history capability is an independent managed field and ordinary thinking edits preserve it', () => {
+  const editor = form({ ...sample, reasoningHistoryPolicy: 'retain' });
+  assert.equal(editor.controls.get('reasoningHistoryPolicy').value, 'retain');
+  editor.controls.get('reasoning').value = 'high';
+  assert.equal(editor.read(true).reasoningHistoryPolicy, 'retain');
+  editor.controls.get('reasoningHistoryPolicy').value = 'releasable';
+  assert.equal(editor.read(true).reasoningHistoryPolicy, 'releasable');
+  assert.equal(editor.read(true).reasoning, 'high');
+  textarea(editor, 'providerOptions').value = '{"reasoningHistoryPolicy":"releasable"}';
+  assert.throws(() => editor.read(true), /不能覆盖/);
+});
+
 test('saved thinking remains intact until a level is selected, which directly replaces it', () => {
   const model = { ...sample, enableThinking: false, thinkingMode: 'disabled' };
   const editor = form(model); assert.deepEqual(normalize(editor.read(true)), model);

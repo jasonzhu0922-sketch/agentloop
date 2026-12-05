@@ -1,0 +1,202 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { ContextAssembler } from "../src/runtime/context-assembler.ts";
+import { OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";
+import { buildDynamicSystemPromptRepresentation } from "../src/runtime/dynamic-prompt.ts";
+import { encodeOpenAICompatiblePrompt } from "../src/runtime/prompt-protocol.ts";
+import { assertModelPromptSections, legacyModelInvocation, renderPromptBlocks } from "../src/runtime/prompt-sections.ts";
+import { PromptCacheDiagnostics } from "../src/runtime/prompt-cache-diagnostics.ts";
+import { completeWithRequestTelemetry } from "../src/runtime/model-streaming.ts";
+import { withRuntimeClock, createRuntimeClock } from "../src/runtime/runtime-clock.ts";
+import { withBoundResultContext } from "../src/runtime/bound-result-preparation.ts";
+import { LlmProviderRegistry } from "../src/runtime/provider-registry.ts";
+import type { ModelInvocation, RuntimeEvent } from "../src/runtime/contracts.ts";
+import type { ActiveSkillInstructions } from "../src/runtime/skill-activation.ts";
+
+const settings = { baseUrl: "https://prefix-contract.example.test/v1", apiKey: "never-log-key", model: "custom-model", contextWindowTokens: 128000, maxOutputTokens: 4096, maxAttempts: 1 };
+const tools = [{ name: "lookup", description: "Lookup evidence", inputSchema: { type: "object", properties: { q: { type: "string" } } }, strict: true }];
+const system = (classification: string) => buildDynamicSystemPromptRepresentation({ phase: "execution", baseInstructions: ["Fixed safety and execution rules"], contractLines: ["Only authorized work"], extraLines: [classification] });
+const skill = (body: string, source = "load-1"): ActiveSkillInstructions => ({ activation: { activationId: source, actorUserId: "owner", runId: "prefix-run", skillId: "skill-id", contentHash: "installation-hash" }, name: "Exact skill", sourceToolCallId: source, bodySha256: "body-hash", body });
+const invocation: ModelInvocation = { runId: "prefix-run", phase: "execution", systemPrompt: "Fixed", messages: [{ role: "user", content: "Answer using the observed source" }], tools };
+const commonPrefix = (a: string, b: string) => { let n = 0; while (n < Math.min(a.length, b.length) && a[n] === b[n]) n++; return n; };
+const responseFor = (responses: boolean, usage?: unknown) => responses
+  ? { status: "completed", output_text: "observed", ...(usage ? { usage } : {}) }
+  : { choices: [{ finish_reason: "stop", message: { role: "assistant", content: "observed" } }], ...(usage ? { usage } : {}) };
+
+for (const Model of [OpenAICompatibleModel, ResponsesModel]) test(`${Model.name}: actual SDK wire reuses exact Skill prefix and applies current identities, state, updates and revocation`, async t => {
+  const sent: any[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)));
+    return new Response(JSON.stringify(responseFor(Model === ResponsesModel)), { headers: { "content-type": "application/json" } });
+  });
+  const body = "EXACT protected Skill instruction.\n".repeat(500);
+  let active = [skill(body)];
+  const profile = system("classification-one");
+  const model = new Model({ ...settings, promptLayout: "stable-prefix-v1" });
+  const assembler = new ContextAssembler({ runId: invocation.runId, systemPrompt: profile.content, systemPromptSections: profile.promptSections,
+    runtimeContext: { phase: "execution", content: "Current user authority; keep exact Result identities" }, model,
+    currentSkillInstructions: () => active });
+  async function send(classification = "classification-one") {
+    const projected = await assembler.assemble(invocation.messages, tools);
+    assertModelPromptSections({ ...invocation, systemPrompt: profile.content, systemPromptSections: profile.promptSections, runtimeContext: projected.runtimeContext });
+    assert.equal(projected.estimatedInputTokens, model.estimateInputTokens({ ...invocation, systemPrompt: profile.content, systemPromptSections: profile.promptSections, runtimeContext: projected.runtimeContext, messages: projected.messages }));
+    const currentProfile = system(classification);
+    const result = await model.complete({ ...invocation, systemPrompt: currentProfile.content, systemPromptSections: currentProfile.promptSections, runtimeContext: projected.runtimeContext, messages: projected.messages });
+    assert.equal(result.promptDiagnostics?.promptLayout, "stable-prefix-v1");
+    return { text: sent.at(-1).instructions ?? sent.at(-1).messages[0].content, result, projected };
+  }
+  const first = await send();
+  assembler.setRuntimeDirective("Latest directive revision two");
+  active = [skill(body, "load-2")];
+  const second = await send("classification-two");
+  const escapedBody = JSON.stringify(body).slice(1, -1);
+  assert.ok(commonPrefix(first.text, second.text) > first.text.indexOf(escapedBody) + escapedBody.length, "all exact Skill bytes precede the first dynamic difference");
+  assert.equal(second.text.split(escapedBody).length - 1, 1, "Skill is sent once");
+  assert.ok(second.text.indexOf("classification-two") > second.text.indexOf(escapedBody));
+  assert.match(second.text, /load-2/);
+  assert.match(second.text, /Latest directive revision two/);
+  assert.match(second.text, /Current user authority/);
+  assert.match(second.text, new RegExp(second.projected.runtimeContext.id));
+  assert.deepEqual(sent[0].tools, sent[1].tools);
+  const diagnostics = JSON.stringify(second.result.promptDiagnostics);
+  assert.doesNotMatch(diagnostics, /EXACT protected|Current user authority|never-log-key|classification-two/);
+  active = [skill("UPDATED exact Skill")];
+  const updated = await send();
+  assert.match(updated.text, /UPDATED exact Skill/);
+  assert.doesNotMatch(updated.text, /EXACT protected Skill/);
+  active = [];
+  const revoked = await send();
+  assert.doesNotMatch(revoked.text, /UPDATED exact Skill|EXACT protected Skill|active_skill_instructions/);
+});
+
+test("legacy content remains byte-identical and old adapters receive complete Skill and authority", async () => {
+  const model = new OpenAICompatibleModel(settings);
+  const active = [skill("Exact body <with> & delimiters")];
+  const assembler = new ContextAssembler({ runId: invocation.runId, systemPrompt: "Fixed", runtimeContext: { phase: "execution", content: "authority" },
+    model, policy: { executionHistoryProjection: "canonical" }, currentSkillInstructions: () => active });
+  const assembled = await assembler.assemble(invocation.messages, tools);
+  const expected = ['authority', '<active_skill_instructions source="server" encoding="json">',
+    JSON.stringify(active).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e").replaceAll("&", "\\u0026"), '</active_skill_instructions>'].join("\n");
+  assert.equal(assembled.runtimeContext.content, expected);
+  const current = { ...invocation, runtimeContext: assembled.runtimeContext };
+  const legacy = legacyModelInvocation(current);
+  assert.equal(legacy.runtimeContext?.content, expected);
+  assert.equal(legacy.runtimeContext?.promptSections, undefined);
+  assert.deepEqual(encodeOpenAICompatiblePrompt(current, "system").messages, encodeOpenAICompatiblePrompt(legacy, "system").messages);
+  assert.equal(encodeOpenAICompatiblePrompt(legacy, "system", "stable-prefix-v1").promptLayout, "legacy");
+});
+
+test("history augmentation stays paired to its current legacy digest and preserves assistant statements", async () => {
+  const model = new OpenAICompatibleModel({ ...settings, promptLayout: "stable-prefix-v1" });
+  const assembler = new ContextAssembler({ runId: invocation.runId, systemPrompt: "Fixed", runtimeContext: { phase: "execution", content: "authority" }, model });
+  const messages: ModelInvocation["messages"] = [...invocation.messages,
+    { role: "assistant", content: "Unverified hypothesis must remain historical", toolCalls: [{ id: "lookup-1", name: "lookup", arguments: { q: "source" } }] },
+    { role: "tool", name: "lookup", toolCallId: "lookup-1", content: '{"observed":0}', isError: false }];
+  const projected = await assembler.assemble(messages, tools);
+  const current = { ...invocation, messages: projected.messages, runtimeContext: projected.runtimeContext };
+  assertModelPromptSections(current);
+  const text = String(encodeOpenAICompatiblePrompt(current, "system", "stable-prefix-v1").messages[0].content);
+  assert.match(text, /Unverified hypothesis must remain historical/);
+  assert.match(text, /execution_history/);
+  assert.equal(messages[1].content, "Unverified hypothesis must remain historical");
+});
+
+for (const Model of [OpenAICompatibleModel, ResponsesModel]) for (const stream of [false, true]) {
+  for (const cached of [undefined, 0, 6]) test(`${Model.name} ${stream ? "SSE" : "JSON"}: raw cache ${cached ?? "unreported"} survives SDK normalization`, async t => {
+    const isResponses = Model === ResponsesModel;
+    const usage = isResponses ? { input_tokens: 10, output_tokens: 2, ...(cached === undefined ? {} : { input_tokens_details: { cached_tokens: cached } }) }
+      : { prompt_tokens: 10, completion_tokens: 2, ...(cached === undefined ? {} : { prompt_tokens_details: { cached_tokens: cached } }) };
+    t.mock.method(globalThis, "fetch", async () => {
+      const payload = responseFor(isResponses, usage);
+      if (!stream) return new Response(JSON.stringify(payload), { headers: { "content-type": "application/json" } });
+      const events = isResponses
+        ? [{ type: "response.output_text.delta", delta: "observed" }, { type: "response.completed", response: payload }]
+        : [{ choices: [{ index: 0, delta: { content: "observed" }, finish_reason: "stop" }], usage }];
+      return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join("") + (isResponses ? "" : "data: [DONE]\n\n"), { headers: { "content-type": "text/event-stream" } });
+    });
+    const model = new Model(settings);
+    const result = stream ? await model.streamComplete(invocation, () => {}) : await model.complete(invocation);
+    assert.equal(result.cacheUsageReporting, cached === undefined ? "unreported" : "reported");
+    assert.equal(result.usage?.cacheReadInputTokens, cached);
+    assert.equal(result.usage?.cacheWriteInputTokens, undefined);
+    assert.equal(result.usage?.inputTokens, 10);
+    assert.equal(result.usage?.inputTokensNoCache, cached === undefined ? undefined : 10 - cached);
+  });
+}
+
+test("invalid, duplicate, stale or missing required sections are rejected, including legacy and proxy downgrade paths", () => {
+  const representation = renderPromptBlocks([{ key: "runtime.base", content: "exact authority" }]);
+  const valid = { ...invocation, runtimeContext: { id: "snapshot", phase: "execution" as const, ...representation } };
+  assertModelPromptSections(valid);
+  for (const change of [
+    { ...representation.promptSections, legacyContentSha256: "stale" },
+    { ...representation.promptSections, sections: [] },
+    { ...representation.promptSections, sections: [...representation.promptSections.sections, ...representation.promptSections.sections] },
+    { ...representation.promptSections, sections: [{ key: "runtime.base", stability: "unknown", content: "state" }] },
+    { ...representation.promptSections, sections: [{ key: "other", stability: "dynamic", content: "state" }] },
+  ]) {
+    const invalid = { ...valid, runtimeContext: { ...valid.runtimeContext, promptSections: change } } as ModelInvocation;
+    assert.throws(() => encodeOpenAICompatiblePrompt(invalid, "system"));
+    assert.throws(() => legacyModelInvocation(invalid));
+  }
+  assert.throws(() => new OpenAICompatibleModel({ ...settings, promptLayout: "stable-prefix-v1", runtimeContextPlacement: "user-envelope" }));
+});
+
+test("registry inherits and overrides layout without leaking it to the provider and rejects inherited placement conflicts", () => {
+  const config = (provider: object, model: object) => ({ defaultProvider: "test", providers: { test: { kind: "openai-compatible", baseUrl: settings.baseUrl, apiKey: settings.apiKey, defaultModel: settings.model, ...provider } }, models: { test: { providerKey: "test", providerModel: settings.model, ...model } }, defaultModelKey: "test" });
+  const registry = LlmProviderRegistry.fromConfigObject(config({ promptLayout: "stable-prefix-v1" }, {}));
+  assert.equal(registry.create("test").requestLogContext?.(invocation, false).promptLayout, "legacy", "old invocation has no sections");
+  assert.throws(() => LlmProviderRegistry.fromConfigObject(config({ promptLayout: "stable-prefix-v1" }, { runtimeContextPlacement: "user-envelope" })));
+  assert.throws(() => LlmProviderRegistry.fromConfigObject(config({ runtimeContextPlacement: "user-envelope" }, { promptLayout: "stable-prefix-v1" })));
+  assert.doesNotThrow(() => LlmProviderRegistry.fromConfigObject(config({ promptLayout: "stable-prefix-v1" }, { promptLayout: "legacy", runtimeContextPlacement: "user-envelope" })));
+});
+
+test("wire comparison is bounded, scoped and detects early tool changes independently of stable instructions", () => {
+  const diagnostics = new PromptCacheDiagnostics();
+  const wire = { instructions: "long instructions ".repeat(20000), tools: [{ name: "first" }], input: [{ role: "user", content: "private" }] };
+  diagnostics.observe("scope-one", wire, "responses");
+  const same: any = diagnostics.observe("scope-one", wire, "responses");
+  assert.equal(same.components.instructions.commonPrefixBytesLowerBound, 256 * 1024);
+  assert.equal(same.components.instructions.sampleLimitReached, true);
+  const changed: any = diagnostics.observe("scope-one", { ...wire, tools: [{ name: "second" }] }, "responses");
+  assert.deepEqual(changed.changedComponents, ["tools"]);
+  assert.equal((diagnostics.observe("scope-two", wire, "responses") as any).comparisonAvailable, false);
+  assert.doesNotMatch(JSON.stringify(changed), /private|long instructions|scope-one/);
+});
+
+test("durable request events include explicit cache reporting and per HTTP attempt diagnostics", async t => {
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++;
+    if (calls === 1) return new Response("busy", { status: 429 });
+    return new Response(JSON.stringify(responseFor(false, { prompt_tokens: 10, completion_tokens: 2, prompt_tokens_details: { cached_tokens: 0 } })), { headers: { "content-type": "application/json" } });
+  });
+  const events: RuntimeEvent[] = [];
+  await completeWithRequestTelemetry({ model: new OpenAICompatibleModel({ ...settings, maxAttempts: 2, retryDelayMs: 0 }), invocation,
+    emit: async event => { events.push(event); }, base: {} });
+  const completed: any = events.find(event => event.type === "model.request.completed");
+  assert.equal(completed.data.cacheUsageReporting, "reported");
+  assert.equal(completed.data.usage.cacheReadInputTokens, 0);
+  assert.deepEqual(completed.data.promptDiagnostics.attempts.map((attempt: any) => attempt.requestAttempt), [1, 2]);
+  assert.equal(completed.data.promptDiagnostics.attempts[0].failed, true);
+  assert.equal(completed.data.promptDiagnostics.attempts[1].cacheUsageReporting, "reported");
+});
+
+
+test("time and bound-Result additions update sections and preserve legacy bytes", () => {
+  const profile = system("classification");
+  const represented = renderPromptBlocks([{ key: "runtime.base", content: "authority" }]);
+  const bound: any = { schema: "agentloop.boundResultPreparation/v1", entries: [{ result: { resultId: "rr_exact" }, windows: [{ content: "zero=0" }] }] };
+  const context = withBoundResultContext({ phase: "execution", ...represented }, bound);
+  const clock = createRuntimeClock(Date.parse("2026-12-05T00:00:00Z"), "Asia/Shanghai");
+  const current = withRuntimeClock({ ...invocation, systemPrompt: profile.content, systemPromptSections: profile.promptSections,
+    runtimeContext: { id: "snapshot", ...context } }, clock);
+  assertModelPromptSections(current);
+  const withoutSections = withRuntimeClock(legacyModelInvocation({ ...invocation, systemPrompt: profile.content, runtimeContext: { id: "snapshot", ...context } }), clock);
+  assert.equal(current.systemPrompt, withoutSections.systemPrompt);
+  assert.equal(current.runtimeContext?.content, withoutSections.runtimeContext?.content);
+  const text = String(encodeOpenAICompatiblePrompt(current, "system", "stable-prefix-v1").messages[0].content);
+  assert.match(text, /2026-12-05/);
+  assert.match(text, /zero=0/);
+  assert.match(text, /rr_exact/);
+});

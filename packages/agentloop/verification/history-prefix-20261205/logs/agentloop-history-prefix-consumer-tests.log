@@ -1,0 +1,31 @@
+✔ proxy negotiates old Host and preserves NDJSON cache zero and unknown (3.241625ms)
+✔ proxy negotiates new Host and preserves NDJSON cache zero and unknown (1.741083ms)
+✔ proxy ingress rejects stale sections before model execution and never rewrites the complete content (0.175708ms)
+✔ a valid request enlarged past 16 MiB only by sections uses the complete legacy representation (79.1255ms)
+✔ stable-prefix-v1: authenticated HTTP Host validates sections before provider execution and returns actual adopted layout and cache usage (95.709333ms)
+✔ history-prefix-v1: authenticated HTTP Host validates sections before provider execution and returns actual adopted layout and cache usage (10.942292ms)
+✔ public model settings execute responses, preserve credentials and survive reopen (897.967875ms)
+✔ public model settings execute chat-completions, preserve credentials and survive reopen (492.72225ms)
+✔ serialized settings reject stale edits and a moved endpoint cannot reuse an old key (89.131083ms)
+✔ active Run blocks model changes without discarding the saved configuration (227.08ms)
+✔ injected host models are explicitly read-only rather than silently ignoring saved models (317.660916ms)
+✔ missing vault key never silently generates a new key for existing ciphertext (7.685125ms)
+✔ a model profile awaiting replacement credentials stays visible and cannot be used until repaired (301.690625ms)
+✔ a SQLite write failure keeps the previous catalog and removes only the uncommitted credential (159.127167ms)
+✔ post-commit cleanup failure is reported without restoring a potentially deleted old credential (83.165958ms)
+✔ draft probes reuse the saved credential without persisting edits or changing revision (44.778833ms)
+✔ failed draft probes preserve a bounded provider reason and redact the effective key (68.013041ms)
+✔ native provider kind, standard reasoning and SDK extensions survive persistence and reopening (119.441667ms)
+✔ SiliconFlow preset persists independently of model name and sends its documented thinking switch (84.585417ms)
+✔ a platform preset cannot claim a different SDK driver (77.513458ms)
+✔ stable-prefix-v1 survives configuration persistence, executes both protocols and reopens without changing old defaults (232.703708ms)
+✔ history-prefix-v1 survives configuration persistence, executes both protocols and reopens without changing old defaults (228.994917ms)
+✔ reasoning history capability survives local configuration and reopen without becoming a provider parameter (185.974125ms)
+ℹ tests 23
+ℹ suites 0
+ℹ pass 23
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 4382.542083

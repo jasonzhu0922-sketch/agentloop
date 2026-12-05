@@ -1,0 +1,15 @@
+✔ installed Kernel reaches the next model decision for an undeclared large computation (19.226291ms)
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report (1093.687ms)
+✔ real Kernel delivery, HIL, idempotency and restart: banned-supplier-report (848.644875ms)
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report catalog and Chinese report filename (708.708292ms)
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report catalog and Chinese report filename typed actions (757.108375ms)
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report catalog and Chinese report filename typed actions existing-file recovery (800.839208ms)
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report catalog and Chinese report filename typed actions authenticated operator (1378.027125ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 5983.837625

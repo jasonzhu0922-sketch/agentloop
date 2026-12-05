@@ -273,3 +273,41 @@ test("budget failure persists a goal-oriented summary without changing the origi
     assert.equal(events.find((event) => event.type === "run.failed")?.data.output, run.output);
   } finally { database.close(); }
 });
+
+test("terminal recovery feedback uses the latest technical boundary and retained observations instead of a stale draft", async () => {
+  const database = new AppDatabase(":memory:");
+  let executions = 0, reports = 0;
+  try {
+    const service = new RunService({ database, skills: new SkillService(database), plannerFactory: singleStepTestPlanner,
+      assessmentMode: "model", maxSteps: 3,
+      tools: [{ name: "read_memo", description: "Read a neutral fixture memo", inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true,
+        parse: value => value, execute: async () => { executions++; return { memoNumber: 42, author: "Ada" }; } }],
+      assessorFactory: () => ({ assess: async input => ({ ...await approvingTestAssessor().assess(input), approved: false,
+        criteria: input.step.successCriteria.map(c => ({ criterionId: c.id, satisfied: false, rationale: "The candidate is a stale process statement", evidenceRefs: [] })),
+        feedback: "Revise the stale candidate using the acquired memo.", failedBoundary: { stepId: input.step.id, suggestedRepairShape: "revise_plan", repairPrerequisite: "existing_evidence", missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: [] } }) }),
+      recoveryPlannerFactory: () => ({ decide: async input => ({ actionId: input.action.id, expectedActionRevision: input.action.revision,
+        decision: "revise_plan", rationale: "A deliberately invalid technical continuation fixture", evidenceRefs: [],
+        planRevision: { goal: input.plan!.goal, selectedSkillIds: [], retainedStepIds: [], shape: "recovery_patch",
+          steps: [{ id: "invalid-continuation", objective: "Explain the acquired memo", dependencies: [], skillIds: [], requiredCapabilities: ["unavailable_fixture_capability"], targetIds: input.plan!.steps[0]!.executionBinding.targetIds,
+            successCriteria: [{ id: "memo-explanation", description: "Explain the memo", source: "task" }] }] } }) }),
+      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+        if ((request.runtimeContext?.content ?? "").includes("<runtime_failure_report>")) {
+          reports++;
+          assert.match(request.runtimeContext!.content, /lastFailureBoundary/);
+          assert.match(request.runtimeContext!.content, /recovery.continuation_failed/);
+          assert.match(request.runtimeContext!.content, /Recovery repeated the same rejected proposal/);
+          assert.match(JSON.stringify(request.messages) + request.runtimeContext!.content, /memoNumber/);
+          assert.match(JSON.stringify(request.messages) + request.runtimeContext!.content, /Ada/);
+          return { content: "已取得第 42 号备忘录及作者 Ada，但恢复计划未通过校验，解释尚未完成。", finishReason: "stop", toolCalls: [] };
+        }
+        if (!executions) return { content: "Read the memo", finishReason: "tool_calls", toolCalls: [{ id: "memo", name: "read_memo", arguments: {} }] };
+        return { content: "Need to acquire the source first.", finishReason: "stop", toolCalls: [] };
+      } }),
+    });
+    const run = await service.execute("owner", "Read the numbered memo and explain its author.");
+    assert.equal(run.status, "failed"); assert.equal(executions, 1); assert.equal(reports, 1);
+    assert.match(run.output ?? "", /42.*Ada/);
+    assert.doesNotMatch(run.output ?? "", /Need to acquire|需要先/);
+    assert.equal((await service.events("owner", run.id)).some(event => event.type === "human_loop.required"), false);
+  } finally { database.close(); }
+});

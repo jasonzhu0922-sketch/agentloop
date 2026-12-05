@@ -1,0 +1,81 @@
+{
+  "date": "2026-12-05",
+  "firstPart": {
+    "status": "original_model_consumption_not_closed",
+    "implementation": "bounded_final_wire_diagnostics_and_consumption_regressions",
+    "originalWireArchived": false,
+    "realProviderProbe": "one authorized Qwen native-history control; not original 5-message mixed projection acceptance"
+  },
+  "secondPart": {
+    "status": "source_complete_and_installed_in_data_agent",
+    "phases": [
+      "recovery planning",
+      "recovery graph correction",
+      "plan revision assessment",
+      "step assessment",
+      "assessment repair/read continuation/retry"
+    ],
+    "overLimit": "explicit MODEL_ERROR/413; full evidence preserved; no provider retry or HTTP send"
+  },
+  "validation": {
+    "kernel": {
+      "tests": 386,
+      "pass": 386,
+      "fail": 0
+    },
+    "local_and_proxy": {
+      "tests": 25,
+      "pass": 25,
+      "fail": 0
+    },
+    "desktop": {
+      "tests": 229,
+      "pass": 229,
+      "fail": 0
+    },
+    "data_agent": {
+      "tests": 32,
+      "pass": 32,
+      "fail": 0
+    },
+    "hr_injected_current_kernel": {
+      "tests": 7,
+      "pass": 7,
+      "fail": 0
+    },
+    "report_injected_current_kernel": {
+      "tests": 14,
+      "pass": 14,
+      "fail": 0
+    }
+  },
+  "buildsAndTypechecks": {
+    "kernel": "passed",
+    "localRuntime": "passed",
+    "multiRuntime": "passed",
+    "desktop": "passed",
+    "dataAgentInstalled": "passed",
+    "hrCandidateDeclarationMapping": "passed",
+    "reportCandidateDeclarationMapping": "passed"
+  },
+  "package": {
+    "package": "/Users/zhujun/coding/data-agent/vendor/zhujun-agentloop-0.1.0-phase-context-20261205-5a2e71860041.tgz",
+    "sha256": "5a2e71860041b71535afcebfaee2d842da2ff199826369d4672e0fdf1958ad58",
+    "filesCompared": 468,
+    "mismatches": [],
+    "serviceRestarted": false,
+    "pushedOrPublished": false
+  },
+  "notVerified": [
+    "original mixed-projection real-model comprehension",
+    "original cd3246ea end-to-end business Run",
+    "real-provider recovery/assessment",
+    "production Redis/TiDB business validation",
+    "running service load of new package",
+    "third-party adapter final vendor serialization"
+  ],
+  "otherAppsInstalled": false,
+  "serviceRestartInitiated": false,
+  "committedPushedOrPublished": false,
+  "workspace": "pre-existing unrelated changes preserved; package built from current working kernel"
+}

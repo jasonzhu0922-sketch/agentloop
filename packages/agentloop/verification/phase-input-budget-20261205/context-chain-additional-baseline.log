@@ -1,0 +1,212 @@
+✔ assessment intent has one literal owner and an exact existing-format nested reference (1.672ms)
+✔ different or short intents and other evidence projections retain their established behavior (0.152875ms)
+✔ code assessment shares identical evidence without losing exact content, unknowns or versions (0.528334ms)
+✔ research assessment shares identical evidence without losing exact content, unknowns or versions (0.346291ms)
+✔ analysis assessment shares identical evidence without losing exact content, unknowns or versions (1.695ms)
+✔ document assessment shares identical evidence without losing exact content, unknowns or versions (0.5065ms)
+✔ noncanonical JSON, duplicate keys and unsafe numeric representations remain exact text (0.250167ms)
+✔ command JSON streams share receipt values and restore every original byte (1.387708ms)
+✔ assessment and execution use the same exact current evidence encoding (0.245875ms)
+✔ distinct evidence and different versions are never replaced by hash, recency or keyword (0.186166ms)
+✔ existing result encoding metadata is preserved rather than overwritten (0.054542ms)
+✔ assessment diagnostics measure structured state and evidence without recording bodies (5.478ms)
+✔ evidence chronology keeps all referenced events and exact errors instead of a last-N cut (307.267167ms)
+✔ SQLite recovery handoff survives reopen and rejects scope or owner escalation (39.511833ms)
+✔ recovery handoff fails closed for foreign owner, failed producer and payload mismatch (9.872458ms)
+✔ recovery correction identifies the exact invalid revision field (6.658167ms)
+✔ a delivery Gap excludes independent and downstream replacement leaves from its repair scope (1.80475ms)
+✔ recovery preserves authorized prior-round Result reads through two persisted revisions (10.141375ms)
+✔ Recovery cannot inherit a different Run's Plan or accept model-authored Result bindings (0.48025ms)
+✔ repair selects a committed tool Result without granting sibling leaves or another owner access (5.574458ms)
+✔ direct recovery reads the original query Result and delivers without querying again (85.910209ms)
+✔ planned recovery reads the original query Result and delivers without querying again (35.22375ms)
+✔ recovery retains the exact persisted definition, criteria, provenance and completed evidence (4.383208ms)
+✔ a preservation claim cannot rewrite or omit completed Steps, reference foreign Steps, or bypass Admission (0.504ms)
+✔ the model exposes the rejected preservation proposal to the Runtime coordinator without hidden retries (0.45925ms)
+✔ revised production recovers to completion without rerunning its accepted prerequisite (54.518125ms)
+✔ explicit replacements rewire unfinished dependents while preserving contracts and immutable completed facts (0.618083ms)
+✔ repair provenance never becomes parentId while an active milestone ancestor remains legal (0.480291ms)
+✖ recovery revision parse: preserves the goal, diagnoses candidates and commits consistently (53.134875ms)
+✖ recovery revision admission: preserves the goal, diagnoses candidates and commits consistently (14.596416ms)
+✖ recovery revision assessment: preserves the goal, diagnoses candidates and commits consistently (14.753709ms)
+✖ recovery revision assessment-format: preserves the goal, diagnoses candidates and commits consistently (19.86775ms)
+✖ recovery revision exhaustion: preserves the goal, diagnoses candidates and commits consistently (13.565583ms)
+✖ recovery revision commit: preserves the goal, diagnoses candidates and commits consistently (11.792666ms)
+✖ recovery revision stale: preserves the goal, diagnoses candidates and commits consistently (11.613833ms)
+✖ recovery revision cancel: preserves the goal, diagnoses candidates and commits consistently (16.868208ms)
+✔ candidate reservations are serialized and survive reopening the database (14.183042ms)
+✔ recovery feedback names criterion ownership and the canonical target allocation (0.398584ms)
+✖ a second failed repair corrects illegal parent and rewritten Step drafts before completing from the original Result (29.314541ms)
+✔ interrupted recovery exposes authorized unselected Skills and resumes after reopening; pending=false (64.090125ms)
+✔ interrupted recovery exposes authorized unselected Skills and resumes after reopening; pending=true (51.802458ms)
+ℹ tests 41
+ℹ suites 0
+ℹ pass 32
+ℹ fail 9
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 749.041625
+
+✖ failing tests:
+
+test at ../../../../private/tmp/context-chain-baseline-package/tests/recovery-revision-workflow.test.ts:19:3
+✖ recovery revision parse: preserves the goal, diagnoses candidates and commits consistently (53.134875ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 2
+  
+      at TestContext.<anonymous> (file:///private/tmp/context-chain-baseline-package/tests/recovery-revision-workflow.test.ts:125:16)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at ../../../../private/tmp/context-chain-baseline-package/tests/recovery-revision-workflow.test.ts:19:3
+✖ recovery revision admission: preserves the goal, diagnoses candidates and commits consistently (14.596416ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 2
+  
+      at TestContext.<anonymous> (file:///private/tmp/context-chain-baseline-package/tests/recovery-revision-workflow.test.ts:125:16)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at ../../../../private/tmp/context-chain-baseline-package/tests/recovery-revision-workflow.test.ts:19:3
+✖ recovery revision assessment: preserves the goal, diagnoses candidates and commits consistently (14.753709ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 2
+  
+      at TestContext.<anonymous> (file:///private/tmp/context-chain-baseline-package/tests/recovery-revision-workflow.test.ts:125:16)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at ../../../../private/tmp/context-chain-baseline-package/tests/recovery-revision-workflow.test.ts:19:3
+✖ recovery revision assessment-format: preserves the goal, diagnoses candidates and commits consistently (19.86775ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  
+    assert.ok(events.some(event => event.type === "model.request.started"
+  
+      at TestContext.<anonymous> (file:///private/tmp/context-chain-baseline-package/tests/recovery-revision-workflow.test.ts:116:16)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at ../../../../private/tmp/context-chain-baseline-package/tests/recovery-revision-workflow.test.ts:19:3
+✖ recovery revision exhaustion: preserves the goal, diagnoses candidates and commits consistently (13.565583ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///private/tmp/context-chain-baseline-package/tests/recovery-revision-workflow.test.ts:134:16)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at ../../../../private/tmp/context-chain-baseline-package/tests/recovery-revision-workflow.test.ts:19:3
+✖ recovery revision commit: preserves the goal, diagnoses candidates and commits consistently (11.792666ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///private/tmp/context-chain-baseline-package/tests/recovery-revision-workflow.test.ts:141:16)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at ../../../../private/tmp/context-chain-baseline-package/tests/recovery-revision-workflow.test.ts:19:3
+✖ recovery revision stale: preserves the goal, diagnoses candidates and commits consistently (11.613833ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///private/tmp/context-chain-baseline-package/tests/recovery-revision-workflow.test.ts:141:16)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at ../../../../private/tmp/context-chain-baseline-package/tests/recovery-revision-workflow.test.ts:19:3
+✖ recovery revision cancel: preserves the goal, diagnoses candidates and commits consistently (16.868208ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'completed'
+  - 'cancelled'
+  
+      at TestContext.<anonymous> (file:///private/tmp/context-chain-baseline-package/tests/recovery-revision-workflow.test.ts:141:16)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'cancelled',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at ../../../../private/tmp/context-chain-baseline-package/tests/recovery-revision-workflow.test.ts:184:1
+✖ a second failed repair corrects illegal parent and rewritten Step drafts before completing from the original Result (29.314541ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 2
+  
+      at TestContext.<anonymous> (file:///private/tmp/context-chain-baseline-package/tests/recovery-revision-workflow.test.ts:268:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

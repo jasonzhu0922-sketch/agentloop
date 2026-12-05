@@ -1,0 +1,215 @@
+{
+  "scope": "Saved candidate/evidence reconstruction, not an exact historical outbound prompt. No SQL execution or historical Run mutation.",
+  "runId": "f07c68a3-a0cb-4ae3-8c3f-6b864b41527c",
+  "snapshotSha256": "26da3862a69a1785af1112396df9866d8f8fbaf3d85c5a20f997480ce9f1c5d1",
+  "offline": {
+    "retainedRootKeys": [
+      "arguments",
+      "criteria"
+    ],
+    "repairScope": "root",
+    "nextPatchPath": null,
+    "requiresRootResubmission": true
+  },
+  "samples": [
+    {
+      "variant": "baseline",
+      "iteration": 1,
+      "transport": "SSE",
+      "modelRequests": 1,
+      "formalSubmissions": 1,
+      "structuralRejections": 0,
+      "validationRejections": 0,
+      "firstFormalSchemaValid": true,
+      "durationMs": 18375,
+      "usage": {
+        "inputTokens": 53311,
+        "outputTokens": 2835,
+        "cacheReadInputTokens": 53248,
+        "inputTokensNoCache": 63
+      },
+      "reasoningCharacters": 3213,
+      "finishReason": "tool_calls",
+      "toolNames": [
+        "submit_assessment"
+      ],
+      "rootType": "object",
+      "rootKeys": [
+        "criteria",
+        "skills",
+        "claimDependencies",
+        "feedback",
+        "concernResolutions",
+        "failedBoundary"
+      ],
+      "runtimeAccepted": true,
+      "approved": true
+    },
+    {
+      "variant": "current",
+      "iteration": 1,
+      "transport": "SSE",
+      "modelRequests": 1,
+      "formalSubmissions": 1,
+      "structuralRejections": 0,
+      "validationRejections": 1,
+      "firstFormalSchemaValid": true,
+      "durationMs": 154399,
+      "usage": {
+        "inputTokens": 53751,
+        "outputTokens": 9049,
+        "cacheReadInputTokens": 53248,
+        "inputTokensNoCache": 503
+      },
+      "reasoningCharacters": 26018,
+      "finishReason": "tool_calls",
+      "toolNames": [
+        "submit_assessment"
+      ],
+      "rootType": "object",
+      "rootKeys": [
+        "criteria",
+        "skills",
+        "claimDependencies",
+        "feedback",
+        "concernResolutions",
+        "failedBoundary"
+      ],
+      "validationError": "Invalid assessment: criteria[3].evidenceRefs[3] must cite supplied evidence: unknown evidence reference skill:discovered:data-analysis:66e6a4f77221c54410e6d4f43af055647c4994800fcb40f9d1e648edb5952c15 (source_kind_not_allowed)",
+      "runtimeAccepted": false,
+      "stoppedAfterFirstGeneration": true
+    },
+    {
+      "variant": "baseline",
+      "iteration": 2,
+      "transport": "SSE",
+      "modelRequests": 1,
+      "formalSubmissions": 1,
+      "structuralRejections": 0,
+      "validationRejections": 0,
+      "firstFormalSchemaValid": true,
+      "durationMs": 18005,
+      "usage": {
+        "inputTokens": 53311,
+        "outputTokens": 2735,
+        "cacheReadInputTokens": 53248,
+        "inputTokensNoCache": 63
+      },
+      "reasoningCharacters": 4261,
+      "finishReason": "tool_calls",
+      "toolNames": [
+        "submit_assessment"
+      ],
+      "rootType": "object",
+      "rootKeys": [
+        "criteria",
+        "skills",
+        "claimDependencies",
+        "feedback",
+        "concernResolutions",
+        "failedBoundary"
+      ],
+      "runtimeAccepted": true,
+      "approved": true
+    },
+    {
+      "variant": "current",
+      "iteration": 2,
+      "transport": "SSE",
+      "modelRequests": 1,
+      "formalSubmissions": 1,
+      "structuralRejections": 0,
+      "validationRejections": 0,
+      "firstFormalSchemaValid": true,
+      "durationMs": 30297,
+      "usage": {
+        "inputTokens": 53751,
+        "outputTokens": 3124,
+        "cacheReadInputTokens": 53248,
+        "inputTokensNoCache": 503
+      },
+      "reasoningCharacters": 5030,
+      "finishReason": "tool_calls",
+      "toolNames": [
+        "submit_assessment"
+      ],
+      "rootType": "object",
+      "rootKeys": [
+        "criteria",
+        "skills",
+        "claimDependencies",
+        "feedback",
+        "concernResolutions",
+        "failedBoundary"
+      ],
+      "runtimeAccepted": true,
+      "approved": true
+    },
+    {
+      "variant": "baseline",
+      "iteration": 3,
+      "transport": "SSE",
+      "modelRequests": 1,
+      "formalSubmissions": 1,
+      "structuralRejections": 0,
+      "validationRejections": 0,
+      "firstFormalSchemaValid": true,
+      "durationMs": 20415,
+      "usage": {
+        "inputTokens": 53311,
+        "outputTokens": 2839,
+        "cacheReadInputTokens": 53248,
+        "inputTokensNoCache": 63
+      },
+      "reasoningCharacters": 3236,
+      "finishReason": "tool_calls",
+      "toolNames": [
+        "submit_assessment"
+      ],
+      "rootType": "object",
+      "rootKeys": [
+        "criteria",
+        "skills",
+        "claimDependencies",
+        "feedback",
+        "concernResolutions",
+        "failedBoundary"
+      ],
+      "runtimeAccepted": true,
+      "approved": true
+    },
+    {
+      "variant": "current",
+      "iteration": 3,
+      "transport": "SSE",
+      "modelRequests": 1,
+      "formalSubmissions": 1,
+      "structuralRejections": 0,
+      "validationRejections": 0,
+      "firstFormalSchemaValid": true,
+      "durationMs": 25453,
+      "usage": {
+        "inputTokens": 53751,
+        "outputTokens": 2890,
+        "cacheReadInputTokens": 53248,
+        "inputTokensNoCache": 503
+      },
+      "reasoningCharacters": 2412,
+      "finishReason": "tool_calls",
+      "toolNames": [
+        "submit_assessment"
+      ],
+      "rootType": "object",
+      "rootKeys": [
+        "criteria",
+        "skills",
+        "claimDependencies",
+        "feedback",
+        "concernResolutions",
+        "failedBoundary"
+      ],
+      "runtimeAccepted": true,
+      "approved": true
+    }
+  ]
+}

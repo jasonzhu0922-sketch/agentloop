@@ -1,0 +1,76 @@
+import { createHash } from "node:crypto";
+import type { RuntimePromptSections } from "./contracts.ts";
+import { assertPromptLayout } from "./prompt-configuration.ts";
+
+export interface PromptBlock {
+  readonly key: string;
+  readonly content: string;
+  readonly stability?: "stable" | "dynamic";
+  readonly sections?: RuntimePromptSections["sections"];
+  /** Alternative valid representations, built from the same typed source. */
+  readonly stableContent?: string;
+  readonly dynamicContent?: string;
+}
+
+export const promptContentDigest = (content: string): string => createHash("sha256").update(content).digest("hex");
+
+export function renderPromptBlocks(blocks: readonly PromptBlock[], separator = "\n") {
+  const content = blocks.map(block => block.content).join(separator);
+  const sections = blocks.flatMap(block => block.sections ?? (block.stableContent !== undefined || block.dynamicContent !== undefined
+    ? [
+      ...(block.stableContent === undefined ? [] : [{ key: `${block.key}.body`, stability: "stable" as const, content: block.stableContent }]),
+      ...(block.dynamicContent === undefined ? [] : [{ key: `${block.key}.identity`, stability: "dynamic" as const, content: block.dynamicContent }]),
+    ]
+    : [{ key: block.key, stability: block.stability ?? "dynamic", content: block.content }]));
+  return { content, promptSections: { schema: "agentloop.runtimePromptSections/v1" as const,
+    legacyContentSha256: promptContentDigest(content), sections } };
+}
+
+/** Hash pairing detects stale projections, never grants authority. */
+export function assertPromptSections(value: RuntimePromptSections, content: string): void {
+  if (!value || value.schema !== "agentloop.runtimePromptSections/v1"
+    || value.legacyContentSha256 !== promptContentDigest(content)
+    || !Array.isArray(value.sections) || value.sections.length === 0 || value.sections.length > 256) {
+    throw new TypeError("Invalid or stale prompt sections");
+  }
+  const keys = new Set<string>();
+  let bytes = 0;
+  for (const section of value.sections) {
+    if (!section || typeof section.key !== "string" || !/^[a-zA-Z0-9_.:-]{1,160}$/u.test(section.key)
+      || keys.has(section.key) || !["stable", "dynamic"].includes(section.stability) || typeof section.content !== "string") {
+      throw new TypeError("Invalid prompt section");
+    }
+    keys.add(section.key);
+    bytes += Buffer.byteLength(section.content);
+    if (bytes > 16 * 1024 * 1024) throw new TypeError("Prompt sections exceed size limit");
+  }
+}
+
+export function appendDynamicPromptSection(content: string, sections: RuntimePromptSections | undefined, key: string, addition: string) {
+  if (sections !== undefined) assertPromptSections(sections, content);
+  const nextContent = `${content}\n${addition}`;
+  return { content: nextContent, ...(sections === undefined ? {} : { promptSections: {
+    ...sections, legacyContentSha256: promptContentDigest(nextContent),
+    sections: [...sections.sections, { key, stability: "dynamic" as const, content: addition }],
+  } }) };
+}
+
+export function assertModelPromptSections(invocation: import("./contracts.ts").ModelInvocation): void {
+  if (invocation.promptLayout !== undefined) assertPromptLayout(invocation.promptLayout);
+  if (invocation.systemPromptSections !== undefined) assertPromptSections(invocation.systemPromptSections, invocation.systemPrompt);
+  const context = invocation.runtimeContext;
+  if (context?.promptSections !== undefined) {
+    if (typeof context.content !== "string") throw new TypeError("Invalid Runtime context content");
+    assertPromptSections(context.promptSections, context.content);
+    if (!context.promptSections.sections.some(section => section.key === "runtime.base")) throw new TypeError("Missing runtime base prompt section");
+  }
+}
+
+/** New client to old Host: transmit the original complete representation. */
+export function legacyModelInvocation(invocation: import("./contracts.ts").ModelInvocation): import("./contracts.ts").ModelInvocation {
+  assertModelPromptSections(invocation);
+  const { systemPromptSections: _system, promptLayout: _layout, runtimeContext, ...rest } = invocation;
+  if (runtimeContext === undefined) return rest;
+  const { promptSections: _sections, ...context } = runtimeContext;
+  return { ...rest, runtimeContext: context };
+}

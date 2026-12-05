@@ -1,0 +1,369 @@
+{
+  "8f6cd752": [
+    {
+      "seq": 32,
+      "type": "context.assembled",
+      "contextEpoch": 0,
+      "contextRevision": 6,
+      "canonicalMessageCount": 1,
+      "projectedMessageCount": 1,
+      "estimatedInputTokens": 24105,
+      "usableInputTokens": 107520,
+      "hasSummary": false
+    },
+    {
+      "seq": 58,
+      "type": "context.assembled",
+      "contextEpoch": 0,
+      "contextRevision": 12,
+      "canonicalMessageCount": 3,
+      "projectedMessageCount": 3,
+      "estimatedInputTokens": 43243,
+      "usableInputTokens": 107520,
+      "hasSummary": false
+    },
+    {
+      "seq": 88,
+      "type": "context.tool_outputs_projected",
+      "reason": "structured_evidence",
+      "tools": [
+        {
+          "toolName": "skill_738f7c4b0a49fc899da8f2706ace5fb8d62ef501",
+          "toolCallId": "call_3184ed3b05d74afbbfea6f6f",
+          "originalCharacters": 11286
+        }
+      ]
+    },
+    {
+      "seq": 89,
+      "type": "context.assembled",
+      "contextEpoch": 0,
+      "contextRevision": 18,
+      "canonicalMessageCount": 5,
+      "projectedMessageCount": 5,
+      "estimatedInputTokens": 49910,
+      "usableInputTokens": 107520,
+      "hasSummary": false
+    },
+    {
+      "seq": 122,
+      "type": "context.tool_outputs_projected",
+      "reason": "structured_evidence",
+      "tools": [
+        {
+          "toolName": "skill_ef3be4c1b1d4a400fc0638133d1eb6f87002712e",
+          "toolCallId": "call_9865483a8b3d490b85ad7d5c",
+          "originalCharacters": 13251
+        }
+      ]
+    },
+    {
+      "seq": 123,
+      "type": "context.assembled",
+      "contextEpoch": 0,
+      "contextRevision": 23,
+      "canonicalMessageCount": 7,
+      "projectedMessageCount": 7,
+      "estimatedInputTokens": 56494,
+      "usableInputTokens": 107520,
+      "hasSummary": false
+    },
+    {
+      "seq": 166,
+      "type": "context.assembled",
+      "contextEpoch": 0,
+      "contextRevision": 28,
+      "canonicalMessageCount": 10,
+      "projectedMessageCount": 10,
+      "estimatedInputTokens": 65436,
+      "usableInputTokens": 107520,
+      "hasSummary": false
+    },
+    {
+      "seq": 193,
+      "type": "context.assembled",
+      "contextEpoch": 0,
+      "contextRevision": 33,
+      "canonicalMessageCount": 12,
+      "projectedMessageCount": 12,
+      "estimatedInputTokens": 70536,
+      "usableInputTokens": 107520,
+      "hasSummary": false
+    },
+    {
+      "seq": 227,
+      "type": "context.tool_outputs_projected",
+      "reason": "structured_evidence",
+      "tools": [
+        {
+          "toolName": "skill_20cae3793d4d0a1e8af1f0d1573afbb484514631",
+          "toolCallId": "call_c1a7c2df50824dcaa96170f2",
+          "originalCharacters": 15160
+        }
+      ]
+    },
+    {
+      "seq": 228,
+      "type": "context.assembled",
+      "contextEpoch": 0,
+      "contextRevision": 38,
+      "canonicalMessageCount": 14,
+      "projectedMessageCount": 14,
+      "estimatedInputTokens": 77286,
+      "usableInputTokens": 107520,
+      "hasSummary": false
+    },
+    {
+      "seq": 242,
+      "type": "skill.compliance.assessed",
+      "assessmentMethod": "rule",
+      "approved": true,
+      "rationale": "Completion was automatically approved by the Run-pinned assessment mode."
+    }
+  ],
+  "b1d5b20b": [
+    {
+      "seq": 11,
+      "type": "conversation.turn.resolution_rejected",
+      "category": "shape_contract",
+      "feedback": "requiredCapabilityReferences must be an array of at most 32 {kind, reference} entries. kind must be skill, tool_source, or tool; reference must be a non-empty string of at most 200 characters copied exactly from the latest user request. Do not infer mandatory capabilities from output formats or the available catalog; use [] when none were explicitly named."
+    },
+    {
+      "seq": 40,
+      "type": "context.assembled",
+      "contextEpoch": 0,
+      "contextRevision": 6,
+      "canonicalMessageCount": 1,
+      "projectedMessageCount": 1,
+      "estimatedInputTokens": 24436,
+      "usableInputTokens": 107520,
+      "hasSummary": false
+    },
+    {
+      "seq": 66,
+      "type": "context.assembled",
+      "contextEpoch": 0,
+      "contextRevision": 12,
+      "canonicalMessageCount": 3,
+      "projectedMessageCount": 3,
+      "estimatedInputTokens": 43556,
+      "usableInputTokens": 107520,
+      "hasSummary": false
+    },
+    {
+      "seq": 96,
+      "type": "context.tool_outputs_projected",
+      "reason": "structured_evidence",
+      "tools": [
+        {
+          "toolName": "skill_738f7c4b0a49fc899da8f2706ace5fb8d62ef501",
+          "toolCallId": "call_aad1a2f06ba14d8b963c4e10",
+          "originalCharacters": 9865
+        }
+      ]
+    },
+    {
+      "seq": 97,
+      "type": "context.assembled",
+      "contextEpoch": 0,
+      "contextRevision": 18,
+      "canonicalMessageCount": 5,
+      "projectedMessageCount": 5,
+      "estimatedInputTokens": 49884,
+      "usableInputTokens": 107520,
+      "hasSummary": false
+    },
+    {
+      "seq": 134,
+      "type": "context.tool_outputs_projected",
+      "reason": "structured_evidence",
+      "tools": [
+        {
+          "toolName": "skill_ef3be4c1b1d4a400fc0638133d1eb6f87002712e",
+          "toolCallId": "call_efa1ed06046c448594220c19",
+          "originalCharacters": 6119
+        }
+      ]
+    },
+    {
+      "seq": 135,
+      "type": "context.assembled",
+      "contextEpoch": 0,
+      "contextRevision": 23,
+      "canonicalMessageCount": 7,
+      "projectedMessageCount": 7,
+      "estimatedInputTokens": 54227,
+      "usableInputTokens": 107520,
+      "hasSummary": false
+    },
+    {
+      "seq": 165,
+      "type": "context.assembled",
+      "contextEpoch": 0,
+      "contextRevision": 28,
+      "canonicalMessageCount": 9,
+      "projectedMessageCount": 9,
+      "estimatedInputTokens": 58985,
+      "usableInputTokens": 107520,
+      "hasSummary": false
+    },
+    {
+      "seq": 196,
+      "type": "context.tool_outputs_projected",
+      "reason": "structured_tool_result",
+      "tools": [
+        {
+          "toolName": "computer_read_file",
+          "toolCallId": "call_c57a47a6cdab4d9e84f65db7",
+          "originalCharacters": 12429
+        }
+      ]
+    },
+    {
+      "seq": 197,
+      "type": "context.assembled",
+      "contextEpoch": 0,
+      "contextRevision": 32,
+      "canonicalMessageCount": 11,
+      "projectedMessageCount": 11,
+      "estimatedInputTokens": 63623,
+      "usableInputTokens": 107520,
+      "hasSummary": false
+    },
+    {
+      "seq": 244,
+      "type": "tool.completed",
+      "error": {
+        "code": "query_plan_rejected",
+        "message": "Every SQL source must be included in the verified query context",
+        "diagnostic": {
+          "phase": "query.plan",
+          "code": "query_source_unbound",
+          "human_loop_allowed": false,
+          "recovery": "add_missing_source_context",
+          "missing_source_ids": [
+            "production_plans"
+          ],
+          "bound_source_ids": [
+            "production_lines",
+            "production_orders"
+          ],
+          "instruction": "A subquery still scans a source; rewriting JOIN as IN/EXISTS cannot fix this. Bind the missing source with a returned field/source ref once, or use already observed keys as parameters."
+        }
+      },
+      "diagnostic": null
+    },
+    {
+      "seq": 252,
+      "type": "context.tool_outputs_projected",
+      "reason": "structured_evidence",
+      "tools": [
+        {
+          "toolName": "skill_20cae3793d4d0a1e8af1f0d1573afbb484514631",
+          "toolCallId": "call_4db3aab6d4484d0aa0a0c3e9",
+          "originalCharacters": 14281
+        }
+      ]
+    },
+    {
+      "seq": 253,
+      "type": "context.assembled",
+      "contextEpoch": 0,
+      "contextRevision": 37,
+      "canonicalMessageCount": 14,
+      "projectedMessageCount": 14,
+      "estimatedInputTokens": 73747,
+      "usableInputTokens": 107520,
+      "hasSummary": false
+    },
+    {
+      "seq": 287,
+      "type": "tool.completed",
+      "error": "Selected measure has no unique metric binding",
+      "diagnostic": {
+        "phase": "knowledge.validate",
+        "code": "semantic_ref_binding_missing",
+        "exception_type": "KnowledgeRequestError",
+        "selected_ref": {
+          "kind": "measure",
+          "id": "metric:production_orders:production_good"
+        }
+      }
+    },
+    {
+      "seq": 303,
+      "type": "context.assembled",
+      "contextEpoch": 0,
+      "contextRevision": 42,
+      "canonicalMessageCount": 17,
+      "projectedMessageCount": 17,
+      "estimatedInputTokens": 78035,
+      "usableInputTokens": 107520,
+      "hasSummary": false
+    },
+    {
+      "seq": 337,
+      "type": "context.tool_outputs_projected",
+      "reason": "structured_evidence",
+      "tools": [
+        {
+          "toolName": "skill_ef3be4c1b1d4a400fc0638133d1eb6f87002712e",
+          "toolCallId": "call_076637ae3a694d168308860b",
+          "originalCharacters": 13084
+        }
+      ]
+    },
+    {
+      "seq": 338,
+      "type": "context.assembled",
+      "contextEpoch": 0,
+      "contextRevision": 47,
+      "canonicalMessageCount": 19,
+      "projectedMessageCount": 19,
+      "estimatedInputTokens": 83243,
+      "usableInputTokens": 107520,
+      "hasSummary": false
+    },
+    {
+      "seq": 370,
+      "type": "context.tool_outputs_projected",
+      "reason": "structured_evidence",
+      "tools": [
+        {
+          "toolName": "skill_20cae3793d4d0a1e8af1f0d1573afbb484514631",
+          "toolCallId": "call_eadf6c931f6849259e04f674",
+          "originalCharacters": 15129
+        }
+      ]
+    },
+    {
+      "seq": 371,
+      "type": "context.assembled",
+      "contextEpoch": 0,
+      "contextRevision": 52,
+      "canonicalMessageCount": 21,
+      "projectedMessageCount": 21,
+      "estimatedInputTokens": 89617,
+      "usableInputTokens": 107520,
+      "hasSummary": false
+    },
+    {
+      "seq": 401,
+      "type": "context.assembled",
+      "contextEpoch": 0,
+      "contextRevision": 57,
+      "canonicalMessageCount": 23,
+      "projectedMessageCount": 23,
+      "estimatedInputTokens": 93488,
+      "usableInputTokens": 107520,
+      "hasSummary": false
+    },
+    {
+      "seq": 439,
+      "type": "skill.compliance.assessed",
+      "assessmentMethod": "rule",
+      "approved": true,
+      "rationale": "Completion was automatically approved by the Run-pinned assessment mode."
+    }
+  ]
+}

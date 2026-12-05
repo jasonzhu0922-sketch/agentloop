@@ -107,8 +107,21 @@ export class RuntimeResultRepository {
     // Streaming dispatch can commit a receipt before the final assistant
     // checkpoint. Only buffer it behind the earlier durable call checkpoint;
     // an unmatched receipt must never attach to a later reused call ID.
-    const early = new Map<string, { step: unknown; name: unknown; arguments: unknown; argumentsRef: unknown; outcome?: Record<string, unknown> }>();
+    const early = new Map<string, { step: unknown; name: unknown; arguments: unknown; argumentsRef: unknown; execution?: Record<string, unknown>; outcome?: Record<string, unknown> }>();
     const scope = () => activePlan === input.planId && activeStep === input.stepId;
+    // These fields are written by the admitted Runtime adapter, not extracted
+    // from result text. A model name and an executor name are different roles.
+    const matchesReceipt = async (name: unknown, data: Record<string, unknown>) => {
+      if (name === data.toolName || name === data.invokedToolName) return true;
+      // Older receipts may lack the adapter mapping. Only the exact canonical
+      // producer can bridge it; neither payload similarity nor aliases can.
+      const ref = parseRuntimeResultRef(data.resultRef);
+      if (!ref) return false;
+      const result = ref.resultId === anchor.ref.resultId ? anchor
+        : (await this.listPlanResults({ ...input, resultId: ref.resultId })).find(record => record.kind === "tool");
+      return result?.producer.stepId === input.stepId && result.producer.toolCallId === data.toolCallId
+        && result.producer.toolName === name && result.publication.status === "committed";
+    };
     const applyOutcome = (entry: (typeof exchanges)[number], outcome: Record<string, unknown>) => {
       entry.value.outcome = outcome;
       const known = outcome.invocationStatus === "completed" && (outcome.operationStatus === "succeeded"
@@ -126,17 +139,25 @@ export class RuntimeResultRepository {
         pending.delete(data.toolCallId); early.delete(data.toolCallId);
         if (scope() && typeof data.step === "number") early.set(data.toolCallId, { step: data.step, name: data.name, arguments: data.arguments, argumentsRef: data.argumentsRef });
       }
+      if (event.type === "tool.planned" && scope() && typeof data.toolCallId === "string") {
+        const execution = { eventSeq: event.seq, toolName: data.toolName, invokedToolName: data.invokedToolName, arguments: data.arguments, argumentsRef: data.argumentsRef };
+        const entry = pending.get(data.toolCallId);
+        if (entry && (entry.modelStep === undefined || entry.modelStep === data.step)
+          && await matchesReceipt((entry.value.assistant as { toolCall: { name: string } }).toolCall.name, data)) entry.value.execution = execution;
+        const staged = early.get(data.toolCallId);
+        if (staged && staged.step === data.step && await matchesReceipt(staged.name, data)) staged.execution = execution;
+      }
       if (["tool.completed", "tool.failed", "tool.rejected"].includes(event.type)
         && activePlan === input.planId && activeStep === input.stepId && typeof data.toolCallId === "string") {
         const outcome = { eventSeq: event.seq, type: event.type, toolCallId: data.toolCallId,
-          toolName: data.toolName, result: data.result, resultRef: data.resultRef, error: data.error, reason: data.reason,
+          toolName: data.toolName, invokedToolName: data.invokedToolName, result: data.result, resultRef: data.resultRef, error: data.error, reason: data.reason,
           isError: data.isError, invocationStatus: data.invocationStatus, operationStatus: data.operationStatus, exitCode: data.exitCode };
         const entry = pending.get(data.toolCallId);
         if (entry && entry.value.outcome === undefined
           && (entry.modelStep === undefined || data.step === undefined || entry.modelStep === data.step)
-          && (entry.value.assistant as { toolCall: { name: string } }).toolCall.name === data.toolName) applyOutcome(entry, outcome);
+          && await matchesReceipt((entry.value.assistant as { toolCall: { name: string } }).toolCall.name, data)) applyOutcome(entry, outcome);
         const staged = early.get(data.toolCallId);
-        if (staged && staged.outcome === undefined && staged.step === data.step && staged.name === data.toolName) staged.outcome = outcome;
+        if (staged && staged.outcome === undefined && staged.step === data.step && await matchesReceipt(staged.name, data)) staged.outcome = outcome;
       }
       if (event.type !== "assistant.committed" || !Array.isArray(data.toolCalls)) continue;
       const identity = parseRecord(parseRecord(data.executionHistoryBasis)?.identity);
@@ -158,7 +179,10 @@ export class RuntimeResultRepository {
         const staged = early.get(call.id);
         if (staged && staged.step === data.step && staged.name === call.name
           && JSON.stringify(staged.arguments) === JSON.stringify(call.arguments)
-          && JSON.stringify(staged.argumentsRef) === JSON.stringify(call.argumentsRef) && staged.outcome) applyOutcome(entry, staged.outcome);
+          && JSON.stringify(staged.argumentsRef) === JSON.stringify(call.argumentsRef)) {
+          if (staged.execution) entry.value.execution = staged.execution;
+          if (staged.outcome) applyOutcome(entry, staged.outcome);
+        }
         early.delete(call.id);
         exchanges.push(entry);
         pending.set(call.id, entry);

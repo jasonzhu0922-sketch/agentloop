@@ -239,6 +239,8 @@ export interface RuntimeRunEvent {
 export interface RuntimeModelSummary {
   readonly key: string;
   readonly displayName: string;
+  readonly supportsRuntimePromptLayout?: boolean;
+  readonly supportedPromptLayouts?: readonly ("legacy" | "stable-prefix-v1" | "history-prefix-v1")[];
 }
 
 /** Router's transport-neutral control port for any Runtime execution target. */

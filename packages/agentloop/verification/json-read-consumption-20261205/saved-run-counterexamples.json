@@ -1,0 +1,167 @@
+[
+  {
+    "run": "cd3246ea",
+    "sameVisibleWindowCount": 12,
+    "sameVisibleWindows": [
+      {
+        "firstSeq": 190,
+        "seq": 243,
+        "pointer": "/decision/query_packet/time_options"
+      },
+      {
+        "firstSeq": 190,
+        "seq": 243,
+        "pointer": "/decision/query_packet/relationships"
+      },
+      {
+        "firstSeq": 190,
+        "seq": 243,
+        "pointer": "/decision/query_packet/relationship_paths"
+      },
+      {
+        "firstSeq": 190,
+        "seq": 243,
+        "pointer": "/decision/query_packet/gaps"
+      },
+      {
+        "firstSeq": 190,
+        "seq": 243,
+        "pointer": "/decision/query_packet/execute"
+      },
+      {
+        "firstSeq": 190,
+        "seq": 243,
+        "pointer": "/decision/query_packet/coverage"
+      },
+      {
+        "firstSeq": 190,
+        "seq": 278,
+        "pointer": "/decision/query_packet/time_options"
+      },
+      {
+        "firstSeq": 190,
+        "seq": 278,
+        "pointer": "/decision/query_packet/relationships"
+      },
+      {
+        "firstSeq": 190,
+        "seq": 278,
+        "pointer": "/decision/query_packet/relationship_paths"
+      },
+      {
+        "firstSeq": 190,
+        "seq": 278,
+        "pointer": "/decision/query_packet/gaps"
+      },
+      {
+        "firstSeq": 190,
+        "seq": 278,
+        "pointer": "/decision/query_packet/execute"
+      },
+      {
+        "firstSeq": 190,
+        "seq": 278,
+        "pointer": "/decision/query_packet/coverage"
+      }
+    ],
+    "omittedWindowCount": 0,
+    "omittedWindows": [],
+    "pages": [
+      {
+        "seq": 159,
+        "pointer": "/decision/query_packet/source_semantics",
+        "offset": 0,
+        "returned": 2,
+        "totalItems": 2,
+        "nextOffset": null,
+        "visible": true
+      }
+    ]
+  },
+  {
+    "run": "174edf1c",
+    "sameVisibleWindowCount": 0,
+    "sameVisibleWindows": [],
+    "omittedWindowCount": 1,
+    "omittedWindows": [
+      {
+        "seq": 149,
+        "pointer": "/decision/query_contexts/1/sql_basis",
+        "sourceComplete": true,
+        "valueOmitted": true
+      }
+    ],
+    "pages": [
+      {
+        "seq": 323,
+        "pointer": "/dataset/rows",
+        "offset": 0,
+        "returned": 50,
+        "totalItems": 96,
+        "nextOffset": 50,
+        "visible": true
+      },
+      {
+        "seq": 371,
+        "pointer": "/dataset/rows",
+        "offset": 50,
+        "returned": 46,
+        "totalItems": 96,
+        "nextOffset": null,
+        "visible": true
+      },
+      {
+        "seq": 438,
+        "pointer": "/dataset/rows",
+        "offset": 0,
+        "returned": 48,
+        "totalItems": 96,
+        "nextOffset": 48,
+        "visible": true
+      },
+      {
+        "seq": 468,
+        "pointer": "/dataset/rows",
+        "offset": 48,
+        "returned": 48,
+        "totalItems": 96,
+        "nextOffset": null,
+        "visible": true
+      }
+    ]
+  },
+  {
+    "run": "b1d5b20b",
+    "sameVisibleWindowCount": 0,
+    "sameVisibleWindows": [],
+    "omittedWindowCount": 1,
+    "omittedWindows": [
+      {
+        "seq": 159,
+        "pointer": "/decision/query_contexts/1/sql_basis",
+        "sourceComplete": true,
+        "valueOmitted": true
+      }
+    ],
+    "pages": [
+      {
+        "seq": 295,
+        "pointer": "/dataset/rows",
+        "offset": 0,
+        "returned": 96,
+        "totalItems": 96,
+        "nextOffset": null,
+        "visible": true
+      },
+      {
+        "seq": 394,
+        "pointer": "/dataset/rows",
+        "offset": 0,
+        "returned": 96,
+        "totalItems": 96,
+        "nextOffset": null,
+        "visible": true
+      }
+    ]
+  }
+]

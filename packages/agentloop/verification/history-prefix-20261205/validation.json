@@ -1,0 +1,136 @@
+{
+  "date": "2026-12-05",
+  "scope": "Opt-in history-prefix-v1; default unchanged; no original app installation/configuration/restart",
+  "baseline": "/tmp/agentloop-history-prefix-baseline-20261205/source; dirty pre-increment workspace, not Git HEAD",
+  "candidate": {
+    "path": "/tmp/agentloop-history-prefix-validation-20261205/candidate/zhujun-agentloop-0.1.0.tgz",
+    "sha256": "8c290a0622d1def801b716cd80afb2a6e986edd7032d23bf2e57b479ed605f2f",
+    "installedOnlyInIsolatedMirrors": true
+  },
+  "checks": {
+    "contract": {
+      "log": "logs/agentloop-history-prefix-contract.log",
+      "tests": 15,
+      "pass": 15,
+      "fail": 0,
+      "sha256": "6bec2b09ec840f06bee4308975ccb858e28c237529720fba31fcf0fac65061a2"
+    },
+    "regressions": {
+      "log": "logs/agentloop-history-prefix-regressions.log",
+      "tests": 241,
+      "pass": 241,
+      "fail": 0,
+      "sha256": "9d25bc90fa415cfd129ee28c8d3a5a4893f04db138ff38ffdaf019534bb8d221"
+    },
+    "final-regressions": {
+      "log": "logs/agentloop-history-prefix-final-regressions.log",
+      "tests": 212,
+      "pass": 212,
+      "fail": 0,
+      "sha256": "62e30d86c7eb152a8983e044139489c57512dc2f27b1dbd75e93f37556fdd3d8"
+    },
+    "consumer-tests": {
+      "log": "logs/agentloop-history-prefix-consumer-tests.log",
+      "tests": 23,
+      "pass": 23,
+      "fail": 0,
+      "sha256": "4d124b7215df2dae90573bfba23382e34585df9855af44fa9585388d40eff256"
+    },
+    "desktop-tests": {
+      "log": "logs/agentloop-history-prefix-desktop-tests.log",
+      "tests": 229,
+      "pass": 229,
+      "fail": 0,
+      "sha256": "fc4a54c386b99d6b4ab47d5774e9aadfbb6e15b47ce3500f7323b83869bcadd2"
+    },
+    "multi-tests": {
+      "log": "logs/agentloop-history-prefix-multi-tests.log",
+      "tests": 18,
+      "pass": 18,
+      "fail": 0,
+      "sha256": "f747a3a173c4a30060be2ae22fb9404223782f875c7826d90021f6d0d90e65d5"
+    },
+    "data-tests": {
+      "log": "logs/agentloop-history-prefix-data-tests.log",
+      "tests": 15,
+      "pass": 15,
+      "fail": 0,
+      "sha256": "0965a53e3a4b69e0c7d54fed6c78452469bf9e3963ffd2ca38d4a418c597e714"
+    },
+    "data-types": {
+      "log": "logs/agentloop-history-prefix-data-types.log",
+      "result": "completed without diagnostics",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "hr-tests": {
+      "log": "logs/agentloop-history-prefix-hr-tests.log",
+      "tests": 7,
+      "pass": 7,
+      "fail": 0,
+      "sha256": "3431512da2194865091873ec4cc6cb4a546ffa9b8d3045189158c96400e2549a"
+    },
+    "hr-types": {
+      "log": "logs/agentloop-history-prefix-hr-types.log",
+      "result": "completed without diagnostics",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "report-tests": {
+      "log": "logs/agentloop-history-prefix-report-tests.log",
+      "tests": 23,
+      "pass": 23,
+      "fail": 0,
+      "sha256": "1994cc0b46a74a8b6db1197190ba77fe5780175e2519ab58daef767fa4618aa7"
+    },
+    "report-types": {
+      "log": "logs/agentloop-history-prefix-report-types.log",
+      "result": "completed without diagnostics",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "report-workflow": {
+      "log": "logs/agentloop-history-prefix-report-workflow.log",
+      "tests": 7,
+      "pass": 7,
+      "fail": 0,
+      "sha256": "a06d25bc039fc56ae252c442070ddbb974ebcc282fea3370f61bbfac347e0695"
+    },
+    "build": {
+      "log": "logs/agentloop-history-prefix-build.log",
+      "result": "completed without diagnostics",
+      "sha256": "4aa9a19c5ca3470c1dfaf52ddda072f6ebd960f67bb7dd3f1841a4df9deca0fa"
+    },
+    "local-build": {
+      "log": "logs/agentloop-history-prefix-local-build.log",
+      "result": "completed without diagnostics",
+      "sha256": "d7706ece78b24aee7da9bb8709c65c6bd9d3f699435763bfa6aa8539ae05ee7d"
+    },
+    "desktop-build": {
+      "log": "logs/agentloop-history-prefix-desktop-build.log",
+      "result": "completed without diagnostics",
+      "sha256": "768238cb119d9f5fb23edd59e996633207efd273fabd7cbb7d579deb3a10a30d"
+    },
+    "multi-build": {
+      "log": "logs/agentloop-history-prefix-multi-build.log",
+      "result": "completed without diagnostics",
+      "sha256": "a5c794f3d956c3ac3d454e2e604c5c73bde9cc79b5c7d507f3ba5e57358fbf32"
+    }
+  },
+  "fullSuiteComparison": "full-suite-comparison.json",
+  "realProviderMeasurements": {
+    "qwen": "qwen-paired-20/paired-analysis.json",
+    "deepseek": "deepseek-paired-20/paired-analysis.json",
+    "combinedRequests": 320,
+    "measurementFailures": 0,
+    "syntheticQualityFailures": 0,
+    "priorAbortedBatchesRetained": [
+      "qwen",
+      "deepseek"
+    ]
+  },
+  "limitations": [
+    "Full suites have existing baseline failures",
+    "Live Responses endpoint unverified",
+    "Real business Run under history-prefix-v1 unverified",
+    "Production databases and UI interaction unverified",
+    "History release and compaction can require legitimate prefix rebuilds"
+  ]
+}

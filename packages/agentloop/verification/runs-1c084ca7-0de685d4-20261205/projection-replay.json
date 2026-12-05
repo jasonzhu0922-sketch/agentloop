@@ -1,0 +1,62 @@
+[
+  {
+    "run": "1c084ca7",
+    "stdoutCharacters": 11904,
+    "sourceRows": 10,
+    "streams": [
+      {
+        "pointer": "/stdout",
+        "characters": 11904,
+        "returnedCharacters": 11904,
+        "complete": true
+      },
+      {
+        "pointer": "/stderr",
+        "characters": 0,
+        "returnedCharacters": 0,
+        "complete": true
+      }
+    ],
+    "projectedStdoutCharacters": 11904
+  },
+  {
+    "control": "same_DS_dataset_with_only_extra_diagnostic_metadata",
+    "stdoutCharacters": 12371,
+    "datasetUnchanged": true,
+    "projectedStdoutCharacters": 800,
+    "streams": [
+      {
+        "pointer": "/stdout",
+        "characters": 12371,
+        "returnedCharacters": 800,
+        "complete": false
+      },
+      {
+        "pointer": "/stderr",
+        "characters": 0,
+        "returnedCharacters": 0,
+        "complete": true
+      }
+    ]
+  },
+  {
+    "run": "0de685d4",
+    "stdoutCharacters": 12282,
+    "sourceRows": 10,
+    "streams": [
+      {
+        "pointer": "/stdout",
+        "characters": 12282,
+        "returnedCharacters": 800,
+        "complete": false
+      },
+      {
+        "pointer": "/stderr",
+        "characters": 0,
+        "returnedCharacters": 0,
+        "complete": true
+      }
+    ],
+    "projectedStdoutCharacters": 800
+  }
+]

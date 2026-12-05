@@ -1,0 +1,40 @@
+{
+  "runId": "174edf1c-3d85-4a79-a298-6e9b44fc2edf",
+  "input": "最近一年各生产线的计划产量和合格产量趋势",
+  "status": "completed",
+  "durationMs": 212512,
+  "eventCount": 535,
+  "continuousSequence": true,
+  "modelKey": "model-2e312fa2",
+  "phases": {
+    "execution": {
+      "requests": 13,
+      "durationMs": 189441,
+      "inputTokens": 914372,
+      "outputTokens": 16933,
+      "cacheRead": 333312,
+      "ratio": 0.36452559789669847,
+      "layouts": {
+        "stable-prefix-v1": 13
+      }
+    },
+    "planning": {
+      "requests": 1,
+      "durationMs": 17470,
+      "inputTokens": 11624,
+      "outputTokens": 1802,
+      "cacheRead": 0,
+      "ratio": 0.0,
+      "layouts": {
+        "legacy": 1
+      }
+    }
+  },
+  "usage": {
+    "inputTokens": 925996,
+    "outputTokens": 18735,
+    "cacheReadInputTokens": 333312,
+    "inputTokensNoCache": 592684
+  },
+  "cacheRatio": 0.3599497190052657
+}

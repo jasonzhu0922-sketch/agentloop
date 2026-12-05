@@ -1,0 +1,719 @@
+{
+  "batch": "comparison",
+  "modelKey": "model-2e312fa2",
+  "results": [
+    {
+      "n": 1,
+      "scenario": "overdue",
+      "mode": "baseline",
+      "runId": "36913e0b-4e3f-43a6-9396-7def4ad4bc2a",
+      "status": "completed",
+      "durationMs": 46095,
+      "firstSqlMs": 27486,
+      "executionRequests": 7,
+      "modelRequests": 8,
+      "inputTokens": 392543,
+      "outputTokens": 2875,
+      "cacheReadTokens": 206848,
+      "cacheDetailCoverage": "8/8",
+      "structuredProjectionEvents": 0,
+      "answerMatches": true,
+      "datasetRows": 10,
+      "tools": [
+        {
+          "seq": 70,
+          "action": "load_skill",
+          "failed": false
+        },
+        {
+          "seq": 102,
+          "action": "get-query-context",
+          "failed": false
+        },
+        {
+          "seq": 134,
+          "action": "computer_read_file",
+          "failed": false
+        },
+        {
+          "seq": 167,
+          "action": "execute-inline",
+          "failed": false
+        },
+        {
+          "seq": 201,
+          "action": "read_result",
+          "failed": false
+        },
+        {
+          "seq": 231,
+          "action": "register_artifacts",
+          "failed": false
+        }
+      ],
+      "skillPackageHash": "6c7d16f2b67cdc4232300b35072e891f64fb6c414b0c606a70ad1c7ed238516a",
+      "skillFilesSha256": {
+        "SKILL.md": "345271e170455d0b1525566d9eb264930c8f509b238b75cd30e374b8b9801a3f",
+        "agentloop.executors.json": "0f76f0cc115fff5c38c385854bd6aeb8a0de297917f9b3351a5aacc3916078b1",
+        "scripts/result_compute.py": "a7f114b900617afdebc913398042bd71e679f1a1510b3e9d774e8907d4f2aea1"
+      },
+      "checks": {
+        "customerNameAmountOrderMatchesBaseline": true,
+        "answerRowBindingsMatch": true,
+        "dateBoundaryMatches": true
+      },
+      "datasetComplete": true,
+      "sqlSha256": "9de29a1e30ba7e796a40f82e4c31fe6657aad4c2f81da02ec2c9869f7184861f",
+      "rowSha256": "725006f0e656d2b5f58f76571fd04cb7e6cbefbe80bb48d2577ba773fc4fc29e",
+      "reads": [
+        {
+          "seq": 201,
+          "pointer": "/stdout",
+          "characterOffset": 0,
+          "characterLimit": 12000,
+          "succeeded": true,
+          "error": null
+        }
+      ]
+    },
+    {
+      "n": 2,
+      "scenario": "overdue",
+      "mode": "changed",
+      "runId": "7c9ae6df-3dfb-4291-bb83-e1b0cc21d370",
+      "status": "completed",
+      "durationMs": 40069,
+      "firstSqlMs": 23886,
+      "executionRequests": 7,
+      "modelRequests": 8,
+      "inputTokens": 400522,
+      "outputTokens": 2961,
+      "cacheReadTokens": 215552,
+      "cacheDetailCoverage": "8/8",
+      "structuredProjectionEvents": 1,
+      "answerMatches": true,
+      "datasetRows": 10,
+      "tools": [
+        {
+          "seq": 70,
+          "action": "load_skill",
+          "failed": false
+        },
+        {
+          "seq": 101,
+          "action": "get-query-context",
+          "failed": false
+        },
+        {
+          "seq": 132,
+          "action": "computer_read_file",
+          "failed": false
+        },
+        {
+          "seq": 165,
+          "action": "execute-inline",
+          "failed": false
+        },
+        {
+          "seq": 197,
+          "action": "register_artifacts",
+          "failed": false
+        },
+        {
+          "seq": 226,
+          "action": "read_result",
+          "failed": true
+        }
+      ],
+      "skillPackageHash": "55645a117adc91fda36d23cc2d073a43a5e9b41681da17476278d8175abfc602",
+      "skillFilesSha256": {
+        "SKILL.md": "4013ca26819f8dfd2d96c448cc6f4e112c167e5d6227d6d19e7698d6c11f705f",
+        "agentloop.executors.json": "eeca76640ed29d65fd3824cac6481f23522e8fd57738e1c71458cfd4c80feff2",
+        "scripts/result_compute.py": "2bf747f0930e55b41cfa51792e0551daf195ef2c70d25d9a4f747c7ea18976a0"
+      },
+      "checks": {
+        "customerNameAmountOrderMatchesBaseline": true,
+        "answerRowBindingsMatch": true,
+        "dateBoundaryMatches": true,
+        "displayedCountsMatch": true
+      },
+      "datasetComplete": true,
+      "sqlSha256": "a87a81ef842de87fbe6a8f87b6de86dd549fb3bafea6a76d080bebd2e9984ab9",
+      "rowSha256": "60b735cba3996ed4eae2c6347ffe93e88dedbdcc24f53874e513396df6428c45",
+      "reads": [
+        {
+          "seq": 226,
+          "pointer": "/plan_verification",
+          "characterOffset": null,
+          "characterLimit": 4480,
+          "succeeded": false,
+          "error": "BAD_REQUEST: pointer does not exist: /plan_verification"
+        }
+      ]
+    },
+    {
+      "n": 3,
+      "scenario": "overdue",
+      "mode": "changed",
+      "runId": "b087336a-0125-48b0-93af-2be5d171a696",
+      "status": "completed",
+      "durationMs": 39085,
+      "firstSqlMs": 31040,
+      "executionRequests": 5,
+      "modelRequests": 7,
+      "inputTokens": 276650,
+      "outputTokens": 2797,
+      "cacheReadTokens": 143360,
+      "cacheDetailCoverage": "7/7",
+      "structuredProjectionEvents": 0,
+      "answerMatches": true,
+      "datasetRows": 10,
+      "tools": [
+        {
+          "seq": 79,
+          "action": "load_skill",
+          "failed": false
+        },
+        {
+          "seq": 113,
+          "action": "get-query-context",
+          "failed": false
+        },
+        {
+          "seq": 143,
+          "action": "computer_read_file",
+          "failed": false
+        },
+        {
+          "seq": 177,
+          "action": "execute-inline",
+          "failed": false
+        }
+      ],
+      "skillPackageHash": "55645a117adc91fda36d23cc2d073a43a5e9b41681da17476278d8175abfc602",
+      "skillFilesSha256": {
+        "SKILL.md": "4013ca26819f8dfd2d96c448cc6f4e112c167e5d6227d6d19e7698d6c11f705f",
+        "agentloop.executors.json": "eeca76640ed29d65fd3824cac6481f23522e8fd57738e1c71458cfd4c80feff2",
+        "scripts/result_compute.py": "2bf747f0930e55b41cfa51792e0551daf195ef2c70d25d9a4f747c7ea18976a0"
+      },
+      "checks": {
+        "customerNameAmountOrderMatchesBaseline": true,
+        "answerRowBindingsMatch": true,
+        "dateBoundaryMatches": true,
+        "displayedCountsMatch": true
+      },
+      "datasetComplete": true,
+      "sqlSha256": "b0498b4dde4dd689914432ca61a39e81849e0b92a761b9abef75509588cc23ef",
+      "rowSha256": "60b735cba3996ed4eae2c6347ffe93e88dedbdcc24f53874e513396df6428c45",
+      "reads": []
+    },
+    {
+      "n": 4,
+      "scenario": "overdue",
+      "mode": "baseline",
+      "runId": "6b0e4963-672d-49ff-b390-75ec4d30b41a",
+      "status": "completed",
+      "durationMs": 43081,
+      "firstSqlMs": 31824,
+      "executionRequests": 7,
+      "modelRequests": 8,
+      "inputTokens": 385982,
+      "outputTokens": 3444,
+      "cacheReadTokens": 187392,
+      "cacheDetailCoverage": "8/8",
+      "structuredProjectionEvents": 0,
+      "answerMatches": true,
+      "datasetRows": 10,
+      "tools": [
+        {
+          "seq": 72,
+          "action": "load_skill",
+          "failed": false
+        },
+        {
+          "seq": 105,
+          "action": "get-query-context",
+          "failed": false
+        },
+        {
+          "seq": 136,
+          "action": "computer_read_file",
+          "failed": false
+        },
+        {
+          "seq": 168,
+          "action": "execute-inline",
+          "failed": true
+        },
+        {
+          "seq": 201,
+          "action": "execute-inline",
+          "failed": false
+        },
+        {
+          "seq": 233,
+          "action": "read_result",
+          "failed": false
+        }
+      ],
+      "skillPackageHash": "6c7d16f2b67cdc4232300b35072e891f64fb6c414b0c606a70ad1c7ed238516a",
+      "skillFilesSha256": {
+        "SKILL.md": "345271e170455d0b1525566d9eb264930c8f509b238b75cd30e374b8b9801a3f",
+        "agentloop.executors.json": "0f76f0cc115fff5c38c385854bd6aeb8a0de297917f9b3351a5aacc3916078b1",
+        "scripts/result_compute.py": "a7f114b900617afdebc913398042bd71e679f1a1510b3e9d774e8907d4f2aea1"
+      },
+      "checks": {
+        "customerNameAmountOrderMatchesBaseline": true,
+        "answerRowBindingsMatch": true,
+        "dateBoundaryMatches": true,
+        "displayedCountsMatch": true
+      },
+      "datasetComplete": true,
+      "sqlSha256": "b0498b4dde4dd689914432ca61a39e81849e0b92a761b9abef75509588cc23ef",
+      "rowSha256": "60b735cba3996ed4eae2c6347ffe93e88dedbdcc24f53874e513396df6428c45",
+      "reads": [
+        {
+          "seq": 233,
+          "pointer": "/stdout",
+          "characterOffset": 0,
+          "characterLimit": 12000,
+          "succeeded": true,
+          "error": null
+        }
+      ]
+    },
+    {
+      "n": 5,
+      "scenario": "overdue",
+      "mode": "baseline",
+      "runId": "2d0bd00e-f2f5-452f-bfdd-1d4ff0376469",
+      "status": "completed",
+      "durationMs": 42079,
+      "firstSqlMs": 27339,
+      "executionRequests": 6,
+      "modelRequests": 7,
+      "inputTokens": 333601,
+      "outputTokens": 2848,
+      "cacheReadTokens": 158720,
+      "cacheDetailCoverage": "7/7",
+      "structuredProjectionEvents": 0,
+      "answerMatches": true,
+      "datasetRows": 10,
+      "tools": [
+        {
+          "seq": 71,
+          "action": "load_skill",
+          "failed": false
+        },
+        {
+          "seq": 102,
+          "action": "get-query-context",
+          "failed": false
+        },
+        {
+          "seq": 142,
+          "action": "computer_read_file",
+          "failed": false
+        },
+        {
+          "seq": 145,
+          "action": "computer_read_file",
+          "failed": false
+        },
+        {
+          "seq": 180,
+          "action": "execute-inline",
+          "failed": false
+        },
+        {
+          "seq": 212,
+          "action": "register_artifacts",
+          "failed": false
+        }
+      ],
+      "skillPackageHash": "6c7d16f2b67cdc4232300b35072e891f64fb6c414b0c606a70ad1c7ed238516a",
+      "skillFilesSha256": {
+        "SKILL.md": "345271e170455d0b1525566d9eb264930c8f509b238b75cd30e374b8b9801a3f",
+        "agentloop.executors.json": "0f76f0cc115fff5c38c385854bd6aeb8a0de297917f9b3351a5aacc3916078b1",
+        "scripts/result_compute.py": "a7f114b900617afdebc913398042bd71e679f1a1510b3e9d774e8907d4f2aea1"
+      },
+      "checks": {
+        "customerNameAmountOrderMatchesBaseline": true,
+        "answerRowBindingsMatch": true,
+        "dateBoundaryMatches": false
+      },
+      "datasetComplete": true,
+      "sqlSha256": "9de29a1e30ba7e796a40f82e4c31fe6657aad4c2f81da02ec2c9869f7184861f",
+      "rowSha256": "725006f0e656d2b5f58f76571fd04cb7e6cbefbe80bb48d2577ba773fc4fc29e",
+      "reads": []
+    },
+    {
+      "n": 6,
+      "scenario": "overdue",
+      "mode": "changed",
+      "runId": "623463dd-a433-47df-827f-9b9b28bdf21b",
+      "status": "completed",
+      "durationMs": 60106,
+      "firstSqlMs": 40962,
+      "executionRequests": 10,
+      "modelRequests": 12,
+      "inputTokens": 660199,
+      "outputTokens": 4191,
+      "cacheReadTokens": 353792,
+      "cacheDetailCoverage": "12/12",
+      "structuredProjectionEvents": 1,
+      "answerMatches": true,
+      "datasetRows": 10,
+      "tools": [
+        {
+          "seq": 79,
+          "action": "load_skill",
+          "failed": false
+        },
+        {
+          "seq": 111,
+          "action": "get-query-context",
+          "failed": false
+        },
+        {
+          "seq": 142,
+          "action": "computer_read_file",
+          "failed": false
+        },
+        {
+          "seq": 171,
+          "action": "computer_read_file",
+          "failed": false
+        },
+        {
+          "seq": 201,
+          "action": "computer_read_file",
+          "failed": false
+        },
+        {
+          "seq": 233,
+          "action": "execute-inline",
+          "failed": false
+        },
+        {
+          "seq": 262,
+          "action": "read_result",
+          "failed": true
+        },
+        {
+          "seq": 289,
+          "action": "read_result",
+          "failed": true
+        },
+        {
+          "seq": 317,
+          "action": "read_result",
+          "failed": true
+        }
+      ],
+      "skillPackageHash": "55645a117adc91fda36d23cc2d073a43a5e9b41681da17476278d8175abfc602",
+      "skillFilesSha256": {
+        "SKILL.md": "4013ca26819f8dfd2d96c448cc6f4e112c167e5d6227d6d19e7698d6c11f705f",
+        "agentloop.executors.json": "eeca76640ed29d65fd3824cac6481f23522e8fd57738e1c71458cfd4c80feff2",
+        "scripts/result_compute.py": "2bf747f0930e55b41cfa51792e0551daf195ef2c70d25d9a4f747c7ea18976a0"
+      },
+      "checks": {
+        "customerNameAmountOrderMatchesBaseline": true,
+        "answerRowBindingsMatch": true,
+        "dateBoundaryMatches": true
+      },
+      "datasetComplete": true,
+      "sqlSha256": "9de29a1e30ba7e796a40f82e4c31fe6657aad4c2f81da02ec2c9869f7184861f",
+      "rowSha256": "725006f0e656d2b5f58f76571fd04cb7e6cbefbe80bb48d2577ba773fc4fc29e",
+      "reads": [
+        {
+          "seq": 262,
+          "pointer": "/structuredStreams/0/omitted/6",
+          "characterOffset": null,
+          "characterLimit": null,
+          "succeeded": false,
+          "error": "BAD_REQUEST: pointer does not exist: /structuredStreams/0/omitted/6"
+        },
+        {
+          "seq": 289,
+          "pointer": "/structuredStreams/0/entries/6/select",
+          "characterOffset": null,
+          "characterLimit": null,
+          "succeeded": false,
+          "error": "BAD_REQUEST: pointer does not exist: /structuredStreams/0/entries/6/select"
+        },
+        {
+          "seq": 317,
+          "pointer": "/structuredStreams/0/omitted",
+          "characterOffset": null,
+          "characterLimit": null,
+          "succeeded": false,
+          "error": "BAD_REQUEST: pointer does not exist: /structuredStreams/0/omitted"
+        }
+      ]
+    },
+    {
+      "n": 7,
+      "scenario": "revenue",
+      "mode": "changed",
+      "runId": "0154a1f4-6577-4c91-beb2-a665afb595af",
+      "status": "completed",
+      "durationMs": 34061,
+      "firstSqlMs": 24982,
+      "executionRequests": 6,
+      "modelRequests": 8,
+      "inputTokens": 343437,
+      "outputTokens": 2263,
+      "cacheReadTokens": 166400,
+      "cacheDetailCoverage": "8/8",
+      "structuredProjectionEvents": 0,
+      "answerMatches": true,
+      "datasetRows": 1,
+      "tools": [
+        {
+          "seq": 78,
+          "action": "load_skill",
+          "failed": false
+        },
+        {
+          "seq": 107,
+          "action": "get-query-context",
+          "failed": false
+        },
+        {
+          "seq": 138,
+          "action": "computer_read_file",
+          "failed": false
+        },
+        {
+          "seq": 170,
+          "action": "execute-inline",
+          "failed": false
+        },
+        {
+          "seq": 201,
+          "action": "computer_read_file",
+          "failed": false
+        }
+      ],
+      "skillPackageHash": "9c70a7fbf62ab4dbcbdeb2251c4ee50506175732b8f794f18d7ab55d3d8fcd07",
+      "skillFilesSha256": {
+        "SKILL.md": "44321515b75013f2766f682bc4535931fb587a09963073a944d93d1b999f49f5",
+        "agentloop.executors.json": "eeca76640ed29d65fd3824cac6481f23522e8fd57738e1c71458cfd4c80feff2",
+        "scripts/result_compute.py": "2bf747f0930e55b41cfa51792e0551daf195ef2c70d25d9a4f747c7ea18976a0"
+      },
+      "checks": {
+        "revenueMatches": true,
+        "countMatches": true,
+        "answerAmountAndCountMatch": true,
+        "dateAndAccountMatches": true
+      },
+      "datasetComplete": true,
+      "sqlSha256": "b443eee24475fcf450c50afcd950e9dac9ca32204d5e78b35e47820bef7e4c14",
+      "rowSha256": "6c57a514b5ba7180f1704cd77c1ccd9f7793a62ddd2525ce60fd23d6fc68aacf",
+      "reads": []
+    },
+    {
+      "n": 8,
+      "scenario": "revenue",
+      "mode": "baseline",
+      "runId": "973775d3-1fdc-4346-abd8-e7e8bac2bd48",
+      "status": "completed",
+      "durationMs": 44084,
+      "firstSqlMs": 40511,
+      "executionRequests": 7,
+      "modelRequests": 8,
+      "inputTokens": 383619,
+      "outputTokens": 3332,
+      "cacheReadTokens": 192512,
+      "cacheDetailCoverage": "8/8",
+      "structuredProjectionEvents": 0,
+      "answerMatches": true,
+      "datasetRows": 1,
+      "tools": [
+        {
+          "seq": 71,
+          "action": "load_skill",
+          "failed": false
+        },
+        {
+          "seq": 101,
+          "action": "get-query-context",
+          "failed": false
+        },
+        {
+          "seq": 133,
+          "action": "computer_read_file",
+          "failed": false
+        },
+        {
+          "seq": 168,
+          "action": "execute-inline",
+          "failed": true
+        },
+        {
+          "seq": 203,
+          "action": "execute-inline",
+          "failed": true
+        },
+        {
+          "seq": 239,
+          "action": "execute-inline",
+          "failed": false
+        }
+      ],
+      "skillPackageHash": "6c7d16f2b67cdc4232300b35072e891f64fb6c414b0c606a70ad1c7ed238516a",
+      "skillFilesSha256": {
+        "SKILL.md": "345271e170455d0b1525566d9eb264930c8f509b238b75cd30e374b8b9801a3f",
+        "agentloop.executors.json": "0f76f0cc115fff5c38c385854bd6aeb8a0de297917f9b3351a5aacc3916078b1",
+        "scripts/result_compute.py": "a7f114b900617afdebc913398042bd71e679f1a1510b3e9d774e8907d4f2aea1"
+      },
+      "checks": {
+        "revenueMatches": true,
+        "countMatches": true,
+        "answerAmountAndCountMatch": true,
+        "dateAndAccountMatches": true
+      },
+      "datasetComplete": true,
+      "sqlSha256": "073b0a18843858d18063ae22b46b7ddc22d8b0af5ef30a29a5cfa973c35e1c54",
+      "rowSha256": "eca3ca30ab99b68344d6c4c3e7dd4747b9fd46416b156450c115f6737bcb7369",
+      "reads": []
+    }
+  ],
+  "metrics": [
+    {
+      "scenario": "overdue",
+      "mode": "baseline",
+      "n": 3,
+      "durationMs": {
+        "mean": 43751.666666666664,
+        "median": 43081,
+        "min": 42079,
+        "max": 46095
+      },
+      "firstSqlMs": {
+        "mean": 28883,
+        "median": 27486,
+        "min": 27339,
+        "max": 31824
+      },
+      "executionRequests": {
+        "mean": 6.666666666666667,
+        "median": 7,
+        "min": 6,
+        "max": 7
+      },
+      "inputTokens": {
+        "mean": 370708.6666666667,
+        "median": 385982,
+        "min": 333601,
+        "max": 392543
+      },
+      "cacheReadTokens": 552960,
+      "modelRequests": 23,
+      "cacheReportedRequests": 23
+    },
+    {
+      "scenario": "overdue",
+      "mode": "changed",
+      "n": 3,
+      "durationMs": {
+        "mean": 46420,
+        "median": 40069,
+        "min": 39085,
+        "max": 60106
+      },
+      "firstSqlMs": {
+        "mean": 31962.666666666668,
+        "median": 31040,
+        "min": 23886,
+        "max": 40962
+      },
+      "executionRequests": {
+        "mean": 7.333333333333333,
+        "median": 7,
+        "min": 5,
+        "max": 10
+      },
+      "inputTokens": {
+        "mean": 445790.3333333333,
+        "median": 400522,
+        "min": 276650,
+        "max": 660199
+      },
+      "cacheReadTokens": 712704,
+      "modelRequests": 27,
+      "cacheReportedRequests": 27
+    },
+    {
+      "scenario": "revenue",
+      "mode": "baseline",
+      "n": 1,
+      "durationMs": {
+        "mean": 44084,
+        "median": 44084,
+        "min": 44084,
+        "max": 44084
+      },
+      "firstSqlMs": {
+        "mean": 40511,
+        "median": 40511,
+        "min": 40511,
+        "max": 40511
+      },
+      "executionRequests": {
+        "mean": 7,
+        "median": 7,
+        "min": 7,
+        "max": 7
+      },
+      "inputTokens": {
+        "mean": 383619,
+        "median": 383619,
+        "min": 383619,
+        "max": 383619
+      },
+      "cacheReadTokens": 192512,
+      "modelRequests": 8,
+      "cacheReportedRequests": 8
+    },
+    {
+      "scenario": "revenue",
+      "mode": "changed",
+      "n": 1,
+      "durationMs": {
+        "mean": 34061,
+        "median": 34061,
+        "min": 34061,
+        "max": 34061
+      },
+      "firstSqlMs": {
+        "mean": 24982,
+        "median": 24982,
+        "min": 24982,
+        "max": 24982
+      },
+      "executionRequests": {
+        "mean": 6,
+        "median": 6,
+        "min": 6,
+        "max": 6
+      },
+      "inputTokens": {
+        "mean": 343437,
+        "median": 343437,
+        "min": 343437,
+        "max": 343437
+      },
+      "cacheReadTokens": 166400,
+      "modelRequests": 8,
+      "cacheReportedRequests": 8
+    }
+  ],
+  "limits": [
+    "assessmentMode=auto_approve; completion is not independent quality approval",
+    "Small samples, two fixture questions, no speed or cache benefit attribution",
+    "Kernel copies frozen; observed Skill package hashes retained per Run; source Skill changed concurrently",
+    "Checks cover returned rows, answer bindings and selected date/account parameters; not every prose assertion"
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "8f6cd752": {
+    "totalInput": 403248,
+    "totalCacheRead": 242688,
+    "overallCacheRatio": 0.6018331151053447,
+    "historyContinuity": {
+      "initial": 1,
+      "append": 6
+    },
+    "finalPrivateReasoningCharacters": 1942
+  },
+  "b1d5b20b": {
+    "totalInput": 761119,
+    "totalCacheRead": 435712,
+    "overallCacheRatio": 0.5724623876161283,
+    "historyContinuity": {
+      "initial": 1,
+      "append": 9,
+      "rebuild": 1
+    },
+    "finalPrivateReasoningCharacters": 14265
+  },
+  "productionVs174edf1c": {
+    "wallTimeRelativeReduction": 0.05103241228730615,
+    "executionUncachedInputRelativeReduction": 0.4703868791518948,
+    "lastUncachedInputRelativeReduction": 0.6708445763626552,
+    "causalLatencyBenefitEstablished": false,
+    "reasons": [
+      "Two new Runs overlap",
+      "Model calls and resolver/repair paths differ",
+      "Output and private reasoning differ",
+      "Independent cache state and provider routing unknown"
+    ]
+  }
+}

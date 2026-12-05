@@ -1,0 +1,147 @@
+[
+  {
+    "runId": "0de685d4-99c4-49e6-9fd4-fb6013c50db1",
+    "model": "qwen3.8-flash",
+    "durationMs": 111168,
+    "assessmentMode": "auto_approve",
+    "firstSuccessfulSqlMs": 53706,
+    "postSqlMs": 57462,
+    "modelRequests": 14,
+    "executionRequests": 12,
+    "executionMeanMs": 8366.333333333334,
+    "modelDurationMs": 107821,
+    "executionDurationMs": 100396,
+    "inputTokens": 799104,
+    "outputTokens": 7204,
+    "executionInputTokens": 775302,
+    "executionCacheReadTokens": 414720,
+    "cacheDetailCoverage": 1.0,
+    "tools": [
+      {
+        "seq": 61,
+        "seconds": 10.539,
+        "action": "load_skill",
+        "durationMs": 91,
+        "failed": false
+      },
+      {
+        "seq": 90,
+        "seconds": 16.988,
+        "action": "get-columns",
+        "durationMs": 350,
+        "failed": false
+      },
+      {
+        "seq": 125,
+        "seconds": 25.236,
+        "action": "get-query-context",
+        "durationMs": 526,
+        "failed": false
+      },
+      {
+        "seq": 159,
+        "seconds": 34.962,
+        "action": "computer_read_file",
+        "durationMs": 80,
+        "failed": false
+      },
+      {
+        "seq": 193,
+        "seconds": 43.968,
+        "action": "computer_read_file",
+        "durationMs": 84,
+        "failed": false
+      },
+      {
+        "seq": 228,
+        "seconds": 53.706,
+        "action": "execute",
+        "durationMs": 485,
+        "failed": false
+      },
+      {
+        "seq": 260,
+        "seconds": 59.327,
+        "action": "read_result",
+        "durationMs": 71,
+        "failed": false
+      },
+      {
+        "seq": 299,
+        "seconds": 70.652,
+        "action": "read_result",
+        "durationMs": 69,
+        "failed": false
+      },
+      {
+        "seq": 335,
+        "seconds": 82.641,
+        "action": "compute-result",
+        "durationMs": 158,
+        "failed": true
+      },
+      {
+        "seq": 370,
+        "seconds": 91.431,
+        "action": "compute-result",
+        "durationMs": 127,
+        "failed": true
+      },
+      {
+        "seq": 405,
+        "seconds": 100.313,
+        "action": "compute-result",
+        "durationMs": 112,
+        "failed": false
+      }
+    ]
+  },
+  {
+    "runId": "1c084ca7-8cff-43c4-b43f-8650f089d9b5",
+    "model": "deepseek-v4.1-flash",
+    "durationMs": 20483,
+    "assessmentMode": "auto_approve",
+    "firstSuccessfulSqlMs": 18185,
+    "postSqlMs": 2298,
+    "modelRequests": 8,
+    "executionRequests": 5,
+    "executionMeanMs": 2214.4,
+    "modelDurationMs": 18174,
+    "executionDurationMs": 11072,
+    "inputTokens": 285984,
+    "outputTokens": 3117,
+    "executionInputTokens": 248938,
+    "executionCacheReadTokens": 125824,
+    "cacheDetailCoverage": 1.0,
+    "tools": [
+      {
+        "seq": 69,
+        "seconds": 9.22,
+        "action": "load_skill",
+        "durationMs": 91,
+        "failed": false
+      },
+      {
+        "seq": 98,
+        "seconds": 12.705,
+        "action": "get-query-context",
+        "durationMs": 542,
+        "failed": false
+      },
+      {
+        "seq": 126,
+        "seconds": 14.79,
+        "action": "computer_read_file",
+        "durationMs": 87,
+        "failed": false
+      },
+      {
+        "seq": 154,
+        "seconds": 18.185,
+        "action": "execute",
+        "durationMs": 545,
+        "failed": false
+      }
+    ]
+  }
+]

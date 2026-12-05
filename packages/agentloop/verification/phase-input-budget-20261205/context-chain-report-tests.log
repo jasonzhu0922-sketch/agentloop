@@ -1,0 +1,22 @@
+✔ installed Kernel reaches the next model decision for an undeclared large computation (110.733209ms)
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report (4119.8865ms)
+✔ real Kernel delivery, HIL, idempotency and restart: banned-supplier-report (1437.367792ms)
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report catalog and Chinese report filename (946.795625ms)
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report catalog and Chinese report filename typed actions (897.410667ms)
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report catalog and Chinese report filename typed actions existing-file recovery (923.212958ms)
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report catalog and Chinese report filename typed actions authenticated operator (1269.631042ms)
+✔ editing and reloading a hosted model preserves its native provider and SDK options (78.123416ms)
+✔ the settings boundary rejects legacy fields and SDK-incompatible protocol without writing (137.575667ms)
+✔ changing service identity requires new credentials and retains the requested SDK kind (52.266083ms)
+✔ external configuration edits cannot be overwritten by a stale settings snapshot (4.3075ms)
+✔ turn budgets are optional when the environment is unset (0.585459ms)
+✔ turn budgets accept configured values within the Runtime ceiling (0.088333ms)
+✔ turn budgets reject malformed and out-of-range values (0.537875ms)
+ℹ tests 14
+ℹ suites 0
+ℹ pass 14
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 11219.525375

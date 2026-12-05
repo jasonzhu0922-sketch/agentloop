@@ -1,0 +1,20 @@
+{
+  "concurrency": 2,
+  "baseline": [
+    "ℹ tests 1949",
+    "ℹ pass 1844",
+    "ℹ fail 97",
+    "ℹ skipped 8"
+  ],
+  "current": [
+    "ℹ tests 1961",
+    "ℹ pass 1858",
+    "ℹ fail 95",
+    "ℹ skipped 8"
+  ],
+  "newFailures": [],
+  "baselineOnlyFailures": [
+    "data-analysis belongs to the multi-runtime custom catalog rather than bundled Skills",
+    "structured data lookup retains its source provider without nominating general research"
+  ]
+}

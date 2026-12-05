@@ -1,0 +1,104 @@
+{
+  "limitation": "Projection replay only, not provider continuation approval, business validation or latency measurement.",
+  "output": [
+    {
+      "runId": "f69e461b-e78e-4cf0-b3ca-27f58726ee8f",
+      "snapshotSha256": "e9036941b84ce3410be64be5ffb505017c07626a5b4b8e26e80b166741bb71d0",
+      "reasoningMessageCount": 11,
+      "measurements": [
+        {
+          "mode": "installed_baseline",
+          "evidenceInventoryCount": 0,
+          "materializedObservationCount": 0,
+          "currentEvidenceCount": 0,
+          "releasedExchangeCount": 0,
+          "retainedExchangeCount": 11
+        },
+        {
+          "mode": "retain",
+          "evidenceInventoryCount": 4,
+          "materializedObservationCount": 0,
+          "currentEvidenceCount": 0,
+          "releasedExchangeCount": 0,
+          "retainedExchangeCount": 11,
+          "transport": {
+            "retainedReasons": {
+              "reasoning_continuation_required": 11
+            },
+            "nativeReasoningCharacters": 27626,
+            "nativeToolResultCharacters": 148862,
+            "materializedResultCharacters": 0
+          }
+        },
+        {
+          "mode": "releasable",
+          "evidenceInventoryCount": 4,
+          "materializedObservationCount": 3,
+          "currentEvidenceCount": 3,
+          "releasedExchangeCount": 9,
+          "retainedExchangeCount": 2,
+          "transport": {
+            "retainedReasons": {
+              "ineligible_exchange": 1,
+              "effect_first_consumption": 1
+            },
+            "nativeReasoningCharacters": 5720,
+            "nativeToolResultCharacters": 27182,
+            "materializedResultCharacters": 31202
+          }
+        }
+      ]
+    },
+    {
+      "runId": "94e30f18-07ef-4ec4-9992-ae0e47e81eab",
+      "snapshotSha256": "c1121d2e5ac4272ae9323a01a6ccadf4bf062434d0077d2a77a38240bfece2ce",
+      "reasoningMessageCount": 0,
+      "measurements": [
+        {
+          "mode": "installed_baseline",
+          "evidenceInventoryCount": 7,
+          "materializedObservationCount": 2,
+          "currentEvidenceCount": 2,
+          "releasedExchangeCount": 2,
+          "retainedExchangeCount": 3
+        },
+        {
+          "mode": "retain",
+          "evidenceInventoryCount": 7,
+          "materializedObservationCount": 2,
+          "currentEvidenceCount": 2,
+          "releasedExchangeCount": 2,
+          "retainedExchangeCount": 3,
+          "transport": {
+            "retainedReasons": {
+              "ineligible_exchange": 1,
+              "evidence_not_transferred": 1,
+              "effect_first_consumption": 1
+            },
+            "nativeReasoningCharacters": 0,
+            "nativeToolResultCharacters": 65299,
+            "materializedResultCharacters": 23072
+          }
+        },
+        {
+          "mode": "releasable",
+          "evidenceInventoryCount": 7,
+          "materializedObservationCount": 2,
+          "currentEvidenceCount": 2,
+          "releasedExchangeCount": 2,
+          "retainedExchangeCount": 3,
+          "transport": {
+            "retainedReasons": {
+              "ineligible_exchange": 1,
+              "evidence_not_transferred": 1,
+              "effect_first_consumption": 1
+            },
+            "nativeReasoningCharacters": 0,
+            "nativeToolResultCharacters": 65299,
+            "materializedResultCharacters": 23072
+          }
+        }
+      ]
+    }
+  ]
+}

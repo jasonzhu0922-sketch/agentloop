@@ -154,6 +154,7 @@ test("one calendar-month scope survives resolver admission, planning, execution 
         assert.deepEqual(task.canonicalState.intent.turnResolution?.temporalScope, {
           expression: "最近12个月", basis: "runtime_clock", timeZone: "Asia/Shanghai",
           anchorDateTimeIso: bounds.endExclusive, alignment: "calendar_month", ...bounds,
+          interpretationVersion: 1, provenance: { authority: "derived_interpretation", specification: { expression: "最近12个月", basis: "runtime_clock", alignment: "calendar_month", startMonthOffset: -11, endAtReferenceInstant: true } },
         });
         return singleStepTestPlanner().plan(task);
       } }), assessorFactory: () => approvingTestAssessor(),
@@ -165,6 +166,7 @@ test("one calendar-month scope survives resolver admission, planning, execution 
     assert.deepEqual(resolved?.data.temporalScope, {
       expression: "最近12个月", basis: "runtime_clock", timeZone: "Asia/Shanghai",
       anchorDateTimeIso: bounds.endExclusive, alignment: "calendar_month", ...bounds,
+          interpretationVersion: 1, provenance: { authority: "derived_interpretation", specification: { expression: "最近12个月", basis: "runtime_clock", alignment: "calendar_month", startMonthOffset: -11, endAtReferenceInstant: true } },
     });
   } finally { database.close(); await rm(root, { recursive: true, force: true }); }
 });
