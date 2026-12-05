@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="purple">
+<html lang="zh-CN" data-theme="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/png" href="/shared/assets/xuanwu-mascot-icon.png" />
-    <title>AgentLoop Multi Runtime</title>
+    <title>玄武 · AgentLoop</title>
     <link rel="stylesheet" href="/user/styles/styles.css" />
     <link rel="stylesheet" href="/shared/styles/xuanwu.css" />
     <link rel="stylesheet" href="/artifact-markdown.css" />
@@ -16,15 +16,15 @@
   <body>
     <div class="app-shell">
       <aside class="sidebar">
-        <div class="brand"><img class="logo logo-image" src="/shared/assets/xuanwu-mascot-icon.png" alt="玄武" /><div class="brand-text"><strong>AgentLoop</strong><small>智能助手</small></div></div>
+        <div class="brand"><img class="logo logo-image" src="/shared/assets/xuanwu-mascot-icon.png" alt="玄武" /><div class="brand-text"><strong>玄武 <span class="brand-english">AgentLoop</span></strong><small>你的专属智能助手</small></div></div>
         <div id="agent-workspace"></div><select id="agent-select" class="agent-native-select" aria-label="选择 Agent" tabindex="-1" aria-hidden="true"></select>
         <button id="new-chat" class="new-chat" type="button">＋ 新对话</button>
-        <div class="sidebar-label">会话</div>
+        <div class="sidebar-label">最近对话</div>
         <div id="sessions" class="sessions"></div>
         <div class="sidebar-foot">
           <input id="user-id" type="hidden" /><input id="tenant-id" type="hidden" />
           <div id="identity-label" class="identity"></div>
-          <div class="foot-actions"><button id="theme-toggle" class="icon-btn theme-toggle" type="button" title="当前主题：智慧紫；点击切换到明亮" aria-label="当前主题：智慧紫；点击切换到明亮">◐</button><button id="auth-logout" class="icon-btn" type="button" title="退出登录">⇥</button></div>
+          <div class="foot-actions"><button id="theme-toggle" class="icon-btn theme-toggle" type="button" title="当前主题：蓝白；点击切换到清新绿" aria-label="当前主题：蓝白；点击切换到清新绿">◐</button><button id="auth-logout" class="icon-btn" type="button" title="退出登录">⇥</button></div>
         </div>
       </aside>
       <main class="main">
@@ -38,7 +38,7 @@
             <form id="composer" class="composer">
               <div class="composer-box">
                 <div id="pending-attachments" class="source-row" aria-label="本次上传文件" hidden></div>
-                <textarea id="input" class="composer-input" rows="1" placeholder="给 AgentLoop 一个任务……（⌘/Ctrl + Enter 发送，Enter 换行）"></textarea>
+                <textarea id="input" class="composer-input" rows="1" placeholder="给玄武一个任务……（⌘/Ctrl + Enter 发送，Enter 换行）"></textarea>
                 <div class="composer-tools"><div class="composer-bar"><input id="attachment" class="hidden" type="file" accept=".txt,.md,.csv,.json,.html,.htm,.pdf,.doc,.docx,.xlsx,.pptx" multiple /><button id="upload-file" type="button" class="dir-picker-btn" title="上传文件" aria-label="上传文件">▤ 上传文件</button><label class="chip">模型<select id="model-select" required><option value="">请选择模型</option></select></label><span class="composer-hint">⌘/Ctrl + Enter 发送 · Enter 换行</span><span id="conversation-id" class="conversation-id"></span><span class="composer-spacer"></span><button id="submit" class="composer-action" type="button" aria-label="发送任务" title="发送任务">↑</button></div></div>
               </div>
             </form>

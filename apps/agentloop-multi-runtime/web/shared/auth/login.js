@@ -8,7 +8,7 @@ configureMode(registering);
 $("auth-form").addEventListener("submit", (event) => { event.preventDefault(); void authenticate(); });
 
 function configureMode(isRegistering) {
-  document.title = isRegistering ? "创建 AgentLoop 账号" : "登录 AgentLoop";
+  document.title = isRegistering ? "创建玄武账号 · AgentLoop" : "登录玄武 · AgentLoop";
   $("auth-form").dataset.mode = isRegistering ? "register" : "login";
   $("auth-title").textContent = isRegistering ? "创建账号" : "欢迎回来";
   $("auth-subtitle").textContent = isRegistering ? "创建后会自动建立你的个人工作区。" : "登录后继续使用你的工作区。";

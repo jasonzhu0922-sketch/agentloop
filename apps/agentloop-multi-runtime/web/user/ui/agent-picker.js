@@ -1,7 +1,7 @@
 const glyph = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4Z"/><path d="m20 2 .5 1.5L22 4l-1.5.5L20 6l-.5-1.5L18 4l1.5-.5Z"/></svg>';
 const chevron = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="m7 7 3-3 3 3m-6 6 3 3 3-3"/></svg>';
 const check = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m5 10 3 3 7-7"/></svg>';
-function theme(id) { let hash = 0; for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) >>> 0; return ["violet", "teal", "ochre", "blue"][hash % 4]; }
+function theme(id) { let hash = 0; for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) >>> 0; return ["blue", "teal", "sky", "slate"][hash % 4]; }
 function avatar(agent, large = false) {
   const node = document.createElement("span"); node.className = `agent-mark ${theme(agent.agentId)}${large ? " large" : ""}`;
   if (agent.agentId === "general-agent") node.innerHTML = glyph;

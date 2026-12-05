@@ -99,9 +99,12 @@ queueMicrotask(() => void bootstrapAuthenticatedApp().catch(error => { setStatus
 document.querySelectorAll("[data-suggest]").forEach((button) => button.addEventListener("click", () => { $("input").value = button.dataset.suggest || ""; autoResizeComposerInput($("input")); $("input").focus(); }));
 const themeButton = $("theme-toggle");
 const themeKey = 'agentloop.multi-runtime.theme.v1';
-const themes = [{ id: 'light', label: '明亮' }, { id: 'dark', label: '深色' }, { id: 'purple', label: '智慧紫' }];
+const themes = [{ id: 'light', label: '蓝白' }, { id: 'green', label: '清新绿' }, { id: 'dark', label: '深色' }];
 let themeIndex = themes.findIndex(theme => theme.id === localStorage.getItem(themeKey));
-if (themeIndex < 0) themeIndex = themes.findIndex(theme => theme.id === 'purple');
+if (themeIndex < 0) {
+  themeIndex = 0;
+  localStorage.setItem(themeKey, 'light'); // Retire persisted purple themes as well as the old default.
+}
 function applyTheme() {
   const current = themes[themeIndex];
   const next = themes[(themeIndex + 1) % themes.length];
@@ -1266,7 +1269,14 @@ function render() {
   const orderedSessions = sortSessions(conversationState.sessions.filter(item => (item.agentId || "general-agent") === selectedAgentId));
   const visibleSessions = orderedSessions.slice(0, conversationState.visibleLimit);
   const canLoadMoreConversations = conversationState.hasMore || orderedSessions.length > visibleSessions.length;
-  $("sessions").innerHTML = visibleSessions.map((item) => `<div class="session-wrap"><button type="button" class="session ${item.id === conversationState.activeId ? "active" : ""}" data-session="${item.id}"><span class="session-dot"></span><span class="session-body"><span class="session-title">${escapeHtml(item.title)}</span><span class="session-time">${conversationTurnLabel(item)}</span></span></button><button type="button" class="session-delete" data-delete-session="${item.id}" aria-label="删除会话">×</button></div>`).join("") + (canLoadMoreConversations ? `<button id="load-more-conversations" class="sessions-more" type="button" ${conversationState.loadingMore ? "disabled" : ""}>${conversationState.loadingMore ? "加载中…" : "加载更多对话"}</button>` : "");
+  $("sessions").innerHTML = visibleSessions.map(item => {
+    const active = item.id === conversationState.activeId, latestUser = (item.messages || []).findLast(message => message.role === "user");
+    const preview = latestUser?.text?.trim().replace(/\s+/g, " ").slice(0, 100) || conversationTurnLabel(item);
+    const updatedAt = finiteNumber(item.updatedAt, 0) || finiteNumber(item.createdAt, 0);
+    const date = updatedAt ? new Date(updatedAt) : undefined, today = new Date();
+    const time = date ? date.toDateString() === today.toDateString() ? date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false }) : date.toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" }) : "";
+    return `<div class="session-wrap${active ? " is-active" : ""}"><button type="button" class="session${active ? " active" : ""}" data-session="${escapeHtml(item.id)}" ${active ? 'aria-current="true"' : ""} title="${escapeHtml(item.title)}"><span class="session-icon" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4.5 3.5h11a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H8l-4.5 3v-3a2 2 0 0 1-1-1.8V5.5a2 2 0 0 1 2-2Z"/><path d="M6.5 7.5h7M6.5 10.5h4.5" stroke-linecap="round"/></svg></span><span class="session-body"><span class="session-top"><span class="session-title">${escapeHtml(item.title)}</span><span class="session-date">${escapeHtml(time)}</span></span><span class="session-preview">${escapeHtml(preview)}</span></span></button><button type="button" class="session-delete" data-delete-session="${escapeHtml(item.id)}" aria-label="删除会话" title="删除会话"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M4 5.5h12M8 3.5h4M6 5.5l.6 11h6.8l.6-11M8.5 8.5v5M11.5 8.5v5" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>`;
+  }).join("") + (canLoadMoreConversations ? `<button id="load-more-conversations" class="sessions-more" type="button" ${conversationState.loadingMore ? "disabled" : ""}>${conversationState.loadingMore ? "加载中…" : "加载更多对话"}</button>` : "");
   document.querySelectorAll("[data-session]").forEach((button) => button.addEventListener("click", () => void selectConversation(button.dataset.session)));
   $("load-more-conversations")?.addEventListener("click", () => {
     if (conversationState.hasMore) void loadConversationPage(false);
@@ -1395,6 +1405,7 @@ async function deleteConversation(conversationId) {
   const recoveryOnly = conversation.historySource === "browser_recovery";
   if (runState.activeByConversation.has(conversationId) || (!recoveryOnly && (conversation.messages || []).some((message) => message.role === "assistant" && message.status === "running"))) {
     setStatus("会话仍有运行中的任务，请先停止后再删除", "error");
+    showToast("会话仍在执行，请先停止任务后再删除。", "error");
     return;
   }
   const hasRouterConversation = !recoveryOnly && (Number(conversation.runCount || 0) > 0 || (conversation.messages || []).some((message) => typeof message.assignmentId === "string"));
@@ -1413,8 +1424,11 @@ async function deleteConversation(conversationId) {
     if (conversationState.activeId === conversationId) conversationState.activeId = conversationState.sessions[0]?.id ?? newConversation().id;
     saveSessions();
     setStatus(recoveryOnly ? "已从本机恢复缓存移除；原 Router 数据库中的历史未被删除" : "会话已删除", "ok");
+    showToast(recoveryOnly ? "已移除本机恢复缓存，原历史仍保留。" : "会话已删除");
   } catch (error) {
-    setStatus(`删除会话失败：${error instanceof Error ? error.message : String(error)}`, "error");
+    const reason = error instanceof Error ? error.message : String(error);
+    const message = reason === "conversation_active_runs_prevent_delete" ? "会话仍在执行或等待状态确认，请稍后再试。" : `删除会话失败：${reason}`;
+    setStatus(message, "error"); showToast(message, "error");
   } finally {
     runState.deletingConversationIds.delete(conversationId);
     render();
@@ -1430,7 +1444,7 @@ function selectedAssistantMessage(conversation, messages = conversation?.message
 function conversationTurnLabel(conversation) {
   if (conversation.messages?.length) return `${Math.ceil(conversation.messages.length / 2)} 轮`;
   if (finiteNumber(conversation.runCount, 0) > 0) return `${conversation.runCount} 轮`;
-  return "空会话";
+  return "开始一个新话题";
 }
 
 function renderMessage(message) {

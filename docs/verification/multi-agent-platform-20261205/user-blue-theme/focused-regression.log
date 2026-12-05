@@ -1,0 +1,24 @@
+✔ Agent workspace with 0 authorized choices keeps selection explicit and histories isolated (1740.041625ms)
+✔ Agent workspace with 1 authorized choices keeps selection explicit and histories isolated (1307.874916ms)
+✔ Agent workspace with 3 authorized choices keeps selection explicit and histories isolated (1264.290583ms)
+✔ platform JSON survives nested persistence and immutable Release rejects drift (21.082958ms)
+✔ admin operations reports live admission health and unknown stale capacity without treating SQL ready as liveness (14.245167ms)
+✔ Agent/Release/domain/model capacity selection and durable endpoint survive deployment changes (14.043791ms)
+✔ session Release persists after activate/rollback; permission revocation blocks existing bindings (10.031208ms)
+✔ unknown dispatch is retried with original instance and key after lease expiry (10.011084ms)
+✔ administrator grant and drain operations are authorized, audited, and survive bootstrap (11.439584ms)
+✔ cloud Web boots and dispatches to terminal reply (2598.965167ms)
+✔ cloud Web boots and dispatches to terminal reply when draft storage is full (1757.0485ms)
+✔ trusted directory CLI persists unpublished business Agents idempotently without granting execution access (3285.276ms)
+✔ account authority and Router admin support users without exposing credentials; disable/revoke persist and deny subsequent access (628.048167ms)
+✔ admin user browser creates, searches, edits, grants, disables and re-enables through real Router and account service (4726.36575ms)
+✔ model console follows the model-centric editor through real account/Router persistence and blocks obsolete local writes (2149.227875ms)
+✔ login/register and user workspace render blue and white; legacy purple preferences migrate and fresh green selection persists (3786.486708ms)
+ℹ tests 16
+ℹ suites 0
+ℹ pass 16
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 7979.119792

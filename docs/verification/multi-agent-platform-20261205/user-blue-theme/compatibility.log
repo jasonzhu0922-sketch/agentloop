@@ -1,0 +1,15 @@
+✔ audience entrypoints reject user/service credential substitution before mutations (72.723584ms)
+✔ canonical and legacy Web URLs serve the same owned assets without exposing server modules (13.097833ms)
+✔ Web dependency graph keeps user, admin and shared ownership separate (8.184416ms)
+✔ launcher preserves existing default Host data and isolates all files under an explicit root (1.096166ms)
+✔ Redis startup requires explicit history configuration without silently switching backend (0.298125ms)
+✔ local Hosts and Web never inherit account administration or Router PG credentials from process or env files (0.594208ms)
+✔ central model catalog keeps bootstrap provider credentials on Router only (0.072084ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 462.373875

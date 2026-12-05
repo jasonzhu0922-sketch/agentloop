@@ -50,6 +50,10 @@ export function createWebServer({ routerUpstreamUrl = routerUrl, desktopUpdateDi
     // SSE/recovery implementation alive after the Router has been restarted.
     response.setHeader("cache-control", "no-store");
     const pathname = new URL(request.url ?? "/", "http://web.local").pathname;
+    if (pathname === "/admin/releases") {
+      const agent = new URL(request.url, "http://web.local").searchParams.get("agent");
+      response.writeHead(302, { location: "/admin/agents" + (agent ? "?agent=" + encodeURIComponent(agent) : "") }); response.end(); return;
+    }
     if (platformModelCatalog && ["/cloud-models", "/cloud-models/"].includes(pathname)) {
       response.writeHead(302, { location: "/admin/models" }); response.end(); return;
     }

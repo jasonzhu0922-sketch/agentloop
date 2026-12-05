@@ -42,13 +42,16 @@ async function fixture() {
   const models = new ModelCatalogService(control, registry, Buffer.alloc(32, 7));
   await models.seed({defaultProvider:"synthetic",defaultModelKey:"initial",providers:{synthetic:{kind:"openai-compatible",baseUrl:"https://synthetic.invalid/v1",defaultModel:"initial",apiKeyEnv:"SYNTHETIC_KEY"}},models:{initial:{providerKey:"synthetic",providerModel:"initial",displayName:"初始合成模型"}}}, {SYNTHETIC_KEY:"synthetic-original-key"});
   const router = createRouterHttpServer({ submit: async () => { throw Error("unexpected submit"); }, assignment: async () => undefined }, { identity,
-    platformAdmin: (principal, method, path, body, authorization) => platformAdminRequest(registry, principal, [admin.principal], method, path, body, undefined, { client, authorization }, () => store.adminOperations(), models) });
+    platformAdmin: (principal, method, path, body, authorization) => platformAdminRequest(registry, principal, [admin.principal], method, path, body, async (agentId, releaseId) => {
+      for (const deployment of await registry.list<import("../src/platform/contracts.ts").AgentDeployment>("deployment")) if (deployment.agentId === agentId && deployment.releaseId === releaseId && await store.deploymentReady(deployment.runtimeId)) return true;
+      return false;
+    }, { client, authorization }, () => store.adminOperations(), models) });
   const routerUrl = await listen(router);
   async function request(path: string, body?: unknown, token = admin.token) {
     return fetch(routerUrl + "/v1/platform/admin" + path, { headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }) });
   }
-  return { root, db, control, users, local, admin, ordinary, password, serviceToken, accountUrl, routerUrl, client, registry, models, request,
+  return { root, db, control, users, local, admin, ordinary, password, serviceToken, accountUrl, routerUrl, client, registry, store, models, request,
     async close() { await close(router); await close(account); await db.close(); await control.close(); await rm(root, { recursive: true, force: true }); } };
 }
 
@@ -118,6 +121,12 @@ test("account authority and Router admin support users without exposing credenti
 const chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 test("admin user browser creates, searches, edits, grants, disables and re-enables through real Router and account service", { skip: !existsSync(chrome) }, async t => {
   const f = await fixture(); t.after(() => f.close());
+  const initialRelease = await f.registry.release("third", "r1");
+  await f.registry.registerRelease({ ...initialRelease, releaseId: "r2" });
+  const initialDeployment = (await f.registry.list<import("../src/platform/contracts.ts").AgentDeployment>("deployment"))[0];
+  await f.registry.registerDeployment({ ...initialDeployment, runtimeId: "host-r2", releaseId: "r2", endpoint: "http://host-r2.invalid" });
+  await f.store.seedRuntimes([{ id: "host-r2", endpoint: "http://host-r2.invalid", profile: "general", capabilities: [], status: "ready", maxConcurrentRuns: 4, activeRunCount: 0 }]);
+  await f.store.heartbeat({ runtimeId: "host-r2", status: "ready", activeRunCount: 0, queuedRunCount: 0, maxConcurrentRuns: 4, observedAt: Date.now() });
   const web = createWebServer({ routerUpstreamUrl: f.routerUrl }); const url = await listen(web); t.after(() => close(web));
   const browser = await chromium.launch({ executablePath: chrome, headless: true }); t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }), errors: string[] = [];
@@ -155,13 +164,25 @@ test("admin user browser creates, searches, edits, grants, disables and re-enabl
   await page.getByRole("link", { name: "Agent 管理", exact: true }).click();
   await page.locator("#agents").waitFor(); await page.screenshot({ path: "/tmp/platform-console-agents-20261205.png", fullPage: true });
   await page.getByRole("button", { name: "详情", exact: true }).first().click();
-  await page.locator("#detail-dialog").waitFor();
+  await page.locator("#agent-dialog").waitFor();
+  await page.getByRole("heading", { name: "运行配置", exact: true }).waitFor();
+  assert.equal(await page.getByRole("link", { name: "Release 管理", exact: true }).count(), 0);
+  await page.locator("#agent-dialog [data-release-detail]").first().click(); await page.getByRole("heading", { name: "部署版本详情", exact: true }).waitFor();
   await page.locator("#detail-dialog [data-close]").click();
+  await page.locator('#agent-dialog [data-release]').filter({hasText:"切换到此版本"}).click();
+  await page.locator("#confirm-action").click();
+  await page.waitForFunction(() => document.querySelector('#agent-dialog .details-grid')?.textContent?.includes('r2'));
+  assert.equal((await f.registry.get<{releaseId:string}>("active", "third"))?.releaseId, "r2");
+  await page.locator('#agent-dialog [data-release]').filter({hasText:"切换到此版本"}).click(); await page.locator("#confirm-action").click();
+  await page.waitForFunction(() => document.querySelector('#agent-dialog .details-grid')?.textContent?.includes('r1'));
+  assert.equal((await f.registry.get<{releaseId:string}>("active", "third"))?.releaseId, "r1");
+  await page.locator("#agent-dialog [data-close]").click();
   await page.getByRole("link", { name: "Runtime 实例", exact: true }).click(); await page.locator("#runtime-rows").waitFor();
-  await page.getByRole("button", { name: "调度设置", exact: true }).click(); await page.locator("#runtime-state").selectOption("draining");
+  await page.locator('[data-runtime="host"]').click(); await page.locator("#runtime-state").selectOption("draining");
   await page.locator("#form-dialog button[type=submit]").click(); await page.locator("#runtime-rows").getByText("排空中", { exact: true }).waitFor();
   await page.screenshot({ path: "/tmp/platform-console-runtimes-20261205.png", fullPage: true });
-  await page.getByRole("link", { name: "Release 管理", exact: true }).click(); await page.locator("#release-filter").waitFor();
+  await page.goto(url + "/admin/releases?agent=third"); await page.waitForURL("**/admin/agents?agent=third");
+  await page.locator("#agent-dialog").waitFor(); await page.locator("#agent-dialog [data-close]").click();
   await page.getByRole("link", { name: "访问授权", exact: true }).click(); await page.locator("#resource-query").waitFor();
   await page.getByRole("link", { name: "审计日志", exact: true }).click(); await page.locator("#audit").waitFor();
   await page.screenshot({ path: "/tmp/platform-user-management-20261205.png", fullPage: true });

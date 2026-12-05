@@ -52,7 +52,7 @@
 
 ## 管理控制台与助手工作区
 
-- 管理入口 `/platform-admin`（概览）、`/admin/users`、`/admin/administrators`、`/admin/models`、`/admin/agents`、`/admin/releases`、`/admin/runtimes`、`/admin/access`、`/admin/audit` 共用 console 外壳。用户端不包含管理入口。原 platform-admin/users 资源 URL 仅作为兼容入口导入 console。
+- 管理入口 `/platform-admin`（概览）、`/admin/users`、`/admin/administrators`、`/admin/models`、`/admin/agents`、`/admin/runtimes`、`/admin/access`、`/admin/audit` 共用 console 外壳。用户端不包含管理入口。原 platform-admin/users 资源 URL 仅作为兼容入口导入 console。
 - `console.js` 负责后台装配、HTTP、身份、错误、弹窗和页面动作；`console-views.js` 负责受转义的数据视图；`console-users.js` 负责分页、状态筛选、用户抽屉及账号操作；`console-ui.js` 提供纯显示函数。用户端不导入这些模块。
 - 后台运行容量从 `ControlPlaneStore.adminOperations()` 投影，与调度使用同一进程心跳；过期心跳显示离线，未知容量不伪造为零。账号统计与状态筛选由统一账号服务提供。
 - `web/user/ui/agent-picker.js` 仅接收后端授权目录，不知道业务工具或 Release。单助手显示安静的工作区标识，多助手提供搜索选择面板和移动入口；切换保留各助手草稿、会话与产物归属。空授权禁用提交，不提供客户端绕过。
@@ -64,3 +64,11 @@
 `model-catalog-service.ts` 负责目录校验、CAS、当前密钥引用及审计；`router-model-catalog.ts` 负责服务身份读取、原生 Registry 适配和 Run 首次模型调用的持久版本记录。既有 Registry 仍执行模型请求，未实现第二套模型适配器。Prompt 布局保持 Runtime 所有，不作为模型编辑字段。
 
 新 Host 只拿到其注册 Release 所固定目录版本和模型白名单需要的凭据。`agentloop.hostModelConfiguration/v1` 是独立的新 wire 协议；现有目录摘要仅增加可选 `isDefault`，旧 Host 仍保持原选择行为。生产部署应通过 TLS 或受信任私网保护内部链路，Router 密钥文件单独挂载，禁止提供给 Host。局部关闭中央开关只适用于仍有旧部署配置的兼容环境；固定中央版本的业务 Release 不能假装回退为其他配置。
+
+## 目录注册和运行配置的管理入口
+
+目录预注册使用受信任命令 `scripts/register-platform.ts`；公开业务元数据示例在 `examples/business-agent-directory`。仅登记 Agent 不会激活/授权或创建运行实例。用户端只能看到已启用且当前获得授权的业务 Agent。
+
+不再提供一级 Release 管理导航。运行版本、依赖和切换操作归属 Agent 详情，`console.js` 的 Agent 弹窗使用已有 `releasesTable` 展示原不可变配置；`/admin/releases?agent=...` 保留地址跳转兼容。内部版本和绑定协议不变。
+
+用户品牌使用“玄武 · AgentLoop”与现有绿色小乌龟图像；用户 CSS 语义变量提供默认蓝白、可选清新绿与深色。旧紫色偏好迁移只影响主题键，不清理账号、会话、草稿或历史。

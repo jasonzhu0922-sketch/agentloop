@@ -1,0 +1,17 @@
+{
+  "registered": [
+    {
+      "agentId": "hr-agent",
+      "displayName": "HR Agent"
+    },
+    {
+      "agentId": "report-agent",
+      "displayName": "Report Agent"
+    }
+  ],
+  "releases": 0,
+  "deployments": 0,
+  "activations": 0,
+  "grants": 0,
+  "requiresRefreshOnly": true
+}
