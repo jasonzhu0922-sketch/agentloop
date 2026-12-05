@@ -1,0 +1,89 @@
+{
+  "date": "2026-12-05",
+  "scope": "initial local administrator, account password reset, independent local PostgreSQL storage",
+  "productionDeployed": false,
+  "localServices": {
+    "account": "127.0.0.1:8795",
+    "router": "127.0.0.1:8788",
+    "web": "127.0.0.1:5174",
+    "runtimeHostsStarted": false
+  },
+  "postgres": {
+    "host": "127.0.0.1",
+    "port": 5432,
+    "accounts": {
+      "database": "agentloop_accounts",
+      "role": "agentloop_accounts_app",
+      "tables": 7
+    },
+    "platform": {
+      "database": "agentloop_platform",
+      "role": "agentloop_platform_app",
+      "tables": 22
+    },
+    "rolesCrossDatabaseConnectDenied": true,
+    "accountsSnapshotMigratedAndVerified": true,
+    "oldSqlitePreserved": true,
+    "legacyRouterBusinessRowsImported": false
+  },
+  "identity": {
+    "initialAdministratorCreated": true,
+    "initialAdministratorLoginVerified": true,
+    "requestedExistingUserFound": true,
+    "requestedUserPasswordResetThroughAdminAPI": true,
+    "requestedUserOldSessionsRevoked": true,
+    "requestedUserNewPasswordLoginVerified": true,
+    "requestedUserDeniedAdminAPI": true,
+    "credentialFilesIgnoredAnd0600": true
+  },
+  "browser": {
+    "realLocalPostgres": true,
+    "adminUserManagementLoaded": true,
+    "platformAdminHTTP": 200,
+    "ordinaryFrontendHTTP": 200,
+    "ordinaryAdminHTTP": 403,
+    "pageErrors": [],
+    "publicScreenshotOfRealUsersSaved": false
+  },
+  "verification": {
+    "postgresMigration": {
+      "passed": 4,
+      "skipped": 0,
+      "sourceSchemas": [
+        "v1",
+        "v2",
+        "v3-disabled-state-and-audit"
+      ]
+    },
+    "passwordResetAPIAndBrowser": {
+      "passed": 2
+    },
+    "identity": {
+      "passed": 7
+    },
+    "desktop": {
+      "passed": 229
+    },
+    "localCompatibility": {
+      "passed": 8
+    },
+    "localEnvironmentAndPaths": {
+      "passed": 3
+    },
+    "launcherSourceContracts": {
+      "passed": 2
+    },
+    "monorepoBuild": "passed",
+    "typechecks": [
+      "account-service",
+      "multi-runtime"
+    ]
+  },
+  "limits": [
+    "No business Runtime started",
+    "No old Router business history migration",
+    "Full Multi Runtime suite not rerun after password reset; earlier baseline failures remain",
+    "No production changes",
+    "After PG accepted writes old SQLite is not a safe rollback target"
+  ]
+}

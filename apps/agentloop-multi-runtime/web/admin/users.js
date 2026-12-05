@@ -51,6 +51,7 @@ function domains() {
 }
 function selectUser(user) {
   selected = user; $("selected-user").textContent = `${user.email} · ${user.tenantId} / ${user.userId}`;
+  $("save-password").disabled = false;
   $("display-name").value = user.displayName; $("save-profile").disabled = false; $("save-grant").disabled = false;
   const grants = snapshot.grants.filter(g => g.userId === user.userId && g.tenantId === user.tenantId);
   $("grants").textContent = grants.length ? grants.map(g => `${g.agentId} · ${g.storageDomainId} · ${g.enabled ? "允许" : "已撤销"} · Skill: ${(g.skillNames || []).join(", ") || "无"}`).join("\n") : "尚无 Agent 授权。";
@@ -78,6 +79,11 @@ $("create-user").onsubmit = event => { event.preventDefault(); void run(async ()
 $("profile").onsubmit = event => { event.preventDefault(); if (!selected) return; void run(async () => {
   await api(`/users/${encodeURIComponent(selected.userId)}`, { displayName: $("display-name").value }); selected = { ...selected, displayName: $("display-name").value }; await refresh();
 }); };
+$("reset-password").onsubmit = event => { event.preventDefault(); if (!selected) return;
+  if (!confirm(`重置 ${selected.email} 的密码并撤销全部登录会话？`)) return;
+  const password = $("new-password").value; $("new-password").value = "";
+  void run(async () => { await api(`/users/${encodeURIComponent(selected.userId)}/reset-password`, { password }); await refresh(); });
+};
 $("grant-user").onsubmit = event => { event.preventDefault(); if (!selected) return; void run(async () => {
   await api("/grant", { userId: selected.userId, tenantId: selected.tenantId, agentId: $("grant-agent").value, storageDomainId: $("grant-domain").value,
     skillNames: $("grant-skills").value.split(",").map(s => s.trim()).filter(Boolean), enabled: $("grant-enabled").checked }); await refresh();

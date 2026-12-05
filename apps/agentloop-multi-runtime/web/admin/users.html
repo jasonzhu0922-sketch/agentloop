@@ -17,6 +17,7 @@
   </section>
   <section><h2>用户资料与 Agent 授权</h2><p id="selected-user">从账号列表选择用户。</p>
     <form id="profile"><label>姓名 <input id="display-name" minlength="2" maxlength="40" required></label><button id="save-profile" disabled>保存资料</button></form>
+    <form id="reset-password"><label>新密码 <input id="new-password" type="password" minlength="12" maxlength="256" autocomplete="new-password" required></label><button id="save-password" disabled>重置密码并退出全部会话</button></form>
     <div id="grants"></div>
     <form id="grant-user"><label>Agent <select id="grant-agent" required></select></label><label>存储域 <select id="grant-domain" required></select></label>
       <label>Skill 名称（逗号分隔）<input id="grant-skills" placeholder="空值表示无业务 Skill"></label>

@@ -80,13 +80,19 @@ ACCOUNT_SERVICE_DATABASE_DRIVER=postgres npm run migrate:postgres --workspace ag
 
 ## 平台用户管理
 
-Multi Runtime 管理端 `/admin/users` 经 Router 调用本服务。`GET/POST /v1/admin/users` 提供分页查询和创建账号，`POST /v1/admin/users/:userId` 编辑姓名/启停，`POST /v1/admin/users/:userId/revoke-sessions` 撤销该账号全部会话，`GET /v1/admin/users/audit` 返回有界操作审计。
+Multi Runtime 管理端 `/admin/users` 经 Router 调用本服务。`GET/POST /v1/admin/users` 提供分页查询和创建账号，`POST /v1/admin/users/:userId` 编辑姓名/启停，`POST /v1/admin/users/:userId/revoke-sessions` 撤销该账号全部会话，`POST /v1/admin/users/:userId/reset-password` 管理员设置新密码并撤销旧会话，`GET /v1/admin/users/audit` 返回有界操作审计。
 
 这些接口同时要求服务凭据（`x-agentloop-account-service-token`）和当前管理员 Bearer，会在账号服务重新认证和授权。管理员创建账号不签发新用户 Token；列表不包含密码、哈希或 Token。配置中的平台管理员不可停用。账号的 Agent/Skill/存储域授权由 Router 平台管理，账号服务不复制业务授权。
 
 `ac_user_states` 和 `ac_user_audit` 为账号服务独占的新增表，旧用户没有状态记录时保持启用；不改共享历史身份表定义，不迁移或删除旧数据。停用事务会保存状态、撤销全部会话和审计；登录和每次身份验证检查当前状态。Router 还通过服务端 `/v1/internal/subjects/authorize` 在 Host 模块/执行授权时重新核对账号，账号服务不可用时拒绝继续授权。已经发出的外部调用不会被追溯撤销。
 
-新版本启动会幂等创建新增空表；未设置服务凭据时管理接口不可用，但账号状态检查仍生效。数据库备份必须包含两个新表。SQLite→PG 工具同时保留状态和审计，旧四/五表快照仍兼容。**存在停用用户后不能直接回退到不支持状态检查的旧账号服务版本**；否则旧版本会绕过禁用状态。应保留支持状态检查的账号服务，仅回退 Router/Web 或 Agent Release。没有提供账号删除、密码重置或邮箱变更接口。
+新版本启动会幂等创建新增空表；未设置服务凭据时管理接口不可用，但账号状态检查仍生效。数据库备份必须包含两个新表。SQLite→PG 工具同时保留状态和审计，旧四/五表快照仍兼容。**存在停用用户后不能直接回退到不支持状态检查的旧账号服务版本**；否则旧版本会绕过禁用状态。应保留支持状态检查的账号服务，仅回退 Router/Web 或 Agent Release。没有提供账号删除、用户自助找回密码或邮箱变更接口。管理员重置沿用统一密码校验/scrypt；哈希更新、旧会话撤销和审计在同一事务提交。
+
+## 本机独立 PostgreSQL 库
+
+当前开发配置将统一账号切换到 `127.0.0.1:5432/agentloop_accounts`，平台控制面使用独立的 `agentloop_platform`。两者有独立的非超级用户应用角色，撤销 PUBLIC 数据库连接权限并验证相互不能连接。连接串只保存在各自 Git ignore 的 `.env`，不得复制到 Web 或业务 Host。
+
+账号从一致 SQLite 快照逐字段验证迁移，旧 SQLite 和配置备份保留在本机 `data/migration-backups/`；启用 PG 后的新密码、账号和会话以 PG 为准，禁止直接切回旧快照。平台库只初始化 Router schema；旧业务执行/历史数据没有自动导入。管理界面本身不保存第二份用户数据库。
 
 本批只完成源码及本机隔离验收，没有指定或部署真实云域名。测试：
 

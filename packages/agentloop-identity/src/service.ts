@@ -165,6 +165,19 @@ export class IdentityService {
     await this.database.prepare("DELETE FROM mr_identity_sessions WHERE token_hash = ?").run(hashToken(match[1]));
   }
 
+  /** Trusted account administration only; revokes every old session in the same transaction. */
+  async resetPassword(userId: string, passwordInput: unknown, onReset?: () => Promise<void>): Promise<void> {
+    await this.ready();
+    const passwordHash = await hashPassword(validatePassword(passwordInput));
+    await this.database.transaction(async () => {
+      const user = await this.database.prepare(`SELECT id FROM mr_identity_users WHERE id = ?${this.database.dialect === "postgres" ? " FOR UPDATE" : ""}`).get(userId);
+      if (!user) throw new IdentityError(404, "user_not_found");
+      await this.database.prepare("UPDATE mr_identity_users SET password_hash = ? WHERE id = ?").run(passwordHash, userId);
+      await this.database.prepare("DELETE FROM mr_identity_sessions WHERE user_id = ?").run(userId);
+      await onReset?.();
+    });
+  }
+
   private async issueSession(principal: Principal): Promise<IdentitySession> {
     const token = randomBytes(SESSION_TOKEN_BYTES).toString("base64url");
     const now = Date.now();

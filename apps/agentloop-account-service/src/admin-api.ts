@@ -8,7 +8,7 @@ export interface AccountAdministration {
   readonly serviceToken: string;
   readonly administrators: readonly Pick<Principal, "tenantId" | "userId">[];
 }
-type Identity = Pick<IdentityService, "authenticate" | "createAccount">;
+type Identity = Pick<IdentityService, "authenticate" | "createAccount" | "resetPassword">;
 
 /** Management requires BOTH the trusted Router service identity and a current administrator session. */
 export async function accountAdminRequest(request: IncomingMessage, identity: Identity, options?: AccountAdministration) {
@@ -35,8 +35,12 @@ export async function accountAdminRequest(request: IncomingMessage, identity: Id
     const body = await readBody(request, ["email", "password", "displayName"]);
     return { status: 201, body: await options.users.create(identity, principal, body) };
   }
-  const target = url.pathname.match(/^\/v1\/admin\/users\/([A-Za-z0-9_-]{1,200})(\/revoke-sessions)?$/);
+  const target = url.pathname.match(/^\/v1\/admin\/users\/([A-Za-z0-9_-]{1,200})(\/revoke-sessions|\/reset-password)?$/);
   if (target && request.method === "POST") {
+    if (target[2] === "/reset-password") {
+      const body = await readBody(request, ["password"]);
+      return { status: 200, body: await options.users.resetPassword(identity, principal, target[1], body.password) };
+    }
     const body = await readBody(request, target[2] ? [] : ["enabled", "displayName"]);
     if (!target[2] && !Object.keys(body).length) throw new IdentityError(400, "user_update_required");
     return { status: 200, body: target[2]

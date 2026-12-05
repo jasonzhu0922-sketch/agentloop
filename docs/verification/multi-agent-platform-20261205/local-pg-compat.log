@@ -1,0 +1,16 @@
+✔ audience entrypoints reject user/service credential substitution before mutations (109.465292ms)
+✔ canonical and legacy Web URLs serve the same owned assets without exposing server modules (27.407833ms)
+✔ Web dependency graph keeps user, admin and shared ownership separate (10.721625ms)
+✔ cloud Web boots, uploads through Router, dispatches and renders a terminal reply without device requests (1724.022666ms)
+✔ Router HTTP and Desktop client use one independent account authority (123.254125ms)
+✔ local Hosts and Web never inherit account administration or Router PG credentials from process or env files (1.254459ms)
+✔ account authority and Router admin support users without exposing credentials; disable/revoke persist and deny subsequent access (488.140875ms)
+✔ admin user browser creates, searches, edits, grants, disables and re-enables through real Router and account service (1623.308834ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 8
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2636.248375

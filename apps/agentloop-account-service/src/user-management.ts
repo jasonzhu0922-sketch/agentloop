@@ -90,6 +90,11 @@ export class AccountUserManagement {
     return { revoked: true };
   }
 
+  async resetPassword(identity: Pick<IdentityService, "resetPassword">, actor: Principal, userId: string, password: unknown) {
+    await identity.resetPassword(userId, password, () => this.audit(actor, userId, "user.password.reset"));
+    return { reset: true };
+  }
+
   async auditEntries(limit = 100) {
     return this.database.prepare("SELECT id, actor_user_id, actor_tenant_id, target_user_id, action, created_at FROM ac_user_audit ORDER BY created_at DESC, id LIMIT ?").all(limit);
   }

@@ -91,7 +91,14 @@ test("account authority and Router admin support users without exposing credenti
   assert.deepEqual((await moduleRequest() as { skillNames: string[] }).skillNames, ["fixture"]);
   assert.equal((await f.request(`/users/${userId}/revoke-sessions`, {})).status, 200);
   await assert.rejects(f.local.authenticate(`Bearer ${relogin.token}`));
-  const audits = await (await f.request("/users/audit")).json(); assert.deepEqual(new Set(audits.audit.map((a: any) => a.action)), new Set(["user.create", "user.profile.update", "user.disable", "user.enable", "user.sessions.revoke"]));
+  const resetSession = await f.local.login("created@example.test", f.password);
+  assert.equal((await f.request(`/users/${userId}/reset-password`, { password: "short" })).status, 400);
+  assert.equal((await f.request(`/users/${userId}/reset-password`, { password: "new-synthetic-password-123" }, f.ordinary.token)).status, 403);
+  assert.equal((await f.request(`/users/${userId}/reset-password`, { password: "new-synthetic-password-123" })).status, 200);
+  await assert.rejects(f.local.authenticate(`Bearer ${resetSession.token}`));
+  await assert.rejects(f.local.login("created@example.test", f.password));
+  assert.equal((await f.local.login("created@example.test", "new-synthetic-password-123")).principal.userId, userId);
+  const audits = await (await f.request("/users/audit")).json(); assert.deepEqual(new Set(audits.audit.map((a: any) => a.action)), new Set(["user.create", "user.profile.update", "user.disable", "user.enable", "user.sessions.revoke", "user.password.reset"]));
   assert.deepEqual(await f.control.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'ac_%' OR name LIKE 'mr_identity_%'").all(), [], "Router has no account data tables");
 });
 
@@ -113,6 +120,9 @@ test("admin user browser creates, searches, edits, grants, disables and re-enabl
   await page.locator("#grant-skills").fill("synthetic-skill"); await page.locator("#save-grant").click(); await page.locator("#grants").filter({ hasText: "synthetic-skill" }).waitFor();
   await row.getByRole("button", { name: "停用账号", exact: true }).click(); await row.getByRole("button", { name: "恢复账号", exact: true }).waitFor();
   await row.getByRole("button", { name: "恢复账号", exact: true }).click(); await row.getByRole("button", { name: "停用账号", exact: true }).waitFor();
+  await page.locator("#new-password").fill("browser-reset-password-123"); await page.locator("#save-password").click();
+  await page.locator("#audit").filter({ hasText: "user.password.reset" }).waitFor();
+  assert.equal((await f.local.login("browser-synthetic@example.test", "browser-reset-password-123")).principal.email, "browser-synthetic@example.test");
   assert.equal(await page.locator("#create-password").inputValue(), "");
   await page.screenshot({ path: "/tmp/platform-user-management-20261205.png", fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 }); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);

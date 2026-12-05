@@ -1,0 +1,12 @@
+✔ account database selection never falls back from a configured PostgreSQL authority (1.100458ms)
+✔ real PostgreSQL cutover from v1 preserves identities, hashes and sessions, rolls back failures, and survives restart (267.639875ms)
+✔ real PostgreSQL cutover from v2 preserves identities, hashes and sessions, rolls back failures, and survives restart (214.325875ms)
+✔ real PostgreSQL cutover from v3 preserves identities, hashes and sessions, rolls back failures, and survives restart (247.508792ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1093.616541

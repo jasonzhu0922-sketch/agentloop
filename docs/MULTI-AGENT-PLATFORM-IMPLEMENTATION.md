@@ -151,3 +151,17 @@ P0 完成；P1/P2 通用平台主要源码及合成协议链路已实现；P3 Re
 相关平台/独立 Host/SSE/旧账号消费/Prompt 代理/工作台回归 21/21，Desktop 229/229；根 build 和 identity/account-service/multi-runtime 类型检查通过。完整 Multi Runtime 最终 298 tests：266 pass、31 fail、1 skipped，相对上一结构整理结果无新增失败名称，不宣称全量通过。真实 PG 状态/审计与切换后的禁用语义未执行验证。
 
 结果见 `docs/verification/multi-agent-platform-20261205/user-management-validation.json`、`user-management.png` 及同目录有界测试日志。阶段提交继续保留在功能分支，无推送、上线或生产重启；一次性 QA 服务已停止。原 Report HTML、HR 上传和完整业务容器等未验收事项仍然有效。
+
+## 初始管理员、密码重置与本机 PostgreSQL（2026-12-05）
+
+用户要求初始后台 admin，并说明已有前端账号忘记密码，希望管理库位于本机 PG。已核实本机服务归属与监听，仅操作当前仓库管理器拥有的本地账号服务；创建初始管理员，将可信 tenant/user 加入 Account Service 和 Router 私有配置。随机初始密码/重置密码仅保存 Git ignore 的 0600 文件，不写日志或实施记录；没有覆盖既有账号密码以创建 admin。
+
+补充管理员 `reset-password` 用例、UI 和共享 identity.resetPassword：新密码沿既有校验/scrypt，在事务内保存哈希、撤销旧会话和记录无密码审计。请求必须同时通过 Router 与账号服务管理员校验。用户指定的既有账号经精确邮箱匹配后重置，新密码登录通过，旧会话撤销；保留原 user/tenant 和业务归属，不重新注册。管理员登录及普通用户不能进入管理 API 已验证。
+
+本机 PostgreSQL 16（127.0.0.1:5432）建立独立 `agentloop_accounts` 和 `agentloop_platform` 库，使用非超级用户独立角色，撤销 PUBLIC 连接权限，相互连接实际返回权限拒绝。账号一致快照迁移到 PG，逐字段指纹验证两次，源 SQLite/配置备份保留在账号服务的私有 data/migration-backups。只初始化平台 Router schema；没有扫描或迁移旧 Router 的业务历史、Runtime 库和产物。PG 开始写入后不可直接回退旧 SQLite 快照。
+
+配置只修改各角色私有 .env。Role-specific Router PG 配置不会替换 Runtime 存储。发现本机启动器会把同一 .env 提供给 Host，已抽出 `local-service-environment.mjs`：保留 Node env 文件先后及显式环境优先级，在启动 Web/Host 前剥离 ACCOUNT_ADMIN_SERVICE_TOKEN、PLATFORM_ADMIN_SUBJECTS、账号数据库及 Router 专属 SQL 配置；Router 保留所需值。没有将管理凭据交给业务 Host。
+
+真实 PG 回归 4/4：旧 v1/v2 身份库、带禁用状态/审计 v3 均迁移/回滚/重启验证通过。密码重置 API 和真实浏览器 2/2，identity 7/7、Desktop 229/229，相关账号/工作台/受众/环境兼容 8/8，环境/路径 3/3、启动器源码契约 2/2，根 build、账号与 multi-runtime typecheck 通过。全量 Multi Runtime 未因本轮重置再次运行，前文既有失败不视为已解决。
+
+本机账号服务、Router、Web 已启动，真实 Chrome 验证管理用户页、平台注册页、前端账号登录与普通用户管理越权拒绝，pageErrors=[]。没有保存包含真实用户列表的公开截图，没有启动 Report/HR 或 general Runtime，不声称业务验收或生产部署。结果见 `local-pg-validation.json`、`local-real-pg.log`、`password-reset.log`、`local-pg-compat.log`。
