@@ -401,12 +401,15 @@ export class ControlPlaneStore implements ControlPlaneRepository {
       bound_data_policy_json: string | null;
     }>;
     const visibleRows = rows.slice(0, page.limit);
-    const conversations = visibleRows.map((row) => {
+    const conversations = await Promise.all(visibleRows.map(async (row) => {
+      let scope: AgentExecutionScope;
+      try { scope = await this.authorizeConversation(tenantId, ownerUserId, row.conversation_id); } catch (error) { if (error instanceof PlatformError && error.statusCode === 403) return undefined; throw error; }
       const executionLocation = row.bound_data_policy_json === null
         ? undefined
         : executionLocationFromDataPolicy(row.bound_data_policy_json);
       return {
         id: row.conversation_id,
+        agentId: scope.agentId, releaseId: scope.releaseId,
         title: row.title.slice(0, 36),
         createdAt: row.created_at,
         updatedAt: row.updated_at,
@@ -417,10 +420,10 @@ export class ControlPlaneStore implements ControlPlaneRepository {
           : {}),
         ...(executionLocation === undefined ? {} : { executionLocation }),
       };
-    });
+    }));
     const hasMore = rows.length > page.limit;
     return {
-      conversations,
+      conversations: conversations.filter((item): item is NonNullable<typeof item> => item !== undefined),
       hasMore,
       ...(hasMore ? { nextOffset: page.offset + conversations.length } : {}),
     };
@@ -549,6 +552,7 @@ export class ControlPlaneStore implements ControlPlaneRepository {
       await this.database.prepare(`
         DELETE FROM mr_tasks WHERE tenant_id = ? AND owner_user_id = ? AND conversation_id = ?
       `).run(tenantId, ownerUserId, conversationId);
+      await this.database.prepare("DELETE FROM mr_platform_sessions WHERE tenant_id = ? AND owner_user_id = ? AND conversation_id = ?").run(tenantId, ownerUserId, conversationId);
     });
   }
 
@@ -559,6 +563,7 @@ export class ControlPlaneStore implements ControlPlaneRepository {
       await this.expireReservations(now);
       const existing = await this.findTask(task);
       if (existing !== undefined) {
+        assertCloudTask({ executionTarget: JSON.parse(existing.execution_target_json), dataPolicy: JSON.parse(existing.data_policy_json) });
         const prior = await this.database.prepare("SELECT scope_json, request_hash FROM mr_platform_task_bindings WHERE task_id = ?").get<{ scope_json: string; request_hash: string }>(existing.id);
         if (prior) {
           const scope = JSON.parse(prior.scope_json) as AgentExecutionScope;
@@ -733,6 +738,29 @@ export class ControlPlaneStore implements ControlPlaneRepository {
     });
   }
 
+  async authorizeDispatch(envelope: import("../../shared/contracts.ts").RuntimeDispatchEnvelope): Promise<void> {
+    const assignment = await this.authorizeAssignment(envelope.assignmentId, envelope.subject.tenantId, envelope.subject.userId);
+    if (!assignment || !assignment.binding || canonicalJson(assignment.binding) !== canonicalJson(envelope.binding)
+      || assignment.dispatchKey !== envelope.dispatchKey || assignment.conversationId !== envelope.conversationId) throw new PlatformError("dispatch_binding_denied", 403);
+  }
+
+  async authorizeAttachment(assignmentId: string, attachmentId: string): Promise<void> {
+    const row = await this.database.prepare("SELECT t.resource_refs_json FROM mr_tasks t JOIN mr_assignments a ON a.task_id = t.id WHERE a.id = ?").get<{ resource_refs_json: string }>(assignmentId);
+    if (!row || !(JSON.parse(row.resource_refs_json) as PortableResourceRef[]).some(ref => ref.attachmentId === attachmentId)) throw new PlatformError("attachment_binding_denied", 403);
+  }
+
+  async authorizeConversation(tenantId: string, userId: string, conversationId: string, agentId?: string): Promise<AgentExecutionScope> {
+    const row = await this.database.prepare("SELECT scope_json FROM mr_platform_sessions WHERE tenant_id = ? AND owner_user_id = ? AND conversation_id = ?").get<{ scope_json: string }>(tenantId, userId, conversationId);
+    const scope: AgentExecutionScope = row ? JSON.parse(row.scope_json) : LEGACY_GENERAL_SCOPE;
+    if (agentId && scope.agentId !== agentId) throw new PlatformError("conversation_agent_conflict");
+    await this.registry.authorize(tenantId, userId, scope);
+    return scope;
+  }
+
+  async bindUploadSession(tenantId: string, userId: string, conversationId: string, agentId: string): Promise<AgentExecutionScope> {
+    return await this.database.transaction(() => this.sessionScope({ tenantId, ownerUserId: userId, conversationId, agentId, clientMessageId: "upload", input: "upload" }));
+  }
+
   async authorizeAssignment(id: string, tenantId: string, userId: string): Promise<StoredAssignment | undefined> {
     const assignment = await this.assignment(id);
     if (!assignment || assignment.tenantId !== tenantId || assignment.ownerUserId !== userId) return undefined;
@@ -792,13 +820,15 @@ export class ControlPlaneStore implements ControlPlaneRepository {
     const affinityLocation = affinity === undefined ? undefined : executionLocationFromDataPolicy(affinity.data_policy_json);
     const eligibleCandidates = [];
     for (const node of candidates) {
+      const administrative = await this.registry.get<{ status: string }>("runtime-state", node.id);
+      if (administrative && administrative.status !== "ready") continue;
       const heartbeat = this.runtimeHeartbeats.get(node.id);
       if (heartbeat === undefined || heartbeat.status !== "ready" || heartbeat.observedAt < now - heartbeatTtlMs) continue;
       eligibleCandidates.push({
         ...node,
         active_run_count: heartbeat.activeRunCount,
         queued_run_count: heartbeat.queuedRunCount,
-        max_concurrent_runs: heartbeat.maxConcurrentRuns ?? node.max_concurrent_runs,
+        max_concurrent_runs: Math.min(heartbeat.maxConcurrentRuns ?? node.max_concurrent_runs, node.max_concurrent_runs),
         pending_admissions: await this.pendingAdmissionCount(node.id, heartbeat.observedAt),
       });
     }
@@ -829,7 +859,7 @@ export class ControlPlaneStore implements ControlPlaneRepository {
     `).run(id, task.id, selected.id, dispatchKey, expires, now, now);
     const deployment = matching.find(d => d.runtimeId === selected.id);
     const binding: AgentExecutionBinding = { ...scope, runtimeId: selected.id, protocolVersion: 2 };
-    if (scoped && deployment) await this.database.prepare("INSERT INTO mr_platform_assignment_bindings(assignment_id,binding_json,endpoint) VALUES (?,?,?)").run(id, canonicalJson(binding), deployment.endpoint);
+    if (scoped && deployment) await this.database.prepare("INSERT INTO mr_platform_assignment_bindings(assignment_id,binding_json,endpoint) VALUES (?,?,?)").run(id, canonicalJson({ ...binding, controlAssignmentId: id, controlDispatchKey: dispatchKey }), deployment.endpoint);
     const row = await this.database.prepare(assignmentSelect("WHERE a.id = ?")).get(id) as AssignmentRow;
     return toStoredAssignment(row);
   }
@@ -848,7 +878,7 @@ export class ControlPlaneStore implements ControlPlaneRepository {
       scope = old ? LEGACY_GENERAL_SCOPE : await this.registry.resolve(task.tenantId, task.ownerUserId, task.agentId ?? "general-agent");
       await this.database.prepare("INSERT INTO mr_platform_sessions(tenant_id,owner_user_id,conversation_id,scope_json) VALUES (?,?,?,?)").run(task.tenantId, task.ownerUserId, task.conversationId, canonicalJson(scope));
     }
-    if (scope.releaseId !== LEGACY_GENERAL_SCOPE.releaseId) {
+    if (task.clientMessageId !== "upload" && scope.releaseId !== LEGACY_GENERAL_SCOPE.releaseId) {
       const release = await this.registry.release(scope.agentId, scope.releaseId);
       if (!task.requestedModelKey || !release.modelKeys.includes(task.requestedModelKey)) throw new PlatformError("model_not_authorized", 403);
     }
@@ -881,11 +911,11 @@ export class ControlPlaneStore implements ControlPlaneRepository {
   }
 
   private async expireReservations(now: number): Promise<void> {
-    await this.database.prepare(`UPDATE mr_assignments SET status = 'expired', updated_at = ? WHERE status = 'reserved' AND reservation_expires_at < ?`)
+    await this.database.prepare(`UPDATE mr_assignments SET status = 'expired', updated_at = ? WHERE status = 'reserved' AND reservation_expires_at < ? AND NOT EXISTS (SELECT 1 FROM mr_platform_assignment_bindings b WHERE b.assignment_id = mr_assignments.id)`)
       .run(now, now);
     await this.database.prepare(`UPDATE mr_tasks SET status = 'queued', updated_at = ? WHERE status = 'dispatching' AND id IN (SELECT task_id FROM mr_assignments WHERE status = 'expired')`)
       .run(now);
-    await this.database.prepare("DELETE FROM mr_conversation_dispatch_locks WHERE expires_at < ?").run(now);
+    await this.database.prepare("DELETE FROM mr_conversation_dispatch_locks WHERE expires_at < ? AND NOT EXISTS (SELECT 1 FROM mr_platform_assignment_bindings b WHERE b.assignment_id = mr_conversation_dispatch_locks.assignment_id)").run(now);
   }
 
   private async findTask(task: SubmitConversationTask): Promise<TaskRow | undefined> {
@@ -965,7 +995,11 @@ function toStoredAssignment(row: AssignmentRow): StoredAssignment {
     ownerUserId: row.owner_user_id,
     status: row.status,
     runtimeEndpoint: row.bound_endpoint ?? row.endpoint,
-    ...(row.binding_json ? { binding: JSON.parse(row.binding_json) as AgentExecutionBinding } : {}),
+    ...(row.binding_json ? (() => {
+      const b = JSON.parse(row.binding_json);
+      return { binding: { agentId: b.agentId, releaseId: b.releaseId, storageDomainId: b.storageDomainId, runtimeId: b.runtimeId, protocolVersion: b.protocolVersion } as AgentExecutionBinding,
+        controlAssignmentId: b.controlAssignmentId ?? row.id, controlDispatchKey: b.controlDispatchKey ?? row.dispatch_key };
+    })() : {}),
     ...(row.reservation_expires_at === null ? {} : { reservationExpiresAt: row.reservation_expires_at }),
     ...(row.error_code === null ? {} : { errorCode: row.error_code }),
     ...(row.error_message === null ? {} : { errorMessage: row.error_message }),

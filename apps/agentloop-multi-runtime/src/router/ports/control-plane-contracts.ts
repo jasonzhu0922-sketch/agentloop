@@ -56,6 +56,8 @@ export interface RuntimeCatalogEntry {
 }
 
 export interface StoredConversationSummary {
+  readonly agentId?: string;
+  readonly releaseId?: string;
   readonly id: string;
   readonly title: string;
   readonly createdAt: number;
@@ -119,6 +121,7 @@ export interface ControlPlaneRepository {
   markDispatchFailure(assignmentId: string, failure: DispatchFailure, now?: number): Promise<void>;
   createContinuationAssignment(parentAssignmentId: string, remoteRunId: string, now?: number): Promise<StoredAssignment>;
   observeRun(assignmentId: string, run: RuntimeRunStatus, now?: number): Promise<void>;
+  authorizeConversation?(tenantId: string, userId: string, conversationId: string, agentId?: string): Promise<import("../../platform/contracts.ts").AgentExecutionScope>;
   authorizeAssignment?(id: string, tenantId: string, userId: string): Promise<StoredAssignment | undefined>;
   assignment(id: string): Promise<StoredAssignment | undefined>;
   unsettledAssignments(afterId: string, limit: number): Promise<readonly StoredAssignment[]>;

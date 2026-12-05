@@ -58,6 +58,7 @@ function compactConversation(conversation, tier) {
   return {
     id: string(value.id, tier.text),
     title: string(value.title, tier.text),
+    agentId: string(value.agentId || "general-agent", tier.text),
     createdAt: number(value.createdAt),
     updatedAt: number(value.updatedAt),
     pendingAttachments: compactAttachments(value.pendingAttachments, tier),

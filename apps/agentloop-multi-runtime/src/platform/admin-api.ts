@@ -1,0 +1,35 @@
+import type { AgentRegistry } from "./registry.ts";
+import { PlatformError, type AgentGrant } from "./contracts.ts";
+import type { Principal } from "../router/identity/service.ts";
+
+/** Account service establishes identity. Deployment assigns administrators; the request never assigns roles. */
+export async function platformAdminRequest(registry: AgentRegistry, principal: Principal, administrators: readonly { tenantId: string; userId: string }[], method: string | undefined, path: string, body?: unknown): Promise<unknown> {
+  if (!administrators.some(actor => actor.tenantId === principal.tenantId && actor.userId === principal.userId)) throw new PlatformError("platform_admin_required", 403);
+  const actor = `${principal.tenantId}/${principal.userId}`;
+  if (method === "GET" && path === "/v1/platform/admin") return {
+    agents: await registry.list("manifest"), releases: await registry.list("release"), deployments: await registry.list("deployment"),
+    active: await registry.list("active"), grants: await registry.list("grant"), runtimeStates: await registry.list("runtime-state"), audit: (await registry.list("audit")).slice(-100),
+  };
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new PlatformError("invalid_admin_request", 400);
+  const value = body as Record<string, unknown>;
+  const text = (key: string) => { if (typeof value[key] !== "string" || !value[key]) throw new PlatformError(`invalid_${key}`, 400); return value[key] as string; };
+  const only = (keys: string[]) => { if (Object.keys(value).some(key => !keys.includes(key))) throw new PlatformError("unexpected_admin_field", 400); };
+  if (method === "POST" && path === "/v1/platform/admin/activate") {
+    only(["agentId", "releaseId"]);
+    const agentId = text("agentId"), releaseId = text("releaseId");
+    const deployments = await registry.list<import("./contracts.ts").AgentDeployment>("deployment");
+    if (!deployments.some(d => d.agentId === agentId && d.releaseId === releaseId)) throw new PlatformError("release_has_no_deployment");
+    await registry.activate(agentId, releaseId, actor); return { activated: true };
+  }
+  if (method === "POST" && path === "/v1/platform/admin/disable") { only(["agentId"]); await registry.disable(text("agentId"), actor); return { disabled: true }; }
+  if (method === "POST" && path === "/v1/platform/admin/grant") {
+    only(["tenantId", "userId", "agentId", "storageDomainId", "enabled"]);
+    if (typeof value.enabled !== "boolean") throw new PlatformError("invalid_enabled", 400);
+    await registry.grant({ tenantId: text("tenantId"), userId: text("userId"), agentId: text("agentId"), storageDomainId: text("storageDomainId"), enabled: value.enabled }, actor);
+    return { updated: true };
+  }
+  if (method === "POST" && path === "/v1/platform/admin/runtime-state") {
+    only(["runtimeId", "status"]); await registry.setRuntimeState(text("runtimeId"), text("status") as "ready" | "draining" | "offline", actor); return { updated: true };
+  }
+  throw new PlatformError("unknown_admin_action", 404);
+}

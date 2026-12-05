@@ -317,6 +317,9 @@ export interface SubmitConversationTask {
 
 export interface RuntimeAssignment {
   readonly binding?: AgentExecutionBinding;
+  /** Original Host receipt retained for checkpoint continuations. */
+  readonly controlAssignmentId?: string;
+  readonly controlDispatchKey?: string;
   readonly id: string;
   readonly runtimeId: string;
   readonly dispatchKey: string;

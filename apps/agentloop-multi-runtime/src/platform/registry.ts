@@ -1,10 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { SqlConnection } from "@zhujun/agentloop";
-import { canonicalJson, assertScope, PlatformError, LEGACY_GENERAL_SCOPE, type AgentDeployment, type AgentExecutionScope, type AgentGrant, type AgentManifest, type AgentRelease, type AgentSummary } from "./contracts.ts";
+import { canonicalJson, assertScope, PlatformError, LEGACY_GENERAL_SCOPE, executionScope, type AgentDeployment, type AgentExecutionScope, type AgentGrant, type AgentManifest, type AgentRelease, type AgentSummary } from "./contracts.ts";
 
 /** Deployment registration is trusted administration, never a browser-selected module/path. */
 export class AgentRegistry {
-  constructor(private readonly db: SqlConnection, readonly legacyGeneral = true) {}
+  private readonly db: SqlConnection;
+  readonly legacyGeneral: boolean;
+  constructor(db: SqlConnection, legacyGeneral = true) { this.db = db; this.legacyGeneral = legacyGeneral; }
   async get<T>(kind: string, id: string): Promise<T | undefined> {
     const row = await this.db.prepare("SELECT payload FROM mr_platform_records WHERE kind = ? AND id = ?").get<{ payload: string }>(kind, id);
     return row ? JSON.parse(row.payload) as T : undefined;
@@ -30,16 +32,18 @@ export class AgentRegistry {
     assertScope({ ...release, storageDomainId: "check" });
     if (release.schema !== "agentloop.agentRelease/v1" || !/^[a-f0-9]{64}$/.test(release.module.sha256) || !release.module.specifier || !release.kernel || !release.skills || !release.python || !release.executionConfig || !release.modelKeys.length) throw new PlatformError("invalid_release", 400);
     if (!await this.get("manifest", release.agentId)) throw new PlatformError("unknown_agent", 404);
-    await this.put("release", `${release.agentId}/${release.releaseId}`, release, true);
+    await this.put("release", releaseKey(release.agentId, release.releaseId), release, true);
   }
   async registerDeployment(deployment: AgentDeployment): Promise<void> {
     assertScope(deployment);
     const release = await this.release(deployment.agentId, deployment.releaseId);
     if (deployment.protocolVersion !== 2 || !/^https?:\/\//.test(deployment.endpoint) || !/^[A-Z][A-Z0-9_]+$/.test(deployment.serviceTokenEnv) || deployment.modelKeys.some(key => !release.modelKeys.includes(key))) throw new PlatformError("invalid_deployment", 400);
+        const existing = await this.list<AgentDeployment>("deployment");
+    if (existing.some(d => d.runtimeId !== deployment.runtimeId && d.endpoint === deployment.endpoint)) throw new PlatformError("runtime_endpoint_reused");
     await this.put("deployment", deployment.runtimeId, deployment, true);
   }
   async release(agentId: string, releaseId: string): Promise<AgentRelease> {
-    const release = await this.get<AgentRelease>("release", `${agentId}/${releaseId}`);
+    const release = await this.get<AgentRelease>("release", releaseKey(agentId, releaseId));
     if (!release) throw new PlatformError("unknown_release", 404);
     return release;
   }
@@ -59,6 +63,9 @@ export class AgentRegistry {
       await this.audit(actor, "agent.disable", agentId, {});
     });
   }
+  async initializeGrant(grant: AgentGrant): Promise<void> {
+    if (!await this.get("grant", grantKey(grant.tenantId, grant.userId, grant.agentId))) await this.grant(grant, "deployment-bootstrap");
+  }
   async grant(grant: AgentGrant, actor: string): Promise<void> {
     assertScope({ ...grant, releaseId: "check" });
     if (!await this.get("manifest", grant.agentId)) throw new PlatformError("unknown_agent", 404);
@@ -68,7 +75,7 @@ export class AgentRegistry {
     });
   }
   async authorize(tenantId: string, userId: string, scope: AgentExecutionScope): Promise<void> {
-    if (this.legacyGeneral && canonicalJson(scope) === canonicalJson(LEGACY_GENERAL_SCOPE)) return;
+    if (this.legacyGeneral && canonicalJson(executionScope(scope)) === canonicalJson(LEGACY_GENERAL_SCOPE)) return;
     const active = await this.get<{ releaseId: string; enabled: boolean }>("active", scope.agentId);
     const grant = await this.get<AgentGrant>("grant", grantKey(tenantId, userId, scope.agentId));
     if (!active?.enabled || !grant?.enabled || grant.storageDomainId !== scope.storageDomainId) throw new PlatformError("agent_not_authorized", 403);
@@ -88,13 +95,20 @@ export class AgentRegistry {
     for (const manifest of await this.list<AgentManifest>("manifest")) {
       try { const scope = await this.resolve(tenantId, userId, manifest.agentId); result.push({ ...manifest, activeReleaseId: scope.releaseId }); } catch { /* no unauthorized metadata */ }
     }
-    if (this.legacyGeneral && !result.some(a => a.agentId === "general-agent")) result.push({ schema: "agentloop.agentManifest/v1", agentId: "general-agent", displayName: "通用助手", description: "通用 AgentLoop Runtime", capabilities: [], activeReleaseId: LEGACY_GENERAL_SCOPE.releaseId });
+    if (this.legacyGeneral && !await this.get("manifest", "general-agent")) result.push({ schema: "agentloop.agentManifest/v1", agentId: "general-agent", displayName: "通用助手", description: "通用 AgentLoop Runtime", capabilities: [], activeReleaseId: LEGACY_GENERAL_SCOPE.releaseId });
     return result;
   }
+  async setRuntimeState(runtimeId: string, status: "ready" | "draining" | "offline", actor: string): Promise<void> {
+    if (!await this.get("deployment", runtimeId)) throw new PlatformError("unknown_runtime", 404);
+    if (!["ready", "draining", "offline"].includes(status)) throw new PlatformError("invalid_runtime_status", 400);
+    await this.db.transaction(async () => { await this.put("runtime-state", runtimeId, { status }); await this.audit(actor, "runtime.state", runtimeId, { status }); });
+  }
+
   async audit(actor: string, action: string, agentId: string, detail: unknown): Promise<void> {
     await this.put("audit", `${Date.now()}-${randomUUID()}`, { actor, action, agentId, detail, at: Date.now() });
   }
 }
+function releaseKey(agentId: string, releaseId: string): string { return createHash("sha256").update(canonicalJson([agentId, releaseId])).digest("hex"); }
 function grantKey(tenant: string, user: string, agent: string): string { return createHash("sha256").update(canonicalJson([tenant, user, agent])).digest("hex"); }
 
 export async function installPlatformSchema(db: SqlConnection): Promise<void> {

@@ -881,7 +881,7 @@ test("shared Router-Host contracts preserve artifact identity without importing 
   assert.match(hostRunPort, /export interface RuntimeHostRunPort/);
   assert.match(hostAdapter, /class AgentLoopRuntimeRunPort implements RuntimeHostRunPort/,
     "the kernel integration belongs in a Host infrastructure adapter");
-  assert.match(hostMain, /new RuntimeHostService\(new AgentLoopRuntimeRunPort\(runs(?:,|\))/,
+  assert.match(await readFile(new URL("../src/platform/runtime-factory.ts", import.meta.url), "utf8"), /new RuntimeHostService\(new AgentLoopRuntimeRunPort\(runs(?:,|\))/,
     "deployment composition must inject the port adapter, not RunService directly");
 
   const artifact: RuntimeArtifact = {
@@ -2149,7 +2149,7 @@ test("Router converts owned attachment IDs and never accepts browser resource re
       requestedModelKey: "model",
       attachmentIds: [attachment.id],
     }, { tenantId: "tenant", userId: "user", email: "test@example.test" }, attachments);
-    assert.equal(dispatched.allowDangerousTools, true);
+    assert.equal(dispatched.allowDangerousTools, false, "browser cannot grant dangerous tools");
     assert.equal((await taskFromRequest({
       conversationId: "conversation-user",
       clientMessageId: "message-1-disabled",
@@ -2724,7 +2724,7 @@ test("expired dispatch reservation is recoverable without duplicating the task",
   await store.heartbeat({ runtimeId: "runtime-a", status: "ready", activeRunCount: 0, queuedRunCount: 0, observedAt: 100 });
   const initial = await store.reserve(task("user-a", "message-a"), { heartbeatTtlMs: 1_000, reservationTtlMs: 10, now: 200 });
   const retry = await store.reserve(task("user-a", "message-a"), { heartbeatTtlMs: 1_000, reservationTtlMs: 10, now: 211 });
-  assert.notEqual(retry.id, initial.id);
+  assert.equal(retry.id, initial.id, "same task retries retain the original dispatch ownership");
   assert.equal(retry.runtimeId, "runtime-a");
   await database.close();
 });

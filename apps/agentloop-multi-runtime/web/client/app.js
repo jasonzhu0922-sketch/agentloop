@@ -55,6 +55,8 @@ let inlineArtifactPreviewUrl;
 let artifactPanelOpen = false;
 let artifactPanelWidth = loadArtifactPanelWidth();
 let resizeState;
+let selectedAgentId = "general-agent";
+let availableAgents = [];
 let availableModels = [];
 let modelsLoading = false;
 const modelSelection = createModelSelection({ storage: localStorage });
@@ -64,7 +66,7 @@ const nativeFetch = window.fetch.bind(window);
 const routerClient = createRouterClient({ baseUrl: api, fetchImpl: nativeFetch, tokenProvider: () => sessionStorage.getItem(AUTH_TOKEN_KEY) || undefined });
 const modelCatalog = createModelCatalog({
   async fetchModels(context) {
-    const response = await routerClient.request("/v1/models");
+    const response = await routerClient.request(`/v1/models?agentId=${encodeURIComponent(selectedAgentId)}${activeConversation()?.historySource === "router" ? `&conversationId=${encodeURIComponent(activeConversation().id)}` : ""}`);
     if (!response.ok) throw new Error(`model_catalog_unavailable:${response.status}`);
     const body = await response.json();
     return Array.isArray(body.models) ? body.models : [];
@@ -150,7 +152,7 @@ function reconcileRunsAfterPageReturn() {
 }
 
 function newConversation() {
-  const conversation = { id: createClientId(), title: "新对话", createdAt: Date.now(), updatedAt: Date.now(), messages: [], pendingAttachments: [], historySource: "draft" };
+  const conversation = { id: createClientId(), agentId: selectedAgentId, title: "新对话", createdAt: Date.now(), updatedAt: Date.now(), messages: [], pendingAttachments: [], historySource: "draft" };
   conversationState.sessions.unshift(conversation);
   saveSessions();
   return conversation;
@@ -181,9 +183,24 @@ function loadSessions(key) {
 }
 function sessionKey(userId) { return `${STORAGE_KEY}.${encodeURIComponent(userId)}`; }
 
+async function loadAgents() {
+  const response = await routerClient.request("/v1/agents");
+  if (!response.ok) throw new Error(`agent_catalog_unavailable:${response.status}`);
+  const body = await response.json(); availableAgents = Array.isArray(body.agents) ? body.agents : [];
+  if (!availableAgents.some(agent => agent.agentId === selectedAgentId)) selectedAgentId = availableAgents[0]?.agentId || "";
+  $("agent-select").innerHTML = availableAgents.map(agent => `<option value="${escapeHtml(agent.agentId)}">${escapeHtml(agent.displayName)}</option>`).join("");
+  $("agent-select").value = selectedAgentId;
+}
+$("agent-select").addEventListener("change", async () => {
+  selectedAgentId = $("agent-select").value;
+  const target = conversationState.sessions.find(item => (item.agentId || "general-agent") === selectedAgentId);
+  conversationState.activeId = target?.id || newConversation().id;
+  $("input").value = ""; resetArtifactWorkspace(); render(); await loadModels();
+});
 async function bootstrapAuthenticatedApp() {
   if (!(await restoreIdentitySession())) return;
   render();
+  await loadAgents();
   await Promise.all([loadModels(), loadConversationPage(true)]);
 }
 
@@ -337,7 +354,7 @@ async function loadConversationPage(reset = false) {
     else conversationState.visibleLimit += CONVERSATION_PAGE_SIZE;
     conversationState.hasMore = body.hasMore === true;
     conversationState.nextOffset = Number.isSafeInteger(body.nextOffset) ? body.nextOffset : offset + body.conversations.length;
-    conversationState.activeId = activeConversation()?.id ?? newConversation().id;
+    conversationState.activeId = conversationState.sessions.find(item => (item.agentId || "general-agent") === selectedAgentId)?.id ?? newConversation().id;
     // A successful Router read makes its conversation index authoritative.
     // Persist the reconciled cache now, so conversations from a previous Router
     // database cannot return after the next browser refresh.
@@ -418,6 +435,8 @@ function mergeConversationSummaries(summaries, reset = false, state = conversati
         : finiteNumber(summary.updatedAt, existing.updatedAt);
       existing.runCount = finiteNumber(summary.runCount, existing.runCount);
       existing.lastStatus = typeof summary.lastStatus === "string" ? summary.lastStatus : existing.lastStatus;
+      existing.agentId = summary.agentId || "general-agent";
+      existing.releaseId = summary.releaseId;
       existing.historySource = "router";
       if (typeof summary.executionLocation === "string") {
         existing.executionLocation = summary.executionLocation;
@@ -433,6 +452,7 @@ function mergeConversationSummaries(summaries, reset = false, state = conversati
     }
     const conversation = {
       id: summary.id,
+      agentId: summary.agentId || "general-agent", releaseId: summary.releaseId,
       title: String(summary.title || "新对话"),
       createdAt: finiteNumber(summary.createdAt, Date.now()),
       updatedAt: finiteNumber(summary.updatedAt, 0),
@@ -729,7 +749,7 @@ function mergeDetailEvents(currentEvents, incomingEvents) {
 }
 
 function modelCatalogContext() {
-  return { local: false, userId: sessionState.user?.id, key: JSON.stringify([sessionState.user?.id, "cloud", Boolean(sessionState.authToken)]) };
+  return { local: false, userId: sessionState.user?.id, key: JSON.stringify([sessionState.user?.id, "cloud", selectedAgentId, Boolean(sessionState.authToken)]) };
 }
 
 function syncModelSelection() {
@@ -825,8 +845,9 @@ async function submit() {
       requestedModelKey,
     };
     activeRun.submitTimeout = setTimeout(() => { activeRun.submitTimedOut = true; activeRun.submitAbortController.abort(); }, 15_000);
-    const body = await call("/v2/tasks", {
-      schema: "agentloop.task/v2",
+    const body = await call("/v3/tasks", {
+      schema: "agentloop.task/v3",
+      agentId: conversation.agentId || "general-agent",
       executionTarget: { kind: "cloud_pool" },
       dataPolicy: { mode: "cloud" },
       ...payload,
@@ -908,6 +929,7 @@ async function uploadAttachments(fileList) {
       try {
         const body = await call("/v1/attachments", {
           conversationId: conversation.id,
+          agentId: conversation.agentId || "general-agent",
           originalName: file.name,
           mediaType: file.type || "application/octet-stream",
           contentBase64: await toBase64(file),
@@ -1223,7 +1245,7 @@ function render() {
       }]];
     }));
   conversationState.activeId = conversation.id; $("conversation-title").textContent = conversation.title; $("conversation-id").textContent = `conversation: ${conversation.id}`;
-  const orderedSessions = sortSessions(conversationState.sessions);
+  const orderedSessions = sortSessions(conversationState.sessions.filter(item => (item.agentId || "general-agent") === selectedAgentId));
   const visibleSessions = orderedSessions.slice(0, conversationState.visibleLimit);
   const canLoadMoreConversations = conversationState.hasMore || orderedSessions.length > visibleSessions.length;
   $("sessions").innerHTML = visibleSessions.map((item) => `<div class="session-wrap"><button type="button" class="session ${item.id === conversationState.activeId ? "active" : ""}" data-session="${item.id}"><span class="session-dot"></span><span class="session-body"><span class="session-title">${escapeHtml(item.title)}</span><span class="session-time">${conversationTurnLabel(item)}</span></span></button><button type="button" class="session-delete" data-delete-session="${item.id}" aria-label="删除会话">×</button></div>`).join("") + (canLoadMoreConversations ? `<button id="load-more-conversations" class="sessions-more" type="button" ${conversationState.loadingMore ? "disabled" : ""}>${conversationState.loadingMore ? "加载中…" : "加载更多对话"}</button>` : "");

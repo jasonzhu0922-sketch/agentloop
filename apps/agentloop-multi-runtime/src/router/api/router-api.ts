@@ -9,12 +9,13 @@ import { identityFromRequest, taskFromRequest, type RouterAttachmentBroker } fro
 export { taskFromRequest } from "./task-submission.ts";
 
 interface RouterTaskApi {
+  agents?(tenantId: string, userId: string): Promise<readonly import("../../platform/contracts.ts").AgentSummary[]>;
   authorizeAssignment?(id: string, tenantId: string, userId: string): Promise<boolean>;
   inputMessages?(id: string): Promise<readonly RuntimeRunInputMessage[]>;
   submitInput?(id: string, input: { requestId: string; text: string }): Promise<RuntimeRunInputMessage>;
 
   submit(task: SubmitConversationTask): Promise<{ readonly id: string; readonly tenantId: string; readonly ownerUserId: string }>;
-  models?(tenantId?: string, ownerUserId?: string): Promise<readonly RuntimeModelSummary[]>;
+  models?(tenantId?: string, ownerUserId?: string, agentId?: string, conversationId?: string): Promise<readonly RuntimeModelSummary[]>;
   runtimes?(tenantId?: string, ownerUserId?: string): Promise<readonly { id: string; profile: string }[]>;
   conversations?(tenantId: string, ownerUserId: string, page: { readonly limit: number; readonly offset: number }): Promise<{
     readonly conversations: readonly {
@@ -69,6 +70,11 @@ interface RouterTaskApi {
 }
 
 export function createRouterHttpServer(router: RouterTaskApi, options: {
+  readonly platformAdmin?: (principal: Principal, method: string | undefined, path: string, body?: unknown) => Promise<unknown>;
+  readonly authorizeConversation?: (tenantId: string, userId: string, conversationId: string, agentId?: string, bind?: boolean) => Promise<unknown>;
+  readonly authorizeRuntime?: (runtimeId: string, authorization: string | undefined, binding: unknown) => void | Promise<void>;
+  readonly authorizeRuntimeDispatch?: (envelope: RuntimeDispatchEnvelope, authorization: string | undefined) => Promise<void>;
+  readonly authorizeRuntimeAttachment?: (id: string, authorization: string | undefined, binding: string | undefined) => Promise<void>;
   readonly identity?: Pick<IdentityService, "register" | "login" | "authenticate" | "revoke">;
   readonly attachments?: RouterAttachmentBroker;
   readonly runtimeAttachmentToken?: string;
@@ -98,11 +104,21 @@ export function createRouterHttpServer(router: RouterTaskApi, options: {
         request.headers["x-tenant-id"] = principal.tenantId;
         request.headers["x-user-id"] = principal.userId;
       }
+      if (url.pathname.startsWith("/v1/platform/admin")) {
+        if (!options.platformAdmin) return json(response, 503, { error: "platform_admin_unavailable" });
+        return json(response, 200, await options.platformAdmin(principal!, request.method, url.pathname, request.method === "POST" ? await readJson(request) : undefined));
+      }
       if (request.method === "GET" && url.pathname === "/v1/auth/me") {
         return json(response, 200, { user: { id: principal!.userId, email: principal!.email }, tenant: { id: principal!.tenantId } });
       }
+      if (request.method === "GET" && url.pathname === "/v1/agents") return json(response, 200, { agents: await router.agents?.(principal!.tenantId, principal!.userId) ?? [] });
+      if (request.method === "POST" && url.pathname === "/v1/internal/agent-authorization") {
+        if (!options.authorizeRuntimeDispatch) return json(response, 503, { error: "platform_authorization_unavailable" });
+        await options.authorizeRuntimeDispatch(await readJson(request) as RuntimeDispatchEnvelope, request.headers.authorization);
+        return json(response, 204, undefined);
+      }
       if (request.method === "GET" && url.pathname === "/v1/models") {
-        return json(response, 200, { models: await router.models?.(principal!.tenantId, principal!.userId) ?? [] });
+        return json(response, 200, { models: await router.models?.(principal!.tenantId, principal!.userId, url.searchParams.get("agentId") ?? "general-agent", url.searchParams.get("conversationId") ?? undefined) ?? [] });
       }
       if (request.method === "GET" && url.pathname === "/v1/runtimes") {
         return json(response, 200, { runtimes: await router.runtimes?.(principal!.tenantId, principal!.userId) ?? [] });
@@ -120,6 +136,7 @@ export function createRouterHttpServer(router: RouterTaskApi, options: {
         }));
       }
       const conversationMatch = url.pathname.match(/^\/v1\/conversations\/([^/]+)$/);
+      if (conversationMatch) await options.authorizeConversation?.(principal!.tenantId, principal!.userId, decodeURIComponent(conversationMatch[1]), url.searchParams.get("agentId") ?? undefined);
       if (request.method === "DELETE" && conversationMatch !== null) {
         if (router.deleteConversation === undefined) return json(response, 501, { error: "conversation_delete_not_configured" });
         const identity = identityFromHeaders(request.headers["x-tenant-id"], request.headers["x-user-id"]);
@@ -137,6 +154,7 @@ export function createRouterHttpServer(router: RouterTaskApi, options: {
         const body = await readJson(request);
         const identity = identityFromRequest(body, principal!);
         const value = record(body, "request body");
+        await options.authorizeConversation?.(principal!.tenantId, principal!.userId, stringValue(value.conversationId, "conversationId"), optionalString(value.agentId) ?? "general-agent", true);
         const originalName = stringValue(value.originalName, "originalName");
         const content = base64(value.contentBase64, "contentBase64");
         await assertUploadedSourceContent({ originalName, content });
@@ -153,7 +171,9 @@ export function createRouterHttpServer(router: RouterTaskApi, options: {
       const attachmentMatch = url.pathname.match(/^\/v1\/internal\/attachments\/([^/]+)$/);
       if (request.method === "GET" && attachmentMatch !== null) {
         if (options.attachments === undefined) return json(response, 501, { error: "attachments_not_configured" });
-        if (options.runtimeAttachmentToken === undefined || request.headers.authorization !== `Bearer ${options.runtimeAttachmentToken}`) {
+        const bindingHeader = request.headers["x-agentloop-dispatch"];
+        await options.authorizeRuntimeAttachment?.(decodeURIComponent(attachmentMatch[1]), request.headers.authorization, typeof bindingHeader === "string" ? bindingHeader : undefined);
+        if (options.authorizeRuntimeAttachment === undefined && (options.runtimeAttachmentToken === undefined || request.headers.authorization !== `Bearer ${options.runtimeAttachmentToken}`)) {
           return json(response, 401, { error: "attachment_read_unauthorized" });
         }
         const result = await options.attachments.readForRuntime(decodeURIComponent(attachmentMatch[1]));
@@ -166,10 +186,11 @@ export function createRouterHttpServer(router: RouterTaskApi, options: {
       const heartbeatMatch = url.pathname.match(/^\/v1\/internal\/runtimes\/([^/]+)\/heartbeat$/);
       if (request.method === "POST" && heartbeatMatch !== null) {
         if (router.heartbeat === undefined) return json(response, 501, { error: "heartbeats_not_configured" });
-        if (options.runtimeDispatchToken === undefined || request.headers.authorization !== `Bearer ${options.runtimeDispatchToken}`) {
+        if (!options.authorizeRuntime && (options.runtimeDispatchToken === undefined || request.headers.authorization !== `Bearer ${options.runtimeDispatchToken}`)) {
           return json(response, 401, { error: "runtime_heartbeat_unauthorized" });
         }
         const body = record(await readJson(request), "request body");
+        await options.authorizeRuntime?.(decodeURIComponent(heartbeatMatch[1]), request.headers.authorization, body.binding);
         await router.heartbeat({
           runtimeId: decodeURIComponent(heartbeatMatch[1]),
           status: runtimeStatus(body.status),

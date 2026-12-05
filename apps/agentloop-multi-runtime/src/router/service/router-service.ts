@@ -1,3 +1,5 @@
+import type { AgentRegistry } from "../../platform/registry.ts";
+import { controlBinding } from "../../shared/runtime-binding.ts";
 import { assertCloudTask } from "./cloud-task-policy.ts";
 import type { RuntimeArtifact, RuntimeCommandOutput, RuntimeControlPort, RuntimeDispatchEnvelope, RuntimeModelSummary, RuntimeRecoveryDetail, RuntimeRoundHistoryEntry, RuntimeRunEvent, RuntimeRunStatus, RuntimeToolArguments, SubmitConversationTask } from "../../shared/contracts.ts";
 import {
@@ -22,18 +24,20 @@ export interface RouterDispatchFailureLog {
 
 export class RouterService {
   private readonly store: ControlPlaneRepository;
-  private readonly endpointFactory: (endpoint: string) => RuntimeControlPort;
+  private readonly endpointFactory: (endpoint: string, assignment?: StoredAssignment) => RuntimeControlPort;
   private readonly heartbeatTtlMs: number;
   private readonly reservationTtlMs: number;
   private readonly now: () => number;
   private readonly artifactsCatalog?: RouterArtifactCatalog;
   private readonly onDispatchFailure?: (event: RouterDispatchFailureLog) => void;
+  private readonly registry?: AgentRegistry;
   private observationCursor = "";
   private reconciliation?: Promise<void>;
 
   constructor(input: {
+    readonly registry?: AgentRegistry;
     readonly store: ControlPlaneRepository;
-    readonly endpointFactory: (endpoint: string) => RuntimeControlPort;
+    readonly endpointFactory: (endpoint: string, assignment?: StoredAssignment) => RuntimeControlPort;
     readonly heartbeatTtlMs?: number;
     readonly reservationTtlMs?: number;
     readonly now?: () => number;
@@ -41,9 +45,10 @@ export class RouterService {
     readonly onDispatchFailure?: (event: RouterDispatchFailureLog) => void;
   }) {
     this.store = input.store;
-    this.endpointFactory = endpoint => {
+    this.registry = input.registry;
+    this.endpointFactory = (endpoint, assignment) => {
       if (!/^https?:\/\//.test(endpoint)) throw Object.assign(new Error("retired_device_runtime: use Desktop for device execution"), { statusCode: 410 });
-      return input.endpointFactory(endpoint);
+      return input.endpointFactory(endpoint, assignment);
     };
     this.heartbeatTtlMs = input.heartbeatTtlMs ?? 15_000;
     this.reservationTtlMs = input.reservationTtlMs ?? 30_000;
@@ -51,6 +56,8 @@ export class RouterService {
     this.artifactsCatalog = input.artifactsCatalog;
     this.onDispatchFailure = input.onDispatchFailure;
   }
+
+  async agents(tenantId: string, userId: string) { return await this.registry?.agents(tenantId, userId) ?? []; }
 
   async authorizeAssignment(id: string, tenantId: string, userId: string): Promise<boolean> {
     if (!this.store.authorizeAssignment) throw new Error("persistent_authorization_not_configured");
@@ -65,7 +72,7 @@ export class RouterService {
       now: this.now(),
     });
     if (assignment.status !== "reserved") return assignment;
-    const endpoint = this.endpointFactory(assignment.runtimeEndpoint);
+    const endpoint = this.endpointFactory(assignment.runtimeEndpoint, assignment);
     try {
       const result = await endpoint.dispatch(toEnvelope(task, assignment));
       await this.store.markAccepted(assignment.id, result.remoteRunId, this.now());
@@ -90,13 +97,16 @@ export class RouterService {
     }
   }
 
-  async models(tenantId?: string, ownerUserId?: string): Promise<readonly RuntimeModelSummary[]> {
+  async models(tenantId?: string, ownerUserId?: string, agentId = "general-agent", conversationId?: string): Promise<readonly RuntimeModelSummary[]> {
+    const scope = this.registry && tenantId && ownerUserId ? conversationId && this.store.authorizeConversation ? await this.store.authorizeConversation(tenantId, ownerUserId, conversationId, agentId) : await this.registry.resolve(tenantId, ownerUserId, agentId) : undefined;
+    const deployments = this.registry ? await this.registry.list<import("../../platform/contracts.ts").AgentDeployment>("deployment") : [];
+    const matching = scope ? deployments.filter(d => d.agentId === scope.agentId && d.releaseId === scope.releaseId && d.storageDomainId === scope.storageDomainId) : [];
     const seen = new Map<string, RuntimeModelSummary>();
     // Only cloud Host catalogs participate in the Web model selection.
-    const catalogs = await Promise.all((await this.store.runtimeEndpoints()).map(async (runtime) => {
+    const catalogs = await Promise.all((await this.store.runtimeEndpoints()).filter(runtime => matching.some(d => d.runtimeId === runtime.id) || (agentId === "general-agent" && !deployments.some(d => d.runtimeId === runtime.id))).map(async (runtime) => {
       try { return await this.endpointFactory(runtime.endpoint).models?.() ?? []; } catch { return []; }
     }));
-    for (const models of catalogs) for (const model of models) if (!seen.has(model.key)) seen.set(model.key, model);
+    for (const models of catalogs) for (const model of models) if ((!matching.length || matching.some(d => d.modelKeys.includes(model.key))) && !seen.has(model.key)) seen.set(model.key, model);
     return [...seen.values()].sort((left, right) => left.key.localeCompare(right.key));
   }
 
@@ -118,7 +128,7 @@ export class RouterService {
       await Promise.all(assignments.slice(offset, offset + 4).map(async (assignment) => {
         let run: RuntimeRunStatus | undefined;
         try {
-          run = await this.endpointFactory(assignment.runtimeEndpoint).getRun?.(assignment.remoteRunId);
+          run = await this.endpointFactory(assignment.runtimeEndpoint, assignment).getRun?.(assignment.remoteRunId);
           if (run !== undefined && run.remoteRunId === assignment.remoteRunId) await this.observeHostRun(assignment, run);
         }
         catch { return; } // Keep the last observed state; retry on a later pass.
@@ -152,7 +162,7 @@ export class RouterService {
     if (assignment === undefined) return undefined;
     if (assignment.remoteRunId.length === 0 || assignment.runtimeEndpoint.startsWith("local-runtime://")) return { assignment };
     try {
-      const run = await this.endpointFactory(assignment.runtimeEndpoint).getRun?.(assignment.remoteRunId);
+      const run = await this.endpointFactory(assignment.runtimeEndpoint, assignment).getRun?.(assignment.remoteRunId);
       if (run !== undefined && run.remoteRunId === assignment.remoteRunId) await this.observeHostRun(assignment, run);
       const refreshed = await this.store.assignment(id);
       return {
@@ -169,7 +179,7 @@ export class RouterService {
     if (assignment === undefined) return undefined;
     if (assignment.remoteRunId.length === 0) return { assignment, artifacts: [] };
     const catalogued = await this.artifactsCatalog?.list(assignment.id) ?? [];
-    const artifacts = await this.endpointFactory(assignment.runtimeEndpoint).artifacts?.(assignment.remoteRunId) ?? [];
+    const artifacts = await this.endpointFactory(assignment.runtimeEndpoint, assignment).artifacts?.(assignment.remoteRunId) ?? [];
     const current = await this.captureArtifacts(assignment, artifacts);
     const ids = new Set(current.map(item => item.id));
     return { assignment, artifacts: [...current, ...catalogued.filter(item => !ids.has(item.id))] };
@@ -178,14 +188,14 @@ export class RouterService {
   async inputMessages(id: string) {
     const assignment = await this.store.assignment(id);
     if (assignment === undefined || !assignment.remoteRunId) throw new RangeError("assignment_not_found");
-    const endpoint = this.endpointFactory(assignment.runtimeEndpoint);
+    const endpoint = this.endpointFactory(assignment.runtimeEndpoint, assignment);
     if (endpoint.inputMessages === undefined) throw new TypeError("runtime_input_not_available");
     return await endpoint.inputMessages(assignment.remoteRunId);
   }
   async submitInput(id: string, input: { requestId: string; text: string }) {
     const assignment = await this.store.assignment(id);
     if (assignment === undefined || !assignment.remoteRunId) throw new RangeError("assignment_not_found");
-    const endpoint = this.endpointFactory(assignment.runtimeEndpoint);
+    const endpoint = this.endpointFactory(assignment.runtimeEndpoint, assignment);
     if (endpoint.submitInput === undefined) throw new TypeError("runtime_input_not_available");
     return await endpoint.submitInput(assignment.remoteRunId, input);
   }
@@ -194,14 +204,14 @@ export class RouterService {
     const assignment = await this.store.assignment(id);
     if (assignment === undefined) return undefined;
     if (assignment.remoteRunId.length === 0) return { assignment, rounds: [] };
-    const rounds = await this.endpointFactory(assignment.runtimeEndpoint).rounds?.(assignment.remoteRunId) ?? [];
+    const rounds = await this.endpointFactory(assignment.runtimeEndpoint, assignment).rounds?.(assignment.remoteRunId) ?? [];
     return { assignment, rounds };
   }
 
   async readArtifact(id: string, artifactId: string): Promise<{ readonly assignment: StoredAssignment; readonly artifact: RuntimeArtifact; readonly content: Uint8Array } | undefined> {
     const assignment = await this.store.assignment(id);
     if (assignment === undefined || assignment.remoteRunId.length === 0) return undefined;
-    const endpoint = this.endpointFactory(assignment.runtimeEndpoint);
+    const endpoint = this.endpointFactory(assignment.runtimeEndpoint, assignment);
     const registered = (await endpoint.artifacts?.(assignment.remoteRunId) ?? []).some(item => item.id === artifactId && item.registration?.status === "registered");
     if (registered) {
       const snapshot = await endpoint.readArtifact?.(assignment.remoteRunId, artifactId);
@@ -209,14 +219,14 @@ export class RouterService {
     }
     const catalogued = await this.artifactsCatalog?.read(assignment.id, artifactId);
     if (catalogued !== undefined) return { assignment, ...catalogued };
-    const result = await this.endpointFactory(assignment.runtimeEndpoint).readArtifact?.(assignment.remoteRunId, artifactId);
+    const result = await this.endpointFactory(assignment.runtimeEndpoint, assignment).readArtifact?.(assignment.remoteRunId, artifactId);
     return result === undefined ? undefined : { assignment, ...result };
   }
 
   async previewArtifact(id: string, artifactId: string): Promise<{ readonly assignment: StoredAssignment; readonly preview: unknown } | undefined> {
     const assignment = await this.store.assignment(id);
     if (assignment === undefined || assignment.remoteRunId.length === 0) return undefined;
-    const endpoint = this.endpointFactory(assignment.runtimeEndpoint);
+    const endpoint = this.endpointFactory(assignment.runtimeEndpoint, assignment);
     const registered = (await endpoint.artifacts?.(assignment.remoteRunId) ?? []).some(item => item.id === artifactId && item.registration?.status === "registered");
     if (registered) {
       const snapshot = await endpoint.previewArtifact?.(assignment.remoteRunId, artifactId);
@@ -224,14 +234,14 @@ export class RouterService {
     }
     const catalogued = await this.artifactsCatalog?.preview(assignment.id, artifactId);
     if (catalogued !== undefined) return { assignment, preview: catalogued };
-    const preview = await this.endpointFactory(assignment.runtimeEndpoint).previewArtifact?.(assignment.remoteRunId, artifactId);
+    const preview = await this.endpointFactory(assignment.runtimeEndpoint, assignment).previewArtifact?.(assignment.remoteRunId, artifactId);
     return preview === undefined ? undefined : { assignment, preview };
   }
 
   async cancel(id: string): Promise<{ readonly assignment: StoredAssignment; readonly run: RuntimeRunStatus }> {
     const assignment = await this.store.assignment(id);
     if (assignment === undefined || assignment.remoteRunId.length === 0) throw new RangeError("assignment is not cancellable");
-    const endpoint = this.endpointFactory(assignment.runtimeEndpoint);
+    const endpoint = this.endpointFactory(assignment.runtimeEndpoint, assignment);
     if (endpoint.cancelRun === undefined) throw new TypeError("Runtime endpoint does not support cancellation");
     const run = await endpoint.cancelRun(assignment.remoteRunId);
     await this.store.observeRun(assignment.id, run, this.now());
@@ -242,7 +252,7 @@ export class RouterService {
     const assignment = await this.store.assignment(id);
     if (assignment === undefined) return undefined;
     if (assignment.remoteRunId.length === 0) return { assignment, events: [] };
-    const events = await this.endpointFactory(assignment.runtimeEndpoint).events?.(assignment.remoteRunId, afterSeq) ?? [];
+    const events = await this.endpointFactory(assignment.runtimeEndpoint, assignment).events?.(assignment.remoteRunId, afterSeq) ?? [];
     const terminalEventRun = terminalRunFromEvents(events, assignment.remoteRunId);
     if (terminalEventRun === undefined) return { assignment, events };
 
@@ -259,28 +269,29 @@ export class RouterService {
     const assignment = await this.store.assignment(id);
     if (assignment === undefined) return undefined;
     if (assignment.remoteRunId.length === 0) return { assignment };
-    const event = await this.endpointFactory(assignment.runtimeEndpoint).latestEvent?.(assignment.remoteRunId);
+    const event = await this.endpointFactory(assignment.runtimeEndpoint, assignment).latestEvent?.(assignment.remoteRunId);
     return { assignment, ...(event === undefined ? {} : { event }) };
   }
 
   async commandOutput(id: string, toolCallId: string, stream: "stdout" | "stderr"): Promise<{ readonly assignment: StoredAssignment; readonly output: RuntimeCommandOutput } | undefined> {
     const assignment = await this.store.assignment(id);
     if (assignment === undefined || assignment.remoteRunId.length === 0) return undefined;
-    const output = await this.endpointFactory(assignment.runtimeEndpoint).commandOutput?.(assignment.remoteRunId, toolCallId, stream);
+    const output = await this.endpointFactory(assignment.runtimeEndpoint, assignment).commandOutput?.(assignment.remoteRunId, toolCallId, stream);
     return output === undefined ? undefined : { assignment, output };
   }
 
   async toolArguments(id: string, toolCallId: string): Promise<{ readonly assignment: StoredAssignment; readonly arguments: RuntimeToolArguments } | undefined> {
     const assignment = await this.store.assignment(id);
     if (assignment === undefined || assignment.remoteRunId.length === 0) return undefined;
-    const argumentsContent = await this.endpointFactory(assignment.runtimeEndpoint).toolArguments?.(assignment.remoteRunId, toolCallId);
+    const argumentsContent = await this.endpointFactory(assignment.runtimeEndpoint, assignment).toolArguments?.(assignment.remoteRunId, toolCallId);
     return argumentsContent === undefined ? undefined : { assignment, arguments: argumentsContent };
   }
 
   async advanceRecovery(id: string): Promise<{ readonly assignment: StoredAssignment; readonly recovery: RuntimeRecoveryDetail } | undefined> {
     const assignment = await this.store.assignment(id);
     if (assignment === undefined || assignment.remoteRunId.length === 0) return undefined;
-    const advanceRecovery = this.endpointFactory(assignment.runtimeEndpoint).advanceRecovery;
+    const endpoint = this.endpointFactory(assignment.runtimeEndpoint, assignment);
+    const advanceRecovery = endpoint.advanceRecovery?.bind(endpoint);
     if (advanceRecovery === undefined) throw new TypeError("Runtime endpoint does not support recovery advance");
     return { assignment, recovery: await advanceRecovery(assignment.remoteRunId) };
   }
@@ -288,7 +299,8 @@ export class RouterService {
   async resumeRecovery(id: string): Promise<{ readonly assignment: StoredAssignment; readonly run: RuntimeRunStatus } | undefined> {
     const assignment = await this.store.assignment(id);
     if (assignment === undefined || assignment.remoteRunId.length === 0) return undefined;
-    const resumeRecovery = this.endpointFactory(assignment.runtimeEndpoint).resumeRecovery;
+    const endpoint = this.endpointFactory(assignment.runtimeEndpoint, assignment);
+    const resumeRecovery = endpoint.resumeRecovery?.bind(endpoint);
     if (resumeRecovery === undefined) throw new TypeError("Runtime endpoint does not support recovery resume");
     const run = await resumeRecovery(assignment.remoteRunId);
     await this.store.observeRun(assignment.id, run, this.now());
@@ -298,7 +310,8 @@ export class RouterService {
   async startFromCheckpoint(id: string): Promise<{ readonly assignment: StoredAssignment; readonly run: RuntimeRunStatus } | undefined> {
     const assignment = await this.store.assignment(id);
     if (assignment === undefined || assignment.remoteRunId.length === 0) return undefined;
-    const start = this.endpointFactory(assignment.runtimeEndpoint).startFromCheckpoint;
+    const endpoint = this.endpointFactory(assignment.runtimeEndpoint, assignment);
+    const start = endpoint.startFromCheckpoint?.bind(endpoint);
     if (start === undefined) throw new TypeError("Runtime endpoint does not support checkpoint continuation");
     const run = await start(assignment.remoteRunId);
     const continuation = await this.store.createContinuationAssignment(assignment.id, run.remoteRunId, this.now());
@@ -308,14 +321,14 @@ export class RouterService {
   async currentHumanLoop(id: string) {
     const assignment = await this.store.assignment(id);
     if (assignment === undefined || assignment.remoteRunId.length === 0) return undefined;
-    const request = await this.endpointFactory(assignment.runtimeEndpoint).currentHumanLoop?.(assignment.remoteRunId);
+    const request = await this.endpointFactory(assignment.runtimeEndpoint, assignment).currentHumanLoop?.(assignment.remoteRunId);
     return { assignment, request };
   }
 
   async respondHumanLoop(id: string, requestId: string, input: { readonly value: unknown; readonly expectedRevision: number }) {
     const assignment = await this.store.assignment(id);
     if (assignment === undefined || assignment.remoteRunId.length === 0) return undefined;
-    const response = await this.endpointFactory(assignment.runtimeEndpoint).respondHumanLoop?.(assignment.remoteRunId, requestId, input);
+    const response = await this.endpointFactory(assignment.runtimeEndpoint, assignment).respondHumanLoop?.(assignment.remoteRunId, requestId, input);
     return response === undefined ? undefined : { assignment, response };
   }
 
@@ -335,7 +348,7 @@ export class RouterService {
   }
 
   private async hydrateTerminalEventRun(assignment: StoredAssignment, eventRun: RuntimeRunStatus): Promise<RuntimeRunStatus> {
-    const endpoint = this.endpointFactory(assignment.runtimeEndpoint);
+    const endpoint = this.endpointFactory(assignment.runtimeEndpoint, assignment);
     if (endpoint.getRun === undefined) return eventRun;
     const hostRun = await endpoint.getRun(assignment.remoteRunId);
     if (hostRun.remoteRunId !== assignment.remoteRunId) throw new TypeError("terminal_event_run_identity_mismatch");

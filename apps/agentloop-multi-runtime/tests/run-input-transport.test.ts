@@ -27,6 +27,7 @@ test('Router verifies tenant and owner before forwarding Steer to the bound Host
   const hostOrigin = await listen(host);
   const control = new HttpRuntimeControl(hostOrigin, 'Bearer fixture-dispatch');
   const router = createRouterHttpServer({
+    async authorizeAssignment(id: string, tenant: string, user: string) { return id === 'assignment' && tenant === 'tenant' && user === 'owner'; },
     async assignment(id: string) { return id === 'assignment' ? { assignment: { tenantId: 'tenant', ownerUserId: 'owner' } } : undefined; },
     inputMessages: async () => control.inputMessages('remote'),
     submitInput: async (_: string, input: { requestId: string; text: string }) => control.submitInput('remote', input),

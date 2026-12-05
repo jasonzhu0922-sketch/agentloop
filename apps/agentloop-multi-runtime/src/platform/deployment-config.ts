@@ -1,0 +1,51 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { assertScope, PlatformError, type AgentDeployment, type AgentGrant, type AgentManifest, type AgentRelease } from "./contracts.ts";
+import type { AgentRegistry } from "./registry.ts";
+import { generalAgentModule, type AgentModule } from "./agent-module.ts";
+
+export interface AgentPlatformConfig {
+  schema: "agentloop.platformConfig/v1";
+  legacyGeneral: boolean;
+  agents: readonly AgentManifest[];
+  releases: readonly AgentRelease[];
+  deployments: readonly (AgentDeployment & { readonly maxConcurrentRuns: number })[];
+  grants: readonly AgentGrant[];
+  /** Initial active versions only. Subsequent release/rollback is durable administration. */
+  initialActive: readonly { agentId: string; releaseId: string }[];
+}
+export async function readPlatformConfig(path: string): Promise<AgentPlatformConfig> {
+  const config = JSON.parse(await readFile(path, "utf8"));
+  if (config.schema !== "agentloop.platformConfig/v1" || typeof config.legacyGeneral !== "boolean" || !["agents", "releases", "deployments", "grants", "initialActive"].every(key => Array.isArray(config[key]))) throw new PlatformError("invalid_platform_config", 400);
+  return config;
+}
+export async function registerPlatformConfig(registry: AgentRegistry, config: AgentPlatformConfig): Promise<void> {
+  for (const agent of config.agents) await registry.registerAgent(agent);
+  for (const release of config.releases) await registry.registerRelease(release);
+  for (const deployment of config.deployments) {
+    if (!Number.isSafeInteger(deployment.maxConcurrentRuns) || deployment.maxConcurrentRuns < 1) throw new PlatformError("invalid_runtime_capacity", 400);
+    await registry.registerDeployment(deployment);
+  }
+  for (const active of config.initialActive) if (!await registry.get("active", active.agentId)) await registry.activate(active.agentId, active.releaseId, "deployment-bootstrap");
+  // Never resurrect revoked grants on restart. Changes use audited administration.
+  for (const grant of config.grants) await registry.initializeGrant(grant);
+}
+export async function loadAgentHostConfig(path: string, runtimeId: string): Promise<{ deployment: AgentDeployment; release: AgentRelease; module: AgentModule }> {
+  const config = JSON.parse(await readFile(path, "utf8")) as { schema: string; deployment: AgentDeployment; release: AgentRelease; modulePath?: string };
+  if (config.schema !== "agentloop.agentHost/v1") throw new PlatformError("invalid_host_config", 400);
+  assertScope(config.deployment);
+  if (config.deployment.runtimeId !== runtimeId || config.deployment.agentId !== config.release.agentId || config.deployment.releaseId !== config.release.releaseId) throw new PlatformError("host_release_mismatch", 503);
+  let module: AgentModule;
+  if (config.release.module.specifier === "builtin:general-agent") module = generalAgentModule;
+  else {
+    if (!config.modulePath) throw new PlatformError("module_path_required", 503);
+    const modulePath = resolve(dirname(path), config.modulePath);
+    const digest = createHash("sha256").update(await readFile(modulePath)).digest("hex");
+    if (digest !== config.release.module.sha256) throw new PlatformError("module_integrity_mismatch", 503);
+    module = (await import(pathToFileURL(modulePath).href)).default;
+  }
+  if (!module || typeof module.prepare !== "function" || module.manifest.agentId !== config.deployment.agentId) throw new PlatformError("invalid_agent_module", 503);
+  return { ...config, module };
+}

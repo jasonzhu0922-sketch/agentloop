@@ -12,6 +12,9 @@ export function createRuntimeHostHttpServer(host: RuntimeHostService, options: {
   return createServer(async (request, response) => {
     try {
       if (request.method === "GET" && request.url === "/healthz") return json(response, 200, { status: "ok" });
+      if (options.dispatchToken !== undefined && request.headers.authorization !== `Bearer ${options.dispatchToken}`) return json(response, 401, { error: "runtime_dispatch_unauthorized" });
+      const protectedRun = request.url?.match(/^\/v1\/runtime-runs\/([^/?]+)/);
+      if (protectedRun) await host.assertControlBinding?.(decodeURIComponent(protectedRun[1]), typeof request.headers["x-agentloop-binding"] === "string" ? request.headers["x-agentloop-binding"] : undefined);
       await options.refresh?.();
       if (request.method === "GET" && request.url === "/v1/models") return json(response, 200, { models: await resolveModels(options.models) });
       if (request.method === "POST" && request.url === "/v1/model-completions") {
@@ -163,7 +166,7 @@ export function createRuntimeHostHttpServer(host: RuntimeHostService, options: {
       return json(response, 202, result);
     } catch (error) {
       const status = error !== null && typeof error === "object" && "status" in error && typeof error.status === "number" && [400, 403, 404, 409, 422].includes(error.status) ? error.status : 400;
-      return json(response, status, { error: error instanceof Error ? error.message : String(error) });
+      return json(response, (error as { statusCode?: number }).statusCode ?? status, { error: error instanceof Error ? error.message : String(error) });
     }
   });
 }

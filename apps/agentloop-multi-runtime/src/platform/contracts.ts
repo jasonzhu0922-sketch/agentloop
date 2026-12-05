@@ -44,7 +44,9 @@ export interface AgentSummary extends AgentManifest {
   readonly activeReleaseId: string;
 }
 export class PlatformError extends Error {
-  constructor(readonly code: string, readonly statusCode = 409) { super(code); }
+  readonly code: string;
+  readonly statusCode: number;
+  constructor(code: string, statusCode = 409) { super(code); this.code = code; this.statusCode = statusCode; }
 }
 export function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
@@ -59,3 +61,7 @@ export function assertScope(value: unknown): asserts value is AgentExecutionScop
   }
 }
 export const LEGACY_GENERAL_SCOPE: AgentExecutionScope = Object.freeze({ agentId: "general-agent", releaseId: "legacy-general-v1", storageDomainId: "legacy-general" });
+
+export function executionScope(value: AgentExecutionScope): AgentExecutionScope {
+  return { agentId: value.agentId, releaseId: value.releaseId, storageDomainId: value.storageDomainId };
+}

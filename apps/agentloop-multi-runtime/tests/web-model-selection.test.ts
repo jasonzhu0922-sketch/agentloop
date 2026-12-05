@@ -99,7 +99,7 @@ test("page wiring restores history after hydration and resets a new chat with a 
   const catalogSource = app.slice(app.indexOf("const modelCatalog = createModelCatalog("), app.indexOf("// Compatibility bridge"));
   const syncSource = app.slice(app.indexOf("function syncModelSelection()"), app.indexOf("async function loadModels()"));
   const sandbox = {
-    createModelCatalog, modelSelection: createModelSelection(), availableModels: [], modelsLoading: false,
+    selectedAgentId: "general-agent", createModelCatalog, modelSelection: createModelSelection(), availableModels: [], modelsLoading: false,
     $: () => select, activeConversation: () => active, modelCatalogContext: () => context,
     routerClient: { request: async () => ({ ok: true, json: async () => ({ models: cloudModels }) }) },
     localAgentFetch: async () => ({ ok: true, json: async () => ({ models: localModels }) }),
