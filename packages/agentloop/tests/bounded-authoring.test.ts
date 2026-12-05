@@ -128,7 +128,9 @@ test("a complete HTML file larger than the old quarter budget is written in one 
       tools: new ToolRegistry(createComputerTools(new ComputerExecutor(root))), grant: grant(root),
       emit: event => { events.push(event); }, model: { limits, complete: async request => {
         assert.equal(maxContent(request), 48_000);
-        assert.match(request.tools[0]!.description, /Prefer one complete write/);
+        assert.match(request.tools[0]!.description, /proactively split/);
+        assert.match(request.tools[0]!.description, /same path/);
+        assert.match(writingContext(request).instruction, /proactively split/);
         return ++turn === 1 ? { content: "", finishReason: "tool_calls", toolCalls: [{ id: "complete-file", name: "computer_write_file",
           arguments: { path: "portal.html", content } }] } : done;
       } } });

@@ -45,7 +45,7 @@ export function projectBoundedToolDefinition(
 ): ModelToolDefinition {
   return {
     ...definition,
-    description: `${definition.description} Prefer one complete write when the requested content fits the Tool schema and the model output window. Output estimates are advisory and do not narrow this schema. After actual output truncation, aim for a shorter payload (approximately ${budget.maxArgumentsTokens} tokens); do not repeat the truncated call. Produce at most one content call for the same target per turn. ${content.continuationInstruction}`,
+    description: `${definition.description} Choose a complete payload that comfortably fits the model output window, leaving room for JSON escaping and other arguments. For long content or uncertain output size, proactively split using this Tool's continuation workflow; do not wait for output truncation. Short content can use one call. Output estimates are advisory and do not narrow this schema. After actual output truncation, aim for a shorter payload (approximately ${budget.maxArgumentsTokens} tokens); do not repeat the truncated call. Produce at most one content call for the same target per turn. ${content.continuationInstruction}`,
   };
 }
 
@@ -83,7 +83,7 @@ export function boundedAuthoringContext(
   return JSON.stringify({
     schema: "agentloop.boundedAuthoringContext/v1", budget: { ...budget, enforcement: "advisory" }, recovery: state,
     committedWrites: [...latest.values()].slice(-8),
-    instruction: "Prefer one complete write when it fits the Tool schema and model output window; splitting is not required. After an actual output truncation, use a shorter complete call. For an existing file, use its latest committed revision and exact tail to continue only the missing content; a later patch supersedes an earlier write. Do not recreate an existing path with mode=create or replace already completed content just to resume. A truncated unexecuted call contributes no content. A receipt proves bytes, not semantic completion. Complete the user's requested content before verifying the latest revision and submitting a standalone completion candidate. If an action's effect is unknown, reconcile it before appending; never replay an uncertain append.",
+    instruction: "Choose one complete call for short content that comfortably fits the model output window; for long content or uncertain output size, proactively split using the Tool's continuation workflow and wait for each committed receipt before continuing the same target. Leave room for JSON escaping and other arguments. After an actual output truncation, use a shorter complete call. For an existing file, use its latest committed revision and exact tail to continue only the missing content; a later patch supersedes an earlier write. Do not recreate an existing path with mode=create or replace already completed content just to resume. A truncated unexecuted call contributes no content. A receipt proves bytes, not semantic completion. Complete the user's requested content before verifying the latest revision and submitting a standalone completion candidate. If an action's effect is unknown, reconcile it before appending; never replay an uncertain append.",
   });
 }
 
