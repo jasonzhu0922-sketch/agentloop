@@ -554,6 +554,8 @@ export interface RequiredFact {
 
 export interface PlanStepProposal {
   readonly id: string;
+  /** Recovery transport discriminator; the same replacement/admission boundary expands it. */
+  readonly contractMode?: "inherit_replacement" | "define";
   /** Recovery references copy exact admitted definitions, including provenance. */
   readonly retainedCriterionRefs?: readonly { readonly stepId: string; readonly criterionId: string }[];
   /** Explicit semantic edits to a previously admitted condition. */

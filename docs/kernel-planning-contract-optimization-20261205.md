@@ -25,3 +25,11 @@
 重复 ID 的现有 graph correction 继续使用；其它可定位字段使用 submit_recovery_field_correction，仅可修改 Runtime 提供的路径，保留其它候选字段。已解析 Runtime 条件从原候选按精确结构继承，避免把 Runtime 的 basis.intentId/requirement 再当作模型字段拒绝。诊断保留原值、候选值及可编辑路径。进展比较针对被拒字段和新增证据，忽略 rationale/reason 改写。结构修正不增加预算。
 
 恢复 4 个指定测试文件 34 项通过；contract-continuity 和两种非 legacy 前缀实际 HTTP 回归合计 47 项通过（包括原有 resolverRepairMessages 对畸形参数的诊断传输，未改写该已存在能力）。build:kernel 通过。未据此认定真实模型收益或消费应用验收。
+
+## 实际模型发现的第二阶段补充断点
+
+固定失败计划的首批 Qwen 对照中，候选版 0/3：完整 schema 仍暴露无需回填的业务字段，模型填 sourceConstraint=null、inputResultRefs=[]、空 evidenceContract，并重写旧条件。这里既有 schema 诱导重复表达，也有把无绑定的等价表示当作差异的校验问题；没有放宽非空来源、条件或 Result 授权。
+
+恢复步骤新增可选 contractMode，仍通过同一个 planRevision、basePlanVersion、stepReplacements、retainedCriterionRefs / criterionChanges 和原准入边界展开：inherit_replacement 只暴露新执行策略字段，define 表达新增工作或明确差异。旧无 discriminator 的完整提案继续兼容。inherit 模式若再次提交业务字段会明确拒绝，不静默删除；定义模式的差异仍须声明。空 Result 列表与未绑定、空来源约束与 null 只按既有无绑定语义比较；非空来源变成 null 仍拒绝。补充了原始失败形状对应的合成测试。
+
+修复后 Qwen 恢复边界 3 样本：2/3 通过独立评估并精确保留原条件，首次通过 1/3；基线 2/3、首次 0/3。候选中位/P90 9.11/13.49 秒，基线 20.33/32.22 秒；请求分别 [2,3,3] / [6,4,4]。该样本只覆盖恢复规划、准入和独立评估，不能视为完整 Run 恢复成功。候选仍有 1 个模型选择 define 并重复填空 evidenceContract 的失败样本，已原样保存；不通过忽略字段制造成功。

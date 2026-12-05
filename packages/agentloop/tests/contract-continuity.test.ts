@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { createRuntimeClock, resolveTemporalScope, reviseTemporalScope, parseResolvedTemporalScope, withRuntimeClock } from "../src/runtime/runtime-clock.ts";
 import { resolverRepairMessages } from "../src/runtime/resolver-repair.ts";
-import { OpenAICompatibleModel } from "../src/runtime/models.ts";
+import { OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";
 import { createRuntimeObservation } from "../src/runtime/observation-identity.ts";
 import { jsonQueryReadState, deriveJsonReadCoverage } from "../src/runtime/json-read-state.ts";
 import { createCanonicalRunState, proposeTemporalScopeRevision, temporalReassessmentStepIds, acceptedCanonicalDelivery } from "../src/runtime/canonical-run-state.ts";
@@ -128,21 +128,28 @@ test("unexecuted resolver rejections reach real HTTP wire as diagnostics, never 
   const server = createServer(async (req, res) => {
     const chunks = []; for await (const chunk of req) chunks.push(chunk);
     requests.push(JSON.parse(Buffer.concat(chunks).toString()));
-    res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ choices: [{ finish_reason: "stop", message: { role: "assistant", content: "Correction received" } }] }));
+    res.setHeader("content-type", "application/json"); res.end(JSON.stringify(req.url?.includes("responses")
+      ? { id: "resp_fixture", object: "response", status: "completed", model: "neutral", output: [{ id: "msg_fixture", type: "message", status: "completed", role: "assistant", content: [{ type: "output_text", text: "Correction received", annotations: [] }] }] }
+      : { choices: [{ finish_reason: "stop", message: { role: "assistant", content: "Correction received" } }] }));
   });
   server.listen(0, "127.0.0.1"); await once(server, "listening"); t.after(() => server.close());
   const port = (server.address() as { port: number }).port;
-  const model = new OpenAICompatibleModel({ baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: "local-fixture", model: "neutral", contextWindowTokens: 32000, maxOutputTokens: 2000, maxAttempts: 1 });
+  for (const Adapter of [OpenAICompatibleModel, ResponsesModel]) for (const promptLayout of ["legacy", "stable-prefix-v1", "history-prefix-v1"] as const) {
+  const model = new Adapter({ baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: "local-fixture", model: "neutral", contextWindowTokens: 32000, maxOutputTokens: 2000, maxAttempts: 1, promptLayout });
   for (const arguments_ of [{ mode: "invalid" }, '{"mode":"invalid"}', JSON.stringify('{"mode":"invalid"}'), "not JSON", [1], null]) {
     const response = { content: "unexecuted proposal", finishReason: "tool_calls" as const, toolCalls: [{ id: "invalid", name: "resolve", arguments: arguments_ }] };
     const messages = resolverRepairMessages(response, "mode must be valid");
     assert.equal(JSON.parse(messages[0]!.content).operationExecuted, false);
     assert.deepEqual(JSON.parse(messages[0]!.content).rejectedResponse.toolCalls[0].arguments, arguments_);
     await model.complete({ runId: "wire-fixture", phase: "planning", systemPrompt: "Correct the resolver", messages, tools: [{ name: "resolve", description: "Resolve", inputSchema: { type: "object" } }] });
-    assert.equal(requests.at(-1).messages.some((m: any) => m.tool_calls || m.role === "tool"), false);
-    assert.equal(requests.at(-1).messages.some((m: any) => m.content.includes('"operationExecuted":false')), true);
+    const body = requests.at(-1);
+    const wireMessages = body.messages ?? body.input;
+    assert.equal(wireMessages.some((m: any) => m.tool_calls || m.role === "tool" || m.type === "function_call" || m.type === "function_call_output"), false);
+    assert.ok(JSON.stringify(body).includes('operationExecuted'));
+    assert.equal(body.promptLayout, undefined);
   }
-  assert.equal(requests.length, 6);
+  }
+  assert.equal(requests.length, 36);
 });
 
 test("a temporal correction crosses actual recovery, canonical commit, execution and independent assessment", async t => {
@@ -283,4 +290,53 @@ test("recovery progress ignores rewritten justification and unrelated valid fiel
   assert.equal(recoveryRejectionProgressKey(base), recoveryRejectionProgressKey({ ...base,
     proposal: { ...base.proposal, rationale: "Very different words", planRevision: { steps: [{ id: "bad", objective: "Different valid wording" }] } } }));
   assert.notEqual(recoveryRejectionProgressKey(base), recoveryRejectionProgressKey({ ...base, proposal: { ...base.proposal, evidenceRefs: ["new-observation"] } }));
+});
+
+
+test("legacy full replacement inherits omitted source constraints without treating empty optional arrays as a change", () => {
+  const f = recoveryFixture();
+  const old = f.plan.steps[0]!;
+  const plan = { ...f.plan, steps: [{ ...old, executionBinding: { ...old.executionBinding, requiredToolSourceIds: ["source-a"] } }] };
+  const legacy = { ...f.proposal, stepReplacements: undefined };
+  assert.deepEqual(buildRecoveryRevision(legacy, plan).steps[0]!.sourceConstraint, {
+    requiredToolSourceIds: ["source-a"], requiredUploadedSourceIds: old.executionBinding.requiredUploadedSourceIds, requiredVisibleDirectoryIds: old.executionBinding.requiredVisibleDirectoryIds,
+  });
+  assert.doesNotThrow(() => buildRecoveryRevision({ ...f.proposal, steps: [{ ...f.proposal.steps[0]!, sourceConstraint: { requiredToolSourceIds: ["source-a"] } }] }, plan));
+});
+
+test("malformed recovery reference shapes remain structured parse diagnostics", () => {
+  const f = recoveryFixture();
+  for (const stepReplacements of [{ stepId: "original" }, [null], [{ stepId: "original" }]]) {
+    assert.throws(() => parseRecoveryDecision(f.call({ ...f.proposal, stepReplacements }), f.state, f.plan), (error: any) => error.code === "PLANNING_ERROR");
+  }
+});
+
+test("technical recovery transport exposes a replacement strategy without inviting repeated business fields", async () => {
+  const { ModelRecoveryPlanner } = await import("../src/runtime/recovery-planning.ts");
+  const f = recoveryFixture();
+  let called = false;
+  const planner = new ModelRecoveryPlanner({ limits: { contextWindowTokens: 64000, maxOutputTokens: 4000 }, complete: async request => {
+    called = true;
+    const revision = (request.tools[0]!.inputSchema as any).properties.planRevision;
+    const variants = revision.properties.steps.items.oneOf;
+    const inherited = variants.find((variant: any) => variant.properties.contractMode.const === "inherit_replacement");
+    assert.ok(inherited);
+    for (const field of ["targetIds", "sourceConstraint", "inputResultRefs", "requiredFacts", "evidenceContract", "successCriteria"]) assert.equal(inherited.properties[field], undefined);
+    return { content: "", finishReason: "tool_calls", toolCalls: [f.call({ basePlanVersion: f.plan.version, retainedStepIds: [], stepReplacements: f.proposal.stepReplacements,
+      steps: [{ contractMode: "inherit_replacement", id: "replacement", objective: "Use the supplied values and correct synthesis", dependencies: [], skillIds: [], requiredCapabilities: ["conversation_delivery"] }] })] };
+  } });
+  const decision = await planner.decide({ runId: f.state.runId, userInput: f.state.intent.userInput, canonicalState: f.state, plan: f.plan, events: [], userResponses: [],
+    action: { id: "repair", runId: f.state.runId, kind: "recovery_review", state: "recovery_required", replayPolicy: "safe", effectState: "not_started", attempt: 1, maxAttempts: 3, revision: 1, fence: 1, metadata: {}, createdAt: 1, updatedAt: 1 } });
+  assert.ok(called);
+  assert.deepEqual(decision.planRevision!.steps[0]!.successCriteria, [f.criterion]);
+});
+
+test("empty legacy bindings compare by their documented absence semantics without weakening nonempty bindings", () => {
+  const f = recoveryFixture();
+  const proposal = { ...f.proposal, steps: [{ ...f.proposal.steps[0]!, sourceConstraint: null, inputResultRefs: [] }] };
+  assert.doesNotThrow(() => parseRecoveryDecision(f.call(proposal), f.state, f.plan));
+  const old = f.plan.steps[0]!;
+  const plan = { ...f.plan, steps: [{ ...old, executionBinding: { ...old.executionBinding, requiredUploadedSourceIds: ["source-a"] } }] };
+  assert.throws(() => parseRecoveryDecision(f.call(proposal), f.state, plan), /changes sourceConstraint/);
+  assert.throws(() => parseRecoveryDecision(f.call({ ...f.proposal, steps: [{ ...f.proposal.steps[0]!, contractMode: "inherit_replacement", targetIds: [] }] }), f.state, f.plan), /inherit_replacement.*targetIds/);
 });

@@ -48,6 +48,19 @@ export function buildRecoveryRevision(proposal: PlanProposal, current: Execution
 
 const CONTRACT_FIELDS = ["targetIds", "sourceConstraint", "inputResultRefs", "requiredFacts", "evidenceContract"] as const;
 
+function recoveryContractHash(field: typeof CONTRACT_FIELDS[number], value: unknown): string {
+  if (field === "sourceConstraint") {
+    const source = value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+    return observationHash(Object.fromEntries(["requiredToolSourceIds", "requiredUploadedSourceIds", "requiredVisibleDirectoryIds"].map(key =>
+      [key, Array.isArray(source[key]) ? [...source[key]].sort() : source[key] ?? []])));
+  }
+  if (field === "targetIds" || field === "inputResultRefs" || field === "requiredFacts") {
+    if (value === undefined) return observationHash([]);
+    if (Array.isArray(value)) return observationHash([...value].sort((a, b) => observationHash(a).localeCompare(observationHash(b))));
+  }
+  return observationHash(value);
+}
+
 /** The existing replacement edge is the sole source of implicit contract inheritance.
  * Model parsing and direct host proposals both enter this boundary. */
 export function inheritRecoveryContracts<T extends { readonly basePlanVersion?: number; readonly stepReplacements?: PlanProposal["stepReplacements"]; readonly steps: readonly Record<string, unknown>[] }>(proposal: T, current: ExecutionPlan): T;
@@ -56,6 +69,13 @@ export function inheritRecoveryContracts(proposal: any, current: ExecutionPlan):
   if (proposal.basePlanVersion !== undefined && proposal.basePlanVersion !== current.version) throw new AppError("PLAN_NOT_ADMITTED", "Recovery basePlanVersion is stale", 422);
   const steps = proposal.steps.map((step: Record<string, unknown>, index: number) => {
     const replacement = proposal.stepReplacements?.find((ref: { replacementStepId: string }) => ref.replacementStepId === step.id);
+    if (step.contractMode !== undefined && step.contractMode !== "inherit_replacement" && step.contractMode !== "define") throw new AppError("PLAN_NOT_ADMITTED", "Unknown recovery contractMode", 422);
+    if (step.contractMode === "inherit_replacement") {
+      if (replacement === undefined || proposal.basePlanVersion === undefined) throw new AppError("PLAN_NOT_ADMITTED", "inherit_replacement requires stepReplacements and basePlanVersion", 422);
+      for (const field of [...CONTRACT_FIELDS, "successCriteria", "retainedCriterionRefs", "criterionChanges", "contractChanges"]) {
+        if (step[field] !== undefined) throw new AppError("PLAN_NOT_ADMITTED", `inherit_replacement cannot redefine ${field}; use contractMode=define for explicit business differences`, 422);
+      }
+    }
     const legacyMatches = replacement === undefined && Array.isArray(step.targetIds) && step.targetIds.length > 0
       ? current.steps.filter(old => old.retiredAt === undefined && !proposal.retainedStepIds?.includes(old.id)
         && observationHash([...old.executionBinding.targetIds].sort()) === observationHash([...(step.targetIds as string[])].sort())) : [];
@@ -68,11 +88,11 @@ export function inheritRecoveryContracts(proposal: any, current: ExecutionPlan):
     if (changes !== undefined && (!Array.isArray(changes) || changes.some(change => !CONTRACT_FIELDS.includes(change.field) || !change.rationale?.trim())
       || new Set(changes.map(change => change.field)).size !== changes.length)) throw new AppError("PLAN_NOT_ADMITTED", "contractChanges needs unique known fields and explicit rationale", 422);
     for (const field of CONTRACT_FIELDS) {
-      if (replacement === undefined && (step[field] === undefined || original[field] === undefined)) continue;
+      if (replacement === undefined && original[field] === undefined) continue;
       if (step[field] === undefined) {
         if (changes?.some(change => change.field === field)) throw new AppError("PLAN_NOT_ADMITTED", `contractChanges.${field} requires an explicit candidate value`, 422);
         if (original[field] !== undefined) expanded[field] = structuredClone(original[field]);
-      } else if (observationHash(step[field]) !== observationHash(original[field]) && !changes?.some(change => change.field === field)) {
+      } else if (recoveryContractHash(field, step[field]) !== recoveryContractHash(field, original[field]) && !changes?.some(change => change.field === field)) {
         throw new AppError("PLAN_NOT_ADMITTED", `Replacement ${String(step.id)} changes ${field}; declare contractChanges with rationale`, 422, {
           recoveryStage: "admission", contractDifference: { path: `planRevision.steps[${index}].${field}`, original: original[field], candidate: step[field],
             allowedPaths: [`planRevision.steps[${index}].${field}`, `planRevision.steps[${index}].contractChanges`] },
@@ -85,7 +105,8 @@ export function inheritRecoveryContracts(proposal: any, current: ExecutionPlan):
       expanded.successCriteria = [];
       expanded.retainedCriterionRefs = original.successCriteria.map(criterion => ({ stepId: source.id, criterionId: criterion.id }));
     }
-    return expanded;
+    const { contractMode: _mode, ...resolved } = expanded;
+    return resolved;
   });
   return { ...proposal, goal: proposal.goal ?? current.goal,
     selectedSkillIds: proposal.selectedSkillIds ?? [...new Set([
@@ -99,7 +120,7 @@ export function inheritRecoveryContracts(proposal: any, current: ExecutionPlan):
 export function resolveRecoveryCriteria(proposal: PlanProposal, current: ExecutionPlan): PlanProposal {
   const reject = (message: string): never => { throw new AppError("PLAN_NOT_ADMITTED", message, 422, { recoveryStage: "admission" }); };
   if (proposal.basePlanVersion !== undefined && proposal.basePlanVersion !== current.version) reject("Recovery basePlanVersion is stale");
-  const referenced = proposal.steps.some(step => step.retainedCriterionRefs?.length || step.criterionChanges?.length);
+  const referenced = proposal.steps.some(step => step.retainedCriterionRefs?.length || step.criterionChanges?.length || step.contractChanges?.length);
   if (referenced && proposal.basePlanVersion === undefined) reject("Recovery criterion references require basePlanVersion");
   const source = (stepId: string, criterionId: string) => {
     const step = current.steps.find(step => step.id === stepId && step.retiredAt === undefined);

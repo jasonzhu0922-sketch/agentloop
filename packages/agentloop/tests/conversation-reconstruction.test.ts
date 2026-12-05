@@ -337,6 +337,10 @@ for (const change of ["reuse", "period", "subject", "definition", "refresh"] as 
       const goals = context.conversationWorkingSet.priorGoalCandidates;
       if (phase === "export") return resolve({ ...intent(exportInput), relation: "refine_prior", inputMode: "prior_result",
         resultCandidateId: context.conversationWorkingSet.reusableResultCandidates[0].candidateId });
+      if (phase === "retry-change") {
+        const failed = goals.find((goal: any) => goal.input === latest);
+        return resolve({ ...intent("重做本轮任务"), relation: "continue_prior", targetGoalCandidateId: failed.candidateId });
+      }
       attempts++;
       const failed = goals.find((goal: any) => goal.input === exportInput);
       assert.ok(failed);
@@ -372,5 +376,9 @@ for (const change of ["reuse", "period", "subject", "definition", "refresh"] as 
     assert.equal(resolution.targetResult, undefined);
     assert.notDeepEqual(resolution.temporalScope, seedScope);
     assert.equal(resolution.effectiveGoal, latest);
+    phase = "retry-change";
+    await assert.rejects(service.executeConversation("owner", "重做本轮任务", { conversationId: seed.conversationId }), /redo reached planning/);
+    assert.equal(captured!.canonicalState.intent.turnResolution!.targetResult, undefined, "retry of a refresh/change cannot walk back into the superseded input Result");
+    assert.deepEqual(captured!.canonicalState.intent.turnResolution!.temporalScope, resolution.temporalScope);
   }
 });

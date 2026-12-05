@@ -10075,9 +10075,9 @@ function conversationTurnTool(context: ConversationIntentExternalContext): Model
           },
         },
         scopeChanges: { type: "array", maxItems: 4, items: { type: "object", additionalProperties: false, required: ["dimension", "sourceQuote"], properties: {
-        dimension: { enum: ["temporal", "subject", "definition", "refresh"] }, sourceQuote: { type: "string", minLength: 1, maxLength: 500 },
-      } } },
-      temporalScope: TEMPORAL_SCOPE_SPEC_SCHEMA,
+          dimension: { enum: ["temporal", "subject", "definition", "refresh"] }, sourceQuote: { type: "string", minLength: 1, maxLength: 500 },
+        } } },
+        temporalScope: TEMPORAL_SCOPE_SPEC_SCHEMA,
         recurringTime: {
           type: "object", additionalProperties: false, required: ["kind", "expression"],
           description: "A repeating time-of-day or calendar condition independent of the continuous date range. Copy the user's exact wording; do not invent clock hours or time zone. Use alongside temporalScope if both are requested.",
@@ -10445,6 +10445,7 @@ function inheritedResultForRun(
   while (currentRunId !== undefined && !seen.has(currentRunId)) {
     seen.add(currentRunId);
     const intent = intents.get(currentRunId);
+    if (intent?.inputMode === "refresh_sources" || intent?.scopeChanges?.length) return undefined;
     if (intent?.targetResult !== undefined) return workset?.resultCards?.some(card => card.result.resultId === intent.targetResult!.resultId) ? intent.targetResult : undefined;
     currentRunId = intent?.targetRunId;
   }
@@ -11000,23 +11001,15 @@ function parseConversationTurnResolution(
   } else if (targetRunId === undefined || !priorRunIds.has(targetRunId)) {
     return rejectBinding(`relation=${normalizedRelation} requires targetGoalCandidateId selected from priorGoalCandidates; use relation=new_goal when no prior candidate applies.`);
   }
-  let scopeChanges: NonNullable<ConversationTurnResolution["scopeChanges"]>[number][] | undefined;
-  if (argumentsRecord.scopeChanges !== undefined) {
-    if (!Array.isArray(argumentsRecord.scopeChanges) || argumentsRecord.scopeChanges.length > 4) return reject("scopeChanges must be an array of at most 4 latest-user amendments");
-    scopeChanges = [];
-    for (const item of argumentsRecord.scopeChanges) {
-      const change = optionalRecord(item);
-      if (!['temporal', 'subject', 'definition', 'refresh'].includes(String(change.dimension)) || typeof change.sourceQuote !== "string"
-        || !change.sourceQuote.trim() || change.sourceQuote.length > 500 || !input.includes(change.sourceQuote)
-        || Object.keys(change).some(key => key !== "dimension" && key !== "sourceQuote")) return reject("scopeChanges must contain dimension and a verbatim sourceQuote from the latest user input");
-      scopeChanges.push(change as unknown as NonNullable<ConversationTurnResolution["scopeChanges"]>[number]);
-    }
-    if (scopeChanges.length && (normalizedInputMode === "prior_result" || normalizedRelation === "continue_prior")) return reject("Changed scope requires refine_prior/correct_prior and none or refresh_sources; an old Result cannot supply the changed scope");
-  }
+  const scopeChanges = argumentsRecord.scopeChanges === undefined ? undefined : parseConversationScopeChanges(argumentsRecord.scopeChanges, input);
+  if (argumentsRecord.scopeChanges !== undefined && scopeChanges === undefined) return reject("scopeChanges must contain at most four unique dimensions and a verbatim sourceQuote from the latest user input");
+  if (scopeChanges?.length && (normalizedInputMode === "prior_result" || normalizedRelation === "continue_prior")) return reject("Changed scope requires refine_prior/correct_prior and none or refresh_sources; an old Result cannot supply the changed scope");
   // Validate identity first. Only the selected goal's formal input may supply lineage.
   const inheritedResult = normalizedInputMode === "refresh_sources" || scopeChanges?.length || targetArtifact !== undefined || normalizedRelation === "new_goal"
     ? undefined : targetResult ?? (targetRunId === undefined ? undefined : inheritedResultForRun(targetRunId, workset));
-  const lineage = boundResultTemporalLineage(inheritedResult, workset);
+  const producedResults = normalizedInputMode === "refresh_sources" || scopeChanges?.length || normalizedRelation === "new_goal" || targetArtifact !== undefined
+    ? [] : workset?.resultCards?.filter(card => card.producer.runId === targetRunId) ?? [];
+  const lineage = boundResultTemporalLineage(inheritedResult ?? (producedResults.length === 1 ? producedResults[0]!.result : undefined), workset);
   const priorInput = targetRunId === undefined ? undefined : conversationTurnPriorInput(workset, targetRunId);
   const lineageInput = lineage === undefined ? undefined : conversationTurnPriorInput(workset, lineage.inheritance.sourceRunId);
   const temporalUserInputs = [input, ...(priorInput === undefined ? [] : [priorInput]), ...(lineageInput === undefined ? [] : [lineageInput])];
@@ -11182,6 +11175,10 @@ function conversationTurnResolutionFromEvents(
     const memoryAction = data.memoryAction === undefined
       ? (memoryIntents !== undefined && memoryIntents.length > 0 ? "commit" : "none")
       : data.memoryAction;
+    const scopeChanges = data.scopeChanges === undefined ? undefined : parseConversationScopeChanges(data.scopeChanges);
+    if (data.scopeChanges !== undefined && scopeChanges === undefined) return undefined;
+    const temporalScopeInheritance = data.temporalScopeInheritance === undefined ? undefined : parseTemporalInheritance(data.temporalScopeInheritance);
+    if (data.temporalScopeInheritance !== undefined && temporalScopeInheritance === undefined) return undefined;
     const temporalScope = parseResolvedTemporalScope(data.temporalScope);
     if (data.temporalScope !== undefined && temporalScope === undefined) return undefined;
     const recurringTime = data.recurringTime === undefined ? undefined : parseRecurringTimeCondition(data.recurringTime);
@@ -11231,14 +11228,27 @@ function conversationTurnResolutionFromEvents(
       memoryAction,
       memoryIntents,
       ...(temporalScope === undefined ? {} : { temporalScope }),
-      ...(data.temporalScopeInheritance === undefined ? {} : { temporalScopeInheritance: parseTemporalInheritance(data.temporalScopeInheritance) }),
-      ...(data.scopeChanges === undefined ? {} : { scopeChanges: data.scopeChanges as ConversationTurnResolution["scopeChanges"] }),
+      ...(temporalScopeInheritance === undefined ? {} : { temporalScopeInheritance }),
+      ...(scopeChanges === undefined ? {} : { scopeChanges }),
       ...(recurringTime === undefined ? {} : { recurringTime }),
       requiredCapabilityReferences,
       source,
     };
   }
   return undefined;
+}
+
+function parseConversationScopeChanges(value: unknown, input?: string): ConversationTurnResolution["scopeChanges"] {
+  if (!Array.isArray(value) || value.length > 4) return undefined;
+  const result: NonNullable<ConversationTurnResolution["scopeChanges"]>[number][] = [];
+  for (const item of value) {
+    const change = optionalRecord(item);
+    if (!["temporal", "subject", "definition", "refresh"].includes(String(change.dimension)) || typeof change.sourceQuote !== "string"
+      || !change.sourceQuote.trim() || change.sourceQuote.length > 500 || input !== undefined && !input.includes(change.sourceQuote)
+      || Object.keys(change).some(key => key !== "dimension" && key !== "sourceQuote") || result.some(item => item.dimension === change.dimension)) return undefined;
+    result.push(change as unknown as typeof result[number]);
+  }
+  return result;
 }
 
 function parseTemporalInheritance(value: unknown): ConversationTurnResolution["temporalScopeInheritance"] {

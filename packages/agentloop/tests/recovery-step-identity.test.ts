@@ -205,7 +205,7 @@ test("only structural rejections omit historical payloads; assessment keeps its 
 
 for (const tamper of [false, true]) test(`identity edits preserve distinct work and reject business-field edits; tamper=${tamper}`, async () => {
   const {state,plan}=fixture();
-  const proposal=call(revision(plan.goal)).arguments;
+  const proposal=call({ ...revision(plan.goal), basePlanVersion: plan.version }).arguments;
   const step=proposal.planRevision.steps[0];
   Object.assign(step,{inputResultRefs:[{schema:"agentloop.resultRef/v1",resultId:"rr_00000000-0000-4000-8000-000000000001"}],
     sourceConstraint:{requiredToolSourceIds:["authorized-source"]},

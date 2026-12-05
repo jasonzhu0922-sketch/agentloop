@@ -231,7 +231,8 @@ export function recoveryRejectionProgressKey(feedback: RecoveryRevisionFeedback)
   }
   const substantive = (value: unknown): unknown => Array.isArray(value) ? value.map(substantive)
     : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).filter(([key]) => key !== "rationale" && key !== "reason").map(([key, item]) => [key, substantive(item)])) : value;
-  return observationHash({ candidate: substantive(candidate), evidence: proposal?.evidenceRefs ?? [], assessmentEvidence: feedback.evidenceRefs });
+  const evidence = (value: unknown) => Array.isArray(value) ? [...new Set(value)].sort() : value;
+  return observationHash({ candidate: substantive(candidate), evidence: evidence(proposal?.evidenceRefs ?? []), assessmentEvidence: evidence(feedback.evidenceRefs) });
 }
 
 /** This edit transport never guesses which colliding definition is redundant. */
@@ -319,7 +320,7 @@ export class ModelRecoveryPlanner implements RecoveryPlanner {
       "For a local replacement, declare stepReplacements: [{stepId: oldId, replacementStepId: newId}], submit the new Step definition and reference its unchanged dependents in retainedStepIds. Runtime creates new identities for affected unfinished dependents and rewires their dependencies and parent links while preserving their contracts and Result/source bindings. Never rewrite completed Steps. Omit stepReplacements when explicitly authoring the entire replacement graph.",
       "A Plan revision retires a Step from future scheduling only. It never erases, authorizes, compensates for, or replays an Action already recorded for that Step. If a retired Action has an unknown external effect, preserve that fact and choose a continuation that neither relies on nor repeats that effect, or fail when no such continuation exists.",
       "If the failed boundary shows the current Plan's evidence contract is wrong for the evidence that actually exists, prefer revise_plan and repair the Plan boundary rather than resubmitting the same step.",
-      "Preserve unchanged Steps only by listing their ids in retainedStepIds; Runtime loads their exact persisted definitions, criteria, provenance and bindings. Never copy or rewrite an existing Step into steps. All completed active Steps must be retained. To change an unfinished Step or its dependencies, omit its id from retainedStepIds and create a new Step id, except for affected dependents explicitly retained under stepReplacements as described above. Each new step declares dependencies, skillIds and requiredCapabilities. A stepReplacements edge inherits omitted targetIds, sourceConstraint, inputResultRefs, requiredFacts, evidenceContract and successCriteria exactly; declare contractChanges with field and rationale for explicit business differences. Without a replacement edge, supply the full contract. Current bindings are in currentPlan.steps[].executionBinding.targetIds. Schedule every outstanding canonical delivery target exactly once on its producing or adopting leaf. deliveryPlanScope.acceptedTargets already have assessed Run-owned realizations; preserve them without assigning them to a new Step or reproducing their artifacts, even when their original mixed-delivery Step is retired; use targetIds: [] for a prerequisite that owns no user-visible target. Do not infer ownership from criteria or requiredFacts[].basis.targetIds. Runtime regenerates delivery_target criteria for new Steps; omit those derived criteria from new definitions.",
+      "Preserve unchanged Steps only by listing their ids in retainedStepIds; Runtime loads their exact persisted definitions, criteria, provenance and bindings. Never copy or rewrite an existing Step into steps. All completed active Steps must be retained. To change an unfinished Step or its dependencies, omit its id from retainedStepIds and create a new Step id, except for affected dependents explicitly retained under stepReplacements as described above. Each new step declares dependencies, skillIds and requiredCapabilities. Use contractMode=inherit_replacement with stepReplacements for technical recovery: Runtime copies all unchanged business fields; do not submit them. Use contractMode=define for additional work or explicit business differences, with full targetIds/successCriteria, retainedCriterionRefs for unchanged criteria and contractChanges for changed fields. Current bindings are in currentPlan.steps[].executionBinding.targetIds. Schedule every outstanding canonical delivery target exactly once on its producing or adopting leaf. deliveryPlanScope.acceptedTargets already have assessed Run-owned realizations; preserve them without assigning them to a new Step or reproducing their artifacts, even when their original mixed-delivery Step is retired; use targetIds: [] for a prerequisite that owns no user-visible target. Do not infer ownership from criteria or requiredFacts[].basis.targetIds. Runtime regenerates delivery_target criteria for new Steps; omit those derived criteria from new definitions.",
       "Execution-method criteria must never be blocking. Reuse collected evidence; do not add an extra search or verification step unless it can resolve a material gap or contradiction, or is needed for an explicit user constraint.",
       "Replacement steps inherit unchanged Result inputs; additional inputs require exact inputResultRefs from availableResults and explicit contractChanges. For independent new work bind inputs explicitly. A tool call id, path, rationale or evidenceRefs citation does not grant read_result access. Runtime prepares selected input contents before execution; new leaves must use those inputs and read missing windows when needed; a committed observation is not proof of an approved result. Bind only inputs relevant to that leaf, and preserve required inputs when replacing a dependent leaf.",
       "Submit basis metadata (kind, targetIds, rationale) only. Omit basis.intentId and basis.requirement, including when copying currentPlan criteria or facts: Runtime binds both from canonicalState.intent. A rationale must justify the condition; binding provenance does not prove that a derived condition is necessary.",
@@ -699,7 +700,6 @@ function planRevisionRuntimeContext(input: PlanRevisionAssessmentInput): Runtime
 
 function parsePlanProposal(value: unknown, canonicalState: CanonicalRunState, currentPlan?: RecoveryPlannerInput["plan"], trusted?: PlanProposal): PlanProposal {
   let record = requireRecord(value, "planRevision");
-  if (currentPlan !== undefined && Array.isArray(record.steps)) record = inheritRecoveryContracts(record as typeof record & { steps: Record<string, unknown>[] }, currentPlan);
   const retainedStepIds = requireStringArray(record.retainedStepIds, "planRevision.retainedStepIds", 100);
   if (new Set(retainedStepIds).size !== retainedStepIds.length) throw badRequest("planRevision.retainedStepIds must be unique");
   if (!Array.isArray(record.steps) || record.steps.length + retainedStepIds.length === 0 || record.steps.length + retainedStepIds.length > 100) {
@@ -713,7 +713,12 @@ function parsePlanProposal(value: unknown, canonicalState: CanonicalRunState, cu
   }
   const collisions = [...idPaths].filter(([, paths]) => paths.length > 1);
   if (collisions.length > 0) throw badRequest(`Duplicate step IDs: ${collisions.map(([id, paths]) => `${JSON.stringify(id)} at ${paths.join(", ")}`).join("; ")}. Each new Step needs a unique id. Remove redundant definitions or assign distinct new ids to distinct necessary work and update dependencies, parentId and stepReplacements; preserve real work, Result inputs, source bindings and target ownership.`);
-  const steps = record.steps.map((step, index) => parseStep(step, index, canonicalState, currentPlan, trusted));
+  // Parse reference shapes before expansion; malformed model fields remain diagnostics.
+  const stepReplacements = record.stepReplacements === undefined ? undefined : parseStepReplacements(record.stepReplacements);
+  const basePlanVersion = record.basePlanVersion === undefined ? undefined : parsePlanVersion(record.basePlanVersion);
+  if (currentPlan !== undefined) record = inheritRecoveryContracts({ ...record, stepReplacements, basePlanVersion,
+    steps: record.steps as Record<string, unknown>[] }, currentPlan);
+  const steps = (record.steps as unknown[]).map((step, index) => parseStep(step, index, canonicalState, currentPlan, trusted));
   for (const id of retainedStepIds) {
     if (!currentPlan?.steps.some(step => step.id === id && step.retiredAt === undefined)) throw badRequest(`Cannot retain unknown or retired Step ${id}`);
   }
@@ -818,7 +823,10 @@ function parseStep(value: unknown, index: number, canonicalState: CanonicalRunSt
         && observationHash(step.requiredFacts) === observationHash(record.requiredFacts));
       return preserved === undefined ? parseRecoveryRequiredFacts(record.requiredFacts, canonicalState) : structuredClone(preserved.requiredFacts);
     })() }),
-    ...(record.evidenceContract === undefined ? {} : { evidenceContract: parseEvidenceContract(record.evidenceContract, index) }),
+    ...(record.evidenceContract === undefined ? {} : { evidenceContract: (() => {
+      const original = currentPlan?.steps.find(step => observationHash(step.evidenceContract) === observationHash(record.evidenceContract));
+      return original === undefined ? parseEvidenceContract(record.evidenceContract, index) : structuredClone(original.evidenceContract);
+    })() }),
     successCriteria,
   };
 }
@@ -986,6 +994,14 @@ function planProposalSchema(): Record<string, unknown> {
       successCriteria: { type: "array", minItems: 0, items: criterion },
     },
   };
+  const strategyFields = ["id", "objective", "dependencies", "skillIds", "requiredCapabilities", "kind", "parentId", "role", "refinementState"];
+  const inheritedStep = {
+    type: "object", additionalProperties: false,
+    required: ["contractMode", "id", "objective", "dependencies", "skillIds", "requiredCapabilities"],
+    properties: { contractMode: { const: "inherit_replacement" }, ...Object.fromEntries(strategyFields.map(field => [field, step.properties[field as keyof typeof step.properties]])) },
+  };
+  const definedStep = { ...step, required: [...step.required, "contractMode", "targetIds", "successCriteria"],
+    properties: { ...step.properties, contractMode: { const: "define" } } };
   return {
     type: "object",
     additionalProperties: false,
@@ -1007,7 +1023,7 @@ function planProposalSchema(): Record<string, unknown> {
         properties: { skillId: { type: "string" }, role: { type: "string", enum: ["primary_builder", "source_provider", "support", "qa"] }, reason: { type: "string" } },
       } },
       retainedStepIds: { type: "array", uniqueItems: true, description: "Unchanged active persisted Step ids. Include all completed Steps. Runtime preserves their exact definitions; do not copy them into steps.", items: { type: "string" } },
-      steps: { type: "array", description: "Only new Steps with new ids. Retained Steps are referenced separately.", items: step },
+      steps: { type: "array", description: "Only new Steps with new ids. Retained Steps are referenced separately.", items: { oneOf: [inheritedStep, definedStep] } },
     },
   };
 }
