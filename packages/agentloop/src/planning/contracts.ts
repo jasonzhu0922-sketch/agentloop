@@ -299,6 +299,10 @@ export interface ConversationTurnResolution {
   readonly memoryIntents: readonly MemoryIntentCandidate[];
   /** Derived time bounds are not explicit user constraints. */
   readonly temporalScope?: import("../runtime/runtime-clock.ts").ResolvedTemporalScope;
+  /** Latest-user scope amendments; absent in legacy history. Never inferred from a format. */
+  readonly scopeChanges?: readonly { readonly dimension: "temporal" | "subject" | "definition" | "refresh"; readonly sourceQuote: string }[];
+  /** Runtime-authored lineage, separate from the quote and calculated interval. */
+  readonly temporalScopeInheritance?: { readonly resultId: string; readonly producerRunId: string; readonly sourceRunId: string; readonly viaRunIds: readonly string[] };
   /** Recurring user condition, independent of any continuous date range. */
   readonly recurringTime?: import("../runtime/runtime-clock.ts").RecurringTimeCondition;
   /** Explicit execution requirements, independent of catalog availability. */

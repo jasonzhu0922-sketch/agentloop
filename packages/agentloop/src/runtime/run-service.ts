@@ -10074,7 +10074,10 @@ function conversationTurnTool(context: ConversationIntentExternalContext): Model
             },
           },
         },
-        temporalScope: TEMPORAL_SCOPE_SPEC_SCHEMA,
+        scopeChanges: { type: "array", maxItems: 4, items: { type: "object", additionalProperties: false, required: ["dimension", "sourceQuote"], properties: {
+        dimension: { enum: ["temporal", "subject", "definition", "refresh"] }, sourceQuote: { type: "string", minLength: 1, maxLength: 500 },
+      } } },
+      temporalScope: TEMPORAL_SCOPE_SPEC_SCHEMA,
         recurringTime: {
           type: "object", additionalProperties: false, required: ["kind", "expression"],
           description: "A repeating time-of-day or calendar condition independent of the continuous date range. Copy the user's exact wording; do not invent clock hours or time zone. Use alongside temporalScope if both are requested.",
@@ -10342,7 +10345,7 @@ function inheritContinuedConversationIntent(
   // may refer to prior work (for example, an acknowledgement or a question
   // about it), but it must keep the Resolver's reply boundary rather than
   // reopening the prior Run's artifact workflow.
-  if (resolution.mode !== "execute") return resolution;
+  if (resolution.mode !== "execute" || resolution.scopeChanges?.length) return resolution;
   const target = workset?.resolvedIntents?.find((item) => item.runId === resolution.targetRunId)?.resolution;
   if (target === undefined) return resolution;
   const userConstraints = uniqueConversationConstraints([
@@ -10358,7 +10361,7 @@ function inheritContinuedConversationIntent(
   // source refresh is a new observation and may resolve a fresh relative scope.
   const temporalScope = resolution.inputMode === "refresh_sources"
     ? resolution.temporalScope
-    : target.temporalScope ?? resolution.temporalScope;
+    : resolution.temporalScope ?? target.temporalScope;
   const recurringTime = resolution.recurringTime ?? target.recurringTime;
   const evidenceDemand = sourceBinding.mode === "primary_data"
     ? "source_grounded"
@@ -10420,6 +10423,7 @@ function inheritPriorWorkProductBinding(
     || resolution.targetArtifact !== undefined
     || resolution.targetResult !== undefined
     || resolution.inputMode === "refresh_sources"
+    || resolution.scopeChanges?.length
   ) return resolution;
   const inherited = inheritedResultForRun(resolution.targetRunId, workset);
   if (inherited === undefined) return resolution;
@@ -10441,7 +10445,7 @@ function inheritedResultForRun(
   while (currentRunId !== undefined && !seen.has(currentRunId)) {
     seen.add(currentRunId);
     const intent = intents.get(currentRunId);
-    if (intent?.targetResult !== undefined) return intent.targetResult;
+    if (intent?.targetResult !== undefined) return workset?.resultCards?.some(card => card.result.resultId === intent.targetResult!.resultId) ? intent.targetResult : undefined;
     currentRunId = intent?.targetRunId;
   }
   return undefined;
@@ -10509,19 +10513,38 @@ function bindPriorTaskRefinementRelation(
   };
 }
 
+/** Follow only formal Result input/producer edges in the authorized working set. */
+function boundResultTemporalLineage(result: RuntimeResultRef | undefined, workset: ConversationWorkingSet | undefined) {
+  const card = workset?.resultCards?.find(card => card.result.resultId === result?.resultId);
+  if (card === undefined) return undefined;
+  const seen = new Set<string>();
+  let runId: string | undefined = card.producer.runId;
+  while (runId !== undefined && !seen.has(runId)) {
+    seen.add(runId);
+    const prior = workset?.resolvedIntents?.find(item => item.runId === runId)?.resolution;
+    if (prior === undefined) return undefined;
+    if (prior.temporalScope !== undefined || prior.recurringTime !== undefined) return {
+      temporalScope: prior.temporalScope, recurringTime: prior.recurringTime,
+      inheritance: { resultId: card.result.resultId, producerRunId: card.producer.runId, sourceRunId: runId, viaRunIds: [...seen] },
+    };
+    if (prior.inputMode !== "prior_result" || prior.targetResult === undefined) return undefined;
+    runId = workset?.resultCards?.find(item => item.result.resultId === prior.targetResult!.resultId)?.producer.runId;
+  }
+  return undefined;
+}
+
 /** Changing delivery does not turn a historical observation into a fresh one. */
 function inheritBoundResultTemporalScope(
   resolution: ConversationTurnResolution,
   workset: ConversationWorkingSet | undefined,
 ): ConversationTurnResolution {
-  if (resolution.inputMode !== "prior_result" || resolution.targetResult === undefined) return resolution;
-  const producer = workset?.resultCards?.find((card) => card.result.resultId === resolution.targetResult?.resultId)?.producer.runId;
-  const prior = workset?.resolvedIntents?.find((item) => item.runId === producer)?.resolution;
-  const scope = prior?.temporalScope;
-  const recurringTime = prior?.recurringTime;
-  if ((scope === undefined || JSON.stringify(scope) === JSON.stringify(resolution.temporalScope))
-    && (recurringTime === undefined || JSON.stringify(recurringTime) === JSON.stringify(resolution.recurringTime))) return resolution;
-  return { ...resolution, ...(scope === undefined ? {} : { temporalScope: scope }), ...(recurringTime === undefined ? {} : { recurringTime }), source: "model_guarded" };
+  if (resolution.inputMode !== "prior_result" || resolution.scopeChanges?.length) return resolution;
+  const lineage = boundResultTemporalLineage(resolution.targetResult, workset);
+  if (lineage === undefined) return resolution;
+  return { ...resolution,
+    ...(resolution.temporalScope !== undefined || lineage.temporalScope === undefined ? {} : { temporalScope: lineage.temporalScope }),
+    ...(resolution.recurringTime !== undefined || lineage.recurringTime === undefined ? {} : { recurringTime: lineage.recurringTime }),
+    temporalScopeInheritance: resolution.temporalScopeInheritance ?? lineage.inheritance, source: "model_guarded" };
 }
 
 /** The validated semantic frame owns artifact edits, including elliptical turns. */
@@ -10540,6 +10563,7 @@ function bindUnambiguousPriorResult(
     resolution.mode === "clarify"
     || (resolution.mode === "reply" && resolution.inputMode !== "prior_result" && resolution.targetResult === undefined)
     || resolution.inputMode === "refresh_sources"
+    || resolution.scopeChanges?.length
     || resolution.targetArtifact !== undefined
   ) return resolution;
   if (resolution.targetResult !== undefined) {
@@ -10821,12 +10845,12 @@ function conversationTurnResolverPrompt(repairFeedback: string | undefined): str
       "For a prior relation, select targetGoalCandidateId from priorGoalCandidates; retain it when repairing inputMode. reply can retain prior lineage with inputMode=none or select a prior Result/artifact for reading. When inputMode=prior_result and resultCandidateId is selected, Runtime can derive the goal from that Result's producer if targetGoalCandidateId is omitted; include a separate targetGoalCandidateId when continuing a different failed goal. Never reconstruct or emit a Run ID.",
       "When inspecting or changing a prior delivered file, use the matching opaque goal candidate for lineage and select its concrete artifact path. Do not select an artifact for a request that only reuses prior facts or delivery text.",
       "Set inputMode=prior_result when a follow-up consumes prior accepted delivery text, and select only its opaque resultCandidateId from reusableResultCandidates. Never reconstruct or emit a Run ID, hash, or character count for a result.",
-      "Set inputMode=prior_artifact when inspecting or changing a concrete delivered file. Set inputMode=refresh_sources only when the latest user asks to refresh, reanalyze, or verify source facts. Otherwise use inputMode=none.",
+      "Set inputMode=prior_artifact when inspecting or changing a concrete delivered file. For changed period, subject, definition or source refresh, declare scopeChanges with dimension and a verbatim latest-user sourceQuote; use none or refresh_sources, never reuse an old Result as the changed observation. Set inputMode=refresh_sources when the latest user asks to refresh, reanalyze, or verify source facts. Otherwise use inputMode=none.",
       "A request to remove external dependencies from an existing artifact (for example links, fonts, scripts, images, CDNs, or remote resources) is a prior_artifact transformation with evidenceStrategy=none. It is not source research unless the user separately asks to refresh, reanalyze, or verify the underlying facts.",
       "Goal lineage and input ownership are separate: targetGoalCandidateId may identify a failed goal being continued while targetArtifact selects an earlier reusable file or resultCandidateId identifies the published Runtime Result supplying its content. Preserve both identities; the input producer need not be the goal being continued.",
       "For requests such as 'turn this analysis into a PDF', bind the prior result and use evidenceStrategy=none. For 'reanalyze the source and make a PDF', use refresh_sources with source_grounded evidence.",
       "Use runtimeContext as server-authored context and identity metadata, not as unverified source content.",
-      "runtimeClock is the authoritative current reference. Never invent today's date. Preserve relative time wording in effectiveGoal, taskIntent and userConstraints; do not insert inferred absolute dates there, even when the runtime clock gives the correct date. Put computed bounds only in temporalScope. Quote its expression verbatim from the current user input or selected prior user's input. For natural years/quarters choose calendar_year/calendar_quarter with startPeriodOffset/endPeriodOffset; for this year use startPeriodOffset=0 and endAtReferenceInstant=true. rolling_year means the previous local calendar anniversary through now. Preserve fiscal or domain definitions from authorized context; do not assume they are natural years. For relative calendar days, return basis=runtime_clock, alignment=calendar_day and startDayOffset/endDayOffset from the runtime's local day; Runtime computes the actual timestamps. Zero endDayOffset EXCLUDES today. For a calendar-day window through now, use endAtReferenceInstant=true instead of endDayOffset. State whether the current partial day is included in the eventual answer. For elapsed-hour ranges use basis=runtime_clock, alignment=elapsed_seconds and startSecondOffset/endSecondOffset from the reference instant. For explicitly dated or hypothetical ranges return basis=user_explicit with offset-aware timestamps; do not change the runtime clock. Do not label runtime-derived dates as user_explicit.",
+      "runtimeClock is the authoritative current reference. Never invent today's date. Preserve relative time wording in effectiveGoal, taskIntent and userConstraints; do not insert inferred absolute dates there, even when the runtime clock gives the correct date. Put computed bounds only in temporalScope. When reusing a formal Result without scopeChanges, omit temporalScope: Runtime inherits its exact interval and original clock through formal input/producer lineage. For a new interval quote its expression verbatim from the current user input or selected prior user's input. For natural years/quarters choose calendar_year/calendar_quarter with startPeriodOffset/endPeriodOffset; for this year use startPeriodOffset=0 and endAtReferenceInstant=true. rolling_year means the previous local calendar anniversary through now. Preserve fiscal or domain definitions from authorized context; do not assume they are natural years. For relative calendar days, return basis=runtime_clock, alignment=calendar_day and startDayOffset/endDayOffset from the runtime's local day; Runtime computes the actual timestamps. Zero endDayOffset EXCLUDES today. For a calendar-day window through now, use endAtReferenceInstant=true instead of endDayOffset. State whether the current partial day is included in the eventual answer. For elapsed-hour ranges use basis=runtime_clock, alignment=elapsed_seconds and startSecondOffset/endSecondOffset from the reference instant. For explicitly dated or hypothetical ranges return basis=user_explicit with offset-aware timestamps; do not change the runtime clock. Do not label runtime-derived dates as user_explicit.",
       "temporalScope is only a single continuous interval. A recurring time-of-day or calendar condition belongs in recurringTime with a verbatim user quote, not a clock-derived interval. If a request contains both a continuous date range and a recurring condition, return both independently. Omit temporalScope when no continuous interval is requested. Do not invent clock boundaries, dates, timezone, or cross-day attribution for a recurring condition; preserve uncertainty for the task's authorized business workflow.",
       "You cannot load or execute Skills or Tools in this resolver phase. Use availableSkills and availableTools only as capability metadata; input schemas, credentials, and source content are not exposed here. Actual discovery, workflow selection and invocation belong to Planner and execution.",
       "A question about a Skill's presence, purpose, or declared capabilities can be answered from availableSkills metadata with mode=reply and evidenceStrategy=none. Mentioning a Skill does not request invocation; its sourceKinds and workflow describe what invocation would do, not evidence or execution obligations for this turn. Preserve requiredCapabilityReferences only for capabilities the user actually requires using.",
@@ -10961,7 +10985,7 @@ function parseConversationTurnResolution(
   if (memoryAction === "none" && memoryIntents.length !== 0) return reject("memoryAction=none requires memoryIntents=[].");
   if (memoryAction === "commit" && memoryIntents.length === 0) return reject("memoryAction=commit requires at least one structured memoryIntents candidate.");
   if (argumentsRecord.targetArtifact !== undefined && targetArtifact === undefined) return rejectBinding("targetArtifact.path must select one unambiguous Runtime-issued reusable prior artifact path, never a new output path.");
-  if (targetGoalCandidateId !== undefined && candidateTargetRunId === undefined && targetArtifact === undefined) return rejectBinding("targetGoalCandidateId must be one of the Runtime-issued candidates in priorGoalCandidates. Never invent a candidate ID.");
+  if (targetGoalCandidateId !== undefined && candidateTargetRunId === undefined) return rejectBinding("targetGoalCandidateId must be one of the Runtime-issued candidates in priorGoalCandidates. Never invent a candidate ID.");
   if (resultCandidateId !== undefined && targetResult === undefined) return rejectBinding("resultCandidateId must select a Runtime-issued reusableResultCandidates entry. Never invent a candidate ID.");
   if (normalizedInputMode === "prior_result" && targetResult === undefined) return rejectBinding("inputMode=prior_result requires resultCandidateId from reusableResultCandidates.");
   if (normalizedInputMode !== "prior_result" && resultCandidateId !== undefined) return rejectBinding("resultCandidateId requires inputMode=prior_result; otherwise omit it.");
@@ -10976,8 +11000,26 @@ function parseConversationTurnResolution(
   } else if (targetRunId === undefined || !priorRunIds.has(targetRunId)) {
     return rejectBinding(`relation=${normalizedRelation} requires targetGoalCandidateId selected from priorGoalCandidates; use relation=new_goal when no prior candidate applies.`);
   }
+  let scopeChanges: NonNullable<ConversationTurnResolution["scopeChanges"]>[number][] | undefined;
+  if (argumentsRecord.scopeChanges !== undefined) {
+    if (!Array.isArray(argumentsRecord.scopeChanges) || argumentsRecord.scopeChanges.length > 4) return reject("scopeChanges must be an array of at most 4 latest-user amendments");
+    scopeChanges = [];
+    for (const item of argumentsRecord.scopeChanges) {
+      const change = optionalRecord(item);
+      if (!['temporal', 'subject', 'definition', 'refresh'].includes(String(change.dimension)) || typeof change.sourceQuote !== "string"
+        || !change.sourceQuote.trim() || change.sourceQuote.length > 500 || !input.includes(change.sourceQuote)
+        || Object.keys(change).some(key => key !== "dimension" && key !== "sourceQuote")) return reject("scopeChanges must contain dimension and a verbatim sourceQuote from the latest user input");
+      scopeChanges.push(change as unknown as NonNullable<ConversationTurnResolution["scopeChanges"]>[number]);
+    }
+    if (scopeChanges.length && (normalizedInputMode === "prior_result" || normalizedRelation === "continue_prior")) return reject("Changed scope requires refine_prior/correct_prior and none or refresh_sources; an old Result cannot supply the changed scope");
+  }
+  // Validate identity first. Only the selected goal's formal input may supply lineage.
+  const inheritedResult = normalizedInputMode === "refresh_sources" || scopeChanges?.length || targetArtifact !== undefined || normalizedRelation === "new_goal"
+    ? undefined : targetResult ?? (targetRunId === undefined ? undefined : inheritedResultForRun(targetRunId, workset));
+  const lineage = boundResultTemporalLineage(inheritedResult, workset);
   const priorInput = targetRunId === undefined ? undefined : conversationTurnPriorInput(workset, targetRunId);
-  const temporalUserInputs = [input, ...(priorInput === undefined ? [] : [priorInput])];
+  const lineageInput = lineage === undefined ? undefined : conversationTurnPriorInput(workset, lineage.inheritance.sourceRunId);
+  const temporalUserInputs = [input, ...(priorInput === undefined ? [] : [priorInput]), ...(lineageInput === undefined ? [] : [lineageInput])];
   const groundedFields = [{ field: "effectiveGoal", value: effectiveGoal },
     ...userConstraints.map((value, index) => ({ field: `userConstraints[${index}]`, value })),
     ...taskIntent.deliverables.map((item, index) => ({ field: `taskIntent.deliverables[${index}].purpose`, value: item.purpose }))];
@@ -10985,13 +11027,27 @@ function parseConversationTurnResolution(
     try { assertNoInferredCalendarDates([value], temporalUserInputs); }
     catch (error) { groundingFailures.push(`${field}: ${error instanceof Error ? error.message : "Invalid derived date provenance"}`); }
   }
-  let temporalScope: ResolvedTemporalScope | undefined;
+  let temporalScope: ResolvedTemporalScope | undefined = lineage?.temporalScope;
   if (argumentsRecord.temporalScope !== undefined) {
     if (context.runtimeClock === undefined) return reject("Runtime clock is required to resolve a temporal scope");
-    try { temporalScope = resolveTemporalScope(argumentsRecord.temporalScope, context.runtimeClock, temporalUserInputs); }
+    try {
+      // Exact old specifications remain observations at their original clock.
+      // A different specification needs current-user grounding, never a search through history.
+      if (lineage?.temporalScope !== undefined && observationHash(argumentsRecord.temporalScope) === observationHash(lineage.temporalScope.provenance?.specification)) {
+        temporalScope = lineage.temporalScope;
+      } else {
+        const originalScope = lineage?.temporalScope;
+        const validationClock = originalScope?.anchorDateTimeIso === undefined ? context.runtimeClock
+          : createRuntimeClock(Date.parse(originalScope.anchorDateTimeIso), originalScope.timeZone);
+        temporalScope = resolveTemporalScope(argumentsRecord.temporalScope, validationClock, temporalUserInputs);
+        if (lineage?.temporalScope !== undefined && (temporalScope.startInclusive !== lineage.temporalScope.startInclusive || temporalScope.endExclusive !== lineage.temporalScope.endExclusive)) {
+          groundingFailures.push("temporalScope changes the formal input Result range; select refresh_sources for a new observation rather than reusing that Result");
+        } else if (originalScope !== undefined) temporalScope = originalScope;
+      }
+    }
     catch (error) { groundingFailures.push(`temporalScope: ${error instanceof Error ? error.message : "Invalid temporalScope"}. temporalScope is for one continuous interval; put recurring conditions in recurringTime and omit temporalScope if no continuous interval was requested.`); }
   }
-  const recurringTime = argumentsRecord.recurringTime === undefined ? undefined : parseRecurringTimeCondition(argumentsRecord.recurringTime, temporalUserInputs);
+  const recurringTime = argumentsRecord.recurringTime === undefined ? lineage?.recurringTime : parseRecurringTimeCondition(argumentsRecord.recurringTime, temporalUserInputs);
   if (argumentsRecord.recurringTime !== undefined && recurringTime === undefined) groundingFailures.push("recurringTime must contain only kind=recurring and expression quoting one contiguous current or selected prior user input exactly. Do not infer clock boundaries.");
   if (groundingFailures.length > 0 || requiredCapabilityReferences === undefined) return reject(groundingFailures.join("\n"));
   const evidenceDemand = conversationEvidenceDemandForStrategy(evidenceStrategy);
@@ -11027,6 +11083,8 @@ function parseConversationTurnResolution(
     memoryAction,
     memoryIntents,
     ...(temporalScope === undefined ? {} : { temporalScope }),
+    ...(lineage === undefined ? {} : { temporalScopeInheritance: lineage.inheritance }),
+    ...(scopeChanges === undefined ? {} : { scopeChanges }),
     ...(recurringTime === undefined ? {} : { recurringTime }),
     requiredCapabilityReferences,
     source: guardedPriorArtifact || (candidateTargetRunId === undefined && resultProducer !== undefined) ? "model_guarded" : "model",
@@ -11173,12 +11231,21 @@ function conversationTurnResolutionFromEvents(
       memoryAction,
       memoryIntents,
       ...(temporalScope === undefined ? {} : { temporalScope }),
+      ...(data.temporalScopeInheritance === undefined ? {} : { temporalScopeInheritance: parseTemporalInheritance(data.temporalScopeInheritance) }),
+      ...(data.scopeChanges === undefined ? {} : { scopeChanges: data.scopeChanges as ConversationTurnResolution["scopeChanges"] }),
       ...(recurringTime === undefined ? {} : { recurringTime }),
       requiredCapabilityReferences,
       source,
     };
   }
   return undefined;
+}
+
+function parseTemporalInheritance(value: unknown): ConversationTurnResolution["temporalScopeInheritance"] {
+  const row = optionalRecord(value);
+  if (typeof row.resultId !== "string" || typeof row.producerRunId !== "string" || typeof row.sourceRunId !== "string"
+    || !Array.isArray(row.viaRunIds) || !row.viaRunIds.every(id => typeof id === "string")) return undefined;
+  return row as unknown as ConversationTurnResolution["temporalScopeInheritance"];
 }
 
 function parsePersistedConversationSourceBinding(value: unknown): ConversationSourceBinding | undefined {

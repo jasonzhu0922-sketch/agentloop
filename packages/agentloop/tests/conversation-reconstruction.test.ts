@@ -318,3 +318,59 @@ for (const outcome of ["model_clarifies", "binding_unresolved", "invalid_shape"]
     assert.equal(attempts, outcome === "model_clarifies" ? 2 : 3);
   } finally { database.close(); await rm(root, { recursive: true, force: true }); }
 });
+
+for (const change of ["reuse", "period", "subject", "definition", "refresh"] as const) test(`query → failed export → redo preserves only unchanged scope (${change})`, async t => {
+  const root = await mkdtemp(join(tmpdir(), "agentloop-result-lineage-"));
+  const database = new AppDatabase(":memory:");
+  t.after(async () => { database.close(); await rm(root, { recursive: true, force: true }); });
+  const query = "统计最近一周的已提供记录。";
+  const exportInput = "帮我生成 Excel";
+  const latest = { reuse: "重做，帮我生成 Excel", period: "改成最近一个月，重新统计", subject: "改为另一个主体，重新统计", definition: "改用净额口径，重新统计", refresh: "刷新来源，重新统计最近一周" }[change];
+  let phase = "query", attempts = 0, now = Date.parse("2026-11-04T10:00:00Z");
+  let seedScope: unknown, seedResult: unknown, captured: TaskSpec | undefined;
+  const service = new RunService({ database, skills: new SkillService(database), workspaceRoot: root,
+    clock: () => now, timeZone: "Asia/Shanghai",
+    modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+      if (!request.runId.startsWith("conversation-turn:")) return { content: "Total: 37.", finishReason: "stop", toolCalls: [] };
+      if (phase === "query") return resolve({ ...intent(query), temporalScope: { expression: "最近一周", basis: "runtime_clock", startDayOffset: -6, endAtReferenceInstant: true } });
+      const context = JSON.parse(request.runtimeContext!.content.split("\n")[1]);
+      const goals = context.conversationWorkingSet.priorGoalCandidates;
+      if (phase === "export") return resolve({ ...intent(exportInput), relation: "refine_prior", inputMode: "prior_result",
+        resultCandidateId: context.conversationWorkingSet.reusableResultCandidates[0].candidateId });
+      attempts++;
+      const failed = goals.find((goal: any) => goal.input === exportInput);
+      assert.ok(failed);
+      return resolve({ ...intent(latest), relation: "refine_prior", targetGoalCandidateId: failed.candidateId,
+        ...(change === "reuse" ? {
+          // This old quote comes from the formal Result producer, not the selected failed goal.
+          temporalScope: { expression: "最近一周", basis: "runtime_clock", startDayOffset: -6, endAtReferenceInstant: true },
+        } : { inputMode: "refresh_sources", scopeChanges: [{ dimension: change === "refresh" ? "refresh" : change === "period" ? "temporal" : change,
+          sourceQuote: latest }],
+          ...(change === "period" || change === "refresh" ? { temporalScope: { expression: change === "period" ? "最近一个月" : "最近一周", basis: "runtime_clock", startDayOffset: change === "period" ? -29 : -6, endAtReferenceInstant: true } } : {}) }),
+      });
+    } }),
+    plannerFactory: () => ({ plan: async task => {
+      if (phase === "query") { seedScope = task.canonicalState.intent.turnResolution?.temporalScope; return singleStepTestPlanner().plan(task); }
+      if (phase === "export") { seedResult = task.canonicalState.intent.turnResolution?.targetResult; throw new AppError("PLANNING_ERROR", "fixture export failed", 422); }
+      captured = task;
+      throw new AppError("PLANNING_ERROR", "redo reached planning", 422);
+    } }), assessorFactory: () => approvingTestAssessor(),
+  });
+  const seed = await service.executeConversation("owner", query);
+  assert.equal(seed.status, "completed");
+  phase = "export"; now += 86400000;
+  await assert.rejects(service.executeConversation("owner", exportInput, { conversationId: seed.conversationId }), /fixture export failed/);
+  phase = "redo"; now += 86400000;
+  await assert.rejects(service.executeConversation("owner", latest, { conversationId: seed.conversationId }), /redo reached planning/);
+  assert.equal(attempts, 1);
+  const resolution = captured!.canonicalState.intent.turnResolution!;
+  if (change === "reuse") {
+    assert.deepEqual(resolution.targetResult, seedResult);
+    assert.deepEqual(resolution.temporalScope, seedScope);
+    assert.ok(resolution.temporalScopeInheritance?.sourceRunId === seed.id);
+  } else {
+    assert.equal(resolution.targetResult, undefined);
+    assert.notDeepEqual(resolution.temporalScope, seedScope);
+    assert.equal(resolution.effectiveGoal, latest);
+  }
+});
