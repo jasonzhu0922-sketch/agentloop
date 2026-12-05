@@ -1,0 +1,15 @@
+✔ HTTP task construction rejects every retired device input before resolving attachments (1.015708ms)
+✔ persistent Router denies device tasks before persistence and cloud tasks still dispatch once (8.609ms)
+✔ retired registration, control and release routes cannot reach a device service (25.85075ms)
+✔ cloud Host rejects bypass attempts carrying a retired execution target or directory capability (0.256875ms)
+✔ Web exposes cloud controls only and does not inject a loopback Agent endpoint (7.342416ms)
+✔ launcher preserves existing default Host data and isolates all files under an explicit root (1.281291ms)
+✔ Redis startup requires explicit history configuration without silently switching backend (0.302584ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 450.112667

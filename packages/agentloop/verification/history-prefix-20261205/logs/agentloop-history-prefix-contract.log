@@ -1,0 +1,23 @@
+✔ OpenAICompatibleModel: stable native tool history precedes one current high-priority tail in actual SDK wire (24.690042ms)
+✔ ResponsesModel: stable native tool history precedes one current high-priority tail in actual SDK wire (9.069375ms)
+✔ projection changes and user correction immediately rebuild affected history instead of keeping stale evidence for a hit (1.888083ms)
+✔ old snapshots keep complete legacy encoding; corrupt sections are never used as a history layout (0.181292ms)
+✔ OpenAICompatibleModel: no-tools convergence preserves evidence and keeps Runtime tail privileged (0.79325ms)
+✔ ResponsesModel: no-tools convergence preserves evidence and keeps Runtime tail privileged (1.620625ms)
+✔ Responses encrypted continuation stays before the actual latest user and never displaces current Runtime tail (1.003625ms)
+✔ an SDK option that removes high-priority input is rejected before HTTP dispatch, without retries (0.466875ms)
+✔ OpenAICompatibleModel: assembler estimates and sends the same layout including the tail (2.210416ms)
+✔ ResponsesModel: assembler estimates and sends the same layout including the tail (0.910333ms)
+✔ registry admits explicit history layout, preserves inheritance and rejects placement conflicts (0.965208ms)
+✔ history layout preserves existing semantic projection and release decisions instead of pinning stale native exchanges (19.449916ms)
+✔ Skill update and revocation rebuild the fixed prefix immediately while current authority stays at the tail (1.449834ms)
+✔ ordinary compaction still rebuilds a bounded historical prefix and keeps the accepted summary in current state (3.459ms)
+✔ system-only Responses history layout counts encrypted input and keeps its tail last (0.6655ms)
+ℹ tests 15
+ℹ suites 0
+ℹ pass 15
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 242.6375

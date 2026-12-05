@@ -1,3 +1,4 @@
+import { legacyModelInvocation, assertModelPromptSections } from "@zhujun/agentloop";
 import type { RuntimeRunInputMessage } from "../../shared/contracts.ts";
 import type { RuntimeArtifact, RuntimeArtifactPreview, RuntimeCommandOutput, RuntimeControlPort, RuntimeDispatchEnvelope, RuntimeHumanLoopRequest, RuntimeHumanLoopResponse, RuntimeModelSummary, RuntimeRecoveryDetail, RuntimeRoundHistoryEntry, RuntimeRunEvent, RuntimeRunStatus, RuntimeToolArguments } from "../../shared/contracts.ts";
 import { RuntimeDispatchOutcomeUnknownError } from "../ports/control-plane-contracts.ts";
@@ -8,6 +9,8 @@ import { consumeModelResponse } from "../../shared/model-proxy.ts";
 export class HttpRuntimeControl implements RuntimeControlPort {
   private readonly endpoint: string;
   private readonly authorization?: string;
+  private promptCapabilities?: { at: number; catalog: readonly RuntimeModelSummary[] };
+  private promptCapabilityLoad?: Promise<readonly RuntimeModelSummary[]>;
 
   constructor(endpoint: string, authorization?: string) {
     this.endpoint = endpoint;
@@ -110,7 +113,14 @@ export class HttpRuntimeControl implements RuntimeControlPort {
     });
     const body = await response.json() as { models?: RuntimeModelSummary[]; error?: string };
     if (!response.ok || !Array.isArray(body.models)) throw new Error(body.error ?? `runtime model catalog failed with HTTP ${response.status}`);
+    this.promptCapabilities = { at: Date.now(), catalog: body.models };
     return body.models;
+  }
+
+  private async promptLayoutCapabilities(): Promise<readonly RuntimeModelSummary[]> {
+    if (this.promptCapabilities && Date.now() - this.promptCapabilities.at < 30_000) return this.promptCapabilities.catalog;
+    this.promptCapabilityLoad ??= this.models().finally(() => { this.promptCapabilityLoad = undefined; });
+    return this.promptCapabilityLoad;
   }
 
   async completeModel(modelKey: string, invocation: ModelInvocation, signal?: AbortSignal): Promise<ModelResponse> {
@@ -118,14 +128,33 @@ export class HttpRuntimeControl implements RuntimeControlPort {
   }
 
   async completeModelStream(modelKey: string, invocation: ModelInvocation, sink: ModelStreamSink, onRetry?: ModelRetryReporter, signal?: AbortSignal): Promise<ModelResponse> {
+    assertModelPromptSections(invocation);
+    const hasSections = invocation.systemPromptSections !== undefined || invocation.runtimeContext?.promptSections !== undefined;
+    const catalog = hasSections ? await this.promptLayoutCapabilities() : [];
+    const capability = catalog.find(model => model.key === modelKey);
+    const supported = capability?.supportedPromptLayouts?.some(layout => layout === "stable-prefix-v1" || layout === "history-prefix-v1") === true
+      && (invocation.promptLayout === undefined || capability.supportsRuntimePromptLayout === true
+        && capability.supportedPromptLayouts.includes(invocation.promptLayout));
+    let selected = supported ? invocation : legacyModelInvocation(invocation);
+    let fallbackReason: NonNullable<ModelResponse["promptDiagnostics"]>["fallbackReason"] | undefined = hasSections && !supported ? "peer_legacy_only" : undefined;
+    let body = JSON.stringify({ modelKey, invocation: selected });
+    if (Buffer.byteLength(body) > 16 * 1024 * 1024 && hasSections && supported) {
+      selected = legacyModelInvocation(invocation);
+      fallbackReason = "proxy_size_limit";
+      body = JSON.stringify({ modelKey, invocation: selected });
+    }
+    if (Buffer.byteLength(body) > 16 * 1024 * 1024) throw new TypeError("model_request_too_large");
     const response = await fetch(new URL("/v1/model-completions", `${this.endpoint.replace(/\/$/, "")}/`), {
       method: "POST",
       headers: { "content-type": "application/json", ...(this.authorization === undefined ? {} : { authorization: this.authorization }) },
-      body: JSON.stringify({ modelKey, invocation }),
+      body,
       signal,
     });
     if (!response.ok) throw new Error(`model_proxy_failed:${response.status}`);
-    return await consumeModelResponse(response, sink, onRetry);
+    const result = await consumeModelResponse(response, sink, onRetry);
+    return fallbackReason === undefined ? result : { ...result,
+      promptDiagnostics: { promptLayout: "legacy", attempts: [], ...result.promptDiagnostics, fallbackReason } };
+
   }
 
   async cancelRun(remoteRunId: string): Promise<RuntimeRunStatus> {

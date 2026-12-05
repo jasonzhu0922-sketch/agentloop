@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 import { assertRuntimeDispatchEnvelope, type RuntimeHostService } from "../service/runtime-host-service.ts";
 import type { LlmProviderRegistry } from "@zhujun/agentloop";
 import type { RuntimeModelSummary } from "../../shared/contracts.ts";
-import { invocationFrom, responseAbortSignal, writeModelRecord } from "../../shared/model-proxy.ts";
+import { readModelRequest, responseAbortSignal, writeModelRecord } from "../../shared/model-proxy.ts";
 
 type ModelCatalogSource = readonly RuntimeModelSummary[] | (() => readonly RuntimeModelSummary[] | Promise<readonly RuntimeModelSummary[]>);
 type ProviderSource = LlmProviderRegistry | (() => LlmProviderRegistry | Promise<LlmProviderRegistry>);
@@ -18,9 +18,8 @@ export function createRuntimeHostHttpServer(host: RuntimeHostService, options: {
         if (options.dispatchToken !== undefined && request.headers.authorization !== `Bearer ${options.dispatchToken}`) return json(response, 401, { error: "runtime_dispatch_unauthorized" });
         const providers = await resolveProviders(options.providers);
         if (providers === undefined) return json(response, 503, { error: "model_invocation_unavailable" });
-        const body = readRecord(await readJson(request));
-        if (typeof body.modelKey !== "string" || body.invocation === undefined) return json(response, 400, { error: "model_invocation_invalid" });
-        const invocation = invocationFrom(body.invocation);
+        const body = await readModelRequest(request);
+        const invocation = body.invocation;
         response.statusCode = 200;
         response.setHeader("content-type", "application/x-ndjson");
         response.setHeader("cache-control", "no-store");

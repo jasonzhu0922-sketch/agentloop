@@ -1,0 +1,17 @@
+✔ assessment-only retry retains the host query and its immutable context (1397.31475ms)
+✔ Run concurrency defaults to 15 and accepts deployment and host options (16.91425ms)
+✔ invalid Run limits fail before changing persistence (1.872417ms)
+✔ pending SSE snapshots display immediately, survive delayed replay, and reconcile at commit without advancing cursor (1.815875ms)
+✔ coalescing rejects stale progress and committed responses retire pending snapshots (1.468875ms)
+✔ shared Desktop process retains segment order, merges tool lifecycle and escapes model HTML (0.741541ms)
+✔ replayed legacy top-level content works and internal responses stay hidden (0.142292ms)
+✔ snapshots sharing a millisecond keep newer content and a subsequent response after commit (0.164125ms)
+✔ incomplete assessment keeps an explicit draft status and distinguishes assessment-only retry (0.088333ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2712.313625

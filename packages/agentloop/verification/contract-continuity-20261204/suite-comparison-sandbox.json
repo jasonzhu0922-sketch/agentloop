@@ -1,0 +1,12 @@
+{
+  "new": [
+    "unexecuted resolver rejections reach real HTTP wire as diagnostics, never invalid tool arguments"
+  ],
+  "resolved": [
+    "data-analysis belongs to the multi-runtime custom catalog rather than bundled Skills",
+    "model timings record transport receive boundaries and Runtime sink backpressure",
+    "structured data lookup retains its source provider without nominating general research"
+  ],
+  "baselineFailureNames": 113,
+  "currentFailureNames": 111
+}

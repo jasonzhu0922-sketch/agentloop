@@ -1,0 +1,127 @@
+{
+  "runId": "f07c68a3-a0cb-4ae3-8c3f-6b864b41527c",
+  "input": "今年的营收多少",
+  "statusAtRead": "running",
+  "formalOutput": null,
+  "assessmentMode": "model",
+  "modelKey": "model-2e312fa2",
+  "stages": {
+    "planning": {
+      "requests": 1,
+      "durationMs": 8711,
+      "inputTokens": 11620,
+      "outputTokens": 1087
+    },
+    "execution": {
+      "requests": 7,
+      "durationMs": 76498,
+      "inputTokens": 371729,
+      "outputTokens": 4330
+    },
+    "assessment": {
+      "requests": 7,
+      "durationMs": 226687,
+      "inputTokens": 456127,
+      "outputTokens": 16726
+    }
+  },
+  "lastEvent": {
+    "seq": 309,
+    "type": "assessment.retry.interrupted",
+    "atMs": 357299
+  },
+  "validationRejections": [
+    {
+      "seq": 257,
+      "attempt": 1,
+      "validationError": "Invalid assessment: criteria and skills must be arrays",
+      "argumentShape": {
+        "topLevelType": "object",
+        "keys": [
+          "arguments"
+        ]
+      }
+    },
+    {
+      "seq": 266,
+      "attempt": 2,
+      "validationError": "Invalid assessment: criteria and skills must be arrays",
+      "argumentShape": {
+        "topLevelType": "object",
+        "keys": [
+          "arguments",
+          "criteria"
+        ]
+      }
+    },
+    {
+      "seq": 275,
+      "attempt": 3,
+      "validationError": "Invalid assessment: criteria and skills must be arrays",
+      "argumentShape": {
+        "topLevelType": "object",
+        "keys": [
+          "arguments",
+          "criteria"
+        ]
+      }
+    },
+    {
+      "seq": 289,
+      "attempt": 1,
+      "validationError": "Invalid assessment: criteria and skills must be arrays",
+      "argumentShape": {
+        "topLevelType": "object",
+        "keys": [
+          "arguments",
+          "criteria"
+        ]
+      }
+    },
+    {
+      "seq": 298,
+      "attempt": 2,
+      "validationError": "Invalid assessment: criteria and skills must be arrays",
+      "argumentShape": {
+        "topLevelType": "object",
+        "keys": [
+          "arguments",
+          "criteria"
+        ]
+      }
+    },
+    {
+      "seq": 307,
+      "attempt": 3,
+      "validationError": "Invalid assessment: criteria and skills must be arrays",
+      "argumentShape": {
+        "topLevelType": "object",
+        "keys": [
+          "arguments",
+          "criteria"
+        ]
+      }
+    }
+  ],
+  "query": {
+    "seq": 210,
+    "atMs": 79499,
+    "value": 21787485.28,
+    "column": "revenue",
+    "datasetComplete": true,
+    "dateStart": "2026-01-01",
+    "dateEndExclusive": "2026-12-06"
+  },
+  "candidate": {
+    "seq": 228,
+    "atMs": 90462,
+    "content": "2026年（1月1日至12月5日），主营业务收入（科目6001贷方发生额）合计为 **21,787,485.28 元**。"
+  },
+  "scope": {
+    "readOnly": true,
+    "productionConfigurationChanged": false,
+    "businessSqlReexecuted": false,
+    "kernelOrApplicationSourceChanged": false,
+    "rawEvidenceLocation": "/private/tmp/run-f07c68a3-analysis"
+  }
+}

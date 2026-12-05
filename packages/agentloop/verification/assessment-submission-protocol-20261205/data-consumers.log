@@ -1,0 +1,44 @@
+✔ assessment-only retry retains the host query and its immutable context (1047.571167ms)
+✔ editing and reloading a hosted model preserves its native provider and SDK options (39.148542ms)
+✔ the settings boundary rejects legacy fields and SDK-incompatible protocol without writing (3.834583ms)
+✔ changing service identity requires new credentials and retains the requested SDK kind (3.544334ms)
+✔ external configuration edits cannot be overwritten by a stale settings snapshot (2.229541ms)
+✔ configured modes cross the real application, persist per Run and survive a host restart (1567.385792ms)
+✔ unset deployment policy preserves model assessment and invalid modes fail before initialization (1.040542ms)
+✔ saved policy stays separate from active mode and overrides the environment after reopen (19.841375ms)
+✔ invalid, concurrent or externally stale saves cannot overwrite policy (3.201208ms)
+✔ invalid persisted configuration fails explicitly without using a different mode (3.0575ms)
+Data Agent HTTP failure: 运行设置已更新，请刷新后重试
+✔ real settings HTTP route is admin-only, same-origin protected and can save next-start policy while a Run waits (1442.934958ms)
+Data Agent HTTP failure: 未知场景
+✔ HTTP scenario contract lists safe metadata and binds storage owners (453.145875ms)
+✔ settings HTML and its transitive module imports are served by the same static routes (578.477875ms)
+Data Agent HTTP failure: provider socket reset
+✔ database outages return explicit errors while the same HTTP server survives recovery (449.925ms)
+Data Agent HTTP failure: 查询并发已满
+✔ authenticated chat protects mutations from other origins (431.378291ms)
+✔ public origin accepts only an origin without credentials or a path (433.109334ms)
+Data Agent HTTP failure: 分页参数无效
+Data Agent HTTP failure: 分页参数无效
+Data Agent HTTP failure: 分页参数无效
+Data Agent HTTP failure: 分页参数无效
+Data Agent HTTP failure: 分页参数无效
+Data Agent HTTP failure: 分页参数无效
+Data Agent HTTP failure: 分页参数无效
+✔ conversation history defaults to 50 and passes bounded pagination to storage (393.18625ms)
+Data Agent HTTP failure: 该会话仍在执行，请先停止查询后再删除
+Data Agent HTTP failure: Conversation not found
+✔ conversation deletion is owner-scoped, origin-protected and preserves active-run conflicts (386.6115ms)
+Data Agent HTTP failure: 未知场景：missing
+Data Agent HTTP failure: Process artifact not found
+Data Agent HTTP failure: Process artifact not found
+✔ artifact endpoints use owner-scoped Kernel reads and isolate HTML previews (384.922875ms)
+✔ assessment-only HTTP retry resolves the authenticated scenario without starting a message (428.5225ms)
+ℹ tests 20
+ℹ suites 0
+ℹ pass 20
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 4501.257583

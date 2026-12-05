@@ -1,0 +1,149 @@
+{
+  "c2792afd": {
+    "eventCount": 545,
+    "sequenceComplete": true,
+    "wallMs": 132707,
+    "status": "run.completed",
+    "models": {
+      "qwen3.8-flash": 21
+    },
+    "requests": 21,
+    "inputTokens": 1153728,
+    "cacheReadInputTokens": 459776,
+    "cacheReadRatio": 0.3985133410994619,
+    "outputTokens": 7379,
+    "modelDurationMs": 126737,
+    "stages": {
+      "assessment": {
+        "requests": 4,
+        "inputTokens": 294748,
+        "cacheReadInputTokens": 174080,
+        "cacheReadRatio": 0.5906062127648025,
+        "modelDurationMs": 27845,
+        "layouts": {
+          "legacy": 4
+        }
+      },
+      "execution": {
+        "requests": 15,
+        "inputTokens": 835246,
+        "cacheReadInputTokens": 279552,
+        "cacheReadRatio": 0.3346942098495533,
+        "modelDurationMs": 91648,
+        "layouts": {
+          "legacy": 15
+        }
+      },
+      "planning": {
+        "requests": 2,
+        "inputTokens": 23734,
+        "cacheReadInputTokens": 6144,
+        "cacheReadRatio": 0.25886913288952557,
+        "modelDurationMs": 7244,
+        "layouts": {
+          "legacy": 2
+        }
+      }
+    },
+    "reportedRequests": 21,
+    "attempts": 21
+  },
+  "cd3246ea": {
+    "eventCount": 573,
+    "sequenceComplete": true,
+    "wallMs": 202612,
+    "status": "run.completed",
+    "models": {
+      "qwen3.8-flash": 22
+    },
+    "requests": 22,
+    "inputTokens": 1433503,
+    "cacheReadInputTokens": 350720,
+    "cacheReadRatio": 0.24465941124643617,
+    "outputTokens": 13141,
+    "modelDurationMs": 195742,
+    "stages": {
+      "assessment": {
+        "requests": 3,
+        "inputTokens": 218493,
+        "cacheReadInputTokens": 18432,
+        "cacheReadRatio": 0.08435968200354245,
+        "modelDurationMs": 48789,
+        "layouts": {
+          "legacy": 3
+        }
+      },
+      "execution": {
+        "requests": 16,
+        "inputTokens": 1061672,
+        "cacheReadInputTokens": 326144,
+        "cacheReadRatio": 0.3071984567738435,
+        "modelDurationMs": 108544,
+        "layouts": {
+          "stable-prefix-v1": 16
+        }
+      },
+      "planning": {
+        "requests": 3,
+        "inputTokens": 153338,
+        "cacheReadInputTokens": 6144,
+        "cacheReadRatio": 0.04006834574599903,
+        "modelDurationMs": 38409,
+        "layouts": {
+          "legacy": 3
+        }
+      }
+    },
+    "reportedRequests": 22,
+    "attempts": 22
+  },
+  "19188995": {
+    "eventCount": 233,
+    "sequenceComplete": true,
+    "wallMs": 32104,
+    "status": "run.completed",
+    "models": {
+      "deepseek-v4.1-flash": 10
+    },
+    "requests": 10,
+    "inputTokens": 429328,
+    "cacheReadInputTokens": 62592,
+    "cacheReadRatio": 0.14579063093951478,
+    "outputTokens": 4219,
+    "modelDurationMs": 29308,
+    "stages": {
+      "assessment": {
+        "requests": 1,
+        "inputTokens": 59877,
+        "cacheReadInputTokens": 2432,
+        "cacheReadRatio": 0.04061659735791706,
+        "modelDurationMs": 7432,
+        "layouts": {
+          "legacy": 1
+        }
+      },
+      "execution": {
+        "requests": 7,
+        "inputTokens": 345335,
+        "cacheReadInputTokens": 52224,
+        "cacheReadRatio": 0.15122706936742583,
+        "modelDurationMs": 17384,
+        "layouts": {
+          "stable-prefix-v1": 7
+        }
+      },
+      "planning": {
+        "requests": 2,
+        "inputTokens": 24116,
+        "cacheReadInputTokens": 7936,
+        "cacheReadRatio": 0.32907613202852876,
+        "modelDurationMs": 4492,
+        "layouts": {
+          "legacy": 2
+        }
+      }
+    },
+    "reportedRequests": 10,
+    "attempts": 10
+  }
+}

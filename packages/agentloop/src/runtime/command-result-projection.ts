@@ -3,6 +3,7 @@ import { projectResultValue } from "./result-value-projection.ts";
 import { contentStructure, CONTENT_REFERENCE_WINDOW_CHARACTERS } from "./content-reference.ts";
 import { parseRuntimeResultRef } from "./runtime-result.ts";
 import { projectObservationResult, unknownObservation, type RuntimeObservation } from "./observation-identity.ts";
+import { projectJsonStream } from "./json-stream-projection.ts";
 
 const RECEIPT_FACT_PREVIEW_CHARACTERS = 4_000;
 
@@ -68,6 +69,10 @@ export function projectCommandResult(value: unknown, identity: RuntimeObservatio
     }),
     stdout: completeStreams ? result.stdout : result.stdout.slice(0, 800),
     stderr: completeStreams ? result.stderr : result.stderr.slice(0, 800),
+    ...(!completeStreams ? { structuredStreams: [
+      projectJsonStream(result.stdout, "/stdout", 10_000),
+      projectJsonStream(result.stderr, "/stderr", 2_000),
+    ].filter(value => value !== undefined) } : {}),
     instruction: "This is a bounded model-visible view of the same committed Runtime Result. A stream with complete=true contains its exact stored text here; use it directly. Large receipts retain their explicit protocol identity, declared source refs, caveats, top-level structure and immutable digest while their full facts stay in this Result. Use read_result with this resultRef.resultId and the exact receipt pointer shown by contentReference.pointer; use character windows only when the selected value is a string. For oversized objects or arrays, use the returned childPointers or a narrower JSON Pointer. Do not reopen a file or rerun the command to recover omitted output. Projection completeness does not change execution/source truncation, and structural summaries do not replace the persisted facts.",
   };
 }

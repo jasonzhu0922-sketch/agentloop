@@ -1,0 +1,85 @@
+{
+  "date": "2026-12-05",
+  "scope": "Runtime-owned promptLayout; Data Agent Run settings next to assessment",
+  "checks": {
+    "final-kernel-tests": {
+      "tests": 216,
+      "pass": 216,
+      "fail": 0
+    },
+    "consumer-tests": {
+      "tests": 25,
+      "pass": 25,
+      "fail": 0
+    },
+    "desktop-tests": {
+      "tests": 229,
+      "pass": 229,
+      "fail": 0
+    },
+    "data-installed-tests": {
+      "tests": 35,
+      "pass": 35,
+      "fail": 0
+    },
+    "data-types": {
+      "completed": true
+    },
+    "hr-tests": {
+      "tests": 7,
+      "pass": 7,
+      "fail": 0
+    },
+    "hr-types": {
+      "completed": true
+    },
+    "report-tests": {
+      "tests": 14,
+      "pass": 14,
+      "fail": 0
+    },
+    "report-types": {
+      "completed": true
+    },
+    "build": {
+      "completed": true
+    },
+    "local-build": {
+      "completed": true
+    },
+    "desktop-build": {
+      "completed": true
+    },
+    "multi-build": {
+      "completed": true
+    },
+    "ui": {
+      "completed": true
+    },
+    "install": {
+      "completed": true
+    }
+  },
+  "package": {
+    "name": "zhujun-agentloop-0.1.0-local-f6d57214c55e.tgz",
+    "sha256": "f6d57214c55e4ccfbe88862d52b15ecc9fef674b3ce33354fc1f91f2d2cd0b94",
+    "installedInDataAgent": true,
+    "filesChecked": 466,
+    "mismatches": 0
+  },
+  "serviceRestarted": "not_initiated_by_this_task",
+  "liveConfigurationMigrated": "observed_complete_on_disk",
+  "currentDiskSettings": {
+    "schema": "data-agent.run-settings/v2",
+    "assessmentMode": "auto_approve",
+    "promptLayout": "history-prefix-v1",
+    "modelPromptLayoutFields": 0
+  },
+  "limits": [
+    "No production model/SQL replay",
+    "Full kernel suite not rerun; prior baseline failures remain outside this change",
+    "Custom external adapters not universally verified",
+    "Production Redis/TiDB not verified",
+    "Online admin readback returned HTTP 401; live active state and actual UI session unverified"
+  ]
+}

@@ -1,3 +1,5 @@
+import { PromptCacheDiagnostics, providerCacheUsage, attachPromptDiagnostics } from "./prompt-cache-diagnostics.ts";
+import { assertInputTokens } from "./model-input-budget.ts";
 import { createAlibaba } from "@ai-sdk/alibaba";
 import { createDeepSeek } from "@ai-sdk/deepseek";
 import { modelProviderDefinition, MODEL_REASONING_LEVELS, type ModelProviderKind, type ModelReasoning } from "./model-configuration-schema.ts";
@@ -21,6 +23,7 @@ class AiSdkModel implements ModelAdapter {
   readonly completeTimeoutMs: number;
   readonly operationTimeoutMs: number;
   readonly completedExchangePolicy: "retain" | "releasable";
+  readonly reasoningHistoryPolicy: "retain" | "releasable";
   readonly reasoningVisibility: "visible" | "hidden";
   private readonly providerKind: ModelProviderKind;
   private readonly reasoning?: ModelReasoning;
@@ -33,6 +36,7 @@ class AiSdkModel implements ModelAdapter {
   private readonly retryDelayMs: number;
   private readonly toolChoiceMode: "native" | "constrained-as-auto" | "named-as-required";
   private readonly runtimeContextPlacement: RuntimeContextPlacement;
+  private readonly promptLayout: import("./contracts.ts").PromptLayout;
   private readonly reasoningSummary?: "auto" | "detailed";
   private readonly temperature?: number;
   private readonly topP?: number;
@@ -50,9 +54,21 @@ class AiSdkModel implements ModelAdapter {
   private readonly reasoningContinuationStore?: ResponsesReasoningContinuationStore;
   private readonly reasoningContinuationScope: string;
   private readonly protocol: ProviderProtocol;
+  private readonly prefixDiagnostics = new PromptCacheDiagnostics();
   constructor(options: OpenAICompatibleModelOptions, protocol: ProviderProtocol) {
     this.protocol = protocol;
     this.completedExchangePolicy = options.reasoningEncryptedContent ? "retain" : "releasable";
+    if (options.reasoningHistoryPolicy !== undefined && !["retain", "releasable"].includes(options.reasoningHistoryPolicy)) {
+      throw new TypeError("Invalid reasoning history policy");
+    }
+    if (options.reasoningEncryptedContent && options.reasoningHistoryPolicy === "releasable") {
+      throw new TypeError("Encrypted reasoning continuation requires retained history");
+    }
+    // Responses does not transmit ModelMessage.reasoningContent; encrypted
+    // continuation has its separate adapter-owned, non-releasable lifecycle.
+    // Generic Chat Completions endpoints make no such protocol guarantee.
+    this.reasoningHistoryPolicy = options.reasoningHistoryPolicy
+      ?? (protocol === "responses" && !options.reasoningEncryptedContent ? "releasable" : "retain");
     this.providerKind = options.providerKind ?? "openai-compatible";
     const definition = modelProviderDefinition(this.providerKind);
     if (!(definition.protocols as readonly string[]).includes(protocol)) throw new TypeError("SDK provider does not support the configured protocol");
@@ -88,6 +104,11 @@ class AiSdkModel implements ModelAdapter {
     this.retryDelayMs = options.retryDelayMs ?? 250;
     this.toolChoiceMode = options.toolChoiceMode ?? "native";
     this.runtimeContextPlacement = options.runtimeContextPlacement ?? "system";
+    this.promptLayout = options.promptLayout ?? "legacy";
+    if (!["legacy", "stable-prefix-v1", "history-prefix-v1"].includes(this.promptLayout)
+      || this.promptLayout !== "legacy" && this.runtimeContextPlacement !== "system") {
+      throw new TypeError("Invalid prompt layout or placement");
+    }
     this.reasoningSummary = options.reasoningSummary;
     this.reasoningEncryptedContent = options.reasoningEncryptedContent ?? false;
     this.reasoningContinuationStore = options.reasoningContinuationStore;
@@ -163,26 +184,41 @@ class AiSdkModel implements ModelAdapter {
   }
 
 
+  private promptPlacement(invocation: ModelInvocation): RuntimeContextPlacement {
+    // Selecting a Runtime layout explicitly selects its high-priority state contract.
+    return invocation.promptLayout !== undefined && invocation.promptLayout !== "legacy" ? "system" : this.runtimeContextPlacement;
+  }
+
+  private encodePrompt(invocation: ModelInvocation) {
+    return encodeOpenAICompatiblePrompt(invocation, this.promptPlacement(invocation), invocation.promptLayout ?? this.promptLayout);
+  }
+
   estimateInputTokens(invocation: ModelInvocation): number {
-    const encoded = encodeOpenAICompatiblePrompt(invocation, this.runtimeContextPlacement);
-    return policy.estimateWireTokens(JSON.stringify({ messages: encoded.messages, tools: invocation.tools })) + encoded.messages.length * 4 + invocation.tools.length * 4;
+    const encoded = this.encodePrompt(invocation);
+    const continuation = this.protocol === "responses" && this.reasoningEncryptedContent
+      ? this.reasoningContinuationStore?.get(this.reasoningContinuationScope, invocation.runId) ?? [] : [];
+    return policy.estimateWireTokens(JSON.stringify({ messages: encoded.messages, tools: invocation.tools })) + encoded.messages.length * 4 + invocation.tools.length * 4
+      + (continuation.length ? policy.estimateWireTokens(JSON.stringify(continuation)) + continuation.length * 4 : 0);
   }
 
   requestLogContext(invocation: ModelInvocation, stream: boolean): ModelRequestLogContext {
-    const messages = encodeOpenAICompatiblePrompt(invocation, this.runtimeContextPlacement).messages;
-    const input = messages.filter(message => message.role !== "system");
+    const encoded = this.encodePrompt(invocation);
+    const messages = encoded.messages;
+    const input = this.protocol === "responses" ? messages.slice(1) : messages.filter(message => message.role !== "system");
     const count = input.reduce((total, message) => total + (message.role === "assistant"
       ? (typeof message.content === "string" && message.content.length > 0 ? 1 : 0) + (Array.isArray(message.tool_calls) ? message.tool_calls.length : 0) : 1), 0);
+    const continuationCount = this.protocol === "responses" && this.reasoningEncryptedContent
+      ? (this.reasoningContinuationStore?.get(this.reasoningContinuationScope, invocation.runId) ?? []).length : 0;
     const choice = this.sdkToolChoice(invocation);
     const wireChoice = choice?.type === "tool"
       ? this.protocol === "responses" ? { type: "function", name: choice.toolName } : { type: "function", function: { name: choice.toolName } }
       : choice?.type;
-    return policy.modelRequestLogContext({
+    return { ...policy.modelRequestLogContext({
       protocol: this.protocol, model: this.model, invocation, stream,
-      runtimeContextPlacement: this.runtimeContextPlacement,
-      ...(this.protocol === "responses" ? { providerInputItemCount: Math.max(1, count), insertedEmptyInputSentinel: count === 0 } : { providerMessageCount: messages.length }),
+      runtimeContextPlacement: this.promptPlacement(invocation),
+      ...(this.protocol === "responses" ? { providerInputItemCount: Math.max(1, count + continuationCount), insertedEmptyInputSentinel: count + continuationCount === 0 } : { providerMessageCount: messages.length }),
       toolChoice: wireChoice,
-    });
+    }), ...(invocation.promptLayout === undefined && this.promptLayout === "legacy" ? {} : { promptLayout: encoded.promptLayout }) };
   }
 
   complete(invocation: ModelInvocation, signal?: AbortSignal): Promise<ModelResponse> {
@@ -203,11 +239,16 @@ class AiSdkModel implements ModelAdapter {
   }
 
   private callOptions(invocation: ModelInvocation, signal: AbortSignal): LanguageModelV4CallOptions {
-    const encoded = encodeOpenAICompatiblePrompt(invocation, this.runtimeContextPlacement).messages;
+    const selectedPrompt = this.encodePrompt(invocation);
+    const encoded = selectedPrompt.messages;
     const prompt: LanguageModelV4Prompt = [];
-    for (const message of encoded) {
+    for (let index = 0; index < encoded.length; index++) {
+      const message = encoded[index];
       if (message.role === "system") {
-        if (this.protocol === "chat-completions") prompt.push({ role: "system", content: String(message.content) });
+        // Responses receives only the leading static system as instructions.
+        // Keep subsequent high-priority messages at their chronological input
+        // positions; folding them into instructions breaks history reuse.
+        if (this.protocol === "chat-completions" || index > 0) prompt.push({ role: "system", content: String(message.content) });
       } else if (message.role === "user") {
         prompt.push({ role: "user", content: [{ type: "text", text: String(message.content) }] });
       } else if (message.role === "tool") {
@@ -226,7 +267,7 @@ class AiSdkModel implements ModelAdapter {
       const continuation = this.reasoningEncryptedContent ? this.reasoningContinuationStore?.get(this.reasoningContinuationScope, invocation.runId) ?? [] : [];
       if (continuation.length) {
         const index = prompt.findLastIndex(message => message.role === "user");
-        prompt.splice(index < 0 ? prompt.length : index, 0, { role: "assistant", content: continuation.map(item => ({
+        prompt.splice(index < 0 ? (selectedPrompt.promptLayout === "history-prefix-v1" ? Math.max(0, prompt.length - 1) : prompt.length) : index, 0, { role: "assistant", content: continuation.map(item => ({
           type: "reasoning" as const, text: "", providerOptions: { openai: { itemId: item.id as string, reasoningEncryptedContent: item.encrypted_content as string } },
         })) });
       }
@@ -318,13 +359,26 @@ class AiSdkModel implements ModelAdapter {
   }
 
   private async invoke(invocation: ModelInvocation, stream: boolean, sink: ModelStreamSink, signal?: AbortSignal): Promise<ModelResponse> {
+    // Execution/compaction retain their explicit ContextPolicy budgets. This
+    // fills the previously unguarded planning/assessment entry points.
+    if (invocation.phase === "planning" || invocation.phase === "assessment") {
+      assertInputTokens(this.estimateInputTokens(invocation), this.limits, invocation, "adapter_admission");
+    }
     const request = this.requestLogContext(invocation, stream);
+    const attempts: Record<string, unknown>[] = [];
     for (let attempt = 1; attempt <= this.maxAttempts; attempt += 1) {
       const timeout = policy.createStreamingModelTimeout(this.timeoutMs, signal);
       const budget = policy.createModelResponseBudget(invocation, this.limits);
       const transport = new ProviderTransport({ protocol: this.protocol, invocation, request, apiKey: this.apiKey, model: this.model,
         sdkReasoning: this.reasoning !== undefined || this.providerOptions !== undefined || this.providerKind !== "openai-compatible",
-        budget, parameters: this.providerParameters, recordActivity: timeout.recordActivity, writer: this.streamRawCaptureWriter,
+        budget, limits: this.limits, parameters: this.providerParameters,
+        ...(request.promptLayout !== "history-prefix-v1" ? {} : {
+          expectedRuntimeTail: String(this.encodePrompt(invocation).messages.at(-1)!.content),
+        }),
+        observeWire: (wire, inputBudget) => { attempts.push({ requestAttempt: attempt, ...this.prefixDiagnostics.observe(
+          `${invocation.runId}\u0000${invocation.phase}\u0000${this.protocol}\u0000${request.promptLayout}`, wire, this.protocol, request.promptLayout),
+          ...(inputBudget === undefined ? {} : { inputBudget }) }); },
+        recordActivity: timeout.recordActivity, writer: this.streamRawCaptureWriter,
         continuation: this.reasoningEncryptedContent ? this.reasoningContinuationStore?.get(this.reasoningContinuationScope, invocation.runId) : undefined,
         reasoning: this.reasoningEffort !== undefined || this.reasoningSummary !== undefined ? {
           ...(this.reasoningEffort === undefined ? {} : { effort: this.reasoningEffort }),
@@ -347,22 +401,38 @@ class AiSdkModel implements ModelAdapter {
         budget.assertResponse(result);
         this.rememberContinuation(invocation.runId, transport.terminal ?? transport.jsonPayload);
         if (transport.response) result = { ...result, ...policy.providerRequestIdentity(transport.response) };
+        const attemptRecord = attempts.at(-1);
+        if (attemptRecord) Object.assign(attemptRecord, { ...policy.providerResponseIdentity(transport.terminal ?? transport.jsonPayload),
+          ...providerCacheUsage(transport.rawUsage), ...(result.usage === undefined ? {} : { usage: result.usage }) });
         if (policy.requestRequiresToolCall(request.toolChoice) && result.toolCalls.length === 0 && result.finishReason !== "error" && !transport.diagnostics.hadSinkEmission && attempt < this.maxAttempts) {
           await policy.retryAfter(this.onRetry, this.maxAttempts, this.retryDelayMs, attempt, signal ?? policy.NEVER_ABORT_SIGNAL, undefined, request, result);
           continue;
         }
-        return { ...result, performanceTiming: transport.performanceTiming() };
+        const cache = providerCacheUsage(transport.rawUsage);
+        const { inputTokensNoCache: _noCache, cacheReadInputTokens: _read, cacheWriteInputTokens: _write, ...totals } = result.usage ?? {};
+        const { cacheUsageReporting, ...cacheTokens } = cache;
+        const usage = { ...totals, ...cacheTokens,
+          ...(cacheUsageReporting === "reported" && result.usage?.inputTokensNoCache !== undefined && cache.inputTokensNoCache === undefined
+            ? { inputTokensNoCache: result.usage.inputTokensNoCache } : {}) };
+        return { ...result, usage: Object.keys(usage).length ? usage : undefined, cacheUsageReporting,
+          promptDiagnostics: { promptLayout: request.promptLayout ?? "legacy", attempts },
+          performanceTiming: transport.performanceTiming() };
       } catch (caught) {
         // A sink/Runtime failure takes precedence over transport read-ahead.
         // SDK wrappers may otherwise obscure the original transport failure.
         let error = caught instanceof AppError || caught instanceof policy.StreamConsumptionError || transport.failure instanceof JsonProviderResponse
           ? caught : transport.failure ?? caught;
-        const sdkConfigurationFailure = UnsupportedFunctionalityError.isInstance(error) || InvalidArgumentError.isInstance(error);
+        const sdkConfigurationFailure = UnsupportedFunctionalityError.isInstance(error) || InvalidArgumentError.isInstance(error)
+          || error instanceof AppError && error.details?.promptLayoutUnsupported === true;
         if (sdkConfigurationFailure) error = new AppError("MODEL_ERROR", "SDK provider rejected model configuration", 400, { sdkConfigurationError: error.message.slice(0, 500), request });
+        const attemptRecord = attempts.at(-1);
+        if (attemptRecord) Object.assign(attemptRecord, { failed: true, ...providerCacheUsage(transport.rawUsage),
+          ...(transport.response === undefined ? {} : { httpStatus: transport.response.status }) });
         const response = transport.response;
         const emitted = transport.diagnostics.hadSinkEmission;
         const httpFailure = error instanceof AppError && typeof error.details?.status === "number" ? error.details.status as number : undefined;
-        const retry = !sdkConfigurationFailure && attempt < this.maxAttempts && !emitted && (timeout.aborted
+        const inputBudgetFailure = error instanceof AppError && error.details?.inputBudgetExceeded === true;
+        const retry = !sdkConfigurationFailure && !inputBudgetFailure && attempt < this.maxAttempts && !emitted && (timeout.aborted
           ? policy.isRetryableStreamingAbort(timeout.abortReason)
           : httpFailure !== undefined ? policy.isRetryableStatus(httpFailure)
             : !response || error instanceof policy.StreamConsumptionError || (!stream && !(error instanceof AppError)));
@@ -388,6 +458,7 @@ class AiSdkModel implements ModelAdapter {
         }
         if (response) error = policy.withProviderRequestIdentity(error as AppError, response);
         const redacted = redactModelError(error as AppError, this.apiKey);
+        attachPromptDiagnostics(redacted, { promptLayout: request.promptLayout ?? "legacy", attempts });
         throw policy.attachModelPerformanceTiming(redacted, transport.performanceTiming());
       } finally { timeout.dispose(); }
     }
@@ -522,7 +593,7 @@ function sdkUsage(usage: LanguageModelV4GenerateResult["usage"]): ModelResponse[
   const inputTokensNoCache = usage.inputTokens.noCache;
   const cacheReadInputTokens = usage.inputTokens.cacheRead;
   const cacheWriteInputTokens = usage.inputTokens.cacheWrite;
-  const hasCacheDetail = (cacheReadInputTokens ?? 0) > 0 || (cacheWriteInputTokens ?? 0) > 0;
+  const hasCacheDetail = providerCacheUsage(usage.raw as Record<string, any> | undefined).cacheUsageReporting === "reported";
   return inputTokens === undefined && outputTokens === undefined && !hasCacheDetail ? undefined : {
     ...(inputTokens === undefined ? {} : { inputTokens }),
     ...(outputTokens === undefined ? {} : { outputTokens }),

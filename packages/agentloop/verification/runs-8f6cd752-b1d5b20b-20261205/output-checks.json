@@ -1,0 +1,33 @@
+[
+  {
+    "file": "result_planned_monthly.json",
+    "durationMs": 412,
+    "rows": 96,
+    "tableMatchesDataset": true,
+    "sameDatasetAs174edf1c": true
+  },
+  {
+    "file": "result_good_monthly.json",
+    "durationMs": 397,
+    "rows": 96,
+    "tableMatchesDataset": true,
+    "sameDatasetAs174edf1c": true
+  },
+  {
+    "run": "8f6cd752",
+    "savedDataset": {
+      "columns": [
+        "revenue",
+        "line_count"
+      ],
+      "rows": [
+        {
+          "revenue": 21787485.28,
+          "line_count": 2888
+        }
+      ],
+      "row_count": 1
+    },
+    "durationMs": 417
+  }
+]

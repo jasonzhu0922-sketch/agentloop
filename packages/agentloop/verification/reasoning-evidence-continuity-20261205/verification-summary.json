@@ -1,0 +1,55 @@
+{
+  "kernel_regression": {
+    "tests": 220,
+    "pass": 220,
+    "fail": 0,
+    "skipped": 0
+  },
+  "runtime_and_proxy": {
+    "tests": 27,
+    "pass": 27,
+    "fail": 0,
+    "skipped": 0
+  },
+  "desktop_model_editor": {
+    "tests": 14,
+    "pass": 14,
+    "fail": 0,
+    "skipped": 0
+  },
+  "downstream_fixture_tests": {
+    "tests": 31,
+    "pass": 31,
+    "fail": 0,
+    "skipped": 0
+  },
+  "excluded_baseline_failure": {
+    "test": "RunService preserves provider release capability through action and interrupt wrappers for a non-file task",
+    "reason": "Fails before this change: assessment-original action absent under concurrently changed default auto_approve mode. New reasoning-specific RunService test explicitly uses model assessment and verifies producer_exchange readback."
+  },
+  "build_and_types": {
+    "kernel_build": "passed",
+    "local_runtime_build": "passed",
+    "multi_runtime_typecheck": "passed",
+    "desktop_typecheck": "passed",
+    "data_agent_against_current_kernel_types": "passed",
+    "report_agent_against_current_kernel_types": "passed",
+    "hr_agent_against_current_kernel_types": "passed"
+  },
+  "limits": [
+    "No production model configuration, kernel installation, service restart or deployment changed.",
+    "Saved Run replay does not execute SQL or measure provider latency.",
+    "Real Qwen smoke has one synthetic tool round per policy; not a latency benchmark or full business Run acceptance.",
+    "Downstream tests inject current kernel in process, preserving installed consumer packages."
+  ],
+  "source_hashes": {
+    "packages/agentloop/src/runtime/decision-working-set.ts": "b5429d4adad5a1dd657d1322426a6fd29a91f5234aaf2c4d6d05df1b8cae20dd",
+    "packages/agentloop/src/runtime/context-assembler.ts": "8681551635a0fce3afd258f8ca82df9bf8c2187a2644ca30574caaa7c66a3562",
+    "packages/agentloop/src/runtime/contracts.ts": "4eb0d2a05af1bc2b4f93e504736e5a5281414ebdec0fc746abd986b8d4efad1b",
+    "packages/agentloop/src/runtime/models.ts": "ed1ece594114d67f3b5e130d49eeb355e5534f77398fc5787dea9ff14a32a01b",
+    "packages/agentloop/src/runtime/model-provider-options.ts": "4ed186f46faf937c5a4fa0a24d01f97cdc4e3921182182a8e7afdb23f46d5af7",
+    "packages/agentloop/src/runtime/provider-registry.ts": "a6349bd75c30abeb486f0dcf3569299ca0ec3c4295a6ac22f45b429a4832f927",
+    "packages/agentloop/src/runtime/model-configuration-schema.ts": "fafb00e0da047a4fc0637dfca119fc10abea8ae339bdeb535ba6bb890dada660",
+    "packages/agentloop/src/runtime/run-service.ts": "367abcd18742e8616ec3b80207c5ca0923c39da76d14bdf3c813f9e2380190f7"
+  }
+}

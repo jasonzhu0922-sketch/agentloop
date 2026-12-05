@@ -1,0 +1,15 @@
+{
+  "scope": "Saved candidate/evidence reconstruction, not an exact historical outbound prompt. No SQL execution or historical Run mutation.",
+  "runId": "f07c68a3-a0cb-4ae3-8c3f-6b864b41527c",
+  "snapshotSha256": "26da3862a69a1785af1112396df9866d8f8fbaf3d85c5a20f997480ce9f1c5d1",
+  "offline": {
+    "retainedRootKeys": [
+      "arguments",
+      "criteria"
+    ],
+    "repairScope": "root",
+    "nextPatchPath": null,
+    "requiresRootResubmission": true
+  },
+  "samples": []
+}

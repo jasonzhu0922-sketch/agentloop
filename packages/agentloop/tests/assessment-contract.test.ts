@@ -156,7 +156,7 @@ test("assessment rejects invented claim evidence and stale artifact versions", a
     return response;
   } }).assess(input), (error: unknown) => error instanceof AppError && error.code === "ASSESSMENT_ERROR"
     && /unknown evidence reference|non-current/.test(error.message));
-  assert.equal(calls, 3);
+  assert.equal(calls, 2);
 });
 
 test("a material unverified claim cannot coexist with an all-satisfied assessment", async () => {
@@ -391,7 +391,7 @@ test("assessment records an observed conflict separately from a hypothesis and b
     response.toolCalls[0]!.arguments.criteria[0]!.satisfied = false;
     return response;
   } }).assess(input));
-  assert.equal(attempts, 3);
+  assert.equal(attempts, 2);
 });
 
 test("evidence concern status stays observable without vetoing a reply that matches the request", async () => {
@@ -473,7 +473,7 @@ test("a replacement repair can cite two accepted choices to resolve missing-user
     } });
     if (ref === "invented-answer") {
       await assert.rejects(assessment.assess(input), /must cite supplied evidence/);
-      assert.equal(calls, 3);
+      assert.equal(calls, 2);
     } else {
       assert.equal((await assessment.assess(input)).approved, true);
       assert.equal(calls, 1);
@@ -739,7 +739,7 @@ for (const check of [undefined, null, "", "None.", {}, { status: "unknown", rati
       assert.match(error.message, /contractCheck/);
       return true;
     });
-    assert.equal(calls, 3);
+    assert.equal(calls, 2, "an unchanged malformed submission stops instead of spending the last repair turn");
   });
 }
 
@@ -788,13 +788,13 @@ test("bounded structure repair preserves valid judgments instead of filling a te
       criterion.contractIssue = "";
       return response;
     }
-    assert.match(request.runtimeContext!.content, /Preserve the substantive judgments/);
-    assert.match(request.runtimeContext!.content, /failedBoundary: null/);
-    assert.match(request.runtimeContext!.content, /contractCheck/);
-    if (calls === 2) response.toolCalls[0]!.arguments.failedBoundary = {
-      stepId: "", missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: [], suggestedRepairShape: "repair_leaf",
-    };
-    return response;
+    assert.match(request.runtimeContext!.content, /Preserve all unrelated judgments/);
+    const repair = JSON.parse(request.runtimeContext!.content.match(/<runtime_directive>\n([^\n]+)\n/)![1]!).assessmentRepair;
+    assert.equal(repair.draft.criteria[0].satisfied, true);
+    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "repair", name: "repair_assessment", arguments: {
+      path: calls === 2 ? "/criteria/0/contractCheck" : "/criteria/0/contractCheck/status",
+      replacementJson: calls === 2 ? JSON.stringify({ status: "unknown", rationale: "Matches the exact reply request." }) : JSON.stringify("valid"),
+    } }] };
   } }).assess(input, undefined, async (event) => { events.push(event); });
   assert.equal(calls, 3);
   assert.equal(result.approved, true);
@@ -806,7 +806,7 @@ test("the production exact-reply scenario reaches persisted assessment, formal R
   const database = new AppDatabase(":memory:");
   let assessmentCalls = 0;
   try {
-    const runs = new RunService({ database, skills: new SkillService(database), tools: [],
+    const runs = new RunService({ assessmentMode: "model", database, skills: new SkillService(database), tools: [],
       plannerFactory: () => ({ async plan(task) {
         const proposal = await singleStepTestPlanner().plan(task);
         return { ...proposal, steps: proposal.steps.map((step) => ({ ...step,
@@ -848,7 +848,7 @@ test("a matching reply reaches terminal delivery while an extra Plan proof stays
   const database = new AppDatabase(":memory:");
   let assessmentCalls = 0;
   try {
-    const runs = new RunService({ database, skills: new SkillService(database), tools: [],
+    const runs = new RunService({ assessmentMode: "model", database, skills: new SkillService(database), tools: [],
       plannerFactory: () => ({ async plan(task) {
         const proposal = await singleStepTestPlanner().plan(task);
         return { ...proposal, steps: proposal.steps.map(step => ({ ...step,

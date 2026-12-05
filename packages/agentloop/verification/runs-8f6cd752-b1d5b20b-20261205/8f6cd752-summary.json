@@ -1,0 +1,106 @@
+{
+  "runId": "8f6cd752-d436-4c89-9da5-44a8e040f765",
+  "input": "今年的营收多少",
+  "status": "completed",
+  "createdAt": 1796435639448,
+  "finishedAt": 1796435708707,
+  "lastEventAt": 1796435711118,
+  "durationMs": 69259,
+  "eventCount": 247,
+  "continuousSequence": true,
+  "output": "今年（2026-01-01 至 2026-12-05，按凭证记账日期）营收为 **21,787,485.28 元**，共 2,888 条主营业务收入分录。\n\n口径说明：本场景\"营收\"定义为会计分录中主营业务收入科目（编码 6001）的贷方发生额合计，来源为会计凭证/分录表；它是财务记账口径，不等于销售订单金额或合同金额。",
+  "phases": {
+    "execution": {
+      "requests": 7,
+      "durationMs": 54169,
+      "inputTokens": 391626,
+      "outputTokens": 4640,
+      "cacheReadInputTokens": 236544,
+      "inputTokensNoCache": 155082,
+      "cacheRatio": 0.6040048413537406,
+      "layouts": {
+        "history-prefix-v1": 7
+      },
+      "cacheReporting": {
+        "reported": 7
+      }
+    },
+    "planning": {
+      "requests": 1,
+      "durationMs": 12594,
+      "inputTokens": 11622,
+      "outputTokens": 1019,
+      "cacheReadInputTokens": 6144,
+      "inputTokensNoCache": 5478,
+      "cacheRatio": 0.5286525554981931,
+      "layouts": {
+        "legacy": 1
+      },
+      "cacheReporting": {
+        "reported": 1
+      }
+    }
+  },
+  "toolCounts": {
+    "load_skill": 1,
+    "computer_run_command": 3,
+    "computer_read_file": 3
+  },
+  "toolErrors": 0,
+  "eventCounts": {
+    "run.started": 1,
+    "runtime.capability_snapshot.created": 1,
+    "conversation.turn.resolution_started": 1,
+    "conversation.turn.attempt_started": 1,
+    "action.created": 15,
+    "action.leased": 15,
+    "action.dispatched": 15,
+    "model.request.started": 8,
+    "model.request.completed": 8,
+    "action.result_committed": 15,
+    "conversation.turn.resolved": 1,
+    "conversation.intent.classified": 1,
+    "skill.directory.resolved": 1,
+    "skill.package.verified": 1,
+    "canonical_run_state.initialized": 1,
+    "planning.task.understood": 1,
+    "planning.skills.selected": 1,
+    "planning.skills.role_selected": 1,
+    "planning.extension.decision": 2,
+    "planning.started": 1,
+    "planning.turn.started": 1,
+    "planning.turn.completed": 1,
+    "plan.proposed": 1,
+    "plan.admitted": 1,
+    "plan.step.started": 1,
+    "runtime.bound_results.prepared": 2,
+    "loop.started": 1,
+    "skill.activation.available": 1,
+    "step.started": 7,
+    "step_execution.policy_applied": 7,
+    "context.assembled": 7,
+    "model.stream.first_event": 7,
+    "assistant.streaming": 38,
+    "assistant.tool_call.committed": 7,
+    "model.stream.awaiting_completion": 7,
+    "tool.planned": 7,
+    "tool.effect_pending": 7,
+    "tool.dispatched": 7,
+    "tool.result_committed": 7,
+    "tool.completed": 7,
+    "assistant.committed": 7,
+    "skill.activated": 1,
+    "step.completed": 6,
+    "runtime.evidence_facts_committed": 3,
+    "context.tool_outputs_projected": 3,
+    "loop.provisional_output_observed": 2,
+    "runtime.observation_lineage": 3,
+    "context.assessment_evidence_selected": 1,
+    "skill.compliance.assessed": 1,
+    "candidate.approved": 1,
+    "loop.completed": 1,
+    "plan.step.completed": 1,
+    "terminal.delivery_committed": 1,
+    "run.completed": 1
+  }
+}

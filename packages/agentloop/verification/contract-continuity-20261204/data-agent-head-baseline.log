@@ -1,0 +1,12 @@
+✔ declared SQL producer preserves observations through named Skill, Python, Results and event rebuild (1223.963ms)
+✔ typed action enforces scenario and output policy (633.529792ms)
+✔ typed action enforces scenario and output policy after automatic package refresh (442.494917ms)
+✔ real host preserves an immutable query context across two waves of typed SQL actions (919.078541ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2414.023292

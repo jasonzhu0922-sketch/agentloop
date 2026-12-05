@@ -213,7 +213,8 @@ export class RuntimeActionRepository {
         const stranded = action.state === "failed" && action.error_code === "EXECUTION_AUTHORITY_LOST";
         const legacyPaused = action.state === "recovery_required" && recovery?.action_id === action.id && recovery.state === "waiting_recovery";
         const legacyReason = stringMetadataField(action.metadata_json, "reason");
-        if (!expired && !stranded && (!legacyPaused || legacyReason === "assessment_failed_boundary" || legacyReason === "human_loop_requested")) continue;
+        if (!expired && !stranded && (!legacyPaused || legacyReason === "assessment_failed_boundary" || legacyReason === "human_loop_requested"
+          || legacyReason === "assessment_incomplete" || legacyReason === "assessment_continuation")) continue;
         if (!stranded) {
           await this.database.records.update("runtime_actions", { id: action.id, state: action.state, fence: action.fence, revision: action.revision }, row =>
             ({ state: "failed" as const, lease_until: expired ? null : row.lease_until, error_code: "EXECUTION_AUTHORITY_LOST", effect_state: "unknown" as const,

@@ -1,3 +1,7 @@
+import { TEMPORAL_SCOPE_SPEC_SCHEMA } from "./runtime-clock.ts";
+import { renderPromptBlocks } from "./prompt-sections.ts";
+import { admitModelInput } from "./model-input-budget.ts";
+import { resolveRecoveryCriteria } from "../planning/recovery-revision.ts";
 import { committedDecisionRecords } from "./committed-decision-records.ts";
 import { projectCanonicalDecisionBasis } from "./canonical-decision-basis.ts";
 import { deriveDecisionWorkingSet, projectDecisionWorkingSetForPrompt } from "./decision-working-set.ts";
@@ -85,6 +89,7 @@ export interface RecoveryRevisionFeedback {
   readonly evidenceRefs: readonly string[];
   readonly proposal?: unknown;
   readonly correction?: RecoveryRevisionCorrection;
+  readonly definitionChanges?: unknown;
 }
 
 export interface RecoveryRevisionCorrection {
@@ -205,6 +210,14 @@ const SUBMIT_PLAN_REVISION_ASSESSMENT_TOOL = {
   },
 } as const;
 
+function recoverySystemPrompt(stable: string, dynamic = "") {
+  const prompt = renderPromptBlocks([
+    { key: "system.base", stability: "stable", content: stable },
+    ...(dynamic ? [{ key: "system.correction", content: dynamic }] : []),
+  ], "");
+  return { systemPrompt: prompt.content, systemPromptSections: prompt.promptSections };
+}
+
 export class ModelRecoveryPlanner implements RecoveryPlanner {
   private readonly model: ModelAdapter;
 
@@ -231,6 +244,8 @@ export class ModelRecoveryPlanner implements RecoveryPlanner {
       "Execution-method criteria must never be blocking. Reuse collected evidence; do not add an extra search or verification step unless it can resolve a material gap or contradiction, or is needed for an explicit user constraint.",
       "Bind reusable Results explicitly in each new Step's inputResultRefs, choosing exact Result refs from availableResults or currentPlan's persisted input bindings. A tool call id, path, rationale or evidenceRefs citation does not grant read_result access. Runtime prepares selected input contents before execution; new leaves must use those inputs and read missing windows when needed; a committed observation is not proof of an approved result. Bind only inputs relevant to that leaf, and preserve required inputs when replacing a dependent leaf.",
       "Submit basis metadata (kind, targetIds, rationale) only. Omit basis.intentId and basis.requirement, including when copying currentPlan criteria or facts: Runtime binds both from canonicalState.intent. A rationale must justify the condition; binding provenance does not prove that a derived condition is necessary.",
+      "A derived temporal interpretation can be corrected with planRevision.temporalScopeRevision:{expectedVersion,scope,reason,evidenceRefs}. scope is the resolver temporal specification, not a new clock. Keep the user quote and immutable Run clock; explain changed evidence coverage. Old Results retain their original ranges. A true user goal change must use the user input path instead. A changed interval reopens prior accepted targets for independent reassessment; retire/replace their old completed producer Steps explicitly and preserve their Results as historical inputs. Unchanged intervals preserve acceptance and require no new observation solely for rewording.",
+      "Prefer basePlanVersion=currentPlan.version and retainedCriterionRefs:[{stepId,criterionId}] for unchanged criteria in new replacement leaves; successCriteria then contains only new/explicitly changed definitions and may be empty. Runtime copies basis, blocking, verification, source and target ownership exactly. A reused criterion id with a changed definition needs criterionChanges:[{stepId,criterionId,rationale,targetIds}], and remains subject to admission and independent assessment. Do not rewrite a necessary condition into an execution method during technical repair.",
       "Within every revised Step, each success criterion id must appear exactly once. Copy each existing criterion at most once; do not duplicate a criterion while adding or preserving a delivery condition. Runtime derives delivery_target:<targetId> criteria from targetIds, so never submit those criteria in successCriteria.",
       "currentPlan is read-only context. Its projected successCriteria and requiredFacts help design new replacement Steps; they are not a lossless representation for resubmitting an existing Step. runtimeDerivedSuccessCriteria preserves observed Runtime obligations for review; never copy that field or its entries into planRevision. Retained Step definitions are loaded by Runtime; canonical targets and targetIds regenerate delivery obligations only for new Steps.",
       "Use failedBoundary.unmetCriteria to identify the actual result gap and any contractIssue. Choose a continuation that can change that cause, considering previously attempted strategies, available capabilities and the remaining gap budget in runtimeContext. A locally stalled turn does not prove global exhaustion. Never repeat unchanged work or weaken an explicit user requirement to obtain approval.",
@@ -244,14 +259,15 @@ export class ModelRecoveryPlanner implements RecoveryPlanner {
     const invocation = {
       runId: input.runId,
       phase: "planning",
-      systemPrompt: baseSystemPrompt + (input.revisionFeedback?.length
+      ...recoverySystemPrompt(baseSystemPrompt, (input.revisionFeedback?.length
         ? "\nCorrect the prior candidates using revisionFeedback, including the exact rejected proposal, validation stage, feedback and evidence refs. Preserve valid obligations. Do not repeat an unchanged rejected candidate."
-        : "") + (identityDraft === undefined ? "" : "\nFor this duplicate-id correction, use submit_recovery_graph_correction instead of submit_recovery_decision. Select sourceIndex values from the latest rejected proposal and provide only the final id, dependencies and parentId for each retained new definition. Omit only redundant definitions; keep all distinct necessary work. Do not rewrite objectives, criteria, inputs or other business fields: Runtime copies those exact original fields. Preserve existing replacementStepId references when choosing final ids. null parentId means a root Step."),
+        : "") + (identityDraft === undefined ? "" : "\nFor this duplicate-id correction, use submit_recovery_graph_correction instead of submit_recovery_decision. Select sourceIndex values from the latest rejected proposal and provide only the final id, dependencies and parentId for each retained new definition. Omit only redundant definitions; keep all distinct necessary work. Do not rewrite objectives, criteria, inputs or other business fields: Runtime copies those exact original fields. Preserve existing replacementStepId references when choosing final ids. null parentId means a root Step.")),
       runtimeContext: recoveryRuntimeContext(input),
       messages: [{ role: "user", content: input.userInput }],
       tools: [submissionTool],
       toolChoice: { name: submissionTool.name },
     } as const;
+    await admitModelInput(this.model, invocation, emit);
     const response = emit === undefined
       ? await this.model.complete(invocation, signal)
       : await completeWithRequestTelemetry({ model: this.model, invocation, emit, signal,
@@ -285,24 +301,25 @@ export class ModelPlanRevisionAssessor implements PlanRevisionAssessor {
     const invocation = {
       runId: input.runId,
       phase: "assessment",
-      systemPrompt: [
+      ...recoverySystemPrompt([
         "You are the independent Plan Revision Assessor in a plan-first runtime.",
         USER_AUTHORITY_INSTRUCTION,
         "Approve only when the revised Plan covers the current canonical intent and the user's still-applicable requirements. Retiring a Step does not discard its recorded Actions: an unknown external effect remains a durable caveat and the revised Plan must neither claim it succeeded nor replay or depend on it without a new justified execution path.",
         "Read the original request, accepted user amendments and HIL answers in userAuthority in order. An explicit later amendment can replace or relax an earlier requirement; do not reject a plan for omitting a requirement the user has superseded. Preserve all requirements and source constraints that remain applicable, and never infer a waiver from silence. The canonical intent and accepted user answers are the authority for this assessment, not the old Plan's criteria.",
         "Check criterion basis against that current intent: a plan may replace execution methods and repair unjustified derived conditions, but cannot remove or weaken a still-applicable requested result, source constraint or explicit user requirement. A quote and rationale are provenance, not proof that a derived condition is necessary.",
-        "The revised Plan covers the goal jointly with deliveryPlanScope.acceptedTargets, whose exact assessed realizations and bindings are retained by Runtime even if their producing Step is retired. New Steps must own outstanding targets, never reproduce or reassign accepted ones. Do not infer new acceptance from an artifact, model prose, or an event alone.",
+        "Evaluate any proposed temporal correction against the user quote and authorized domain evidence. The common clock context still describes the previously active interval until adoption; proposedPlan.temporalScopeRevision and canonicalState describe the candidate. Require new coverage only when the interval actually changes and prior evidence cannot cover it. Old Results do not acquire new ranges. The revised Plan covers the goal jointly with deliveryPlanScope.acceptedTargets, whose exact assessed realizations and bindings are retained by Runtime even if their producing Step is retired. New Steps must own outstanding targets, never reproduce or reassign accepted ones. Do not infer new acceptance from an artifact, model prose, or an event alone.",
         "Assess the revised Plan against open canonical evidence concerns. Do not treat an assessor hypothesis as a proven cause or reuse affected results as proof of a disputed premise without resolving the concern. Repeated results based on the same premise are not independent proof of that premise.",
         "Assess feasibility as well as goal coverage: the continuation must identify an action that can correct the result, add a necessary observation or change a blocked prerequisite using authorized capabilities. Repeating the failed method or changing only wording/Step identities without a justified changed condition cannot repair the gap. Preserve useful evidence and bounded probes, and reject a revision whose only effect is to restart exhausted work.",
         "Use evidenceTimeline in ascending seq order. Later writes and validations cannot establish prerequisites for earlier failed actions. Reject any diagnosis or revision rationale that reverses this ordering; require the plan to act from the latest actually persisted state.",
         "recoveryResultHandoffs is the only Runtime-authorized cross-branch Result input list. A raw rr_* in a proposed leaf is not readable unless it has an exact handoff entry for that leaf. Do not promote a Result summary, evidence ref, tool call id, or prose into a replacement input.",
         "Return exactly one submit_plan_revision_assessment tool call.",
-      ].join("\n"),
+      ].join("\n")),
       runtimeContext: planRevisionRuntimeContext(input),
       messages: [{ role: "user", content: input.userInput }],
       tools: [SUBMIT_PLAN_REVISION_ASSESSMENT_TOOL],
       toolChoice: { name: SUBMIT_PLAN_REVISION_ASSESSMENT_TOOL.name },
     } as const;
+    await admitModelInput(this.model, invocation, emit);
     const response = emit === undefined
       ? await this.model.complete(invocation, signal)
       : await completeWithRequestTelemetry({ model: this.model, invocation, emit, signal,
@@ -351,7 +368,7 @@ export function parseRecoveryDecision(call: ModelToolCall, canonicalState: Canon
       ...(question === undefined ? {} : { question }),
     };
   } catch (error) {
-    if (error instanceof AppError) throw new AppError("PLANNING_ERROR", error.message, 422);
+    if (error instanceof AppError) throw new AppError("PLANNING_ERROR", error.message, 422, error.details);
     throw error;
   }
 }
@@ -402,7 +419,7 @@ function recoveryRuntimeContext(input: RecoveryPlannerInput): RuntimeContextSnap
   return {
     id: `${input.runId}:recovery:${input.action.id}:${input.action.revision}`,
     phase: "planning",
-    content: JSON.stringify({
+    ...renderPromptBlocks([{ key: "runtime.base", content: JSON.stringify({
       recoveryAction: {
         id: input.action.id,
         kind: input.action.kind,
@@ -449,7 +466,7 @@ function recoveryRuntimeContext(input: RecoveryPlannerInput): RuntimeContextSnap
       historyNavigation: { runId: input.runId, stepId: input.failedBoundary?.stepId ?? input.action.stepId,
         availableResults: input.availableResults?.map(result => result.result),
         instruction: "The current canonical state, explicit failure boundary and unresolved effect ledger own recovery. Omitted unrelated events remain persisted. Resume the admitted leaf to read_result(view=step_history or producer_exchange) when exact detail is needed; do not retry an effect to obtain its output." },
-    }),
+    }) }]),
   };
 }
 
@@ -462,11 +479,11 @@ function recoveryStructureCorrectionContext(input: RecoveryPlannerInput): Runtim
   const latest = input.revisionFeedback?.at(-1);
   if (latest?.proposal === undefined || !["parse", "admission", "structure"].includes(latest.stage)
     || !["planRevision.steps[].id", "planRevision.steps[].parentId", "planRevision.steps[].dependencies",
-      "planRevision.retainedStepIds", "planRevision.stepReplacements"].includes(latest.correction?.invalidField ?? "")) return undefined;
+      "planRevision.retainedStepIds", "planRevision.stepReplacements", "planRevision.steps[].successCriteria"].includes(latest.correction?.invalidField ?? "")) return undefined;
   return {
     id: `${input.runId}:recovery:${input.action.id}:${input.action.revision}`,
     phase: "planning",
-    content: JSON.stringify({
+    ...renderPromptBlocks([{ key: "runtime.base", content: JSON.stringify({
       contractCorrection: {
         instruction: "Correct the rejected Plan graph below. This is a structural correction, not a new investigation. Preserve the recovery decision, real work, user obligations, evidenceRefs, inputResultRefs, source bindings and canonical target ownership. Resolve every reported collision/reference error and update dependencies, parentId and stepReplacements consistently. Remove a redundant definition only when its work is already represented; otherwise assign distinct new ids. Do not add filler Steps, rerun completed work, weaken criteria or infer unknown effects. Submit one complete corrected recovery decision; it will undergo admission and independent assessment.",
         latestRejection: latest,
@@ -488,7 +505,7 @@ function recoveryStructureCorrectionContext(input: RecoveryPlannerInput): Runtim
       revisionFeedback: input.revisionFeedback,
       unresolvedActionEffects: input.unresolvedActionEffects,
       userResponses: input.userResponses,
-    }),
+    }) }]),
   };
 }
 
@@ -505,6 +522,8 @@ export function recoveryRevisionCorrection(
   const failedId = failedBoundary?.stepId;
   const invalidField = /^Duplicate step IDs:/iu.test(message)
     ? "planRevision.steps[].id"
+    : /Criterion .*changes an admitted|Retained criterion|criterionChanges|retainedCriterionRefs|Execution method criterion/iu.test(message)
+    ? "planRevision.steps[].successCriteria"
     : /Criterion basis must reference owned canonical targets/iu.test(message)
     ? "planRevision.steps[].successCriteria[].basis.targetIds"
     : /Plan targetIds must cover canonical delivery targets exactly once/iu.test(message)
@@ -574,7 +593,7 @@ function planRevisionRuntimeContext(input: PlanRevisionAssessmentInput): Runtime
   return {
     id: `${input.runId}:plan-revision:${input.currentPlan.id}:${input.currentPlan.version + 1}`,
     phase: "assessment",
-    content: JSON.stringify({
+    ...renderPromptBlocks([{ key: "runtime.base", content: JSON.stringify({
       currentPlan: input.currentPlan,
       canonicalState: input.canonicalState === undefined ? undefined : projectCanonicalDecisionBasis(input.canonicalState),
       ...(input.canonicalState === undefined ? {} : { deliveryPlanScope: canonicalDeliveryPlanScope(input.canonicalState) }),
@@ -584,7 +603,7 @@ function planRevisionRuntimeContext(input: PlanRevisionAssessmentInput): Runtime
       recoveryAction: input.recoveryAction,
       recoveryResultHandoffs: input.recoveryResultHandoffs,
       evidenceTimeline: input.evidenceTimeline,
-    }),
+    }) }]),
   };
 }
 
@@ -603,7 +622,7 @@ function parsePlanProposal(value: unknown, canonicalState: CanonicalRunState, cu
   }
   const collisions = [...idPaths].filter(([, paths]) => paths.length > 1);
   if (collisions.length > 0) throw badRequest(`Duplicate step IDs: ${collisions.map(([id, paths]) => `${JSON.stringify(id)} at ${paths.join(", ")}`).join("; ")}. Each new Step needs a unique id. Remove redundant definitions or assign distinct new ids to distinct necessary work and update dependencies, parentId and stepReplacements; preserve real work, Result inputs, source bindings and target ownership.`);
-  const steps = record.steps.map((step, index) => parseStep(step, index, canonicalState));
+  const steps = record.steps.map((step, index) => parseStep(step, index, canonicalState, currentPlan));
   for (const id of retainedStepIds) {
     if (!currentPlan?.steps.some(step => step.id === id && step.retiredAt === undefined)) throw badRequest(`Cannot retain unknown or retired Step ${id}`);
   }
@@ -613,11 +632,13 @@ function parsePlanProposal(value: unknown, canonicalState: CanonicalRunState, cu
     }
   }
   for (const step of currentPlan?.steps ?? []) {
-    if (step.status === "completed" && step.retiredAt === undefined && !retainedStepIds.includes(step.id)) {
+    if (step.status === "completed" && step.retiredAt === undefined && !retainedStepIds.includes(step.id) && record.temporalScopeRevision === undefined) {
       throw badRequest(`Completed Step ${step.id} must be preserved in retainedStepIds`);
     }
   }
-  return {
+  const proposal: PlanProposal = {
+    ...(record.temporalScopeRevision === undefined ? {} : { temporalScopeRevision: parseTemporalRevision(record.temporalScopeRevision) }),
+    ...(record.basePlanVersion === undefined ? {} : { basePlanVersion: parsePlanVersion(record.basePlanVersion) }),
     goal: requireString(record.goal, "planRevision.goal", { max: 20_000 }),
     shape: record.shape === undefined ? "recovery_patch" : parsePlanShape(record.shape),
     selectedSkillIds: requireStringArray(record.selectedSkillIds, "planRevision.selectedSkillIds", 100),
@@ -626,6 +647,18 @@ function parsePlanProposal(value: unknown, canonicalState: CanonicalRunState, cu
     ...(record.stepReplacements === undefined ? {} : { stepReplacements: parseStepReplacements(record.stepReplacements) }),
     steps,
   };
+  return currentPlan === undefined ? proposal : resolveRecoveryCriteria(proposal, currentPlan);
+}
+
+function parseTemporalRevision(value: unknown): NonNullable<PlanProposal["temporalScopeRevision"]> {
+  const row = requireRecord(value, "temporalScopeRevision");
+  return { expectedVersion: parsePlanVersion(row.expectedVersion), scope: requireRecord(row.scope, "temporal scope specification"),
+    reason: requireString(row.reason, "temporal correction reason", { max: 4000 }), evidenceRefs: requireStringArray(row.evidenceRefs, "temporal correction evidenceRefs", 100) };
+}
+
+function parsePlanVersion(value: unknown): number {
+  if (!Number.isSafeInteger(value) || Number(value) < 1) throw badRequest("basePlanVersion must be a positive integer");
+  return Number(value);
 }
 
 function parseStepReplacements(value: unknown): NonNullable<PlanProposal["stepReplacements"]> {
@@ -637,13 +670,13 @@ function parseStepReplacements(value: unknown): NonNullable<PlanProposal["stepRe
   });
 }
 
-function parseStep(value: unknown, index: number, canonicalState: CanonicalRunState): PlanStepProposal {
+function parseStep(value: unknown, index: number, canonicalState: CanonicalRunState, currentPlan?: RecoveryPlannerInput["plan"]): PlanStepProposal {
   const record = requireRecord(value, `planRevision.steps[${index}]`);
   if (!Array.isArray(record.targetIds)) {
     throw badRequest(`planRevision.steps[${index}].targetIds must be an array; use [] for a prerequisite that owns no canonical target`);
   }
   const targetIds = requireStringArray(record.targetIds, `planRevision.steps[${index}].targetIds`, 100);
-  if (!Array.isArray(record.successCriteria) || record.successCriteria.length === 0 || record.successCriteria.length > 50) {
+  if (!Array.isArray(record.successCriteria) || record.successCriteria.length === 0 && (!Array.isArray(record.retainedCriterionRefs) || record.retainedCriterionRefs.length === 0) || record.successCriteria.length > 50) {
     throw badRequest(`planRevision.steps[${index}].successCriteria must contain between 1 and 50 entries`);
   }
   const successCriteria = record.successCriteria.map((criterion, criterionIndex): SuccessCriterion => {
@@ -673,6 +706,8 @@ function parseStep(value: unknown, index: number, canonicalState: CanonicalRunSt
   }
   return {
     id: requireString(record.id, `planRevision.steps[${index}].id`, { max: 128, pattern: /^[A-Za-z0-9][A-Za-z0-9._-]*$/ }),
+    ...(record.retainedCriterionRefs === undefined ? {} : { retainedCriterionRefs: parseCriterionRefs(record.retainedCriterionRefs) }),
+    ...(record.criterionChanges === undefined ? {} : { criterionChanges: parseCriterionChanges(record.criterionChanges) }),
     ...(record.inputResultRefs === undefined ? {} : { inputResultRefs: parseInputResultRefs(record.inputResultRefs) }),
     ...(record.kind === undefined ? {} : { kind: parseStepKind(record.kind, index) }),
     ...(record.parentId === undefined ? {} : { parentId: requireString(record.parentId, `planRevision.steps[${index}].parentId`, { max: 128, pattern: /^[A-Za-z0-9][A-Za-z0-9._-]*$/ }) }),
@@ -688,6 +723,22 @@ function parseStep(value: unknown, index: number, canonicalState: CanonicalRunSt
     ...(record.evidenceContract === undefined ? {} : { evidenceContract: parseEvidenceContract(record.evidenceContract, index) }),
     successCriteria,
   };
+}
+
+function parseCriterionRefs(value: unknown): NonNullable<PlanStepProposal["retainedCriterionRefs"]> {
+  if (!Array.isArray(value) || value.length > 50) throw badRequest("retainedCriterionRefs must be an array of at most 50 references");
+  return value.map(item => {
+    const ref = requireRecord(item, "criterion reference");
+    return { stepId: requireString(ref.stepId, "criterion stepId", { max: 128 }), criterionId: requireString(ref.criterionId, "criterionId", { max: 128 }) };
+  });
+}
+function parseCriterionChanges(value: unknown): NonNullable<PlanStepProposal["criterionChanges"]> {
+  if (!Array.isArray(value) || value.length > 50) throw badRequest("criterionChanges must be an array of at most 50 changes");
+  return value.map(item => {
+    const row = requireRecord(item, "criterion change");
+    return { ...parseCriterionRefs([row])[0]!, rationale: requireString(row.rationale, "criterion change rationale", { max: 4000 }),
+      targetIds: requireStringArray(row.targetIds, "criterion change targetIds", 100) };
+  });
 }
 
 function parseInputResultRefs(value: unknown) {
@@ -807,6 +858,8 @@ function planProposalSchema(): Record<string, unknown> {
     type: "object", additionalProperties: false,
     required: ["id", "objective", "dependencies", "skillIds", "requiredCapabilities", "targetIds", "successCriteria"],
     properties: {
+      retainedCriterionRefs: { type: "array", maxItems: 50, items: { type: "object", additionalProperties: false, required: ["stepId", "criterionId"], properties: { stepId: { type: "string" }, criterionId: { type: "string" } } } },
+      criterionChanges: { type: "array", maxItems: 50, items: { type: "object", additionalProperties: false, required: ["stepId", "criterionId", "rationale", "targetIds"], properties: { stepId: { type: "string" }, criterionId: { type: "string" }, rationale: { type: "string" }, targetIds: { type: "array", minItems: 1, items: { type: "string" } } } } },
       id: { type: "string" }, kind: { type: "string", enum: ["leaf", "milestone"] }, parentId: { type: "string" },
       inputResultRefs: { type: "array", maxItems: 100, description: "Existing Runtime Result inputs selected from availableResults; Runtime validates and binds them to this Step.", items: {
         type: "object", additionalProperties: false, required: ["schema", "resultId"], properties: {
@@ -820,7 +873,7 @@ function planProposalSchema(): Record<string, unknown> {
       requiredCapabilities: { type: "array", items: { type: "string" } },
       targetIds: { type: "array", description: "Runtime-owned canonical target bindings. Use [] for a prerequisite that owns no user-visible target.", items: { type: "string" } },
       sourceConstraint, requiredFacts: { type: "array", items: requiredFact }, evidenceContract,
-      successCriteria: { type: "array", minItems: 1, items: criterion },
+      successCriteria: { type: "array", minItems: 0, items: criterion },
     },
   };
   return {
@@ -828,6 +881,10 @@ function planProposalSchema(): Record<string, unknown> {
     additionalProperties: false,
     required: ["goal", "selectedSkillIds", "retainedStepIds", "steps"],
     properties: {
+      temporalScopeRevision: { type: "object", additionalProperties: false, required: ["expectedVersion", "scope", "reason", "evidenceRefs"], properties: {
+        expectedVersion: { type: "integer", minimum: 1 }, scope: TEMPORAL_SCOPE_SPEC_SCHEMA, reason: { type: "string" }, evidenceRefs: { type: "array", items: { type: "string" } },
+      } },
+      basePlanVersion: { type: "integer", minimum: 1 },
       goal: { type: "string" },
       shape: { enum: ["single_leaf", "fact_then_produce", "multi_deliverable", "pipeline", "recovery_patch"] },
       selectedSkillIds: { type: "array", items: { type: "string" } },

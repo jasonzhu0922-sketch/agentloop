@@ -1,8 +1,10 @@
 import { AppError } from "../shared/errors.ts";
+import { observationHash } from "../runtime/observation-identity.ts";
 import type { ExecutionPlan, PlanProposal, PlanStep, PlanStepProposal } from "./contracts.ts";
 
 /** Expand explicitly declared structural changes; never rename an invalid model definition. */
 export function buildRecoveryRevision(proposal: PlanProposal, current: ExecutionPlan): PlanProposal {
+  proposal = resolveRecoveryCriteria(proposal, current);
   if (!proposal.stepReplacements?.length) return proposal;
   const reject = (message: string): never => { throw new AppError("PLAN_NOT_ADMITTED", message, 422, { recoveryStage: "structure" }); };
   const oldById = new Map(current.steps.map(step => [step.id, step]));
@@ -12,7 +14,7 @@ export function buildRecoveryRevision(proposal: PlanProposal, current: Execution
   const replacements = new Map<string, string>();
   for (const { stepId, replacementStepId } of proposal.stepReplacements) {
     const old = oldById.get(stepId);
-    if (!old || old.retiredAt !== undefined || old.status === "completed") reject(`Cannot replace completed, retired or unknown Step ${stepId}`);
+    if (!old || old.retiredAt !== undefined || old.status === "completed" && proposal.temporalScopeRevision === undefined) reject(`Cannot replace completed, retired or unknown Step ${stepId}`);
     if (!newIds.has(replacementStepId) || oldById.has(replacementStepId)) reject(`Replacement ${replacementStepId} must name a new Step definition`);
     if (retained.has(stepId) || replacements.has(stepId) || [...replacements.values()].includes(replacementStepId)) {
       reject(`Step replacement ${stepId} must be unique and cannot also be retained`);
@@ -42,6 +44,56 @@ export function buildRecoveryRevision(proposal: PlanProposal, current: Execution
     .map(step => rewire({ ...persistedStepProposal(step), id: replacements.get(step.id)! }));
   return { ...proposal, retainedStepIds: [...retained].filter(id => !replacements.has(id)),
     steps: [...proposal.steps.map(rewire), ...generated] };
+}
+
+/** Shared by model parsing and host-authored recovery. No new evidence or
+ * read grants are created by carrying a criterion reference. */
+export function resolveRecoveryCriteria(proposal: PlanProposal, current: ExecutionPlan): PlanProposal {
+  const reject = (message: string): never => { throw new AppError("PLAN_NOT_ADMITTED", message, 422, { recoveryStage: "admission" }); };
+  if (proposal.basePlanVersion !== undefined && proposal.basePlanVersion !== current.version) reject("Recovery basePlanVersion is stale");
+  const referenced = proposal.steps.some(step => step.retainedCriterionRefs?.length || step.criterionChanges?.length);
+  if (referenced && proposal.basePlanVersion === undefined) reject("Recovery criterion references require basePlanVersion");
+  const source = (stepId: string, criterionId: string) => {
+    const step = current.steps.find(step => step.id === stepId && step.retiredAt === undefined);
+    const criterion = step?.successCriteria.find(criterion => criterion.id === criterionId);
+    if (!step || !criterion || criterionId.startsWith("delivery_target:")) reject(`Unknown retained criterion ${stepId}/${criterionId}`);
+    return { step: step!, criterion: criterion! };
+  };
+  return { ...proposal, steps: proposal.steps.map(step => {
+    const criteria = [...step.successCriteria];
+    for (const ref of step.retainedCriterionRefs ?? []) {
+      const original = source(ref.stepId, ref.criterionId);
+      if (criteria.some(criterion => criterion.id === ref.criterionId)) reject(`Retained criterion ${ref.criterionId} must not be redefined`);
+      if (original.criterion.basis?.targetIds.some(id => !step.targetIds?.includes(id))) reject(`Retained criterion ${ref.criterionId} must preserve target ownership`);
+      criteria.push(structuredClone(original.criterion));
+    }
+    if (!criteria.length) reject(`Recovery Step ${step.id} needs at least one new or retained criterion`);
+    for (const change of step.criterionChanges ?? []) {
+      const original = source(change.stepId, change.criterionId);
+      if (!change.rationale.trim() || original.criterion.basis?.targetIds.some(id => !change.targetIds.includes(id)) || change.targetIds.some(id => !step.targetIds?.includes(id))) reject(`Criterion change ${change.criterionId} needs rationale and owned targetIds`);
+      if (step.retainedCriterionRefs?.some(ref => ref.stepId === change.stepId && ref.criterionId === change.criterionId)) reject(`Criterion ${change.criterionId} cannot be both retained and changed`);
+    }
+    // Full legacy proposals still work. A reused identity must preserve its
+    // admitted definition or explicitly declare the semantic change. Omission
+    // is visible to the independent assessor, never treated as retained.
+    for (const [index, criterion] of criteria.entries()) {
+      const replacementSource = proposal.stepReplacements?.find(ref => ref.replacementStepId === step.id)?.stepId;
+      const originals = current.steps.filter(old => old.retiredAt === undefined && !(proposal.retainedStepIds ?? []).includes(old.id)
+        && (replacementSource !== undefined ? old.id === replacementSource : observationHash([...old.executionBinding.targetIds].sort()) === observationHash([...(step.targetIds ?? [])].sort())))
+        .flatMap(old => old.successCriteria.filter(c => c.id === criterion.id).map(c => ({ stepId: old.id, criterion: c })));
+      for (const original of originals) {
+        const inherited = { ...original.criterion, ...criterion };
+        if (observationHash(original.criterion) !== observationHash(inherited)
+          && !step.criterionChanges?.some(change => change.stepId === original.stepId && change.criterionId === criterion.id)) {
+          throw new AppError("PLAN_NOT_ADMITTED", `Criterion ${criterion.id} changes an admitted definition; use retainedCriterionRefs or an explicit criterionChanges entry`, 422,
+            { recoveryStage: "admission", criterionDifference: { stepId: original.stepId, replacementStepId: step.id, original: original.criterion, candidate: inherited } });
+        }
+        if (!step.criterionChanges?.some(change => change.stepId === original.stepId && change.criterionId === criterion.id)) criteria[index] = inherited;
+      }
+    }
+    const { retainedCriterionRefs: _refs, ...expanded } = step;
+    return { ...expanded, successCriteria: criteria };
+  }) };
 }
 
 /** Only scheduling identity changes; evidence, provenance and source bindings survive. */

@@ -1,3 +1,6 @@
+import { appendDynamicPromptSection, assertPromptSections, renderPromptBlocks, type PromptBlock } from "./prompt-sections.ts";
+import { jsonQueryReadState } from "./json-read-state.ts";
+import { defaultInputSafetyMarginTokens } from "./model-input-budget.ts";
 import { projectDecisionEvidence } from "./decision-evidence-projection.ts";
 import type { ActiveSkillInstructions, SkillReloadRequirement } from "./skill-activation.ts";
 import { projectEvidenceContext, EVIDENCE_CONTEXT_ENCODING_INSTRUCTION } from "./evidence-context-projection.ts";
@@ -174,6 +177,7 @@ function isStructuredSummary(value: string): boolean {
 export class ContextAssembler {
   private readonly runId: string;
   private readonly systemPrompt: string;
+  private readonly systemPromptSections?: import("./contracts.ts").RuntimePromptSections;
   private readonly runtimeContextBase: Omit<RuntimeContextSnapshot, "id" | "supersedesId">;
   private readonly model: ModelAdapter;
   private readonly emit?: RuntimeEventSink;
@@ -192,6 +196,7 @@ export class ContextAssembler {
   private unsafeEffectToolCallIds = new Set<string>();
   private historicalToolCallIds = new Set<string>();
   private decisionProjectionMs = 0;
+  private decisionTransportDiagnostics?: ReturnType<typeof deriveDecisionWorkingSet>["transportDiagnostics"];
   private semanticObservationCount = 0;
   private readonly prunedToolResults = new Map<string, PrunedToolResult>();
   private firstKeptMessageIndex = 0;
@@ -217,6 +222,7 @@ export class ContextAssembler {
   constructor(options: {
     runId: string;
     systemPrompt: string;
+    systemPromptSections?: import("./contracts.ts").RuntimePromptSections;
     runtimeContext: Omit<RuntimeContextSnapshot, "id" | "supersedesId">;
     model: ModelAdapter;
     policy?: ContextPolicy;
@@ -231,6 +237,7 @@ export class ContextAssembler {
   }) {
     this.runId = options.runId;
     this.systemPrompt = options.systemPrompt;
+    this.systemPromptSections = options.systemPromptSections;
     this.runtimeContextBase = options.runtimeContext;
     this.model = options.model;
     this.emit = options.emit;
@@ -266,13 +273,15 @@ export class ContextAssembler {
     const readable = tools.some(tool => tool.name === "read_result"
       && JSON.stringify(tool.inputSchema).includes("producer_exchange") && JSON.stringify(tool.inputSchema).includes("step_history"));
     const derived = deriveDecisionWorkingSet({ runId: this.runId, messages, currentView: this.decisionView,
+      releaseNativeExchanges: records !== undefined && this.model.completedExchangePolicy === "releasable" && readable,
+      reasoningHistoryPolicy: this.model.reasoningHistoryPolicy,
       // An effectful committed result must be consumed once beside its actual call.
       // Otherwise old retained loads become the native conversation frontier
       // while the new effect only appears in structured context, encouraging
       // another proposal for an operation that already ran. Subsequent
       // committed decisions can release it through the ordinary projection.
       retainUnconsumedEffects: true,
-      materializeObservations: this.model.completedExchangePolicy === "releasable" && readable,
+      materializeObservations: readable,
       // Preserve large native read windows' first-consumption protection and
       // reference lifecycle instead of pinning expanded bodies in fixed state.
       evidenceEntryCharacters: this.policy.largeToolResultProjectionCharacters,
@@ -283,6 +292,7 @@ export class ContextAssembler {
         - this.estimateInvocationTokens(tools, { ...this.runtimeContextBase, id: "evidence-budget" }, [])) / 2)),
       ...(records === undefined ? {} : { records }) });
     this.semanticObservationCount = records?.observations.length ?? messages.filter(message => message.role === "tool").length;
+    this.decisionTransportDiagnostics = derived.transportDiagnostics;
     this.reconciledToolCallIds = new Set(derived.reconciledToolCallIds);
     this.unsafeEffectToolCallIds = new Set(derived.unsafeEffectToolCallIds);
     this.historicalToolCallIds = new Set(derived.historicalToolCallIds);
@@ -746,6 +756,7 @@ export class ContextAssembler {
         observationCount: this.semanticObservationCount, reconciledObservationCount: this.reconciledToolCallIds.size,
         pendingObservationCount: this.workingSet.pendingToolCallIds.length,
         projectionMs: this.decisionProjectionMs,
+        transport: this.decisionTransportDiagnostics,
         itemCount: this.workingSet.items.length, historicalItemCount: this.workingSet.historicalItemCount,
         absorbedExchangeCount: this.workingSet.absorbedExchangeCount, retainedExchangeCount: this.workingSet.retainedExchangeCount,
         currentEvidenceCount: this.workingSet.currentEvidence?.length ?? 0,
@@ -1325,6 +1336,7 @@ export class ContextAssembler {
     const invocation: ModelInvocation = {
       runId: this.runId,
       systemPrompt: this.systemPrompt,
+      systemPromptSections: this.systemPromptSections,
       phase: runtimeContext.phase,
       runtimeContext,
       messages,
@@ -1348,20 +1360,15 @@ export class ContextAssembler {
     if (history === undefined) return context;
     const content = history.replaceAll("<", "\\u003c").replaceAll(">", "\\u003e").replaceAll("&", "\\u0026");
     return { ...context, id: `${context.id}:history:${digest(history).slice(0, 16)}`, supersedesId: context.id,
-      content: `${context.content}\n<execution_history source="server" encoding="json">\n${content}\n</execution_history>` };
+      ...appendDynamicPromptSection(context.content, context.promptSections, "runtime.history",
+        `<execution_history source="server" encoding="json">\n${content}\n</execution_history>`) };
   }
 
   private currentRuntimeContext(proposal?: { summary: string; epoch: number }): RuntimeContextSnapshot {
     if (proposal === undefined && this.snapshot !== undefined) return this.snapshot;
     const summary = proposal?.summary ?? this.summary;
     const id = `${this.runId}:${this.runtimeContextBase.phase}:context:${proposal?.epoch ?? this.contextEpoch}:${this.contextRevision}`;
-    const content = [
-      this.runtimeContextBase.content,
-      ...(this.skillInstructions.length === 0 ? [] : [
-        '<active_skill_instructions source="server" encoding="json">',
-        JSON.stringify(this.skillInstructions).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e").replaceAll("&", "\\u0026"),
-        '</active_skill_instructions>',
-      ]),
+    const dynamicSegments = [
       ...(this.skillReloads.length === 0 ? [] : [
         '<skill_reload_required source="server" encoding="json">',
         JSON.stringify(this.skillReloads).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e").replaceAll("&", "\\u0026"),
@@ -1416,12 +1423,31 @@ export class ContextAssembler {
         augmentation.content,
         "</runtime_prompt_augmentation>",
       ].join("\n")),
-    ].join("\n");
+    ];
+    const blocks: PromptBlock[] = [{ key: "runtime.base", content: this.runtimeContextBase.content }];
+    if (this.runtimeContextBase.promptSections !== undefined) {
+      assertPromptSections(this.runtimeContextBase.promptSections, this.runtimeContextBase.content);
+      blocks[0] = { ...blocks[0], sections: this.runtimeContextBase.promptSections.sections };
+    }
+    if (this.skillInstructions.length > 0) blocks.push({
+      key: "runtime.skills",
+      content: ['<active_skill_instructions source="server" encoding="json">',
+        promptJson(this.skillInstructions), '</active_skill_instructions>'].join("\n"),
+      stableContent: ['<active_skill_instructions source="server" encoding="json">',
+        promptJson(this.skillInstructions.map(({ name, bodySha256, body }) => ({ name, bodySha256, body }))),
+        '</active_skill_instructions>'].join("\n"),
+      dynamicContent: ['<active_skill_identities source="server" encoding="json">',
+        promptJson(this.skillInstructions.map(({ body: _body, ...identity }) => identity)),
+        '</active_skill_identities>'].join("\n"),
+    });
+    if (dynamicSegments.length > 0) blocks.push({ key: "runtime.state", content: dynamicSegments.join("\n") });
+    const { content, promptSections } = renderPromptBlocks(blocks);
     const snapshot: RuntimeContextSnapshot = {
       ...this.runtimeContextBase,
       id,
       phase: this.runtimeContextBase.phase,
       content,
+      promptSections,
       ...(this.previousSnapshotId === undefined ? {} : { supersedesId: this.previousSnapshotId }),
     };
     if (proposal !== undefined) return snapshot;
@@ -1509,7 +1535,7 @@ function resolvePolicy(model: ModelAdapter, input: ContextPolicy | undefined): R
   const contextWindowTokens = model.limits.contextWindowTokens;
   const requestedReserve = input?.outputReserveTokens ?? Math.max(16_384, model.limits.maxOutputTokens);
   const outputReserveTokens = Math.min(requestedReserve, Math.floor(contextWindowTokens * 0.5));
-  const safetyMarginTokens = input?.safetyMarginTokens ?? Math.min(4_096, Math.floor(contextWindowTokens * 0.1));
+  const safetyMarginTokens = input?.safetyMarginTokens ?? defaultInputSafetyMarginTokens(contextWindowTokens);
   const usable = contextWindowTokens - outputReserveTokens - safetyMarginTokens;
   if (usable < 2_000) throw new TypeError("Model limits leave fewer than 2000 usable input tokens");
   const proactiveCompactionTokens = Math.min(input?.proactiveCompactionTokens ?? usable, usable);
@@ -2096,6 +2122,7 @@ function projectJsonReadQueries(queries: unknown): Array<Record<string, unknown>
   }
   return records.map((record, index) => record === undefined ? undefined : {
     ...record,
+    readState: jsonQueryReadState({ ...record, valueOmitted: !retained.has(index) || record.valueOmitted === true }),
     ...(Object.hasOwn(record, "value") || Object.hasOwn(record, "values") ? {
       value: retained.has(index) ? record.value : undefined,
       values: retained.has(index) ? record.values : undefined,
@@ -3001,4 +3028,8 @@ function errorEventDetails(error: unknown): Record<string, unknown> {
     return { code: "INTERNAL_ERROR", message: error.message };
   }
   return { code: "INTERNAL_ERROR", message: String(error) };
+}
+
+function promptJson(value: unknown): string {
+  return JSON.stringify(value).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e").replaceAll("&", "\\u0026");
 }

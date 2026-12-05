@@ -215,3 +215,48 @@ test('a platform preset cannot claim a different SDK driver', async t => {
   await assert.rejects(manager.configureModels(invalid, initial.revision), /service_driver_mismatch/);
   assert.deepEqual(await manager.modelConfiguration(), initial);
 });
+
+for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) test(`${layout} survives configuration persistence, executes both protocols and reopens without changing old defaults`, async t => {
+  const fixture = await fixtureProvider(); t.after(() => fixture.close());
+  const { manager, reopen } = await setup(t);
+  const initial = await manager.modelConfiguration();
+  const input = configuration(fixture.baseUrl, "chat-completions");
+  const configured = { ...input, providers: input.providers.map(provider => ({ ...provider, models: provider.models.map(model => ({ ...model, promptLayout: layout })) })) };
+  const saved = await manager.configureModels(configured, initial.revision);
+  assert.equal(saved.configuration.providers[0]?.models[0]?.promptLayout, layout);
+  const first = await manager.runtime("default").startRun({ ownerUserId: "alice" }, { input: "你好", requestId: "stable-prefix", modelKey: "local:reasoner" });
+  const firstDone = await settle(manager, first.id);
+  assert.equal(firstDone.status, "completed", JSON.stringify({ firstDone, events: firstDone.status === "failed" ? await manager.runtime("default").events({ ownerUserId: "alice" }, first.id) : [] }));
+  const events = await manager.runtime("default").events({ ownerUserId: "alice" }, first.id);
+  assert.ok(events.some(event => event.type === "model.request.completed" && (event.data.promptDiagnostics as any)?.promptLayout === layout));
+  assert.equal(fixture.calls.some(call => call.body.promptLayout !== undefined), false, "managed layout never leaks into vendor parameters");
+  const restored = await reopen();
+  const after = await restored.modelConfiguration();
+  assert.equal(after.configuration.providers[0]?.models[0]?.promptLayout, layout);
+  const switched = { ...after.configuration, providers: after.configuration.providers.map(provider => ({ ...provider, models: provider.models.map(model => ({ ...model, protocol: "responses" as const })) })) };
+  await restored.configureModels(switched, after.revision);
+  const second = await restored.runtime("default").startRun({ ownerUserId: "alice" }, { input: "你好", requestId: "stable-prefix-responses", modelKey: "local:reasoner" });
+  assert.equal((await settle(restored, second.id)).status, "completed");
+});
+
+test("reasoning history capability survives local configuration and reopen without becoming a provider parameter", async t => {
+  const fixture = await fixtureProvider(); t.after(() => fixture.close());
+  const { manager, reopen } = await setup(t);
+  const initial = await manager.modelConfiguration();
+  const input = configuration(fixture.baseUrl, "chat-completions");
+  const configured = { ...input, providers: input.providers.map(provider => ({ ...provider,
+    models: provider.models.map(model => ({ ...model, reasoningHistoryPolicy: "releasable" as const })) })) };
+  const saved = await manager.configureModels(configured, initial.revision);
+  assert.equal(saved.configuration.providers[0]!.models[0]!.reasoningHistoryPolicy, "releasable");
+  const run = await manager.runtime("default").startRun({ ownerUserId: "alice" }, { input: "你好", requestId: "reasoning-history", modelKey: "local:reasoner" });
+  assert.equal((await settle(manager, run.id)).status, "completed");
+  assert.ok(fixture.calls.length > 0);
+  assert.ok(fixture.calls.every(call => call.body.reasoningHistoryPolicy === undefined));
+  const restored = await reopen();
+  const after = await restored.modelConfiguration();
+  assert.equal(after.configuration.providers[0]!.models[0]!.reasoningHistoryPolicy, "releasable");
+  const invalid = { ...after.configuration, providers: after.configuration.providers.map(provider => ({ ...provider,
+    models: provider.models.map(model => ({ ...model, reasoningHistoryPolicy: "unsafe-auto" })) })) };
+  await assert.rejects(restored.configureModels(invalid, after.revision), /local_model_configuration_invalid/);
+  assert.equal((await restored.modelConfiguration()).revision, after.revision);
+});

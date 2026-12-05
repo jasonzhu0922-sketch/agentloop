@@ -1,0 +1,10 @@
+{
+  "packages/agentloop/src/runtime/models.ts": "7e8011622a1d0dbfa5a69709de5d96ec6efc86e8ba5594a03b7190afc1f4d396",
+  "packages/agentloop/src/runtime/prompt-protocol.ts": "b5ac97d18cd023726857a3f9db79a4ab237df99e5845cd4400ff1e242a5ae71a",
+  "packages/agentloop/src/runtime/prompt-sections.ts": "b97015502474c07b30bd0634044a40d09f3790817b2fc6a7dd68529d2eb768d2",
+  "packages/agentloop/src/runtime/context-assembler.ts": "8681551635a0fce3afd258f8ca82df9bf8c2187a2644ca30574caaa7c66a3562",
+  "packages/agentloop/src/runtime/dynamic-prompt.ts": "d83bbd9fdc7324c361510f8e39c49bee65750c73ea4c37adac1e3cb72b36c8c7",
+  "packages/agentloop/src/runtime/model-provider-transport.ts": "e1c48b550d76f74ca5be5f544770df289e58876dedab13b0f2c1ae188c7467b0",
+  "packages/agentloop/src/runtime/provider-registry.ts": "a6349bd75c30abeb486f0dcf3569299ca0ec3c4295a6ac22f45b429a4832f927",
+  "packages/agentloop/src/runtime/prompt-cache-diagnostics.ts": "912c04e244190407472ec5855feb139a08bb8f50bfbd82028a78c5229958d0fc"
+}

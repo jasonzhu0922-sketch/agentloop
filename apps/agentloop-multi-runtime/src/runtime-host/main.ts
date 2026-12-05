@@ -168,7 +168,7 @@ const server = createRuntimeHostHttpServer(runtimeHost, {
   dispatchToken: runtimeDispatchToken,
   refresh: async () => { await refreshProviderConfiguration(); },
   providers: refreshProviderConfiguration,
-  models: async () => (await refreshProviderConfiguration()).modelCatalog().map(({ key, displayName }) => ({ key, displayName })),
+  models: async () => (await refreshProviderConfiguration()).modelCatalog().map(({ key, displayName }) => ({ key, displayName, supportsRuntimePromptLayout: true, supportedPromptLayouts: ["legacy", "stable-prefix-v1", "history-prefix-v1"] as const })),
 });
 server.listen(port, host, () => {
   process.stdout.write(`AgentLoop Runtime Host ${runtimeId} listening on http://${host}:${port}; discovered ${skillDirectorySync.discoveredSkills.length} Skill package(s) from ${skillDirectories.join(", ")}\n`);

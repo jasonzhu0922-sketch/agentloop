@@ -1,3 +1,4 @@
+import { assertModelPromptSections } from "@zhujun/agentloop";
 import { once } from "node:events";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ModelAdapter, ModelInvocation, ModelResponse, ModelRetryInfo, ModelRetryReporter, ModelStreamEvent, ModelStreamSink } from "@zhujun/agentloop";
@@ -10,6 +11,8 @@ export interface CloudModelProfile {
   readonly completeTimeoutMs: number;
   readonly operationTimeoutMs: number;
   readonly reasoningVisibility: "visible" | "hidden";
+  readonly supportsRuntimePromptLayout?: boolean;
+  readonly supportedPromptLayouts?: readonly ("legacy" | "stable-prefix-v1" | "history-prefix-v1")[];
 }
 
 export class ModelProxyInvocationError extends Error {
@@ -30,6 +33,7 @@ export function invocationFrom(value: unknown): ModelInvocation {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new TypeError("model_invocation_invalid");
   const input = value as ModelInvocation;
   if (typeof input.runId !== "string" || input.runId.length > 200 || !input.runId || typeof input.systemPrompt !== "string" || !["planning", "execution", "assessment", "compaction"].includes(input.phase) || !Array.isArray(input.messages) || !Array.isArray(input.tools)) throw new TypeError("model_invocation_invalid");
+  assertModelPromptSections(input);
   return input;
 }
 

@@ -176,14 +176,24 @@ export class AssessmentEvidenceReferences {
         reusableEvidenceRefs: "supplied context, tool, memory or user-authority identities",
         evidenceConcernsAndResolutions: "tool observations, accepted user-authority identities and exact references inherited from scoped open canonical gaps; context prose alone is not a contradiction source" } };
   }
-  schemaDescription() { return "Copy an exact identity allowed for this field by assessment_context.evidenceReferenceContract: a supplied call/Result ID, current scoped @e alias, or allowed context/Skill reference. JSON Pointers are encoding locations, not evidence identities. Runtime persists canonical sources."; }
-  describeSchema<T>(value: T): T {
-    if (Array.isArray(value)) return value.map(child => this.describeSchema(child)) as T;
+  schemaDescription(policy: Policy = "general") {
+    const allowed = policy === "skill"
+      ? "Use a supplied tool/Result ID, scoped @e alias, Runtime-issued artifactRef or allowed context/memory/authority reference. Only this Skill row may also cite its own exact skill:<id>:<contentHash>; never another Skill's handle. Gap-only references are not allowed."
+      : policy === "concern"
+      ? "Use only supplied tool/Result observations, scoped @e aliases, accepted user-authority identities or references inherited from the scoped open gap. Candidate/context prose and Skill instruction handles cannot establish a contradiction."
+      : "Use supplied tool/Result IDs, scoped @e aliases, Runtime-issued artifactRefs or allowed context/memory/user-authority identities. Skill instruction handles and gap-only references are NOT allowed in this field; a Skill definition does not establish a factual claim.";
+    return `${allowed} Copy exact identities from the supplied source bindings located by assessment_context.evidenceReferenceContract; its bounded examples are not an exhaustive enum. JSON Pointers are encoding locations, not evidence identities. Runtime persists canonical sources.`;
+  }
+  describeSchema<T>(value: T, policy: Policy = "general"): T {
+    if (Array.isArray(value)) return value.map(child => this.describeSchema(child, policy)) as T;
     if (!object(value)) return value;
-    return Object.fromEntries(Object.entries(value).map(([key, child]) => [key,
-      ["evidenceRefs", "affectedEvidenceRefs", "reusableEvidenceRefs"].includes(key) && object(child) && child.type === "array"
-        ? { ...child, description: this.schemaDescription(), items: { ...child.items, maxLength: 8192 } }
-        : this.describeSchema(child)])) as T;
+    return Object.fromEntries(Object.entries(value).map(([key, child]) => {
+      const selected = key === "skills" ? "skill" : ["concernResolutions", "evidenceConcerns", "affectedEvidenceRefs"].includes(key)
+        ? "concern" : key === "reusableEvidenceRefs" ? "general" : policy;
+      return [key, ["evidenceRefs", "affectedEvidenceRefs", "reusableEvidenceRefs"].includes(key) && object(child) && child.type === "array"
+        ? { ...child, maxItems: 100, description: this.schemaDescription(selected), items: { ...child.items, minLength: 1, maxLength: 8192 } }
+        : this.describeSchema(child, selected)];
+    })) as T;
   }
 
   normalizeSubmission(value: unknown): unknown {

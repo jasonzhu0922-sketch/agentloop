@@ -1,0 +1,86 @@
+{
+  "groups": 20,
+  "bootstrapReplicates": 10000,
+  "bootstrapSeed": 20261205,
+  "definition": "relative reduction in paired group mean; group is resampling unit; subsequent rounds only",
+  "latency": {
+    "firstVisibleMs": {
+      "meanStableMs": 2975.4152910666708,
+      "meanHistoryMs": 1956.5540590000016,
+      "relativeImprovement": 0.34242656315092496,
+      "pairedGroupBootstrap95": [
+        0.2212251625581174,
+        0.4361814740606652
+      ]
+    },
+    "durationMs": {
+      "meanStableMs": 3080.16678546667,
+      "meanHistoryMs": 2056.770396516665,
+      "relativeImprovement": 0.3322535629494985,
+      "pairedGroupBootstrap95": [
+        0.21540360311236495,
+        0.424798498708283
+      ]
+    }
+  },
+  "cacheReadByRound": {
+    "1": {
+      "stable-prefix-v1": [
+        0,
+        1024
+      ],
+      "history-prefix-v1": [
+        19968,
+        20480
+      ]
+    },
+    "2": {
+      "stable-prefix-v1": [
+        0,
+        1024
+      ],
+      "history-prefix-v1": [
+        23296,
+        25600
+      ]
+    },
+    "3": {
+      "stable-prefix-v1": [
+        1024
+      ],
+      "history-prefix-v1": [
+        29952,
+        30720
+      ]
+    }
+  },
+  "summary": {
+    "stable-prefix-v1": {
+      "subsequentRequests": 60,
+      "qualityFailures": 0,
+      "failedRequests": 0,
+      "cacheReportingCoverage": 1,
+      "cacheReadRatio": 0.030943198174198626,
+      "meanUncachedInputTokens": 30465.45,
+      "p50FirstVisibleMs": 2896.285541999998,
+      "p95FirstVisibleMs": 4351.781332999992,
+      "p50DurationMs": 2996.776291999995,
+      "p95DurationMs": 4488.5604169999715
+    },
+    "history-prefix-v1": {
+      "subsequentRequests": 60,
+      "qualityFailures": 0,
+      "failedRequests": 0,
+      "cacheReportingCoverage": 1,
+      "cacheReadRatio": 0.8070971159244235,
+      "meanUncachedInputTokens": 6081.9,
+      "p50FirstVisibleMs": 1678.4017499999973,
+      "p95FirstVisibleMs": 2997.6846249999944,
+      "p50DurationMs": 1774.230333000014,
+      "p95DurationMs": 3103.0131660000043
+    }
+  },
+  "allRequests": 160,
+  "errors": 0,
+  "qualityFailures": 0
+}

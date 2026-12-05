@@ -1,0 +1,31 @@
+✔ installed JSON reader preserves profile, root, escaped keys and raw scalar values (21.125208ms)
+✔ copy nextRead unchanged: source continuation is version pinned and Result offsets are local (8.346375ms)
+✔ JSON selectors reject old units and oversized batches; children retain exact large definitions (5.190834ms)
+✔ generated receipt calls execute without command path aliases and retain every batch (108.04875ms)
+✔ generated long-string route reads exact original file through pinned character continuation (107.507333ms)
+✔ prior_result: real DataAgent query Result records missing artifacts/distribution.png until delivery succeeds (9921.767625ms)
+✔ prior_artifact: real DataAgent query Result records missing artifacts/distribution.png until delivery succeeds (9120.779375ms)
+✔ prior_result: real DataAgent query Result records missing artifacts/distribution.png until delivery succeeds with binding excluded (9001.895084ms)
+✔ declared SQL producer preserves observations through named Skill, Python, Results and event rebuild (1551.116792ms)
+✔ query producer next_read consumes immutable rows through the installed reader without acquiring data again (203.227291ms)
+✔ trusted prior Result is required without forcing a fresh database receipt (1.693416ms)
+✔ canonical prior_artifact with a bound Result reuses the same formal input (0.090042ms)
+✔ fresh or unbound inputs retain strict sources: {"inputMode":"prior_artifact"} (0.074583ms)
+✔ fresh or unbound inputs retain strict sources: {"inputMode":"prior_artifact","evidenceStrategy":"refresh_sources"} (0.0555ms)
+✔ fresh or unbound inputs retain strict sources: {"inputMode":"none"} (0.051417ms)
+✔ fresh or unbound inputs retain strict sources: {} (0.050125ms)
+✔ fresh or unbound inputs retain strict sources: {"evidenceDemand":"source_grounded"} (0.090792ms)
+✔ fresh or unbound inputs retain strict sources: {"evidenceStrategy":"refresh_sources"} (0.064958ms)
+✔ fresh or unbound inputs retain strict sources: {"evidenceStrategy":"source_grounded"} (0.072084ms)
+✔ optional plan adapter preserves source contracts and unrelated or accepted steps (0.131125ms)
+✔ typed action enforces scenario and output policy (826.338417ms)
+✔ typed action enforces scenario and output policy after automatic package refresh (509.106667ms)
+✔ real host preserves an immutable query context across two waves of typed SQL actions (1072.440333ms)
+ℹ tests 23
+ℹ suites 0
+ℹ pass 23
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 28541.980709

@@ -1,0 +1,1264 @@
+[
+  {
+    "seq": 9,
+    "seconds": 17.741,
+    "phase": "planning",
+    "purpose": "conversation_turn_resolver",
+    "step": null,
+    "request": {
+      "protocol": "chat-completions",
+      "model": "qwen3.8-flash",
+      "phase": "planning",
+      "stream": false,
+      "canonicalMessageCount": 1,
+      "providerMessageCount": 2,
+      "toolCount": 1,
+      "toolChoice": "function:resolve_conversation_turn",
+      "runtimeContextPlacement": "system",
+      "promptLayout": "legacy"
+    },
+    "durationMs": 17470,
+    "usage": {
+      "inputTokens": 11624,
+      "outputTokens": 1802,
+      "cacheReadInputTokens": 0,
+      "inputTokensNoCache": 11624
+    },
+    "reporting": "reported",
+    "promptDiagnostics": {
+      "promptLayout": "legacy",
+      "attempts": [
+        {
+          "requestAttempt": 1,
+          "comparisonScope": "same_adapter_run_phase_protocol_layout",
+          "unit": "bytes_lower_bound",
+          "comparisonAvailable": false,
+          "sampleLimitBytes": 262144,
+          "blockBytes": 1024,
+          "components": {
+            "tools": {
+              "bytes": 10934,
+              "sha256": "81df3ab58d840853ecc8b48c70c453a8de5443adb2485b085f9ec4b450da5600"
+            },
+            "instructions": {
+              "bytes": 44131,
+              "sha256": "d255676689389e99260c337f4e57beafd9f9b2492a42d99843da5ba1a67d176c"
+            },
+            "history": {
+              "bytes": 90,
+              "sha256": "4d717b45f822672f55fbec5ab4c90d0198e4e1610468fe409882a355314aee28"
+            }
+          },
+          "changedComponents": [],
+          "semantics": "component_comparisons_do_not_establish_provider_token_order_or_cache_hits",
+          "providerResponseId": "chatcmpl-15f01fda-0c59-9e45-badd-d859268d6acd",
+          "cacheUsageReporting": "reported",
+          "cacheReadInputTokens": 0,
+          "inputTokensNoCache": 11624,
+          "usage": {
+            "inputTokens": 11624,
+            "outputTokens": 1802,
+            "inputTokensNoCache": 11624,
+            "cacheReadInputTokens": 0
+          }
+        }
+      ]
+    },
+    "performanceTiming": {
+      "schema": "agentloop.modelPerformanceTiming/v1",
+      "semantics": "timestamps_are_recorded_at_transport_receive_boundaries;durations_may_overlap_and_sink_backpressure_delays_future_reads",
+      "transportRequestStartedAt": 1796435167234,
+      "responseHeadersReceivedAt": 1796435184695,
+      "requestToHeadersMs": 17461.220415999996,
+      "sinkCallbackCount": 0,
+      "sinkCallbackWaitMs": 0,
+      "accounting": "inclusive_timing_do_not_sum_or_subtract_to_claim_pure_provider_time"
+    },
+    "providerRequestId": "15f01fda-0c59-9e45-badd-d859268d6acd"
+  },
+  {
+    "seq": 48,
+    "seconds": 21.395,
+    "phase": "execution",
+    "purpose": null,
+    "step": 1,
+    "request": {
+      "protocol": "chat-completions",
+      "model": "qwen3.8-flash",
+      "phase": "execution",
+      "stream": true,
+      "canonicalMessageCount": 1,
+      "providerMessageCount": 2,
+      "toolCount": 16,
+      "toolChoice": "auto",
+      "runtimeContextPlacement": "system",
+      "promptLayout": "stable-prefix-v1"
+    },
+    "durationMs": 3248,
+    "usage": {
+      "inputTokens": 21695,
+      "outputTokens": 128,
+      "cacheReadInputTokens": 0,
+      "inputTokensNoCache": 21695
+    },
+    "reporting": "reported",
+    "promptDiagnostics": {
+      "promptLayout": "stable-prefix-v1",
+      "attempts": [
+        {
+          "requestAttempt": 1,
+          "comparisonScope": "same_adapter_run_phase_protocol_layout",
+          "unit": "bytes_lower_bound",
+          "comparisonAvailable": false,
+          "sampleLimitBytes": 262144,
+          "blockBytes": 1024,
+          "components": {
+            "tools": {
+              "bytes": 31598,
+              "sha256": "0bc4a0642d3dc6a20bbd98414265e8dfda99494fba2539e2b4b1b71fe095a3de"
+            },
+            "instructions": {
+              "bytes": 61961,
+              "sha256": "66cc1466415655763266dbd1d470c1169445cb5620c8f595e50283d284f22f81"
+            },
+            "history": {
+              "bytes": 90,
+              "sha256": "4d717b45f822672f55fbec5ab4c90d0198e4e1610468fe409882a355314aee28"
+            }
+          },
+          "changedComponents": [],
+          "semantics": "component_comparisons_do_not_establish_provider_token_order_or_cache_hits",
+          "cacheUsageReporting": "reported",
+          "cacheReadInputTokens": 0,
+          "inputTokensNoCache": 21695,
+          "usage": {
+            "inputTokens": 21695,
+            "outputTokens": 128,
+            "inputTokensNoCache": 21695,
+            "cacheReadInputTokens": 0
+          }
+        }
+      ]
+    },
+    "performanceTiming": {
+      "schema": "agentloop.modelPerformanceTiming/v1",
+      "semantics": "timestamps_are_recorded_at_transport_receive_boundaries;durations_may_overlap_and_sink_backpressure_delays_future_reads",
+      "transportRequestStartedAt": 1796435185121,
+      "responseHeadersReceivedAt": 1796435186802,
+      "requestToHeadersMs": 1680.4213750000054,
+      "firstRawChunkReceivedAt": 1796435186802,
+      "headersToFirstRawChunkMs": 0.3628749999916181,
+      "streamEndedAt": 1796435188320,
+      "firstRawChunkToStreamEndMs": 1517.8042499999865,
+      "sinkCallbackCount": 33,
+      "sinkCallbackWaitMs": 30.362792000029003,
+      "accounting": "inclusive_timing_do_not_sum_or_subtract_to_claim_pure_provider_time"
+    },
+    "providerRequestId": "287599cf-f547-95b4-baf1-4bf3309666aa"
+  },
+  {
+    "seq": 78,
+    "seconds": 29.514,
+    "phase": "execution",
+    "purpose": null,
+    "step": 2,
+    "request": {
+      "protocol": "chat-completions",
+      "model": "qwen3.8-flash",
+      "phase": "execution",
+      "stream": true,
+      "canonicalMessageCount": 3,
+      "providerMessageCount": 4,
+      "toolCount": 34,
+      "toolChoice": "auto",
+      "runtimeContextPlacement": "system",
+      "promptLayout": "stable-prefix-v1"
+    },
+    "durationMs": 8037,
+    "usage": {
+      "inputTokens": 42299,
+      "outputTokens": 702,
+      "cacheReadInputTokens": 19968,
+      "inputTokensNoCache": 22331
+    },
+    "reporting": "reported",
+    "promptDiagnostics": {
+      "promptLayout": "stable-prefix-v1",
+      "attempts": [
+        {
+          "requestAttempt": 1,
+          "comparisonScope": "same_adapter_run_phase_protocol_layout",
+          "unit": "bytes_lower_bound",
+          "comparisonAvailable": true,
+          "sampleLimitBytes": 262144,
+          "blockBytes": 1024,
+          "components": {
+            "tools": {
+              "bytes": 69921,
+              "sha256": "095d8bb2192e3a0d32a90fd3bc73ad81ab35324a6642b07b5d342fe7ed717c50",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 2048,
+              "sampleLimitReached": false
+            },
+            "instructions": {
+              "bytes": 94895,
+              "sha256": "99533331ef383e8ca665ac7d50f1977624bd5bb098746b73a1a7a9a512fc3916",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 12288,
+              "sampleLimitReached": false
+            },
+            "history": {
+              "bytes": 1560,
+              "sha256": "b00eb3db09c4ba12eb9a76e7f1b1bd4246aca85f3cc0c6503ec7b4cd930e2a5d",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 0,
+              "sampleLimitReached": false
+            }
+          },
+          "changedComponents": [
+            "tools",
+            "instructions",
+            "history"
+          ],
+          "semantics": "component_comparisons_do_not_establish_provider_token_order_or_cache_hits",
+          "cacheUsageReporting": "reported",
+          "cacheReadInputTokens": 19968,
+          "inputTokensNoCache": 22331,
+          "usage": {
+            "inputTokens": 42299,
+            "outputTokens": 702,
+            "inputTokensNoCache": 22331,
+            "cacheReadInputTokens": 19968
+          }
+        }
+      ]
+    },
+    "performanceTiming": {
+      "schema": "agentloop.modelPerformanceTiming/v1",
+      "semantics": "timestamps_are_recorded_at_transport_receive_boundaries;durations_may_overlap_and_sink_backpressure_delays_future_reads",
+      "transportRequestStartedAt": 1796435188449,
+      "responseHeadersReceivedAt": 1796435190455,
+      "requestToHeadersMs": 2005.9436250000144,
+      "firstRawChunkReceivedAt": 1796435190455,
+      "headersToFirstRawChunkMs": 0.17704099998809397,
+      "streamEndedAt": 1796435196442,
+      "firstRawChunkToStreamEndMs": 5986.900542000018,
+      "sinkCallbackCount": 187,
+      "sinkCallbackWaitMs": 37.483952000096906,
+      "accounting": "inclusive_timing_do_not_sum_or_subtract_to_claim_pure_provider_time"
+    },
+    "providerRequestId": "6f5a28a6-dcef-9154-8b7e-da87cdb5e60f"
+  },
+  {
+    "seq": 112,
+    "seconds": 43.561,
+    "phase": "execution",
+    "purpose": null,
+    "step": 3,
+    "request": {
+      "protocol": "chat-completions",
+      "model": "qwen3.8-flash",
+      "phase": "execution",
+      "stream": true,
+      "canonicalMessageCount": 5,
+      "providerMessageCount": 6,
+      "toolCount": 34,
+      "toolChoice": "auto",
+      "runtimeContextPlacement": "system",
+      "promptLayout": "stable-prefix-v1"
+    },
+    "durationMs": 13588,
+    "usage": {
+      "inputTokens": 49947,
+      "outputTokens": 1429,
+      "cacheReadInputTokens": 28672,
+      "inputTokensNoCache": 21275
+    },
+    "reporting": "reported",
+    "promptDiagnostics": {
+      "promptLayout": "stable-prefix-v1",
+      "attempts": [
+        {
+          "requestAttempt": 1,
+          "comparisonScope": "same_adapter_run_phase_protocol_layout",
+          "unit": "bytes_lower_bound",
+          "comparisonAvailable": true,
+          "sampleLimitBytes": 262144,
+          "blockBytes": 1024,
+          "components": {
+            "tools": {
+              "bytes": 69921,
+              "sha256": "095d8bb2192e3a0d32a90fd3bc73ad81ab35324a6642b07b5d342fe7ed717c50",
+              "unchanged": true,
+              "commonPrefixBytesLowerBound": 69921,
+              "sampleLimitReached": false
+            },
+            "instructions": {
+              "bytes": 101265,
+              "sha256": "d070649da9fd739a20507052da9508d479c09586fd09ab0fadaec1c50c86c2fa",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 40960,
+              "sampleLimitReached": false
+            },
+            "history": {
+              "bytes": 20190,
+              "sha256": "a9dc2bfe4745c38cd28019c5549258a08021f64d42c9d6f2c69879c03dc1e4f5",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 1024,
+              "sampleLimitReached": false
+            }
+          },
+          "changedComponents": [
+            "instructions",
+            "history"
+          ],
+          "semantics": "component_comparisons_do_not_establish_provider_token_order_or_cache_hits",
+          "cacheUsageReporting": "reported",
+          "cacheReadInputTokens": 28672,
+          "inputTokensNoCache": 21275,
+          "usage": {
+            "inputTokens": 49947,
+            "outputTokens": 1429,
+            "inputTokensNoCache": 21275,
+            "cacheReadInputTokens": 28672
+          }
+        }
+      ]
+    },
+    "performanceTiming": {
+      "schema": "agentloop.modelPerformanceTiming/v1",
+      "semantics": "timestamps_are_recorded_at_transport_receive_boundaries;durations_may_overlap_and_sink_backpressure_delays_future_reads",
+      "transportRequestStartedAt": 1796435196943,
+      "responseHeadersReceivedAt": 1796435199240,
+      "requestToHeadersMs": 2296.560375000001,
+      "firstRawChunkReceivedAt": 1796435199240,
+      "headersToFirstRawChunkMs": 0.19695800001500174,
+      "streamEndedAt": 1796435210488,
+      "firstRawChunkToStreamEndMs": 11247.534333999996,
+      "sinkCallbackCount": 381,
+      "sinkCallbackWaitMs": 48.993614000064554,
+      "accounting": "inclusive_timing_do_not_sum_or_subtract_to_claim_pure_provider_time"
+    },
+    "providerRequestId": "8b13347e-902c-9f54-b4fb-d2da36afbe6e"
+  },
+  {
+    "seq": 143,
+    "seconds": 52.827,
+    "phase": "execution",
+    "purpose": null,
+    "step": 4,
+    "request": {
+      "protocol": "chat-completions",
+      "model": "qwen3.8-flash",
+      "phase": "execution",
+      "stream": true,
+      "canonicalMessageCount": 7,
+      "providerMessageCount": 8,
+      "toolCount": 34,
+      "toolChoice": "auto",
+      "runtimeContextPlacement": "system",
+      "promptLayout": "stable-prefix-v1"
+    },
+    "durationMs": 8239,
+    "usage": {
+      "inputTokens": 56578,
+      "outputTokens": 541,
+      "cacheReadInputTokens": 28672,
+      "inputTokensNoCache": 27906
+    },
+    "reporting": "reported",
+    "promptDiagnostics": {
+      "promptLayout": "stable-prefix-v1",
+      "attempts": [
+        {
+          "requestAttempt": 1,
+          "comparisonScope": "same_adapter_run_phase_protocol_layout",
+          "unit": "bytes_lower_bound",
+          "comparisonAvailable": true,
+          "sampleLimitBytes": 262144,
+          "blockBytes": 1024,
+          "components": {
+            "tools": {
+              "bytes": 69921,
+              "sha256": "095d8bb2192e3a0d32a90fd3bc73ad81ab35324a6642b07b5d342fe7ed717c50",
+              "unchanged": true,
+              "commonPrefixBytesLowerBound": 69921,
+              "sampleLimitReached": false
+            },
+            "instructions": {
+              "bytes": 105246,
+              "sha256": "44a18df6c173c3cf8568083a5fdce0386c27e87f80c8faab91609f37c32d62de",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 40960,
+              "sampleLimitReached": false
+            },
+            "history": {
+              "bytes": 34893,
+              "sha256": "75530d8d43542edff6596af12a242f4443e05863522111b87edb90390d0cf67b",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 19456,
+              "sampleLimitReached": false
+            }
+          },
+          "changedComponents": [
+            "instructions",
+            "history"
+          ],
+          "semantics": "component_comparisons_do_not_establish_provider_token_order_or_cache_hits",
+          "cacheUsageReporting": "reported",
+          "cacheReadInputTokens": 28672,
+          "inputTokensNoCache": 27906,
+          "usage": {
+            "inputTokens": 56578,
+            "outputTokens": 541,
+            "inputTokensNoCache": 27906,
+            "cacheReadInputTokens": 28672
+          }
+        }
+      ]
+    },
+    "performanceTiming": {
+      "schema": "agentloop.modelPerformanceTiming/v1",
+      "semantics": "timestamps_are_recorded_at_transport_receive_boundaries;durations_may_overlap_and_sink_backpressure_delays_future_reads",
+      "transportRequestStartedAt": 1796435211561,
+      "responseHeadersReceivedAt": 1796435215231,
+      "requestToHeadersMs": 3669.4782500000147,
+      "firstRawChunkReceivedAt": 1796435215231,
+      "headersToFirstRawChunkMs": 0.3467499999969732,
+      "streamEndedAt": 1796435219737,
+      "firstRawChunkToStreamEndMs": 4506.152624999988,
+      "sinkCallbackCount": 150,
+      "sinkCallbackWaitMs": 34.80312700007926,
+      "accounting": "inclusive_timing_do_not_sum_or_subtract_to_claim_pure_provider_time"
+    },
+    "providerRequestId": "d8c67cd3-2a00-9b0f-bbeb-c32e3796bb02"
+  },
+  {
+    "seq": 180,
+    "seconds": 62.436,
+    "phase": "execution",
+    "purpose": null,
+    "step": 5,
+    "request": {
+      "protocol": "chat-completions",
+      "model": "qwen3.8-flash",
+      "phase": "execution",
+      "stream": true,
+      "canonicalMessageCount": 9,
+      "providerMessageCount": 10,
+      "toolCount": 34,
+      "toolChoice": "auto",
+      "runtimeContextPlacement": "system",
+      "promptLayout": "stable-prefix-v1"
+    },
+    "durationMs": 9526,
+    "usage": {
+      "inputTokens": 61541,
+      "outputTokens": 561,
+      "cacheReadInputTokens": 28672,
+      "inputTokensNoCache": 32869
+    },
+    "reporting": "reported",
+    "promptDiagnostics": {
+      "promptLayout": "stable-prefix-v1",
+      "attempts": [
+        {
+          "requestAttempt": 1,
+          "comparisonScope": "same_adapter_run_phase_protocol_layout",
+          "unit": "bytes_lower_bound",
+          "comparisonAvailable": true,
+          "sampleLimitBytes": 262144,
+          "blockBytes": 1024,
+          "components": {
+            "tools": {
+              "bytes": 69921,
+              "sha256": "095d8bb2192e3a0d32a90fd3bc73ad81ab35324a6642b07b5d342fe7ed717c50",
+              "unchanged": true,
+              "commonPrefixBytesLowerBound": 69921,
+              "sampleLimitReached": false
+            },
+            "instructions": {
+              "bytes": 106555,
+              "sha256": "98245edeb37dc5a05e37d84fc3087920a90cc430048c44e5490e14bd643ed24a",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 40960,
+              "sampleLimitReached": false
+            },
+            "history": {
+              "bytes": 54404,
+              "sha256": "54c1061e0761c6b8a70e595909094543216bb61705b44aac5a1c962cf5312991",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 34816,
+              "sampleLimitReached": false
+            }
+          },
+          "changedComponents": [
+            "instructions",
+            "history"
+          ],
+          "semantics": "component_comparisons_do_not_establish_provider_token_order_or_cache_hits",
+          "cacheUsageReporting": "reported",
+          "cacheReadInputTokens": 28672,
+          "inputTokensNoCache": 32869,
+          "usage": {
+            "inputTokens": 61541,
+            "outputTokens": 561,
+            "inputTokensNoCache": 32869,
+            "cacheReadInputTokens": 28672
+          }
+        }
+      ]
+    },
+    "performanceTiming": {
+      "schema": "agentloop.modelPerformanceTiming/v1",
+      "semantics": "timestamps_are_recorded_at_transport_receive_boundaries;durations_may_overlap_and_sink_backpressure_delays_future_reads",
+      "transportRequestStartedAt": 1796435219882,
+      "responseHeadersReceivedAt": 1796435223658,
+      "requestToHeadersMs": 3775.8426250000193,
+      "firstRawChunkReceivedAt": 1796435223658,
+      "headersToFirstRawChunkMs": 0.234915999986697,
+      "streamEndedAt": 1796435229342,
+      "firstRawChunkToStreamEndMs": 5683.276209000003,
+      "sinkCallbackCount": 157,
+      "sinkCallbackWaitMs": 63.43262699988554,
+      "accounting": "inclusive_timing_do_not_sum_or_subtract_to_claim_pure_provider_time"
+    },
+    "providerRequestId": "33c6a779-305f-9146-b5cc-366ee0653b73"
+  },
+  {
+    "seq": 218,
+    "seconds": 69.299,
+    "phase": "execution",
+    "purpose": null,
+    "step": 6,
+    "request": {
+      "protocol": "chat-completions",
+      "model": "qwen3.8-flash",
+      "phase": "execution",
+      "stream": true,
+      "canonicalMessageCount": 12,
+      "providerMessageCount": 13,
+      "toolCount": 34,
+      "toolChoice": "auto",
+      "runtimeContextPlacement": "system",
+      "promptLayout": "stable-prefix-v1"
+    },
+    "durationMs": 6748,
+    "usage": {
+      "inputTokens": 66071,
+      "outputTokens": 467,
+      "cacheReadInputTokens": 28672,
+      "inputTokensNoCache": 37399
+    },
+    "reporting": "reported",
+    "promptDiagnostics": {
+      "promptLayout": "stable-prefix-v1",
+      "attempts": [
+        {
+          "requestAttempt": 1,
+          "comparisonScope": "same_adapter_run_phase_protocol_layout",
+          "unit": "bytes_lower_bound",
+          "comparisonAvailable": true,
+          "sampleLimitBytes": 262144,
+          "blockBytes": 1024,
+          "components": {
+            "tools": {
+              "bytes": 69921,
+              "sha256": "095d8bb2192e3a0d32a90fd3bc73ad81ab35324a6642b07b5d342fe7ed717c50",
+              "unchanged": true,
+              "commonPrefixBytesLowerBound": 69921,
+              "sampleLimitReached": false
+            },
+            "instructions": {
+              "bytes": 108062,
+              "sha256": "07df06376c780d2f187397625e1318586815c2c3b23b5c45ba04aa2b1e726565",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 40960,
+              "sampleLimitReached": false
+            },
+            "history": {
+              "bytes": 69729,
+              "sha256": "8be32d2b274011779f59c651bca204e0a4b826d6d6e7e834a60fd7db5ef2f9c5",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 36864,
+              "sampleLimitReached": false
+            }
+          },
+          "changedComponents": [
+            "instructions",
+            "history"
+          ],
+          "semantics": "component_comparisons_do_not_establish_provider_token_order_or_cache_hits",
+          "cacheUsageReporting": "reported",
+          "cacheReadInputTokens": 28672,
+          "inputTokensNoCache": 37399,
+          "usage": {
+            "inputTokens": 66071,
+            "outputTokens": 467,
+            "inputTokensNoCache": 37399,
+            "cacheReadInputTokens": 28672
+          }
+        }
+      ]
+    },
+    "performanceTiming": {
+      "schema": "agentloop.modelPerformanceTiming/v1",
+      "semantics": "timestamps_are_recorded_at_transport_receive_boundaries;durations_may_overlap_and_sink_backpressure_delays_future_reads",
+      "transportRequestStartedAt": 1796435229523,
+      "responseHeadersReceivedAt": 1796435232632,
+      "requestToHeadersMs": 3109.439624999999,
+      "firstRawChunkReceivedAt": 1796435232633,
+      "headersToFirstRawChunkMs": 0.3223330000182614,
+      "streamEndedAt": 1796435236217,
+      "firstRawChunkToStreamEndMs": 3584.702082999982,
+      "sinkCallbackCount": 129,
+      "sinkCallbackWaitMs": 39.9173370001954,
+      "accounting": "inclusive_timing_do_not_sum_or_subtract_to_claim_pure_provider_time"
+    },
+    "providerRequestId": "44915815-2a42-932d-891f-249292e59819"
+  },
+  {
+    "seq": 259,
+    "seconds": 85.393,
+    "phase": "execution",
+    "purpose": null,
+    "step": 7,
+    "request": {
+      "protocol": "chat-completions",
+      "model": "qwen3.8-flash",
+      "phase": "execution",
+      "stream": true,
+      "canonicalMessageCount": 14,
+      "providerMessageCount": 15,
+      "toolCount": 34,
+      "toolChoice": "auto",
+      "runtimeContextPlacement": "system",
+      "promptLayout": "stable-prefix-v1"
+    },
+    "durationMs": 16013,
+    "usage": {
+      "inputTokens": 65454,
+      "outputTokens": 1737,
+      "cacheReadInputTokens": 28672,
+      "inputTokensNoCache": 36782
+    },
+    "reporting": "reported",
+    "promptDiagnostics": {
+      "promptLayout": "stable-prefix-v1",
+      "attempts": [
+        {
+          "requestAttempt": 1,
+          "comparisonScope": "same_adapter_run_phase_protocol_layout",
+          "unit": "bytes_lower_bound",
+          "comparisonAvailable": true,
+          "sampleLimitBytes": 262144,
+          "blockBytes": 1024,
+          "components": {
+            "tools": {
+              "bytes": 69921,
+              "sha256": "095d8bb2192e3a0d32a90fd3bc73ad81ab35324a6642b07b5d342fe7ed717c50",
+              "unchanged": true,
+              "commonPrefixBytesLowerBound": 69921,
+              "sampleLimitReached": false
+            },
+            "instructions": {
+              "bytes": 103600,
+              "sha256": "4ca788b3dbf0cf0ac8b27b3096851c6e3f18ddfe04a8a435359f1e5b24cf7dc8",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 40960,
+              "sampleLimitReached": false
+            },
+            "history": {
+              "bytes": 73052,
+              "sha256": "97f0628bed3ac438196f3c3477f2884ccdef8faab7eb795fe4d1f9d33242187c",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 69632,
+              "sampleLimitReached": false
+            }
+          },
+          "changedComponents": [
+            "instructions",
+            "history"
+          ],
+          "semantics": "component_comparisons_do_not_establish_provider_token_order_or_cache_hits",
+          "cacheUsageReporting": "reported",
+          "cacheReadInputTokens": 28672,
+          "inputTokensNoCache": 36782,
+          "usage": {
+            "inputTokens": 65454,
+            "outputTokens": 1737,
+            "inputTokensNoCache": 36782,
+            "cacheReadInputTokens": 28672
+          }
+        }
+      ]
+    },
+    "performanceTiming": {
+      "schema": "agentloop.modelPerformanceTiming/v1",
+      "semantics": "timestamps_are_recorded_at_transport_receive_boundaries;durations_may_overlap_and_sink_backpressure_delays_future_reads",
+      "transportRequestStartedAt": 1796435236355,
+      "responseHeadersReceivedAt": 1796435240021,
+      "requestToHeadersMs": 3666.204291000002,
+      "firstRawChunkReceivedAt": 1796435240021,
+      "headersToFirstRawChunkMs": 0.31454200000735,
+      "streamEndedAt": 1796435252307,
+      "firstRawChunkToStreamEndMs": 12285.686707999994,
+      "sinkCallbackCount": 444,
+      "sinkCallbackWaitMs": 85.27901000002748,
+      "accounting": "inclusive_timing_do_not_sum_or_subtract_to_claim_pure_provider_time"
+    },
+    "providerRequestId": "8559c84a-1714-9eb4-8def-c5f8621e3dbd"
+  },
+  {
+    "seq": 309,
+    "seconds": 104.052,
+    "phase": "execution",
+    "purpose": null,
+    "step": 8,
+    "request": {
+      "protocol": "chat-completions",
+      "model": "qwen3.8-flash",
+      "phase": "execution",
+      "stream": true,
+      "canonicalMessageCount": 17,
+      "providerMessageCount": 18,
+      "toolCount": 34,
+      "toolChoice": "auto",
+      "runtimeContextPlacement": "system",
+      "promptLayout": "stable-prefix-v1"
+    },
+    "durationMs": 17619,
+    "usage": {
+      "inputTokens": 77700,
+      "outputTokens": 1730,
+      "cacheReadInputTokens": 28672,
+      "inputTokensNoCache": 49028
+    },
+    "reporting": "reported",
+    "promptDiagnostics": {
+      "promptLayout": "stable-prefix-v1",
+      "attempts": [
+        {
+          "requestAttempt": 1,
+          "comparisonScope": "same_adapter_run_phase_protocol_layout",
+          "unit": "bytes_lower_bound",
+          "comparisonAvailable": true,
+          "sampleLimitBytes": 262144,
+          "blockBytes": 1024,
+          "components": {
+            "tools": {
+              "bytes": 69921,
+              "sha256": "095d8bb2192e3a0d32a90fd3bc73ad81ab35324a6642b07b5d342fe7ed717c50",
+              "unchanged": true,
+              "commonPrefixBytesLowerBound": 69921,
+              "sampleLimitReached": false
+            },
+            "instructions": {
+              "bytes": 108219,
+              "sha256": "bee1ba99957bb9be038e1caca2d299a925f0074296c812413909b2aaa0639b62",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 40960,
+              "sampleLimitReached": false
+            },
+            "history": {
+              "bytes": 106879,
+              "sha256": "125664bb7f7e997f0060eecc034dc29d138e699aaf5039bb28117587df20773d",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 72704,
+              "sampleLimitReached": false
+            }
+          },
+          "changedComponents": [
+            "instructions",
+            "history"
+          ],
+          "semantics": "component_comparisons_do_not_establish_provider_token_order_or_cache_hits",
+          "cacheUsageReporting": "reported",
+          "cacheReadInputTokens": 28672,
+          "inputTokensNoCache": 49028,
+          "usage": {
+            "inputTokens": 77700,
+            "outputTokens": 1730,
+            "inputTokensNoCache": 49028,
+            "cacheReadInputTokens": 28672
+          }
+        }
+      ]
+    },
+    "performanceTiming": {
+      "schema": "agentloop.modelPerformanceTiming/v1",
+      "semantics": "timestamps_are_recorded_at_transport_receive_boundaries;durations_may_overlap_and_sink_backpressure_delays_future_reads",
+      "transportRequestStartedAt": 1796435253405,
+      "responseHeadersReceivedAt": 1796435256314,
+      "requestToHeadersMs": 2909.357458000013,
+      "firstRawChunkReceivedAt": 1796435256315,
+      "headersToFirstRawChunkMs": 0.34495899998000823,
+      "streamEndedAt": 1796435270966,
+      "firstRawChunkToStreamEndMs": 14651.295833000011,
+      "sinkCallbackCount": 467,
+      "sinkCallbackWaitMs": 108.76937599980738,
+      "accounting": "inclusive_timing_do_not_sum_or_subtract_to_claim_pure_provider_time"
+    },
+    "providerRequestId": "bcddaa5c-e599-9b04-9658-bc1862440248"
+  },
+  {
+    "seq": 357,
+    "seconds": 117.223,
+    "phase": "execution",
+    "purpose": null,
+    "step": 9,
+    "request": {
+      "protocol": "chat-completions",
+      "model": "qwen3.8-flash",
+      "phase": "execution",
+      "stream": true,
+      "canonicalMessageCount": 20,
+      "providerMessageCount": 21,
+      "toolCount": 34,
+      "toolChoice": "auto",
+      "runtimeContextPlacement": "system",
+      "promptLayout": "stable-prefix-v1"
+    },
+    "durationMs": 13000,
+    "usage": {
+      "inputTokens": 83316,
+      "outputTokens": 1061,
+      "cacheReadInputTokens": 28672,
+      "inputTokensNoCache": 54644
+    },
+    "reporting": "reported",
+    "promptDiagnostics": {
+      "promptLayout": "stable-prefix-v1",
+      "attempts": [
+        {
+          "requestAttempt": 1,
+          "comparisonScope": "same_adapter_run_phase_protocol_layout",
+          "unit": "bytes_lower_bound",
+          "comparisonAvailable": true,
+          "sampleLimitBytes": 262144,
+          "blockBytes": 1024,
+          "components": {
+            "tools": {
+              "bytes": 69921,
+              "sha256": "095d8bb2192e3a0d32a90fd3bc73ad81ab35324a6642b07b5d342fe7ed717c50",
+              "unchanged": true,
+              "commonPrefixBytesLowerBound": 69921,
+              "sampleLimitReached": false
+            },
+            "instructions": {
+              "bytes": 109720,
+              "sha256": "6d0dbd322cd81717ab266a55dca5f0df70076a0074ef76a324294be65b16b78e",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 40960,
+              "sampleLimitReached": false
+            },
+            "history": {
+              "bytes": 124778,
+              "sha256": "114f295b253de0dac9fe135c77c0e872f9e9132079d3247b4818b65126c23f70",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 106496,
+              "sampleLimitReached": false
+            }
+          },
+          "changedComponents": [
+            "instructions",
+            "history"
+          ],
+          "semantics": "component_comparisons_do_not_establish_provider_token_order_or_cache_hits",
+          "cacheUsageReporting": "reported",
+          "cacheReadInputTokens": 28672,
+          "inputTokensNoCache": 54644,
+          "usage": {
+            "inputTokens": 83316,
+            "outputTokens": 1061,
+            "inputTokensNoCache": 54644,
+            "cacheReadInputTokens": 28672
+          }
+        }
+      ]
+    },
+    "performanceTiming": {
+      "schema": "agentloop.modelPerformanceTiming/v1",
+      "semantics": "timestamps_are_recorded_at_transport_receive_boundaries;durations_may_overlap_and_sink_backpressure_delays_future_reads",
+      "transportRequestStartedAt": 1796435271196,
+      "responseHeadersReceivedAt": 1796435274853,
+      "requestToHeadersMs": 3656.207416999998,
+      "firstRawChunkReceivedAt": 1796435274853,
+      "headersToFirstRawChunkMs": 0.18362500000512227,
+      "streamEndedAt": 1796435284137,
+      "firstRawChunkToStreamEndMs": 9283.772874999995,
+      "sinkCallbackCount": 288,
+      "sinkCallbackWaitMs": 185.0917100001534,
+      "accounting": "inclusive_timing_do_not_sum_or_subtract_to_claim_pure_provider_time"
+    },
+    "providerRequestId": "52e9eaac-310d-9265-a165-2016eeecd720"
+  },
+  {
+    "seq": 401,
+    "seconds": 128.875,
+    "phase": "execution",
+    "purpose": null,
+    "step": 10,
+    "request": {
+      "protocol": "chat-completions",
+      "model": "qwen3.8-flash",
+      "phase": "execution",
+      "stream": true,
+      "canonicalMessageCount": 23,
+      "providerMessageCount": 24,
+      "toolCount": 34,
+      "toolChoice": "auto",
+      "runtimeContextPlacement": "system",
+      "promptLayout": "stable-prefix-v1"
+    },
+    "durationMs": 10871,
+    "usage": {
+      "inputTokens": 90963,
+      "outputTokens": 731,
+      "cacheReadInputTokens": 28672,
+      "inputTokensNoCache": 62291
+    },
+    "reporting": "reported",
+    "promptDiagnostics": {
+      "promptLayout": "stable-prefix-v1",
+      "attempts": [
+        {
+          "requestAttempt": 1,
+          "comparisonScope": "same_adapter_run_phase_protocol_layout",
+          "unit": "bytes_lower_bound",
+          "comparisonAvailable": true,
+          "sampleLimitBytes": 262144,
+          "blockBytes": 1024,
+          "components": {
+            "tools": {
+              "bytes": 69921,
+              "sha256": "095d8bb2192e3a0d32a90fd3bc73ad81ab35324a6642b07b5d342fe7ed717c50",
+              "unchanged": true,
+              "commonPrefixBytesLowerBound": 69921,
+              "sampleLimitReached": false
+            },
+            "instructions": {
+              "bytes": 113802,
+              "sha256": "7c99e8c9f9e44e47eba1e80a98bed593c2190ae6fad7c7369129d8f010a9bd86",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 40960,
+              "sampleLimitReached": false
+            },
+            "history": {
+              "bytes": 143923,
+              "sha256": "611a23718595d25a6c93a577df3b3acc6da832e78e2455f8b8148818f49e6796",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 123904,
+              "sampleLimitReached": false
+            }
+          },
+          "changedComponents": [
+            "instructions",
+            "history"
+          ],
+          "semantics": "component_comparisons_do_not_establish_provider_token_order_or_cache_hits",
+          "cacheUsageReporting": "reported",
+          "cacheReadInputTokens": 28672,
+          "inputTokensNoCache": 62291,
+          "usage": {
+            "inputTokens": 90963,
+            "outputTokens": 731,
+            "inputTokensNoCache": 62291,
+            "cacheReadInputTokens": 28672
+          }
+        }
+      ]
+    },
+    "performanceTiming": {
+      "schema": "agentloop.modelPerformanceTiming/v1",
+      "semantics": "timestamps_are_recorded_at_transport_receive_boundaries;durations_may_overlap_and_sink_backpressure_delays_future_reads",
+      "transportRequestStartedAt": 1796435284981,
+      "responseHeadersReceivedAt": 1796435290212,
+      "requestToHeadersMs": 5231.3601250000065,
+      "firstRawChunkReceivedAt": 1796435290213,
+      "headersToFirstRawChunkMs": 0.3613749999785796,
+      "streamEndedAt": 1796435295801,
+      "firstRawChunkToStreamEndMs": 5588.280916999996,
+      "sinkCallbackCount": 183,
+      "sinkCallbackWaitMs": 65.81770499964477,
+      "accounting": "inclusive_timing_do_not_sum_or_subtract_to_claim_pure_provider_time"
+    },
+    "providerRequestId": "99d4c8e2-4b04-9907-a7ec-ab824db10ef2"
+  },
+  {
+    "seq": 432,
+    "seconds": 142.641,
+    "phase": "execution",
+    "purpose": null,
+    "step": 11,
+    "request": {
+      "protocol": "chat-completions",
+      "model": "qwen3.8-flash",
+      "phase": "execution",
+      "stream": true,
+      "canonicalMessageCount": 25,
+      "providerMessageCount": 26,
+      "toolCount": 34,
+      "toolChoice": "auto",
+      "runtimeContextPlacement": "system",
+      "promptLayout": "stable-prefix-v1"
+    },
+    "durationMs": 13182,
+    "usage": {
+      "inputTokens": 96631,
+      "outputTokens": 552,
+      "cacheReadInputTokens": 28672,
+      "inputTokensNoCache": 67959
+    },
+    "reporting": "reported",
+    "promptDiagnostics": {
+      "promptLayout": "stable-prefix-v1",
+      "attempts": [
+        {
+          "requestAttempt": 1,
+          "comparisonScope": "same_adapter_run_phase_protocol_layout",
+          "unit": "bytes_lower_bound",
+          "comparisonAvailable": true,
+          "sampleLimitBytes": 262144,
+          "blockBytes": 1024,
+          "components": {
+            "tools": {
+              "bytes": 69921,
+              "sha256": "095d8bb2192e3a0d32a90fd3bc73ad81ab35324a6642b07b5d342fe7ed717c50",
+              "unchanged": true,
+              "commonPrefixBytesLowerBound": 69921,
+              "sampleLimitReached": false
+            },
+            "instructions": {
+              "bytes": 112825,
+              "sha256": "8c3d13101dbcd48bef3d520776d1aca0f7fb8eecbca5c3b294d4c8fa2d7db8cf",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 40960,
+              "sampleLimitReached": false
+            },
+            "history": {
+              "bytes": 165552,
+              "sha256": "6f0b5044ad99206dd3f67af47f5ff13afccef85b3b873f681a79bc3c5c6a5f94",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 143360,
+              "sampleLimitReached": false
+            }
+          },
+          "changedComponents": [
+            "instructions",
+            "history"
+          ],
+          "semantics": "component_comparisons_do_not_establish_provider_token_order_or_cache_hits",
+          "cacheUsageReporting": "reported",
+          "cacheReadInputTokens": 28672,
+          "inputTokensNoCache": 67959,
+          "usage": {
+            "inputTokens": 96631,
+            "outputTokens": 552,
+            "inputTokensNoCache": 67959,
+            "cacheReadInputTokens": 28672
+          }
+        }
+      ]
+    },
+    "performanceTiming": {
+      "schema": "agentloop.modelPerformanceTiming/v1",
+      "semantics": "timestamps_are_recorded_at_transport_receive_boundaries;durations_may_overlap_and_sink_backpressure_delays_future_reads",
+      "transportRequestStartedAt": 1796435296433,
+      "responseHeadersReceivedAt": 1796435304242,
+      "requestToHeadersMs": 7809.25329100003,
+      "firstRawChunkReceivedAt": 1796435304242,
+      "headersToFirstRawChunkMs": 0.5160419999738224,
+      "streamEndedAt": 1796435309543,
+      "firstRawChunkToStreamEndMs": 5300.8425419999985,
+      "sinkCallbackCount": 150,
+      "sinkCallbackWaitMs": 66.51050499989651,
+      "accounting": "inclusive_timing_do_not_sum_or_subtract_to_claim_pure_provider_time"
+    },
+    "providerRequestId": "5ccb6543-0b72-93df-a0b2-f3e95f123d44"
+  },
+  {
+    "seq": 462,
+    "seconds": 149.849,
+    "phase": "execution",
+    "purpose": null,
+    "step": 12,
+    "request": {
+      "protocol": "chat-completions",
+      "model": "qwen3.8-flash",
+      "phase": "execution",
+      "stream": true,
+      "canonicalMessageCount": 27,
+      "providerMessageCount": 28,
+      "toolCount": 34,
+      "toolChoice": "auto",
+      "runtimeContextPlacement": "system",
+      "promptLayout": "stable-prefix-v1"
+    },
+    "durationMs": 7061,
+    "usage": {
+      "inputTokens": 99385,
+      "outputTokens": 281,
+      "cacheReadInputTokens": 26624,
+      "inputTokensNoCache": 72761
+    },
+    "reporting": "reported",
+    "promptDiagnostics": {
+      "promptLayout": "stable-prefix-v1",
+      "attempts": [
+        {
+          "requestAttempt": 1,
+          "comparisonScope": "same_adapter_run_phase_protocol_layout",
+          "unit": "bytes_lower_bound",
+          "comparisonAvailable": true,
+          "sampleLimitBytes": 262144,
+          "blockBytes": 1024,
+          "components": {
+            "tools": {
+              "bytes": 69921,
+              "sha256": "095d8bb2192e3a0d32a90fd3bc73ad81ab35324a6642b07b5d342fe7ed717c50",
+              "unchanged": true,
+              "commonPrefixBytesLowerBound": 69921,
+              "sampleLimitReached": false
+            },
+            "instructions": {
+              "bytes": 112684,
+              "sha256": "2178f338cb8cd79b120892bc0f331f197682d87aa537ba0b8796ae2c416310b2",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 40960,
+              "sampleLimitReached": false
+            },
+            "history": {
+              "bytes": 174956,
+              "sha256": "3878dc49244dd1df6fa3071a29a41adfff37fdf48f8558f0ff9fd81641cf502d",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 164864,
+              "sampleLimitReached": false
+            }
+          },
+          "changedComponents": [
+            "instructions",
+            "history"
+          ],
+          "semantics": "component_comparisons_do_not_establish_provider_token_order_or_cache_hits",
+          "cacheUsageReporting": "reported",
+          "cacheReadInputTokens": 26624,
+          "inputTokensNoCache": 72761,
+          "usage": {
+            "inputTokens": 99385,
+            "outputTokens": 281,
+            "inputTokensNoCache": 72761,
+            "cacheReadInputTokens": 26624
+          }
+        }
+      ]
+    },
+    "performanceTiming": {
+      "schema": "agentloop.modelPerformanceTiming/v1",
+      "semantics": "timestamps_are_recorded_at_transport_receive_boundaries;durations_may_overlap_and_sink_backpressure_delays_future_reads",
+      "transportRequestStartedAt": 1796435309768,
+      "responseHeadersReceivedAt": 1796435314815,
+      "requestToHeadersMs": 5046.366666999995,
+      "firstRawChunkReceivedAt": 1796435314815,
+      "headersToFirstRawChunkMs": 0.9258329999865964,
+      "streamEndedAt": 1796435316750,
+      "firstRawChunkToStreamEndMs": 1934.7522919999901,
+      "sinkCallbackCount": 74,
+      "sinkCallbackWaitMs": 58.05395599990152,
+      "accounting": "inclusive_timing_do_not_sum_or_subtract_to_claim_pure_provider_time"
+    },
+    "providerRequestId": "f869384e-c753-9dfa-9891-f3adce09d4b4"
+  },
+  {
+    "seq": 526,
+    "seconds": 212.319,
+    "phase": "execution",
+    "purpose": null,
+    "step": 13,
+    "request": {
+      "protocol": "chat-completions",
+      "model": "qwen3.8-flash",
+      "phase": "execution",
+      "stream": true,
+      "canonicalMessageCount": 29,
+      "providerMessageCount": 30,
+      "toolCount": 34,
+      "toolChoice": "auto",
+      "runtimeContextPlacement": "system",
+      "promptLayout": "stable-prefix-v1"
+    },
+    "durationMs": 62309,
+    "usage": {
+      "inputTokens": 102792,
+      "outputTokens": 7013,
+      "cacheReadInputTokens": 28672,
+      "inputTokensNoCache": 74120
+    },
+    "reporting": "reported",
+    "promptDiagnostics": {
+      "promptLayout": "stable-prefix-v1",
+      "attempts": [
+        {
+          "requestAttempt": 1,
+          "comparisonScope": "same_adapter_run_phase_protocol_layout",
+          "unit": "bytes_lower_bound",
+          "comparisonAvailable": true,
+          "sampleLimitBytes": 262144,
+          "blockBytes": 1024,
+          "components": {
+            "tools": {
+              "bytes": 69921,
+              "sha256": "095d8bb2192e3a0d32a90fd3bc73ad81ab35324a6642b07b5d342fe7ed717c50",
+              "unchanged": true,
+              "commonPrefixBytesLowerBound": 69921,
+              "sampleLimitReached": false
+            },
+            "instructions": {
+              "bytes": 114824,
+              "sha256": "2710a2afa5aff7e6a3ada72680bd5d2b69be56042651d7afcc8164effb9b894b",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 40960,
+              "sampleLimitReached": false
+            },
+            "history": {
+              "bytes": 182996,
+              "sha256": "72b4d2f406cfbc6608a583c254f87cc3b0477521a815c1938c489571a955ff20",
+              "unchanged": false,
+              "commonPrefixBytesLowerBound": 174080,
+              "sampleLimitReached": false
+            }
+          },
+          "changedComponents": [
+            "instructions",
+            "history"
+          ],
+          "semantics": "component_comparisons_do_not_establish_provider_token_order_or_cache_hits",
+          "cacheUsageReporting": "reported",
+          "cacheReadInputTokens": 28672,
+          "inputTokensNoCache": 74120,
+          "usage": {
+            "inputTokens": 102792,
+            "outputTokens": 7013,
+            "inputTokensNoCache": 74120,
+            "cacheReadInputTokens": 28672
+          }
+        }
+      ]
+    },
+    "performanceTiming": {
+      "schema": "agentloop.modelPerformanceTiming/v1",
+      "semantics": "timestamps_are_recorded_at_transport_receive_boundaries;durations_may_overlap_and_sink_backpressure_delays_future_reads",
+      "transportRequestStartedAt": 1796435316989,
+      "responseHeadersReceivedAt": 1796435321464,
+      "requestToHeadersMs": 4474.4655839999905,
+      "firstRawChunkReceivedAt": 1796435321465,
+      "headersToFirstRawChunkMs": 0.8156249999883585,
+      "streamEndedAt": 1796435379259,
+      "firstRawChunkToStreamEndMs": 57793.64045800001,
+      "sinkCallbackCount": 1909,
+      "sinkCallbackWaitMs": 317.7159059998812,
+      "accounting": "inclusive_timing_do_not_sum_or_subtract_to_claim_pure_provider_time"
+    },
+    "providerRequestId": "4aac2034-eccd-9766-9395-00aa407ff3e2"
+  }
+]

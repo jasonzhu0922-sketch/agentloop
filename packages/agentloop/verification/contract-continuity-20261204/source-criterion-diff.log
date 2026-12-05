@@ -1,0 +1,23 @@
+✖ Recovery resubmits explicit ownership and downstream fact provenance through Plan admission (13.869375ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 439.689083
+
+✖ failing tests:
+
+test at packages/agentloop/tests/planner-source-constraints.test.ts:1140:1
+✖ Recovery resubmits explicit ownership and downstream fact provenance through Plan admission (13.869375ms)
+  Error [AppError]: Criterion required_fact:webpage-content changes an admitted definition; use retainedCriterionRefs or an explicit criterionChanges entry
+      at ModelRecoveryPlanner.decide (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/recovery-planning.ts:274:13)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/planner-source-constraints.test.ts:1200:22)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    code: 'PLANNING_ERROR',
+    status: 422,
+    details: { recoveryStage: 'parse', criterionDifference: { stepId: 'deliver-summary', replacementStepId: 'fetch-page.replacement', original: [Object], candidate: [Object] }, rejectedProposal: { actionId: 'review-webpage-contract', expectedActionRevision: 1, decision: 'revise_plan', rationale: 'Retain source evidence and repair only the unsupported artifact criterion.', evidenceRefs: [Array], planRevision: [Object] } }
+  }

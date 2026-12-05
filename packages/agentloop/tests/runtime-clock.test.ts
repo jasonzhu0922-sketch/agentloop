@@ -310,8 +310,8 @@ for (const simultaneous of [false, true]) test(`bounded resolver repair preserve
           assert.doesNotMatch(request.systemPrompt, /requiredCapabilityReferences must be/);
           assert.match(request.systemPrompt, /temporalScope.expression must quote/);
           const rejectedCalls = request.messages.filter((message) => message.role === "assistant" && message.toolCalls?.length);
-          const rejections = request.messages.filter((message) => message.role === "tool");
-          assert.equal(rejectedCalls.length, 2);
+          const rejections = request.messages.filter((message) => message.role === "user" && message.content.includes("agentloop.resolverRejection/v1"));
+          assert.equal(rejectedCalls.length, 0);
           assert.equal(rejections.length, 2);
           assert.ok(rejections.every((message) => JSON.parse(message.content).operationExecuted === false));
         }
@@ -319,7 +319,7 @@ for (const simultaneous of [false, true]) test(`bounded resolver repair preserve
           assert.match(request.systemPrompt, /requiredCapabilityReferences must be/);
           assert.match(request.systemPrompt, /userConstraints\[0\]: Keep runtime-derived ISO dates/);
           assert.match(request.systemPrompt, /temporalScope.expression must quote/);
-          assert.equal(request.messages.filter((message) => message.role === "tool").length, 1);
+          assert.equal(request.messages.filter((message) => message.role === "user" && message.content.includes("agentloop.resolverRejection/v1")).length, 1);
         }
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `intent-${attempts}`, name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,

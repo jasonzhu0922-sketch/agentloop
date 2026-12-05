@@ -1,3 +1,4 @@
+import { promptDiagnosticsFromError } from "./prompt-cache-diagnostics.ts";
 import { AppError } from "../shared/errors.ts";
 import type {
   ModelAdapter,
@@ -80,6 +81,8 @@ export async function completeWithRequestTelemetry(options: ModelRequestTelemetr
         toolCallCount: response.toolCalls.length,
         ...providerIdentity(response),
         ...(response.usage === undefined ? {} : { usage: response.usage }),
+        ...(response.cacheUsageReporting === undefined ? {} : { cacheUsageReporting: response.cacheUsageReporting }),
+        ...(response.promptDiagnostics === undefined ? {} : { promptDiagnostics: response.promptDiagnostics }),
         ...(response.streamReceipt === undefined ? {} : { streamReceipt: response.streamReceipt }),
         ...(response.performanceTiming === undefined ? {} : { performanceTiming: response.performanceTiming }),
       },
@@ -97,6 +100,7 @@ export async function completeWithRequestTelemetry(options: ModelRequestTelemetr
         durationMs: Date.now() - startedAt,
         ...(typeof (error as { code?: unknown })?.code === "string" ? { code: (error as { code: string }).code } : {}),
         message: safeErrorMessage(error),
+        ...(promptDiagnosticsFromError(error) === undefined ? {} : { promptDiagnostics: promptDiagnosticsFromError(error) }),
         ...identity,
         ...(performanceTiming === undefined ? {} : { performanceTiming }),
         ...(streamReceipt === undefined ? {} : { streamReceipt }),
@@ -126,6 +130,7 @@ export async function completeWithStreaming(options: ModelStreamingOptions): Pro
   const contextComposition = modelInvocationComposition(invocation);
   const startedAt = Date.now();
   let firstEventAt: number | undefined;
+  let firstVisibleAt: number | undefined;
   await emit({ type: "model.request.started", data: { ...base, ...visibility, request, contextComposition } });
   const completed = async (response: ModelResponse): Promise<ModelResponse> => {
     await emit({
@@ -136,11 +141,14 @@ export async function completeWithStreaming(options: ModelStreamingOptions): Pro
         request,
         durationMs: Date.now() - startedAt,
         ...(firstEventAt === undefined ? {} : { timeToFirstEventMs: firstEventAt - startedAt }),
+        ...(firstVisibleAt === undefined ? {} : { timeToFirstVisibleOutputMs: firstVisibleAt - startedAt }),
         finishReason: response.finishReason,
         contentLength: response.content.length,
         toolCallCount: response.toolCalls.length,
         ...providerIdentity(response),
         ...(response.usage === undefined ? {} : { usage: response.usage }),
+        ...(response.cacheUsageReporting === undefined ? {} : { cacheUsageReporting: response.cacheUsageReporting }),
+        ...(response.promptDiagnostics === undefined ? {} : { promptDiagnostics: response.promptDiagnostics }),
         ...(response.streamReceipt === undefined ? {} : { streamReceipt: response.streamReceipt }),
         ...(response.performanceTiming === undefined ? {} : { performanceTiming: response.performanceTiming }),
       },
@@ -159,8 +167,10 @@ export async function completeWithStreaming(options: ModelStreamingOptions): Pro
         request,
         durationMs: Date.now() - startedAt,
         ...(firstEventAt === undefined ? {} : { timeToFirstEventMs: firstEventAt - startedAt }),
+        ...(firstVisibleAt === undefined ? {} : { timeToFirstVisibleOutputMs: firstVisibleAt - startedAt }),
         ...(typeof (error as { code?: unknown })?.code === "string" ? { code: (error as { code: string }).code } : {}),
         message: safeErrorMessage(error),
+        ...(promptDiagnosticsFromError(error) === undefined ? {} : { promptDiagnostics: promptDiagnosticsFromError(error) }),
         ...identity,
         ...(performanceTiming === undefined ? {} : { performanceTiming }),
         ...(streamReceipt === undefined ? {} : { streamReceipt }),
@@ -225,6 +235,7 @@ export async function completeWithStreaming(options: ModelStreamingOptions): Pro
         });
       }
       if (event.type === "text_delta") {
+        if (event.text.length > 0 && firstVisibleAt === undefined) firstVisibleAt = Date.now();
         partialContent += event.text;
       } else if (event.type === "reasoning_delta") {
         if (!suppressReasoningEvents) partialReasoningContent += event.text;

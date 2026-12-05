@@ -1,0 +1,85 @@
+✔ installed JSON reader preserves profile, root, escaped keys and raw scalar values (17.183833ms)
+✔ copy nextRead unchanged: source continuation is version pinned and Result offsets are local (12.804416ms)
+✔ JSON selectors reject old units and oversized batches; children retain exact large definitions (13.010625ms)
+✔ generated receipt calls execute without command path aliases and retain every batch (140.369792ms)
+✔ generated long-string route reads exact original file through pinned character continuation (122.936417ms)
+✔ prior_result: real DataAgent query Result records missing artifacts/distribution.png until delivery succeeds (1365.364417ms)
+✔ prior_artifact: real DataAgent query Result records missing artifacts/distribution.png until delivery succeeds (1314.235417ms)
+✔ prior_result: real DataAgent query Result records missing artifacts/distribution.png until delivery succeeds with binding excluded (920.989541ms)
+✖ declared SQL producer preserves observations through named Skill, Python, Results and event rebuild (262.657375ms)
+✔ query producer next_read consumes immutable rows through the installed reader without acquiring data again (258.42125ms)
+✔ trusted prior Result is required without forcing a fresh database receipt (3.13225ms)
+✔ canonical prior_artifact with a bound Result reuses the same formal input (0.159958ms)
+✔ fresh or unbound inputs retain strict sources: {"inputMode":"prior_artifact"} (0.172041ms)
+✔ fresh or unbound inputs retain strict sources: {"inputMode":"prior_artifact","evidenceStrategy":"refresh_sources"} (0.064084ms)
+✔ fresh or unbound inputs retain strict sources: {"inputMode":"none"} (0.056459ms)
+✔ fresh or unbound inputs retain strict sources: {} (0.06025ms)
+✔ fresh or unbound inputs retain strict sources: {"evidenceDemand":"source_grounded"} (0.049875ms)
+✔ fresh or unbound inputs retain strict sources: {"evidenceStrategy":"refresh_sources"} (0.05ms)
+✔ fresh or unbound inputs retain strict sources: {"evidenceStrategy":"source_grounded"} (0.064584ms)
+✔ optional plan adapter preserves source contracts and unrelated or accepted steps (0.126458ms)
+✖ typed action enforces scenario and output policy (889.942792ms)
+✖ typed action enforces scenario and output policy after automatic package refresh (868.9435ms)
+✔ real host preserves an immutable query context across two waves of typed SQL actions (1533.799ms)
+ℹ tests 23
+ℹ suites 0
+ℹ pass 20
+ℹ fail 3
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 4233.1405
+
+✖ failing tests:
+
+test at tests/query-observation-integration.test.ts:62:1
+✖ declared SQL producer preserves observations through named Skill, Python, Results and event rebuild (262.657375ms)
+  Error [AppError]: Python worker stopped; execution was not replayed
+      at fail (file:///private/tmp/data-agent-continuity-consumer/src/shared-python.ts:125:23)
+      at ChildProcess.<anonymous> (file:///private/tmp/data-agent-continuity-consumer/src/shared-python.ts:128:48)
+      at Object.onceWrapper (node:events:631:12)
+      at ChildProcess.emit (node:events:521:24)
+      at maybeClose (node:internal/child_process:1108:16)
+      at Socket.<anonymous> (node:internal/child_process:480:11)
+      at Socket.emit (node:events:509:20)
+      at Pipe.<anonymous> (node:net:350:12) {
+    code: 'TOOL_EXECUTION_ERROR',
+    status: 503,
+    details: undefined
+  }
+
+test at tests/skill-action-integration.test.ts:12:1
+✖ typed action enforces scenario and output policy (889.942792ms)
+  AssertionError [ERR_ASSERTION]: [{"seq":107,"type":"action.failed","data":{"actionId":"f15df830-a3ba-4f02-85bb-26bc769e801a","fence":1,"code":"TOOL_POLICY_DENIED","effectState":"not_started"},"createdAt":1796397849908},{"seq":108,"type":"tool.failed","data":{"step":3,"toolCallId":"6ec2f59b-df0d-46b8-9975-4ca95843565e","toolName":"computer_run_command","error":"TOOL_POLICY_DENIED: data-analysis 的场景参数必须与当前 Run 的服务器绑定场景一致。当前绑定 scenario_id=group；仅修正 /scenario-id 后重试，不扫描工作区查找场景。","invocationStatus":"failed","operationStatus":"unknown","isError":true,"failurePhase":"execute","invokedToolName":"skill_c984557d1875a88edd9071c4b84810773f8bfb4b","workProductSequence":{"seq":3,"sequenceKind":"loop_observation","sequenceScope":"ff497171-f883-4f68-8464-ef91fcf54455:v1:data-analysis"}},"createdAt":1796397849908},{"seq":127,"type":"action.failed","data":{"actionId":"800f9efc-ba37-4439-a064-3816e480dada","fence":1,"code":"TOOL_POLICY_DENIED","effectState":"not_started"},"createdAt":1796397849921},{"seq":128,"type":"tool.failed","data":{"step":4,"toolCallId":"9d56150b-f2b1-4823-af99-0f5019ea29b6","toolName":"computer_run_command","error":"TOOL_POLICY_DENIED: /output（CLI --output）：必须显式为 @workspace/<relative-file>，例如 @workspace/query-result.json，且不得指向受保护目录。此项路径拒绝未启动 Skill；保留已有上下文与业务绑定，只修 output，不重新检索。","invocationStatus":"failed","operationStatus":"unknown","isError":true,"failurePhase":"execute","invokedToolName":"skill_c984557d1875a88edd9071c4b84810773f8bfb4b","workProductSequence":{"seq":4,"sequenceKind":"loop_observation","sequenceScope":"ff497171-f883-4f68-8464-ef91fcf54455:v1:data-analysis"}},"createdAt":1796397849922},{"seq":147,"type":"action.failed","data":{"actionId":"1e9b28cf-6806-4837-bf25-9aaf4daf9f51","fence":1,"code":"TOOL_EXECUTION_ERROR","effectState":"unknown"},"createdAt":1796397849996},{"seq":148,"type":"tool.failed","data":{"step":5,"toolCallId":"99b1806d-cdff-4a18-b4a8-9645543ae8da","toolName":"computer_run_command","error":"TOOL_EXECUTION_ERROR: Python worker stopped; execution was not replayed","invocationStatus":"failed","operationStatus":"unknown","isError":true,"failurePhase":"execute","invokedToolName":"skill_c984557d1875a88edd9071c4b84810773f8bfb4b","workProductSequence":{"seq":5,"sequenceKind":"loop_observation","sequenceScope":"ff497171-f883-4f68-8464-ef91fcf54455:v1:data-analysis"}},"createdAt":1796397849997},{"seq":167,"type":"action.failed","data":{"actionId":"6ff8a152-6dbd-4ece-8362-f6a0117a192e","fence":1,"code":"NOT_FOUND","effectState":"not_started"},"createdAt":1796397850011},{"seq":168,"type":"tool.failed","data":{"step":6,"toolCallId":"f909d2f1-4f30-4ac3-b3a9-52442c0283e2","toolName":"computer_read_file","error":"NOT_FOUND: Path not found: fixture.json","invocationStatus":"failed","operationStatus":"unknown","isError":true,"failurePhase":"execute","workProductSequence":{"seq":6,"sequenceKind":"loop_observation","sequenceScope":"ff497171-f883-4f68-8464-ef91fcf54455:v1:data-analysis"}},"createdAt":1796397850012}]
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///private/tmp/data-agent-continuity-consumer/tests/skill-action-integration.test.ts:56:110)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/skill-action-integration.test.ts:12:1
+✖ typed action enforces scenario and output policy after automatic package refresh (868.9435ms)
+  AssertionError [ERR_ASSERTION]: [{"seq":107,"type":"action.failed","data":{"actionId":"f28a05be-0214-429d-928b-7e4e9aaf69f4","fence":1,"code":"TOOL_POLICY_DENIED","effectState":"not_started"},"createdAt":1796397850675},{"seq":108,"type":"tool.failed","data":{"step":3,"toolCallId":"c9846b68-53c3-4f02-9995-92b61781abab","toolName":"computer_run_command","error":"TOOL_POLICY_DENIED: data-analysis 的场景参数必须与当前 Run 的服务器绑定场景一致。当前绑定 scenario_id=group；仅修正 /scenario-id 后重试，不扫描工作区查找场景。","invocationStatus":"failed","operationStatus":"unknown","isError":true,"failurePhase":"execute","invokedToolName":"skill_c98b5e2e551dfd9a08d5c6749d85bbd785d60955","workProductSequence":{"seq":3,"sequenceKind":"loop_observation","sequenceScope":"8f7380f2-e1c0-4e40-8376-3d388c3b859b:v1:data-analysis"}},"createdAt":1796397850675},{"seq":127,"type":"action.failed","data":{"actionId":"9168f6a7-4f6b-4143-a013-d4865a085a87","fence":1,"code":"TOOL_POLICY_DENIED","effectState":"not_started"},"createdAt":1796397850704},{"seq":128,"type":"tool.failed","data":{"step":4,"toolCallId":"ffc787c1-be69-49e5-8ce9-59945e0fd775","toolName":"computer_run_command","error":"TOOL_POLICY_DENIED: /output（CLI --output）：必须显式为 @workspace/<relative-file>，例如 @workspace/query-result.json，且不得指向受保护目录。此项路径拒绝未启动 Skill；保留已有上下文与业务绑定，只修 output，不重新检索。","invocationStatus":"failed","operationStatus":"unknown","isError":true,"failurePhase":"execute","invokedToolName":"skill_c98b5e2e551dfd9a08d5c6749d85bbd785d60955","workProductSequence":{"seq":4,"sequenceKind":"loop_observation","sequenceScope":"8f7380f2-e1c0-4e40-8376-3d388c3b859b:v1:data-analysis"}},"createdAt":1796397850704},{"seq":147,"type":"action.failed","data":{"actionId":"ac220742-a804-4012-a7f4-e49cd6190418","fence":1,"code":"TOOL_EXECUTION_ERROR","effectState":"unknown"},"createdAt":1796397850773},{"seq":148,"type":"tool.failed","data":{"step":5,"toolCallId":"f96e7bc7-771e-4476-9201-ae325f09a30c","toolName":"computer_run_command","error":"TOOL_EXECUTION_ERROR: Python worker stopped; execution was not replayed","invocationStatus":"failed","operationStatus":"unknown","isError":true,"failurePhase":"execute","invokedToolName":"skill_c98b5e2e551dfd9a08d5c6749d85bbd785d60955","workProductSequence":{"seq":5,"sequenceKind":"loop_observation","sequenceScope":"8f7380f2-e1c0-4e40-8376-3d388c3b859b:v1:data-analysis"}},"createdAt":1796397850774},{"seq":167,"type":"action.failed","data":{"actionId":"9d01d05a-f31d-4210-85d8-d62d03a56741","fence":1,"code":"NOT_FOUND","effectState":"not_started"},"createdAt":1796397850801},{"seq":168,"type":"tool.failed","data":{"step":6,"toolCallId":"ae52f15b-5c89-4bd2-bda3-620622b0ae54","toolName":"computer_read_file","error":"NOT_FOUND: Path not found: fixture.json","invocationStatus":"failed","operationStatus":"unknown","isError":true,"failurePhase":"execute","workProductSequence":{"seq":6,"sequenceKind":"loop_observation","sequenceScope":"8f7380f2-e1c0-4e40-8376-3d388c3b859b:v1:data-analysis"}},"createdAt":1796397850802}]
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///private/tmp/data-agent-continuity-consumer/tests/skill-action-integration.test.ts:56:110)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

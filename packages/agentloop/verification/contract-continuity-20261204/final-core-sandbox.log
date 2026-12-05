@@ -1,0 +1,14 @@
+✔ calendar years, quarters and rolling years are distinct at leap/year boundaries (10.569916ms)
+✔ day/month compatibility preserves DST, month end and explicit historical/domain intervals (4.300709ms)
+✔ scope corrections preserve immutable clock and prior interpretations across reconstruction (2.16625ms)
+✔ general recovery copies host conditions exactly and permits explicit assessed changes (7.247ms)
+✔ paged read state distinguishes final-window values from whole-source coverage (2.058291ms)
+✔ a temporal correction crosses actual recovery, canonical commit, execution and independent assessment (288.188375ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 520.455792

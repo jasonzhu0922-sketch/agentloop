@@ -1,0 +1,11 @@
+{
+  "source": "original saved events, fixed authorized anchor",
+  "kernelRoot": "/private/tmp/agentloop-continuity-baseline/packages/agentloop",
+  "runId": "ac2b547f-3832-4796-aadc-7daae17a8e04",
+  "assistantCheckpointSeq": 187,
+  "actualInvocationArgumentsAvailable": false,
+  "gaps": [
+    "No committed outcome located; effects may be unknown. Do not replay on this basis."
+  ],
+  "limitation": "Event association only; production authorization and full task correctness are not inferred."
+}

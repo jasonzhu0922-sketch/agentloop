@@ -1,0 +1,43 @@
+✔ stream artifact remains readable before terminal SQL projection and before archive projection (8.785084ms)
+✔ partial archive projection keeps remaining stream identities usable (2.194ms)
+✔ archive corruption, version ambiguity and descriptor conflicts never use live content (4.639459ms)
+✔ pending artifacts require an owner-scoped Run and exact artifact identity (1.981875ms)
+✔ completed history row without artifact descriptors must not return Artifact 404 (1.194458ms)
+✔ SSE closes the snapshot race, avoids database polling and keeps transient progress off replay cursor (1695.3475ms)
+✔ SSE preserves public display identity and visibility without exposing internal responses or tool evidence (405.242125ms)
+Data Agent HTTP failure: 事件游标无效
+Data Agent HTTP failure: 事件游标无效
+Data Agent HTTP failure: 事件游标无效
+✔ Last-Event-ID resumes backfill after refresh and terminal snapshot closes the stream (407.202916ms)
+Data Agent HTTP failure: 未知场景
+✔ HTTP scenario contract lists safe metadata and binds storage owners (473.90825ms)
+✔ settings HTML and its transitive module imports are served by the same static routes (412.112292ms)
+Data Agent HTTP failure: provider socket reset
+✔ database outages return explicit errors while the same HTTP server survives recovery (402.442584ms)
+Data Agent HTTP failure: 查询并发已满
+✔ authenticated chat protects mutations from other origins (408.758792ms)
+✔ public origin accepts only an origin without credentials or a path (399.211125ms)
+Data Agent HTTP failure: 分页参数无效
+Data Agent HTTP failure: 分页参数无效
+Data Agent HTTP failure: 分页参数无效
+Data Agent HTTP failure: 分页参数无效
+Data Agent HTTP failure: 分页参数无效
+Data Agent HTTP failure: 分页参数无效
+Data Agent HTTP failure: 分页参数无效
+✔ conversation history defaults to 50 and passes bounded pagination to storage (407.761ms)
+Data Agent HTTP failure: 该会话仍在执行，请先停止查询后再删除
+Data Agent HTTP failure: Conversation not found
+✔ conversation deletion is owner-scoped, origin-protected and preserves active-run conflicts (389.241125ms)
+Data Agent HTTP failure: 未知场景：missing
+Data Agent HTTP failure: Process artifact not found
+Data Agent HTTP failure: Process artifact not found
+✔ artifact endpoints use owner-scoped Kernel reads and isolate HTML previews (404.400791ms)
+✔ assessment-only HTTP retry resolves the authenticated scenario without starting a message (392.592917ms)
+ℹ tests 17
+ℹ suites 0
+ℹ pass 17
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 4117.332084

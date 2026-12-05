@@ -1,0 +1,15 @@
+✔ editing and reloading a hosted model preserves its native provider and SDK options (26.599375ms)
+✔ the settings boundary rejects legacy fields and SDK-incompatible protocol without writing (2.570125ms)
+✔ changing service identity requires new credentials and retains the requested SDK kind (1.802ms)
+✔ external configuration edits cannot be overwritten by a stale settings snapshot (1.120375ms)
+✔ turn budgets are optional when the environment is unset (0.7585ms)
+✔ turn budgets accept configured values within the Runtime ceiling (0.113958ms)
+✔ turn budgets reject malformed and out-of-range values (0.188584ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 392.848833

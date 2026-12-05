@@ -33,6 +33,7 @@ for (const mode of ["parse", "admission", "assessment", "assessment-format", "ex
       return await originalUpdate(table, where, change);
     };
     const runs = new RunService({
+      assessmentMode: "model",
       database, skills: new SkillService(database), workspaceRoot: root, maxSteps: 5,
       plannerFactory: singleStepTestPlanner,
       assessorFactory: () => ({ assess: async input => {
@@ -132,9 +133,11 @@ for (const mode of ["parse", "admission", "assessment", "assessment-format", "ex
           "Candidate corrections must not consume or reset the execution repair budget");
       } else if (mode === "exhaustion") {
         assert.equal(run.status, "failed");
-        assert.equal(proposals, 3);
+        assert.equal(proposals, 2, "an unchanged rejected proposal stops before exhausting identical retries");
         assert.equal(plan.version, 1);
-        assert.equal(events.filter(e => e.type === "recovery.proposal_rejected").length, 3);
+        const rejected = events.filter(e => e.type === "recovery.proposal_rejected");
+        assert.equal(rejected.length, 2);
+        assert.deepEqual(rejected[0]!.data.proposal, rejected[1]!.data.proposal);
         assert.ok(state.gaps.some(gap => gap.status === "open"));
         assert.equal(detail.decisions.every(d => d.state === "rejected"), true);
       } else {
@@ -188,6 +191,7 @@ test("a second failed repair corrects illegal parent and rewritten Step drafts b
   let resultId = "";
   try {
     const runs = new RunService({
+      assessmentMode: "model",
       database, skills: new SkillService(database), maxSteps: 5,
       plannerFactory: () => ({ plan: async task => ({ goal: task.canonicalState.intent.userInput, selectedSkillIds: [], steps: [
         { id: "facts", objective: "Acquire the immutable source once.", role: "fact_acquisition", dependencies: [], targetIds: [],

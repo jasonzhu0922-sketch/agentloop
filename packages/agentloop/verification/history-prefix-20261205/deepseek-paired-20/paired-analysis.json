@@ -1,0 +1,82 @@
+{
+  "groups": 20,
+  "bootstrapReplicates": 10000,
+  "bootstrapSeed": 20261205,
+  "definition": "relative reduction in paired group mean; group is resampling unit; subsequent rounds only",
+  "latency": {
+    "firstVisibleMs": {
+      "meanStableMs": 828.7275403000006,
+      "meanHistoryMs": 925.4713736833326,
+      "relativeImprovement": -0.11673780425869593,
+      "pairedGroupBootstrap95": [
+        -0.2943214568032584,
+        0.018040805317968218
+      ]
+    },
+    "durationMs": {
+      "meanStableMs": 929.3851346666679,
+      "meanHistoryMs": 1029.7069160333338,
+      "relativeImprovement": -0.10794425004726069,
+      "pairedGroupBootstrap95": [
+        -0.27692678263731935,
+        0.01789524225890823
+      ]
+    }
+  },
+  "cacheReadByRound": {
+    "1": {
+      "stable-prefix-v1": [
+        640
+      ],
+      "history-prefix-v1": [
+        19968
+      ]
+    },
+    "2": {
+      "stable-prefix-v1": [
+        640
+      ],
+      "history-prefix-v1": [
+        24832
+      ]
+    },
+    "3": {
+      "stable-prefix-v1": [
+        640
+      ],
+      "history-prefix-v1": [
+        29568,
+        29696
+      ]
+    }
+  },
+  "summary": {
+    "stable-prefix-v1": {
+      "subsequentRequests": 60,
+      "qualityFailures": 0,
+      "failedRequests": 0,
+      "cacheReportingCoverage": 1,
+      "cacheReadRatio": 0.021480690872720195,
+      "meanUncachedInputTokens": 29154.2,
+      "p50FirstVisibleMs": 780.4756249999991,
+      "p95FirstVisibleMs": 1196.9047079999873,
+      "p50DurationMs": 873.7375830000019,
+      "p95DurationMs": 1309.0589590000018
+    },
+    "history-prefix-v1": {
+      "subsequentRequests": 60,
+      "qualityFailures": 0,
+      "failedRequests": 0,
+      "cacheReportingCoverage": 1,
+      "cacheReadRatio": 0.8310195411685432,
+      "meanUncachedInputTokens": 5048.933333333333,
+      "p50FirstVisibleMs": 800.6468329999916,
+      "p95FirstVisibleMs": 1281.734500000006,
+      "p50DurationMs": 898.6527090000018,
+      "p95DurationMs": 1417.4492089999985
+    }
+  },
+  "allRequests": 160,
+  "errors": 0,
+  "qualityFailures": 0
+}

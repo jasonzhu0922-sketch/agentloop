@@ -1,0 +1,23 @@
+✖ named Skill -> command -> persisted Result -> history survives restart (streaming=true) (15013.101709ms)
+✖ named Skill -> command -> persisted Result -> history survives restart (streaming=false) (40.739833ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 1
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 15205.730417
+
+✖ failing tests:
+
+test at packages/agentloop/tests/skill-action-tools.test.ts:490:40
+✖ named Skill -> command -> persisted Result -> history survives restart (streaming=true) (15013.101709ms)
+  'test timed out after 15000ms'
+
+test at packages/agentloop/tests/skill-action-tools.test.ts:490:40
+✖ named Skill -> command -> persisted Result -> history survives restart (streaming=false) (40.739833ms)
+  TypeError: Cannot read properties of undefined (reading 'resultRef')
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/skill-action-tools.test.ts:537:103)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7)

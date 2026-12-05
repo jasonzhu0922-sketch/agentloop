@@ -1,0 +1,253 @@
+✔ recovery correction identifies the exact invalid revision field (8.430791ms)
+✔ a delivery Gap excludes independent and downstream replacement leaves from its repair scope (2.793667ms)
+✔ recovery preserves authorized prior-round Result reads through two persisted revisions (12.794375ms)
+✔ Recovery cannot inherit a different Run's Plan or accept model-authored Result bindings (0.706875ms)
+✔ repair selects a committed tool Result without granting sibling leaves or another owner access (8.125042ms)
+✔ direct recovery reads the original query Result and delivers without querying again (130.297666ms)
+✔ planned recovery reads the original query Result and delivers without querying again (52.083208ms)
+✔ recovery retains the exact persisted definition, criteria, provenance and completed evidence (4.707334ms)
+✔ a preservation claim cannot rewrite or omit completed Steps, reference foreign Steps, or bypass Admission (0.567166ms)
+✔ the model exposes the rejected preservation proposal to the Runtime coordinator without hidden retries (0.698417ms)
+✔ revised production recovers to completion without rerunning its accepted prerequisite (80.665292ms)
+✔ explicit replacements rewire unfinished dependents while preserving contracts and immutable completed facts (0.676875ms)
+✖ repair provenance never becomes parentId while an active milestone ancestor remains legal (0.520416ms)
+✖ recovery revision parse: preserves the goal, diagnoses candidates and commits consistently (72.47ms)
+✖ recovery revision admission: preserves the goal, diagnoses candidates and commits consistently (25.295084ms)
+✖ recovery revision assessment: preserves the goal, diagnoses candidates and commits consistently (21.753583ms)
+✖ recovery revision assessment-format: preserves the goal, diagnoses candidates and commits consistently (22.710667ms)
+✖ recovery revision exhaustion: preserves the goal, diagnoses candidates and commits consistently (20.535875ms)
+✖ recovery revision commit: preserves the goal, diagnoses candidates and commits consistently (16.764375ms)
+✖ recovery revision stale: preserves the goal, diagnoses candidates and commits consistently (17.662667ms)
+✖ recovery revision cancel: preserves the goal, diagnoses candidates and commits consistently (24.486458ms)
+✔ candidate reservations are serialized and survive reopening the database (17.00425ms)
+✔ recovery feedback names criterion ownership and the canonical target allocation (0.526917ms)
+✖ a second failed repair corrects illegal parent and rewritten Step drafts before completing from the original Result (46.442458ms)
+✔ interrupted recovery exposes authorized unselected Skills and resumes after reopening; pending=false (71.721166ms)
+✔ interrupted recovery exposes authorized unselected Skills and resumes after reopening; pending=true (46.759625ms)
+✔ prior time provenance repairs binding (continue_prior, prior=completed, invalidQuote=false) (53.637917ms)
+✔ prior time provenance repairs binding (correct_prior, prior=completed, invalidQuote=false) (19.708959ms)
+✔ prior time provenance repairs binding (refine_prior, prior=completed, invalidQuote=false) (13.63025ms)
+✔ prior time provenance repairs binding (challenge_prior, prior=completed, invalidQuote=false) (18.645041ms)
+✔ prior time provenance repairs binding (continue_prior, prior=failed, invalidQuote=false) (21.868959ms)
+✔ prior time provenance repairs binding (refine_prior, prior=completed, invalidQuote=true) (13.585625ms)
+✔ relative calendar bounds use the Run's local date, not UTC or the model's guessed year (6.057542ms)
+✔ calendar-month scopes preserve exact month buckets across year, leap day and DST boundaries (4.740041ms)
+✔ calendar days preserve DST boundaries and historical references do not mutate the clock (1.931167ms)
+✔ calendar windows through now include the current partial day without guessed exclusive-midnight offsets (1.760959ms)
+✔ coverage is interval-based for arbitrary ranges and unions; text-only and truncated receipts cannot prove zero (2.008792ms)
+✖ all model phases use one persisted clock across midnight; derived bounds remain separate from user constraints (51.456042ms)
+✔ the frozen clock is also projected into compaction invocations (0.566709ms)
+✔ recurring time condition must be grounded in the user's exact words (0.08475ms)
+✔ recurring condition survives resolver repair, persistence and model phases (date range=false) (37.202208ms)
+✔ recurring condition survives resolver repair, persistence and model phases (date range=true) (21.507625ms)
+✔ bounded resolver repair preserves validation context (simultaneous=false) (23.908625ms)
+✔ bounded resolver repair preserves validation context (simultaneous=true) (33.1055ms)
+✔ streamed completed receipts survive both checkpoint orders and reconstruction (2.613583ms)
+✔ streamed reused call IDs require exact incarnation and preserve failed write warnings (0.379291ms)
+✔ orphan, mismatched, other-Step and cancelled receipts cannot attach to a later call (1.333333ms)
+ℹ tests 47
+ℹ suites 0
+ℹ pass 36
+ℹ fail 11
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 929.671208
+
+✖ failing tests:
+
+test at packages/agentloop/tests/recovery-retained-steps.test.ts:421:1
+✖ repair provenance never becomes parentId while an active milestone ancestor remains legal (0.520416ms)
+  Error [AppError]: Criterion comparison changes an admitted definition; use retainedCriterionRefs or an explicit criterionChanges entry
+      at reject (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/planning/recovery-revision.ts:52:54)
+      at file:///Users/zhujun/coding/agentloop/packages/agentloop/src/planning/recovery-revision.ts:84:11
+      at Array.map (<anonymous>)
+      at resolveRecoveryCriteria (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/planning/recovery-revision.ts:62:47)
+      at buildRecoveryRevision (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/planning/recovery-revision.ts:7:14)
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/recovery-retained-steps.test.ts:434:15)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19) {
+    code: 'PLAN_NOT_ADMITTED',
+    status: 422,
+    details: { recoveryStage: 'admission' }
+  }
+
+test at packages/agentloop/tests/recovery-revision-workflow.test.ts:19:3
+✖ recovery revision parse: preserves the goal, diagnoses candidates and commits consistently (72.47ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 2
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/recovery-revision-workflow.test.ts:125:16)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/recovery-revision-workflow.test.ts:19:3
+✖ recovery revision admission: preserves the goal, diagnoses candidates and commits consistently (25.295084ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 2
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/recovery-revision-workflow.test.ts:125:16)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/recovery-revision-workflow.test.ts:19:3
+✖ recovery revision assessment: preserves the goal, diagnoses candidates and commits consistently (21.753583ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 2
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/recovery-revision-workflow.test.ts:125:16)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/recovery-revision-workflow.test.ts:19:3
+✖ recovery revision assessment-format: preserves the goal, diagnoses candidates and commits consistently (22.710667ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  
+    assert.ok(events.some(event => event.type === "model.request.started"
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/recovery-revision-workflow.test.ts:116:16)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/recovery-revision-workflow.test.ts:19:3
+✖ recovery revision exhaustion: preserves the goal, diagnoses candidates and commits consistently (20.535875ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/recovery-revision-workflow.test.ts:134:16)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/recovery-revision-workflow.test.ts:19:3
+✖ recovery revision commit: preserves the goal, diagnoses candidates and commits consistently (16.764375ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/recovery-revision-workflow.test.ts:141:16)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/recovery-revision-workflow.test.ts:19:3
+✖ recovery revision stale: preserves the goal, diagnoses candidates and commits consistently (17.662667ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/recovery-revision-workflow.test.ts:141:16)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/recovery-revision-workflow.test.ts:19:3
+✖ recovery revision cancel: preserves the goal, diagnoses candidates and commits consistently (24.486458ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'completed'
+  - 'cancelled'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/recovery-revision-workflow.test.ts:141:16)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'cancelled',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/recovery-revision-workflow.test.ts:184:1
+✖ a second failed repair corrects illegal parent and rewritten Step drafts before completing from the original Result (46.442458ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 2
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/recovery-revision-workflow.test.ts:268:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/runtime-clock.test.ts:180:1
+✖ all model phases use one persisted clock across midnight; derived bounds remain separate from user constraints (51.456042ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  
+    assert.ok(calls.some((request) => request.phase === "assessment"))
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/runtime-clock.test.ts:221:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }

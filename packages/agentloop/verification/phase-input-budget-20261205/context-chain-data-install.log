@@ -1,0 +1,9 @@
+npm warn Unknown builtin config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> agentloop-data-agent@0.1.0 update:agentloop
+> node scripts/update-agentloop-kernel.mjs
+
+Building AgentLoop kernel from /Users/zhujun/coding/agentloop
+Installing ./vendor/zhujun-agentloop-0.1.0-phase-context-20261205-5a2e71860041.tgz (sha256 5a2e71860041b71535afcebfaee2d842da2ff199826369d4672e0fdf1958ad58)
+Updated @zhujun/agentloop to file:vendor/zhujun-agentloop-0.1.0-phase-context-20261205-5a2e71860041.tgz.
+A running data-agent process still needs its normal restart to load this package.

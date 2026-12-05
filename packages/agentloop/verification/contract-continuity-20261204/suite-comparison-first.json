@@ -1,0 +1,31 @@
+{
+  "baseline": [
+    "\u2139 tests 1949",
+    "\u2139 pass 1842",
+    "\u2139 fail 99",
+    "\u2139 cancelled 0"
+  ],
+  "current": [
+    "\u2139 tests 1957",
+    "\u2139 pass 1847",
+    "\u2139 fail 102",
+    "\u2139 cancelled 0"
+  ],
+  "new": [
+    "Recovery resubmits explicit ownership and downstream fact provenance through Plan admission",
+    "bounded resolver repair preserves validation context (simultaneous=false)",
+    "bounded resolver repair preserves validation context (simultaneous=true)",
+    "computer_read_file returns structured pointer windows for durable artifacts",
+    "identity edits preserve distinct work and reject business-field edits; tamper=false",
+    "large JSON projections retain complete small query values within one shared budget",
+    "one calendar-month scope survives resolver admission, planning, execution and persistence",
+    "packages/agentloop/tests/storage-postgres.test.ts"
+  ],
+  "resolved": [
+    "/private/tmp/agentloop-continuity-baseline/packages/agentloop/tests/storage-postgres.test.ts",
+    "Redis: explicit empty initialization starts without legacy history and preserves source commits",
+    "Redis: offline CLI exports legacy changesets read-only, maps host receipts and verifies native import",
+    "data-analysis belongs to the multi-runtime custom catalog rather than bundled Skills",
+    "structured data lookup retains its source provider without nominating general research"
+  ]
+}

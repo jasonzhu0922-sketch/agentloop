@@ -481,3 +481,16 @@ test("60 percent more resolved native turns keep a fixed effective set and resta
   assert.ok(measurements[1].characters < measurements[0].characters * 1.05, JSON.stringify(measurements));
   console.log(`NATIVE_60_PERCENT_REPLAY ${JSON.stringify(measurements)}`);
 });
+
+test("a model can revise its interpretation of the same evidence without inventing a new observation", () => {
+  const initial = [...pair("source1"), ...pair("source2", declaration(item("hypothesis", "source1", { category: "unknown", certainty: "unknown", text: "The observed field may be absent." })))];
+  const prior = deriveDecisionWorkingSet({ runId: identity.runId, messages: initial }).items[0]!;
+  const context = { executionHistoryBasis: { ...basis, contextItemRevisions: { hypothesis: prior.revision } } };
+  const corrected = [...initial, ...pair("source3", declaration(item("interpretation", "source1", { category: "inference", certainty: "tentative", text: "The retained record contains the field; the prior hypothesis was mistaken.", resolves: ["hypothesis"] })), {}, context)];
+  const result = deriveDecisionWorkingSet({ runId: identity.runId, messages: corrected });
+  assert.deepEqual(result.items.map(item => item.id), ["interpretation"]);
+  assert.equal(result.items[0]!.authority, "model");
+  assert.deepEqual(result.items[0]!.evidence.map(ref => ref.toolCallId), ["source1"]);
+  const fabricatedObservation = [...initial, ...pair("source3", declaration(item("new-observation", "source1", { category: "observation", text: "A new external fact supposedly appeared.", resolves: ["hypothesis"] })), {}, context)];
+  assert.ok(deriveDecisionWorkingSet({ runId: identity.runId, messages: fabricatedObservation }).rejections.some(issue => issue.reason === "resolution_requires_new_successful_evidence"));
+});

@@ -1,0 +1,306 @@
+{
+  "unit": {
+    "counts": {
+      "tests": 581,
+      "pass": 556,
+      "fail": 25
+    },
+    "failures": [
+      "the production exact-reply scenario reaches persisted assessment, formal Result and terminal delivery with the new contract",
+      "a matching reply reaches terminal delivery while an extra Plan proof stays an unsatisfied advisory",
+      "native RunService assessment reads keep formal producer provenance: result",
+      "native RunService assessment reads keep formal producer provenance: producer_exchange",
+      "native RunService assessment reads keep formal producer provenance: step_history_then_exchange",
+      "an acknowledged assessment read is rehydrated from its durable Action without another read or business execution",
+      "production-shaped repair publishes bounded authorized evidence",
+      "production-shaped repair publishes bounded authorized evidence",
+      "production-shaped repair publishes bounded authorized evidence",
+      "Run reviews current files when model never returns a candidate; outcome=approve",
+      "Run reviews current files when model never returns a candidate; outcome=reject",
+      "Run reviews current files when model never returns a candidate; outcome=mutate",
+      "Run reviews current files when model never returns a candidate; outcome=unavailable",
+      "a repair changes construction capabilities and consumes the original committed upload without reacquisition",
+      "canonical assessment gaps survive local exhaustion and drive one shared recovery path",
+      "canonical assessment gaps survive local exhaustion and drive one shared recovery path",
+      "a canonical synthesis gap allows a corrected answer from unchanged observations",
+      "an invalid Recovery response commits a stopped Outcome and retains the open Gap",
+      "tidb profile migration replaces only the profile constraint and is idempotent",
+      "an accepted file receipt cannot route a requested content property through rule-only assessment",
+      "first artifact publishes with honest optional observations and persists",
+      "first artifact publishes with honest optional observations and persists",
+      "first artifact publishes with honest optional observations and persists",
+      "first artifact publishes with honest optional observations and persists",
+      "all model phases use one persisted clock across midnight; derived bounds remain separate from user constraints"
+    ]
+  },
+  "kernel": {
+    "counts": {
+      "tests": 974,
+      "pass": 925,
+      "fail": 49
+    },
+    "failures": [
+      "a blocked source follows the canonical Recovery chain with its failed Result: stop",
+      "a blocked source follows the canonical Recovery chain with its failed Result: alternate",
+      "revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can complete",
+      "revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can stop",
+      "a recovery exception reports later committed receipts rather than the original leaf's stale draft",
+      "tests/command-sandbox.test.ts",
+      "unexecuted resolver rejections reach real HTTP wire as diagnostics, never invalid tool arguments",
+      "reply can select a generic service reader and then a visible file without becoming execute",
+      "a reply reads a bound prior Result exactly and publishes its provenance without resolver repair",
+      "126 Mail remains callable in reply after a plan revision",
+      "a question about a prior artifact remains a direct reply despite an over-eager resolver",
+      "a resource-free artifact conversation turn fails closed after using the canonical Resolver contract",
+      "RunService preserves provider release capability through action and interrupt wrappers for a non-file task",
+      "Run delivery persists every target and repairs only the unresolved surface",
+      "Run delivery persists every target and repairs only the unresolved surface",
+      "Run delivery persists every target and repairs only the unresolved surface",
+      "Run delivery persists every target and repairs only the unresolved surface",
+      "independent accepted artifact targets and unique final links survive completion",
+      "an assessment gap cannot become a Recovery approval even when it carries extensive evidence",
+      "an unknown unsafe Action does not create a Recovery approval",
+      "a Recovery Planner cannot turn an unverified result into a user approval",
+      "accepted selection, form and confirmation survive resume, independent assessment and replacement repair steps",
+      "resumed Human-in-the-Loop artifact delivery updates canonical targets before terminal commit",
+      "the real data-analysis package owns regional sales acquisition and passes first-turn Planner and final Admission without an HR source",
+      "ordinary relevance does not force an independent HR provider beside a selected sales workflow",
+      "recovery revision parse: preserves the goal, diagnoses candidates and commits consistently",
+      "recovery revision admission: preserves the goal, diagnoses candidates and commits consistently",
+      "recovery revision assessment: preserves the goal, diagnoses candidates and commits consistently",
+      "recovery revision assessment-format: preserves the goal, diagnoses candidates and commits consistently",
+      "recovery revision exhaustion: preserves the goal, diagnoses candidates and commits consistently",
+      "recovery revision commit: preserves the goal, diagnoses candidates and commits consistently",
+      "recovery revision stale: preserves the goal, diagnoses candidates and commits consistently",
+      "recovery revision cancel: preserves the goal, diagnoses candidates and commits consistently",
+      "a second failed repair corrects illegal parent and rewritten Step drafts before completing from the original Result",
+      "full RunService recovery reuses an accepted PNG, reads the bound producing Result and never regenerates",
+      "a response cannot pass assessment with a false Memory receipt when the commit was not saved",
+      "tests/runtime-history.test.ts",
+      "tests/runtime-records-contract.test.ts",
+      "an OS-sandboxed Skill action never invokes the configured Host transport",
+      "same-Run recovery preserves an evidence conflict until a repaired observation resolves it",
+      "api role lookup delivers the user goal after exact Result consumption and assessment",
+      "local_script role lookup delivers the user goal after exact Result consumption and assessment",
+      "api inventory comparison delivers the user goal after exact Result consumption and assessment",
+      "local_script inventory comparison delivers the user goal after exact Result consumption and assessment",
+      "fact acquisition synthesizes its owned facts before a delivery Step consumes the assessed Result",
+      "unverified source-boundary prose enters canonical recovery instead of Result publication",
+      "unverified source-boundary prose enters canonical recovery instead of Result publication",
+      "automatic repair reuses committed Results and keeps one bounded GoalGap",
+      "automatic repair reuses committed Results and keeps one bounded GoalGap"
+    ]
+  },
+  "baseline-unit": {
+    "counts": {
+      "tests": 581,
+      "pass": 556,
+      "fail": 25
+    },
+    "failures": [
+      "the production exact-reply scenario reaches persisted assessment, formal Result and terminal delivery with the new contract",
+      "a matching reply reaches terminal delivery while an extra Plan proof stays an unsatisfied advisory",
+      "native RunService assessment reads keep formal producer provenance: result",
+      "native RunService assessment reads keep formal producer provenance: producer_exchange",
+      "native RunService assessment reads keep formal producer provenance: step_history_then_exchange",
+      "an acknowledged assessment read is rehydrated from its durable Action without another read or business execution",
+      "production-shaped repair publishes bounded authorized evidence",
+      "production-shaped repair publishes bounded authorized evidence",
+      "production-shaped repair publishes bounded authorized evidence",
+      "Run reviews current files when model never returns a candidate; outcome=approve",
+      "Run reviews current files when model never returns a candidate; outcome=reject",
+      "Run reviews current files when model never returns a candidate; outcome=mutate",
+      "Run reviews current files when model never returns a candidate; outcome=unavailable",
+      "a repair changes construction capabilities and consumes the original committed upload without reacquisition",
+      "canonical assessment gaps survive local exhaustion and drive one shared recovery path",
+      "canonical assessment gaps survive local exhaustion and drive one shared recovery path",
+      "a canonical synthesis gap allows a corrected answer from unchanged observations",
+      "an invalid Recovery response commits a stopped Outcome and retains the open Gap",
+      "tidb profile migration replaces only the profile constraint and is idempotent",
+      "an accepted file receipt cannot route a requested content property through rule-only assessment",
+      "first artifact publishes with honest optional observations and persists",
+      "first artifact publishes with honest optional observations and persists",
+      "first artifact publishes with honest optional observations and persists",
+      "first artifact publishes with honest optional observations and persists",
+      "all model phases use one persisted clock across midnight; derived bounds remain separate from user constraints"
+    ]
+  },
+  "baseline-kernel": {
+    "counts": {
+      "tests": 954,
+      "pass": 905,
+      "fail": 49
+    },
+    "failures": [
+      "a blocked source follows the canonical Recovery chain with its failed Result: stop",
+      "a blocked source follows the canonical Recovery chain with its failed Result: alternate",
+      "revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can complete",
+      "revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can stop",
+      "a recovery exception reports later committed receipts rather than the original leaf's stale draft",
+      "tests/command-sandbox.test.ts",
+      "unexecuted resolver rejections reach real HTTP wire as diagnostics, never invalid tool arguments",
+      "reply can select a generic service reader and then a visible file without becoming execute",
+      "a reply reads a bound prior Result exactly and publishes its provenance without resolver repair",
+      "126 Mail remains callable in reply after a plan revision",
+      "a question about a prior artifact remains a direct reply despite an over-eager resolver",
+      "a resource-free artifact conversation turn fails closed after using the canonical Resolver contract",
+      "RunService preserves provider release capability through action and interrupt wrappers for a non-file task",
+      "Run delivery persists every target and repairs only the unresolved surface",
+      "Run delivery persists every target and repairs only the unresolved surface",
+      "Run delivery persists every target and repairs only the unresolved surface",
+      "Run delivery persists every target and repairs only the unresolved surface",
+      "independent accepted artifact targets and unique final links survive completion",
+      "an assessment gap cannot become a Recovery approval even when it carries extensive evidence",
+      "an unknown unsafe Action does not create a Recovery approval",
+      "a Recovery Planner cannot turn an unverified result into a user approval",
+      "accepted selection, form and confirmation survive resume, independent assessment and replacement repair steps",
+      "resumed Human-in-the-Loop artifact delivery updates canonical targets before terminal commit",
+      "the real data-analysis package owns regional sales acquisition and passes first-turn Planner and final Admission without an HR source",
+      "ordinary relevance does not force an independent HR provider beside a selected sales workflow",
+      "recovery revision parse: preserves the goal, diagnoses candidates and commits consistently",
+      "recovery revision admission: preserves the goal, diagnoses candidates and commits consistently",
+      "recovery revision assessment: preserves the goal, diagnoses candidates and commits consistently",
+      "recovery revision assessment-format: preserves the goal, diagnoses candidates and commits consistently",
+      "recovery revision exhaustion: preserves the goal, diagnoses candidates and commits consistently",
+      "recovery revision commit: preserves the goal, diagnoses candidates and commits consistently",
+      "recovery revision stale: preserves the goal, diagnoses candidates and commits consistently",
+      "recovery revision cancel: preserves the goal, diagnoses candidates and commits consistently",
+      "a second failed repair corrects illegal parent and rewritten Step drafts before completing from the original Result",
+      "full RunService recovery reuses an accepted PNG, reads the bound producing Result and never regenerates",
+      "a response cannot pass assessment with a false Memory receipt when the commit was not saved",
+      "tests/runtime-history.test.ts",
+      "tests/runtime-records-contract.test.ts",
+      "an OS-sandboxed Skill action never invokes the configured Host transport",
+      "same-Run recovery preserves an evidence conflict until a repaired observation resolves it",
+      "api role lookup delivers the user goal after exact Result consumption and assessment",
+      "local_script role lookup delivers the user goal after exact Result consumption and assessment",
+      "api inventory comparison delivers the user goal after exact Result consumption and assessment",
+      "local_script inventory comparison delivers the user goal after exact Result consumption and assessment",
+      "fact acquisition synthesizes its owned facts before a delivery Step consumes the assessed Result",
+      "unverified source-boundary prose enters canonical recovery instead of Result publication",
+      "unverified source-boundary prose enters canonical recovery instead of Result publication",
+      "automatic repair reuses committed Results and keeps one bounded GoalGap",
+      "automatic repair reuses committed Results and keeps one bounded GoalGap"
+    ]
+  },
+  "final-green": {
+    "counts": {
+      "tests": 202,
+      "pass": 202,
+      "fail": 0
+    },
+    "failures": []
+  },
+  "final-consumer": {
+    "counts": {
+      "tests": 20,
+      "pass": 20,
+      "fail": 0
+    },
+    "failures": []
+  },
+  "proxy-final": {
+    "counts": {
+      "tests": 5,
+      "pass": 5,
+      "fail": 0
+    },
+    "failures": []
+  },
+  "desktop-tests": {
+    "counts": {
+      "tests": 228,
+      "pass": 228,
+      "fail": 0
+    },
+    "failures": []
+  },
+  "multi-tests": {
+    "counts": {
+      "tests": 2,
+      "pass": 2,
+      "fail": 0
+    },
+    "failures": []
+  },
+  "local-tests": {
+    "counts": {
+      "tests": 129,
+      "pass": 127,
+      "fail": 2
+    },
+    "failures": [
+      "standalone host executes and restores a Run and ordered events without Router or registration",
+      "a corrupted bound upload cannot prevent reopen, and repair preserves its original binding"
+    ]
+  },
+  "local-failure-recheck": {
+    "counts": {
+      "tests": 2,
+      "pass": 1,
+      "fail": 1
+    },
+    "failures": [
+      "standalone host executes and restores a Run and ordered events without Router or registration"
+    ]
+  },
+  "local-baseline": {
+    "counts": {
+      "tests": 2,
+      "pass": 1,
+      "fail": 1
+    },
+    "failures": [
+      "standalone host executes and restores a Run and ordered events without Router or registration"
+    ]
+  },
+  "data-flows": {
+    "counts": {
+      "tests": 23,
+      "pass": 23,
+      "fail": 0
+    },
+    "failures": []
+  },
+  "hr-flows": {
+    "counts": {
+      "tests": 10,
+      "pass": 10,
+      "fail": 0
+    },
+    "failures": []
+  },
+  "hr-final": {
+    "counts": {
+      "tests": 7,
+      "pass": 7,
+      "fail": 0
+    },
+    "failures": []
+  },
+  "report-flows": {
+    "counts": {
+      "tests": 21,
+      "pass": 21,
+      "fail": 0
+    },
+    "failures": []
+  },
+  "baseline": {
+    "directory": "/tmp/agentloop-prefix-validation-20261205/baseline",
+    "sourceManifest": "/tmp/agentloop-prefix-cache-baseline-20261205/sources.json",
+    "dirtyPatch": "/tmp/agentloop-prefix-cache-baseline-20261205/working-tree.patch",
+    "note": "Reconstructed original dirty workspace, not HEAD alone. Workspace received additional unrelated edits during validation; full-suite comparison refers to captured runs."
+  },
+  "candidatePackage": {
+    "path": "/tmp/agentloop-prefix-validation-20261205/candidate/zhujun-agentloop-0.1.0.tgz",
+    "sha256": "078aa8deb52ea07f72f3246161c7fec2568c0e8774fb889fd0444a5b240f099e",
+    "installedToOriginalApplications": false
+  },
+  "checks": {
+    "data-typecheck": "",
+    "hr-typecheck": "",
+    "report-typecheck": ""
+  },
+  "eventSummaryFixture": "passed; coverage 2/3, read ratio 6/20, missing historical state excluded"
+}

@@ -5,7 +5,7 @@ import type { StructuredTaskUnderstanding } from "./task-intent.ts";
 import type { WorkProductObservationState } from "./work-product-observations.ts";
 import type { WorkProductSemantics } from "./work-product-semantics.ts";
 import type { RuntimeDeliveryClaim } from "./contracts.ts";
-import type { RuntimeClock } from "./runtime-clock.ts";
+import { reviseTemporalScope, type RuntimeClock } from "./runtime-clock.ts";
 
 export type CanonicalRunPhase =
   | "understood"
@@ -70,6 +70,7 @@ export interface CanonicalStepProgress {
 }
 
 export interface CanonicalDeliveryTarget {
+  readonly temporalScopeVersion?: number;
   /** Admitted result obligations survive replacement of their producing Step. */
   readonly requirements?: readonly import("../planning/contracts.ts").SuccessCriterion[];
   readonly targetId: string;
@@ -97,6 +98,7 @@ export interface CanonicalDeliveryTarget {
   };
   readonly artifactBindings?: readonly NonNullable<CanonicalDeliveryTarget["artifactBinding"]>[];
   readonly claims: readonly {
+    readonly temporalScopeVersion?: number;
     readonly stepId: string;
     readonly assessmentId: string;
     /** Accepted conversation material survives retirement of its producing Step. */
@@ -355,6 +357,31 @@ export function amendCanonicalIntent(state: CanonicalRunState, input: {
   return result;
 }
 
+/** Recovery candidate only; the ordinary canonical transaction adopts it with
+ * the revised Plan. Prior Results/claims and the immutable clock stay intact. */
+export function proposeTemporalScopeRevision(state: CanonicalRunState, revision: NonNullable<import("../planning/contracts.ts").PlanProposal["temporalScopeRevision"]>): CanonicalRunState {
+  assertMutable(state);
+  const intent = state.intent;
+  if (!intent.runtimeClock || !intent.turnResolution) throw conflict("Temporal correction requires the persisted Run clock and resolution");
+  const temporalScope = reviseTemporalScope(intent.turnResolution.temporalScope, revision, intent.runtimeClock,
+    [intent.userInput, intent.originalUserInput ?? intent.userInput]);
+  const rangeChanged = temporalScope.corrections?.at(-1)?.rangeChanged === true;
+  return { ...state, intent: { ...intent, turnResolution: { ...intent.turnResolution, temporalScope } },
+    ...(rangeChanged ? {
+      targets: Object.fromEntries(Object.entries(state.targets).map(([id, target]) => [id, { ...target, status: "open" as const, temporalScopeVersion: temporalScope.interpretationVersion }])),
+      gaps: state.gaps.map(gap => gap.targetId === undefined ? gap : { ...gap, status: "open" as const, resolvedAt: undefined }),
+    } : {}),
+  };
+}
+
+/** Only invalidated accepted target producers can retire for reassessment. */
+export function temporalReassessmentStepIds(state: CanonicalRunState, plan: Pick<ExecutionPlan, "steps">): readonly string[] {
+  const scope = state.intent.turnResolution?.temporalScope;
+  if (!scope?.corrections?.some(correction => correction.rangeChanged)) return [];
+  return plan.steps.filter(step => step.status === "completed" && step.retiredAt === undefined
+    && step.executionBinding.targetIds.some(id => state.targets[id]?.status === "open" && state.targets[id]?.temporalScopeVersion === scope.interpretationVersion)).map(step => step.id);
+}
+
 export function reviseCanonicalPlan(
   state: CanonicalRunState,
   plan: Pick<ExecutionPlan, "id" | "runId" | "version" | "steps">,
@@ -459,7 +486,9 @@ export function recordCanonicalAssessment(
     return [targetId, Object.freeze({
       ...target,
       status: "accepted" as const,
+      ...(state.intent.turnResolution?.temporalScope === undefined ? {} : { temporalScopeVersion: state.intent.turnResolution.temporalScope.interpretationVersion ?? 1 }),
       claims: Object.freeze([...target.claims, {
+        ...(state.intent.turnResolution?.temporalScope === undefined ? {} : { temporalScopeVersion: state.intent.turnResolution.temporalScope.interpretationVersion ?? 1 }),
         stepId: assessment.stepId,
         assessmentId: assessment.id,
         ...(target.surface === "conversation" ? { output: evidence.deliveryCandidate!.output } : {}),
@@ -718,6 +747,7 @@ function bindTargetOwners(
 export function acceptedCanonicalDelivery(target: CanonicalDeliveryTarget): CanonicalDeliveryTarget["claims"][number] | undefined {
   if (target.status !== "accepted") return undefined;
   return [...target.claims].reverse().find((claim) => claim.assessmentId.length > 0
+    && (target.temporalScopeVersion === undefined || (claim.temporalScopeVersion ?? 1) === target.temporalScopeVersion)
     && (target.surface !== "conversation" || (claim.output?.trim().length ?? 0) > 0)
     && deliveryClaimMatchesCurrentTargetBinding(target, { ...claim, targetId: target.targetId }));
 }

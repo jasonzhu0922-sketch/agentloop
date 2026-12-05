@@ -1,0 +1,299 @@
+[
+  {
+    "seq": 190,
+    "fileSha256": "6f5db43301f9d847444096819f78b9da04e0fabe7c4eb2d39a79bc2c02664cb8",
+    "valuesOmitted": false,
+    "windows": [
+      {
+        "pointer": "/decision/query_packet/time_options",
+        "found": true,
+        "complete": true,
+        "sourceComplete": true,
+        "readState": {
+          "schema": "agentloop.jsonQueryReadState/v1",
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 1
+          },
+          "hasMore": false,
+          "sourceComplete": true
+        },
+        "valueSha256": "d9a67f96b14460c9d80b38f9e76716ff21947244c004eca0f67d63feb6c1076b"
+      },
+      {
+        "pointer": "/decision/query_packet/relationships",
+        "found": true,
+        "complete": true,
+        "sourceComplete": true,
+        "readState": {
+          "schema": "agentloop.jsonQueryReadState/v1",
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 1
+          },
+          "hasMore": false,
+          "sourceComplete": true
+        },
+        "valueSha256": "9a43138cdaee6692e377fd5f73dd1cbbc77a79892ee6abd7a8dad0c93cf62893"
+      },
+      {
+        "pointer": "/decision/query_packet/relationship_paths",
+        "found": true,
+        "complete": true,
+        "sourceComplete": true,
+        "readState": {
+          "schema": "agentloop.jsonQueryReadState/v1",
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 1
+          },
+          "hasMore": false,
+          "sourceComplete": true
+        },
+        "valueSha256": "24b9745c056571d466b513c73f55f9553985ae2d7166d5ff115f7767b22e448a"
+      },
+      {
+        "pointer": "/decision/query_packet/gaps",
+        "found": true,
+        "complete": true,
+        "sourceComplete": true,
+        "readState": {
+          "schema": "agentloop.jsonQueryReadState/v1",
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 1
+          },
+          "hasMore": false,
+          "sourceComplete": true
+        },
+        "valueSha256": "4610a8bd5ce2edf06645fd72970c2fc948baec8663250b39d70e5eda029ca6e8"
+      },
+      {
+        "pointer": "/decision/query_packet/execute",
+        "found": true,
+        "complete": true,
+        "sourceComplete": true,
+        "readState": {
+          "schema": "agentloop.jsonQueryReadState/v1",
+          "valuesComplete": true,
+          "sourceComplete": true
+        },
+        "valueSha256": "881166e9911f0a39217d637d14bcc5e68ac1f44433279df2811b38daafc7adff"
+      },
+      {
+        "pointer": "/decision/query_packet/coverage",
+        "found": true,
+        "complete": true,
+        "sourceComplete": true,
+        "readState": {
+          "schema": "agentloop.jsonQueryReadState/v1",
+          "valuesComplete": true,
+          "sourceComplete": true
+        },
+        "valueSha256": "a42dbce9ad3eff014c774664ea373e715cd4485032475878fae91752ed3db2b4"
+      }
+    ]
+  },
+  {
+    "seq": 243,
+    "fileSha256": "6f5db43301f9d847444096819f78b9da04e0fabe7c4eb2d39a79bc2c02664cb8",
+    "valuesOmitted": false,
+    "windows": [
+      {
+        "pointer": "/decision/query_packet/time_options",
+        "found": true,
+        "complete": true,
+        "sourceComplete": true,
+        "readState": {
+          "schema": "agentloop.jsonQueryReadState/v1",
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 1
+          },
+          "hasMore": false,
+          "sourceComplete": true
+        },
+        "valueSha256": "d9a67f96b14460c9d80b38f9e76716ff21947244c004eca0f67d63feb6c1076b"
+      },
+      {
+        "pointer": "/decision/query_packet/relationships",
+        "found": true,
+        "complete": true,
+        "sourceComplete": true,
+        "readState": {
+          "schema": "agentloop.jsonQueryReadState/v1",
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 1
+          },
+          "hasMore": false,
+          "sourceComplete": true
+        },
+        "valueSha256": "9a43138cdaee6692e377fd5f73dd1cbbc77a79892ee6abd7a8dad0c93cf62893"
+      },
+      {
+        "pointer": "/decision/query_packet/relationship_paths",
+        "found": true,
+        "complete": true,
+        "sourceComplete": true,
+        "readState": {
+          "schema": "agentloop.jsonQueryReadState/v1",
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 1
+          },
+          "hasMore": false,
+          "sourceComplete": true
+        },
+        "valueSha256": "24b9745c056571d466b513c73f55f9553985ae2d7166d5ff115f7767b22e448a"
+      },
+      {
+        "pointer": "/decision/query_packet/gaps",
+        "found": true,
+        "complete": true,
+        "sourceComplete": true,
+        "readState": {
+          "schema": "agentloop.jsonQueryReadState/v1",
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 1
+          },
+          "hasMore": false,
+          "sourceComplete": true
+        },
+        "valueSha256": "4610a8bd5ce2edf06645fd72970c2fc948baec8663250b39d70e5eda029ca6e8"
+      },
+      {
+        "pointer": "/decision/query_packet/execute",
+        "found": true,
+        "complete": true,
+        "sourceComplete": true,
+        "readState": {
+          "schema": "agentloop.jsonQueryReadState/v1",
+          "valuesComplete": true,
+          "sourceComplete": true
+        },
+        "valueSha256": "881166e9911f0a39217d637d14bcc5e68ac1f44433279df2811b38daafc7adff"
+      },
+      {
+        "pointer": "/decision/query_packet/coverage",
+        "found": true,
+        "complete": true,
+        "sourceComplete": true,
+        "readState": {
+          "schema": "agentloop.jsonQueryReadState/v1",
+          "valuesComplete": true,
+          "sourceComplete": true
+        },
+        "valueSha256": "a42dbce9ad3eff014c774664ea373e715cd4485032475878fae91752ed3db2b4"
+      }
+    ]
+  },
+  {
+    "seq": 278,
+    "fileSha256": "6f5db43301f9d847444096819f78b9da04e0fabe7c4eb2d39a79bc2c02664cb8",
+    "valuesOmitted": false,
+    "windows": [
+      {
+        "pointer": "/decision/query_packet/time_options",
+        "found": true,
+        "complete": true,
+        "sourceComplete": true,
+        "readState": {
+          "schema": "agentloop.jsonQueryReadState/v1",
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 1
+          },
+          "hasMore": false,
+          "sourceComplete": true
+        },
+        "valueSha256": "d9a67f96b14460c9d80b38f9e76716ff21947244c004eca0f67d63feb6c1076b"
+      },
+      {
+        "pointer": "/decision/query_packet/relationships",
+        "found": true,
+        "complete": true,
+        "sourceComplete": true,
+        "readState": {
+          "schema": "agentloop.jsonQueryReadState/v1",
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 1
+          },
+          "hasMore": false,
+          "sourceComplete": true
+        },
+        "valueSha256": "9a43138cdaee6692e377fd5f73dd1cbbc77a79892ee6abd7a8dad0c93cf62893"
+      },
+      {
+        "pointer": "/decision/query_packet/relationship_paths",
+        "found": true,
+        "complete": true,
+        "sourceComplete": true,
+        "readState": {
+          "schema": "agentloop.jsonQueryReadState/v1",
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 1
+          },
+          "hasMore": false,
+          "sourceComplete": true
+        },
+        "valueSha256": "24b9745c056571d466b513c73f55f9553985ae2d7166d5ff115f7767b22e448a"
+      },
+      {
+        "pointer": "/decision/query_packet/gaps",
+        "found": true,
+        "complete": true,
+        "sourceComplete": true,
+        "readState": {
+          "schema": "agentloop.jsonQueryReadState/v1",
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 1
+          },
+          "hasMore": false,
+          "sourceComplete": true
+        },
+        "valueSha256": "4610a8bd5ce2edf06645fd72970c2fc948baec8663250b39d70e5eda029ca6e8"
+      },
+      {
+        "pointer": "/decision/query_packet/execute",
+        "found": true,
+        "complete": true,
+        "sourceComplete": true,
+        "readState": {
+          "schema": "agentloop.jsonQueryReadState/v1",
+          "valuesComplete": true,
+          "sourceComplete": true
+        },
+        "valueSha256": "881166e9911f0a39217d637d14bcc5e68ac1f44433279df2811b38daafc7adff"
+      },
+      {
+        "pointer": "/decision/query_packet/coverage",
+        "found": true,
+        "complete": true,
+        "sourceComplete": true,
+        "readState": {
+          "schema": "agentloop.jsonQueryReadState/v1",
+          "valuesComplete": true,
+          "sourceComplete": true
+        },
+        "valueSha256": "a42dbce9ad3eff014c774664ea373e715cd4485032475878fae91752ed3db2b4"
+      }
+    ]
+  }
+]

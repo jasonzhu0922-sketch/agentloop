@@ -1,0 +1,33 @@
+✔ cd3246ea: 129554 full input tokens cannot fit a declared 128000 window; output and safety also reserve capacity (1.301833ms)
+✔ phase admission uses adapter estimate, includes protected inputs and never modifies evidence or subtracts cache (0.235666ms)
+✔ recovery: sections and admission run on the real phase entry point without telemetry too (8.500792ms)
+✔ revision: sections and admission run on the real phase entry point without telemetry too (0.845459ms)
+✔ assessment: sections and admission run on the real phase entry point without telemetry too (2.916958ms)
+✔ OpenAICompatibleModel: final SDK wire rejects oversized input before HTTP and does not retry (22.280833ms)
+✔ ResponsesModel: final SDK wire rejects oversized input before HTTP and does not retry (6.041458ms)
+✔ Responses legacy: encrypted continuation is part of admission (5.455458ms)
+✔ Responses stable-prefix-v1: encrypted continuation is part of admission (4.714042ms)
+✔ Responses history-prefix-v1: encrypted continuation is part of admission (4.71625ms)
+✔ final wire accounting includes native tail, tools, instructions and opaque continuation (0.126083ms)
+✔ OpenAICompatibleModel stable-prefix-v1 recovery: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (6.2105ms)
+✔ OpenAICompatibleModel stable-prefix-v1 revision: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (1.20425ms)
+✔ OpenAICompatibleModel stable-prefix-v1 assessment: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (2.799625ms)
+✔ OpenAICompatibleModel history-prefix-v1 recovery: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (2.110292ms)
+✔ OpenAICompatibleModel history-prefix-v1 revision: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (0.941958ms)
+✔ OpenAICompatibleModel history-prefix-v1 assessment: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (2.3065ms)
+✔ ResponsesModel stable-prefix-v1 recovery: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (4.471625ms)
+✔ ResponsesModel stable-prefix-v1 revision: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (0.906792ms)
+✔ ResponsesModel stable-prefix-v1 assessment: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (1.974542ms)
+✔ ResponsesModel history-prefix-v1 recovery: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (1.943708ms)
+✔ ResponsesModel history-prefix-v1 revision: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (0.845084ms)
+✔ ResponsesModel history-prefix-v1 assessment: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (2.185083ms)
+✔ assessment: a successful authorized history read is budgeted on the very next attempt, with its complete receipt (0.612334ms)
+✔ recovery graph repair retains paired sections and performs admission before the correction call (0.209917ms)
+ℹ tests 25
+ℹ suites 0
+ℹ pass 25
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 300.999792

@@ -486,3 +486,77 @@ test("one formal Skill execution is bound and independently verified before the 
   assert.equal(result.toolEvidence.filter(item => item.invokedToolName === f.actions[0]!.name).length, 1);
   assert.equal(events.filter(event => event.type === "runtime.artifact_acceptance.completed").length, 1);
 });
+
+for (const streaming of [true, false]) test(`named Skill -> command -> persisted Result -> history survives restart (streaming=${streaming})`, { timeout: 15000 }, async t => {
+  const { runAgentLoop } = await import("../src/runtime/agent-loop.ts");
+  const { AppDatabase } = await import("../src/storage/database.ts");
+  const { RuntimeActionRepository } = await import("../src/runtime/runtime-action-repository.ts");
+  const { RuntimeResultRepository } = await import("../src/runtime/runtime-result-repository.ts");
+  const { createRuntimeResult } = await import("../src/runtime/runtime-result.ts");
+  const { appendRunEvent } = await import("../src/storage/repositories/run-event-sequencer.ts");
+  const { TEST_MODEL_LIMITS } = await import("./runtime-test-helpers.ts");
+  const f = await setup(t);
+  const path = join(f.root, "history.sqlite");
+  let database = new AppDatabase(path);
+  t.after(() => database.close());
+  await database.prepare("INSERT INTO runs(id,owner_user_id,depth,allow_dangerous_tools,status,input,created_at) VALUES ('run','owner',0,0,'running','Neutral fixture',1)").run();
+  await database.prepare("INSERT INTO plans(id,run_id,version,goal,selected_skill_ids_json,status,created_at,updated_at) VALUES ('plan','run',1,'Neutral fixture','[]','running',1,1)").run();
+  const actions = new RuntimeActionRepository(database);
+  const emit = async (event: any) => {
+    await appendRunEvent(database, "run", { ...event, createdAt: Date.now() });
+    if (["tool.completed", "tool.failed", "tool.rejected"].includes(event.type) && event.data.toolCallId === "named") finishReceipt();
+  };
+  await emit({ type: "plan.step.started", data: { planId: "plan", stepId: "step" } });
+  let finishReceipt!: () => void;
+  const receipt = new Promise<void>(resolve => { finishReceipt = resolve; });
+  let turn = 0;
+  const reply = async (_request: any, sink?: any) => {
+    turn++;
+    const call = turn === 1 ? { id: "load", name: "load_skill", arguments: { name: f.skills[0]!.name } }
+      : turn === 2 ? { id: "named", name: f.actions[0]!.name, arguments: parameters() } : undefined;
+    if (call && sink) {
+      await sink({ type: "tool_call_ready", index: 0, ...call });
+      if (call.id === "named") await receipt;
+    }
+    return { content: call ? "Use the exact fixture input." : "Observed fixture complete.", finishReason: call ? "tool_calls" as const : "stop" as const, toolCalls: call ? [call] : [] };
+  };
+  await runAgentLoop({ runId: "run", input: "Neutral fixture", systemPrompt: "Use fixture", maxSteps: 3,
+    tools: f.registry, grant: f.grant, availableSkills: f.skills, emit,
+    model: { limits: TEST_MODEL_LIMITS, complete: reply, ...(streaming ? { streamComplete: reply } : {}) },
+    actionTracker: { executeToolCall: async (input, operation) => {
+      let resultRef: any;
+      const value = await actions.execute({ runId: "run", planId: "plan", stepId: "step", kind: "tool_call",
+        replayPolicy: input.replaySafe ? "safe" : "unsafe", deadlineMs: 5000,
+        metadata: { toolCallId: input.toolCallId, toolName: input.toolName, modelStep: input.step },
+        prepareResult: async (value, action) => {
+          const result = createRuntimeResult({ kind: "tool", producer: { ...scope, actionId: action.id, toolCallId: input.toolCallId, toolName: input.toolName }, value, publication: { status: "committed" } });
+          resultRef = result.ref; return result;
+        } }, operation);
+      return { value, resultRef };
+    } },
+  });
+  const actionList = await actions.list("run");
+  const namedAction = actionList.find(action => action.metadata.toolCallId === "named");
+  assert.ok(namedAction, JSON.stringify(await database.prepare("SELECT type,payload_json FROM run_events WHERE run_id='run'").all()));
+  const resultId = namedAction.resultRef!;
+  const rows = await database.prepare("SELECT seq,type,payload_json FROM run_events WHERE run_id='run' ORDER BY seq").all() as any[];
+  const outcomeSeq = rows.find(row => row.type === "tool.completed" && JSON.parse(row.payload_json).toolCallId === "named").seq;
+  const checkpointSeq = rows.find(row => row.type === "assistant.committed" && JSON.parse(row.payload_json).toolCalls?.some((call: any) => call.id === "named")).seq;
+  assert.equal(outcomeSeq < checkpointSeq, streaming);
+  database.close(); database = new AppDatabase(path);
+  const reader = new RuntimeResultRepository(database);
+  const input = { resultId, runId: "run", planId: "plan", stepId: "step", actorUserId: "owner", toolCallId: "named" };
+  const exchange = await reader.readHistoryAuthorized(input) as any;
+  assert.deepEqual(exchange.gaps, []);
+  assert.deepEqual(exchange.assistant.toolCall.arguments, parameters());
+  assert.equal(exchange.outcome.toolName, "computer_run_command");
+  assert.equal(exchange.outcome.invokedToolName, f.actions[0]!.name);
+  assert.equal(exchange.execution.toolName, "computer_run_command");
+  assert.equal(exchange.execution.arguments.command, "fixture-node");
+  assert.equal(exchange.execution.arguments.args.includes(JSON.stringify(parameters().request)), true);
+  assert.deepEqual(JSON.parse(JSON.parse(exchange.outcome.result).stdout).domainReceipt.argv.slice(0, 2), ["execute", JSON.stringify(parameters().request)]);
+  assert.equal((await reader.readSourceForViewAuthorized({ ...input, view: "producer_exchange" }))?.ref.resultId, resultId);
+  assert.equal(await reader.readHistoryAuthorized({ ...input, actorUserId: "foreign-owner" }), undefined);
+  assert.equal(await reader.readHistoryAuthorized({ ...input, stepId: "other-leaf" }), undefined);
+  assert.equal((await reader.readHistoryAuthorized({ ...input, toolCallId: undefined }) as any).entries.some((entry: any) => entry.toolCallId === "named"), true);
+});

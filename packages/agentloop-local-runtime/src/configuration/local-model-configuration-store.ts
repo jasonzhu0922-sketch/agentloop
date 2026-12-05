@@ -36,7 +36,10 @@ export interface LocalModelInput {
   readonly thinkingEffort?: "low" | "medium" | "high";
   readonly toolChoiceMode?: "native" | "constrained-as-auto" | "named-as-required";
   readonly runtimeContextPlacement?: "system" | "user-envelope";
+  /** @deprecated Read compatibility for old saved profiles; Runtime owns new configuration. */
+  readonly promptLayout?: "legacy" | "stable-prefix-v1" | "history-prefix-v1";
   readonly reasoningEncryptedContent?: boolean;
+  readonly reasoningHistoryPolicy?: "retain" | "releasable";
   readonly reasoningVisibility?: "visible" | "hidden";
   readonly planningThinkingMode?: "enabled" | "disabled";
   readonly chatTemplateKwargs?: Readonly<Record<string, unknown>>;

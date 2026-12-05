@@ -1,3 +1,5 @@
+import { jsonQueryReadState } from "./json-read-state.ts";
+import { withPromptLayout } from "./prompt-configuration.ts";
 import { runtimeEvidenceRecordsFromToolResult } from "./tool-result-evidence.ts";
 import type { CurrentDecisionView } from "./current-decision-view.ts";
 import { freezeStepReview, executionStallBoundary, reviewDeliveryText, type StepReviewSnapshot } from "./step-lifecycle.ts";
@@ -88,8 +90,11 @@ import { boundedAuthoringContext, parseOutputBudgetState, toolContentBudget, typ
 import { deriveSkillLifecycle, isSkillLifecycleEvent, type SkillIdentity } from "./skill-activation.ts";
 
 export interface AgentLoopOptions {
+  /** Runtime-wide prefix policy for direct loop consumers. */
+  readonly promptLayout?: import("./contracts.ts").PromptLayout;
   readonly runId: string;
   readonly systemPrompt: string;
+  readonly systemPromptSections?: import("./contracts.ts").RuntimePromptSections;
   readonly runtimeContext?: Omit<RuntimeContextSnapshot, "id" | "supersedesId">;
   readonly input: string;
   /** Prior user/assistant turns from the same conversation, newest last. */
@@ -587,6 +592,7 @@ const INTERNAL_EVIDENCE_MARKUP_REPAIR_PROMPT = [
 const DEFAULT_CANDIDATE_REPAIR_ASSESSMENT_LIMIT = 2;
 
 export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoopResult> {
+  options = { ...options, model: withPromptLayout(options.model, options.promptLayout) };
   const model = options.model;
   const workProducts = options.workProductContext === undefined ? undefined : new WorkProductContext(options.runId, options.workProductContext);
   if (workProducts !== undefined && (options.workProductContext?.deliveryTargets?.length ?? 0) > 0) {
@@ -750,7 +756,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   }
   const contextAssembler = new ContextAssembler({
     runId: options.runId,
-    systemPrompt: options.systemPrompt,
+    systemPrompt: options.systemPrompt, systemPromptSections: options.systemPromptSections,
     runtimeContext: options.runtimeContext ?? {
       phase: "execution",
       content: "No additional server runtime state was supplied for this invocation.",
@@ -992,7 +998,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       // A previous leaf's compaction offsets and directives cannot project a
       // later recovery transcript. Start a fresh projection of the durable Run.
       const reportAssembler = latest === undefined ? contextAssembler : new ContextAssembler({
-        runId: options.runId, systemPrompt: options.systemPrompt, runtimeContext: latest.runtimeContext,
+        runId: options.runId, systemPrompt: options.systemPrompt, systemPromptSections: options.systemPromptSections, runtimeContext: latest.runtimeContext,
         model: options.model, policy: options.contextPolicy, emit,
       });
       reportAssembler.setRuntimeDirective([
@@ -1022,7 +1028,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         model: options.model,
         invocation: {
           runId: options.runId,
-          systemPrompt: options.systemPrompt,
+          systemPrompt: options.systemPrompt, systemPromptSections: options.systemPromptSections,
           phase: "execution",
           runtimeContext: assembly.runtimeContext,
           messages: assembly.messages,
@@ -1764,7 +1770,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       }).definitions) !== JSON.stringify(grantedMaterialized.definitions)) assembly = await assembleForModelStep();
       const invocation: ModelInvocation = {
         runId: options.runId,
-        systemPrompt: options.systemPrompt,
+        systemPrompt: options.systemPrompt, systemPromptSections: options.systemPromptSections,
         phase: "execution",
         runtimeContext: assembly.runtimeContext,
         messages: assembly.messages,
@@ -3044,7 +3050,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     // invalid/unmet candidates and model/assessment errors. Control signals,
     // cancellation, permissions and infrastructure ownership loss are not
     // invitations to spend another model turn.
-    if (!(error instanceof AppError) || error instanceof CompletionFailure
+    if (!(error instanceof AppError) || error instanceof CompletionFailure || error.details?.assessmentIncomplete === true
       || typeof error.details?.partialOutput === "string"
       || !["RUN_LIMIT_EXCEEDED", "STEP_NOT_COMPLETED", "MODEL_ERROR", "ASSESSMENT_ERROR"].includes(error.code)) throw error;
     const draft = messages.findLast((message) => message.role === "assistant" && !message.toolCalls?.length)?.content ?? "";
@@ -4623,6 +4629,7 @@ function compactOversizedJsonReadResult(value: Record<string, unknown>): string 
       // value complete.
       complete: hasValue ? !valueOmitted && query.complete === true : query.complete === true,
       sourceComplete: query.complete === true,
+      readState: jsonQueryReadState({ ...query, valueOmitted }),
       value: !valueOmitted ? query.value : undefined,
       values: !valueOmitted ? query.values : undefined,
       valueOmitted: valueOmitted || query.valueOmitted === true ? true : undefined,

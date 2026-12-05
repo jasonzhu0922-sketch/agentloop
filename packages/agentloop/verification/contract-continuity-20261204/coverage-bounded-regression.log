@@ -1,0 +1,13 @@
+EMPTY_UPDATES_60_PERCENT [{"observations":100,"beforeCharacters":326302,"afterCharacters":13531},{"observations":160,"beforeCharacters":546707,"afterCharacters":13532}]
+OBSOLETE_VERSIONS_60_PERCENT [15978,15979]
+✔ 100 to 160 empty-update reads of one immutable selection remain bounded without model summaries (382.345708ms)
+✔ 100 to 160 consumed obsolete file versions stay bounded while unresolved canonical issues survive (176.947833ms)
+✔ a model can revise its interpretation of the same evidence without inventing a new observation (4.654958ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 758.555334

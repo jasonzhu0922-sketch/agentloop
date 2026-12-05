@@ -136,8 +136,9 @@ test("large JSON projections retain complete small query values within one share
     let retainedCharacters = 0;
     for (const [index, query] of projection.queries.entries()) {
       const { value, ...navigation } = queries[index]!;
-      assert.deepEqual({ ...query, value: undefined, valueOmitted: undefined },
-        { ...navigation, value: undefined, valueOmitted: undefined });
+      assert.deepEqual({ ...query, readState: undefined, value: undefined, valueOmitted: undefined },
+        { ...navigation, readState: undefined, value: undefined, valueOmitted: undefined });
+      assert.equal(query.readState.valuesComplete, queries[index]!.found !== false && !query.valueOmitted);
       if (query.valueOmitted) assert.equal(Object.hasOwn(query, "value"), false, "no partial values masquerade as complete");
       else {
         assert.deepEqual(query.value, value);

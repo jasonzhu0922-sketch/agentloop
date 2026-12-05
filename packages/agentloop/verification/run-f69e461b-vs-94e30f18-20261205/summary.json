@@ -1,0 +1,196 @@
+{
+  "f69e461b": {
+    "runId": "f69e461b-e78e-4cf0-b3ca-27f58726ee8f",
+    "status": "completed",
+    "durationMs": 261263,
+    "modelCalls": 15,
+    "stages": {
+      "planning": {
+        "calls": 1,
+        "durationMs": 11343,
+        "inputTokens": 11634,
+        "outputTokens": 1165
+      },
+      "execution": {
+        "calls": 12,
+        "durationMs": 177956,
+        "inputTokens": 874780,
+        "outputTokens": 12979
+      },
+      "compaction": {
+        "calls": 1,
+        "durationMs": 25271,
+        "inputTokens": 35640,
+        "outputTokens": 3390
+      },
+      "assessment": {
+        "calls": 1,
+        "durationMs": 41109,
+        "inputTokens": 66293,
+        "outputTokens": 3929
+      }
+    },
+    "usage": {
+      "inputTokens": 988347,
+      "outputTokens": 21463,
+      "inputTokensNoCache": 585689,
+      "cacheReadInputTokens": 225280
+    },
+    "peakInputTokens": 104972,
+    "operations": {
+      "load_skill": 1,
+      "retrieve-knowledge": 1,
+      "search-metrics": 1,
+      "get-query-context": 1,
+      "computer_read_file": 6,
+      "get-columns": 1,
+      "get-metrics": 1,
+      "execute-inline": 2
+    },
+    "toolCompleted": 14,
+    "toolRejected": 0,
+    "modelRequestFailures": 0,
+    "queries": [
+      {
+        "seq": 388,
+        "atMs": 153346,
+        "rows": [
+          {
+            "contract_count": 31
+          }
+        ],
+        "params": [
+          "2026-01-01",
+          "2026-12-05"
+        ],
+        "sqlSha256": "a1d64a9202477c6af181bc1c5400f38027122c86e2001722960779cd9aea943d",
+        "resultSha256": "b623aadb660b2b9be1daeb3877112cb85cac9edb0577332b113c62780853f735"
+      },
+      {
+        "seq": 424,
+        "atMs": 181000,
+        "rows": [
+          {
+            "contract_count": 31,
+            "max_signed_date_in_scope": "2026-07-17"
+          }
+        ],
+        "params": [
+          "2026-01-01",
+          "2026-12-06"
+        ],
+        "sqlSha256": "6ac8ade498f7c99a245a8ffc5bbc6f3d98dd3d663654df7d7741b3a84622f0bb",
+        "resultSha256": "3e1a3348ef302ba8c3564dc18d1bc384226302b8f583c11fa414f00e167c0ef3"
+      }
+    ],
+    "postFirstResultMs": 107917,
+    "reasoningCharactersExecution": 29450,
+    "reasoningTurnsExecution": 12,
+    "exactRepeatedReadWindows": 0,
+    "skillHashes": [
+      "1f82e00aaec273978da711644a5e7e1f4176792fb53ebbdd11fcdadc55e94a8a"
+    ],
+    "catalogRevisions": [
+      "65cbdd935acea1857ff4a83a64b7a7da5ce0de2cafa53ae4ee195ca56ec362b3"
+    ],
+    "terminalSeq": 472
+  },
+  "94e30f18": {
+    "runId": "94e30f18-07ef-4ec4-9992-ae0e47e81eab",
+    "status": "completed",
+    "durationMs": 35139,
+    "modelCalls": 10,
+    "stages": {
+      "planning": {
+        "calls": 2,
+        "durationMs": 5764,
+        "inputTokens": 24240,
+        "outputTokens": 920
+      },
+      "execution": {
+        "calls": 7,
+        "durationMs": 16429,
+        "inputTokens": 364348,
+        "outputTokens": 2691
+      },
+      "assessment": {
+        "calls": 1,
+        "durationMs": 6720,
+        "inputTokens": 73943,
+        "outputTokens": 1488
+      }
+    },
+    "usage": {
+      "inputTokens": 462531,
+      "outputTokens": 5099,
+      "inputTokensNoCache": 333321,
+      "cacheReadInputTokens": 22272,
+      "cacheWriteInputTokens": 0
+    },
+    "peakInputTokens": 78877,
+    "operations": {
+      "load_skill": 1,
+      "retrieve-knowledge": 1,
+      "get-query-context": 1,
+      "computer_read_file": 4,
+      "execute-inline": 1
+    },
+    "toolCompleted": 8,
+    "toolRejected": 1,
+    "modelRequestFailures": 0,
+    "queries": [
+      {
+        "seq": 231,
+        "atMs": 26570,
+        "rows": [
+          {
+            "contract_count": 31
+          }
+        ],
+        "params": [
+          "2026-01-01",
+          "2026-12-05"
+        ],
+        "sqlSha256": "a1d64a9202477c6af181bc1c5400f38027122c86e2001722960779cd9aea943d",
+        "resultSha256": "41b1ff32971aace02ef63a03545f827674a8b97bf1a2a22f447a94b0394f5c67"
+      }
+    ],
+    "postFirstResultMs": 8569,
+    "reasoningCharactersExecution": 0,
+    "reasoningTurnsExecution": 0,
+    "exactRepeatedReadWindows": 0,
+    "skillHashes": [
+      "1f82e00aaec273978da711644a5e7e1f4176792fb53ebbdd11fcdadc55e94a8a"
+    ],
+    "catalogRevisions": [
+      "65cbdd935acea1857ff4a83a64b7a7da5ce0de2cafa53ae4ee195ca56ec362b3"
+    ],
+    "terminalSeq": 265
+  },
+  "ratios": {
+    "wall": 7.435129058880446,
+    "inputTokens": 2.136823261575981,
+    "outputTokens": 4.209256717003334
+  },
+  "scope": {
+    "kind": "read-only saved Run comparison",
+    "businessDatabaseRequeried": false,
+    "runtimeOrModelConfigurationChanged": false,
+    "kernelSourceChanged": false,
+    "rawEventsLocation": "/private/tmp/run-comparison-f69e461b-94e30f18",
+    "currentModelConfiguration": {
+      "qwen": {
+        "kind": "openai-compatible",
+        "reasoning": "medium",
+        "reasoningVisibility": "hidden"
+      },
+      "ds": {
+        "kind": "alibaba",
+        "reasoning": "none",
+        "reasoningVisibility": "hidden"
+      },
+      "fileMtimeUtc": "2026-12-04T13:57:50.480Z",
+      "limitation": "Current file, not an immutable historical outbound request snapshot; recorded reasoning output is independently verified."
+    }
+  }
+}

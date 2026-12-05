@@ -173,6 +173,7 @@ test("computer_read_file returns structured pointer windows for durable artifact
       summary: { type: "string" },
       value: "agentloop.visibleTableExtraction/v1",
       sourceRange: "/schema",
+      readState: { schema: "agentloop.jsonQueryReadState/v1", valuesComplete: true, hasMore: undefined, sourceComplete: true },
     });
     assert.equal(result.queries[1]?.returned, 1);
     assert.equal(result.queries[1]?.totalItems, 2);

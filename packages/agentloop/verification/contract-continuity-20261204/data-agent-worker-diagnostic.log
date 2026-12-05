@@ -1,0 +1,28 @@
+{"workerExit":null,"signal":"SIGTERM"}
+✖ declared SQL producer preserves observations through named Skill, Python, Results and event rebuild (174.043916ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 619.256917
+
+✖ failing tests:
+
+test at tests/query-observation-integration.test.ts:62:1
+✖ declared SQL producer preserves observations through named Skill, Python, Results and event rebuild (174.043916ms)
+  Error [AppError]: Python worker stopped; execution was not replayed
+      at fail (file:///private/tmp/data-agent-continuity-consumer/src/shared-python.ts:125:23)
+      at ChildProcess.<anonymous> (file:///private/tmp/data-agent-continuity-consumer/src/shared-python.ts:128:48)
+      at Object.onceWrapper (node:events:631:12)
+      at ChildProcess.emit (node:events:521:24)
+      at maybeClose (node:internal/child_process:1108:16)
+      at Socket.<anonymous> (node:internal/child_process:480:11)
+      at Socket.emit (node:events:509:20)
+      at Pipe.<anonymous> (node:net:350:12) {
+    code: 'TOOL_EXECUTION_ERROR',
+    status: 503,
+    details: undefined
+  }

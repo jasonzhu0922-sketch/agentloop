@@ -1,3 +1,4 @@
+import { jsonQueryReadState } from "../runtime/json-read-state.ts";
 import { createTableTools } from "./table-tools.ts";
 import { createHash } from "node:crypto";
 import { badRequest } from "../shared/errors.ts";
@@ -162,7 +163,7 @@ async function readJsonFile(executor: ComputerExecutor, input: FileReadInput) {
   const caveats: string[] = [];
   const queries = (input.queries ?? []).map((query, index) => {
     const result = readJsonPointer(document, query, caveats, index);
-    return { ...result, ...(result.nextOffset === undefined ? {} : { nextRead: typeof result.nextOffset === "number"
+    return { ...result, readState: jsonQueryReadState(result), ...(result.nextOffset === undefined ? {} : { nextRead: typeof result.nextOffset === "number"
       ? fileReadCall(path, sha256, { kind: "json", queries: [{ pointer: query.pointer, itemOffset: result.nextOffset, itemCount: query.limit ?? 50 }] })
       : null }) };
   });
@@ -211,7 +212,7 @@ export function createComputerTools(
       observation: {
         capture: async (context, value) => {
           const input = value as FileReadInput;
-          return { capability: "agentloop.file.read", recipeVersion: "file-read/v1", implementationVersion: "file-read/v1",
+          return { capability: "agentloop.file.read", recipeVersion: "file-read/v1", implementationVersion: "file-read/v2",
             arguments: input, dependencies: await executorForContext(executor, context).captureInputDependencies([input.path]),
             sourceScope: { kind: "authorized_file" } };
         },

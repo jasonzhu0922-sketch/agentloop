@@ -1,0 +1,16 @@
+[
+  {
+    "file": "result-planned-trend.json",
+    "rows": 96,
+    "durationMs": 411,
+    "tableMatchesSavedDataset": true,
+    "chartMatchesSavedDataset": true
+  },
+  {
+    "file": "result-good-trend-2.json",
+    "rows": 96,
+    "durationMs": 393,
+    "tableMatchesSavedDataset": true,
+    "chartMatchesSavedDataset": true
+  }
+]

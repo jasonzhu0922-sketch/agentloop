@@ -1,0 +1,14 @@
+{
+  "observedSchema": "data-agent.run-settings/v2",
+  "savedPromptLayout": "history-prefix-v1",
+  "assessmentMode": "auto_approve",
+  "remainingModelPromptFields": 0,
+  "modelMigrationBackups": 1,
+  "runSettingsMigrationBackups": 1,
+  "serviceRestartInitiatedByThisTask": false,
+  "onlineAdminReadback": {
+    "authenticated": false,
+    "status": 401
+  },
+  "note": "Disk migration completed during work; trigger not independently established. Saved value is not an authenticated live active-state readback."
+}

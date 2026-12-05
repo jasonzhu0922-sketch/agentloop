@@ -1,0 +1,45 @@
+✔ ordinary edits preserve unknown extensions, zero values and omitted defaults (3.387917ms)
+✔ reasoning history capability is an independent managed field and ordinary thinking edits preserve it (1.033542ms)
+✔ saved thinking remains intact until a level is selected, which directly replaces it (0.610083ms)
+✔ selecting service defaults also removes phase and effort overrides (0.50975ms)
+✔ field errors are actionable and extensions cannot overwrite connection or managed fields (0.771208ms)
+✔ SDK options stay in their namespace and readonly forms retain every value (0.5345ms)
+✔ switching services and models retains drafts, and probing never saves (3.094584ms)
+✔ stale saves preserve entered credentials and model edits (1.739125ms)
+✔ acknowledged save immediately drops entered credentials even if catalog refresh fails (1.420166ms)
+✔ host-owned configuration disables editing, test calls and save actions (0.70775ms)
+✔ testing the selected model works while another new model is still incomplete (7.269209ms)
+✔ SiliconFlow thinking edits use its switch and preserve unrelated extensions (0.782833ms)
+✔ platform presets choose the connection driver without changing existing model protocols (0.700541ms)
+✔ new SiliconFlow service exposes a thinking toggle and inherits Chat Completions (0.858791ms)
+✔ proxy negotiates old Host and preserves NDJSON cache zero and unknown (3.303208ms)
+✔ proxy negotiates new Host and preserves NDJSON cache zero and unknown (0.297916ms)
+✔ proxy ingress rejects stale sections before model execution and never rewrites the complete content (0.128167ms)
+✔ a valid request enlarged past 16 MiB only by sections uses the complete legacy representation (35.885125ms)
+✔ stable-prefix-v1: authenticated HTTP Host validates sections before provider execution and returns actual adopted layout and cache usage (36.428459ms)
+✔ history-prefix-v1: authenticated HTTP Host validates sections before provider execution and returns actual adopted layout and cache usage (8.112583ms)
+✔ public model settings execute responses, preserve credentials and survive reopen (228.794ms)
+✔ public model settings execute chat-completions, preserve credentials and survive reopen (148.775333ms)
+✔ serialized settings reject stale edits and a moved endpoint cannot reuse an old key (23.508ms)
+✔ active Run blocks model changes without discarding the saved configuration (69.477042ms)
+✔ injected host models are explicitly read-only rather than silently ignoring saved models (44.491042ms)
+✔ missing vault key never silently generates a new key for existing ciphertext (3.780708ms)
+✔ a model profile awaiting replacement credentials stays visible and cannot be used until repaired (29.1305ms)
+✔ a SQLite write failure keeps the previous catalog and removes only the uncommitted credential (23.451375ms)
+✔ post-commit cleanup failure is reported without restoring a potentially deleted old credential (23.498583ms)
+✔ draft probes reuse the saved credential without persisting edits or changing revision (26.16675ms)
+✔ failed draft probes preserve a bounded provider reason and redact the effective key (26.405333ms)
+✔ native provider kind, standard reasoning and SDK extensions survive persistence and reopening (27.57075ms)
+✔ SiliconFlow preset persists independently of model name and sends its documented thinking switch (28.798833ms)
+✔ a platform preset cannot claim a different SDK driver (24.627042ms)
+✔ stable-prefix-v1 survives configuration persistence, executes both protocols and reopens without changing old defaults (164.111291ms)
+✔ history-prefix-v1 survives configuration persistence, executes both protocols and reopens without changing old defaults (129.960709ms)
+✔ reasoning history capability survives local configuration and reopen without becoming a provider parameter (105.659459ms)
+ℹ tests 37
+ℹ suites 0
+ℹ pass 37
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1484.019958

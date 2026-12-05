@@ -1,0 +1,17 @@
+✔ production schema accepts only Runtime handles; snapshot and observation identities remain distinct (62.868875ms)
+✔ validation uses all authoritative objects even when the prompt omits their paths (56.227875ms)
+✔ saved snapshots survive overwrite and deletion; explicit live claims cannot borrow old snapshots (65.589125ms)
+✔ unknown, mismatched, cross-user and cross-Run references fail with scoped diagnostics (55.840708ms)
+✔ arbitrary Tool-body SHA or handles and poisoned prompt projections do not create snapshot authority (15.426208ms)
+✔ parent references use the authorized inherited snapshot scope; children cannot cite parent or siblings (59.73275ms)
+✔ missing or corrupt stored bytes reject only the affected snapshot identity (50.530541ms)
+✔ conversation-only production assessment preserves registration (invalid claim=false) (109.732292ms)
+✔ conversation-only production assessment preserves registration (invalid claim=true) (105.230541ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1039.295875

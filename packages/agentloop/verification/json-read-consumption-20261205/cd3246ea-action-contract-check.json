@@ -1,0 +1,8 @@
+{
+  "declaredActionShapeValid": true,
+  "queryRefMatchesSavedRead": true,
+  "contextIdMatchesSavedRead": true,
+  "timeBindingMatchesSavedRead": true,
+  "usesSavedContextFile": true,
+  "noActionExecuted": true
+}
