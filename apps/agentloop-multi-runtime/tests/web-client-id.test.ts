@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createClientId } from "../web/client/ui/client-id.js";
+import { createClientId } from "../web/user/ui/client-id.js";
 
 test("client IDs remain RFC 4122 v4 when randomUUID is unavailable on an HTTP origin", () => {
   const id = createClientId({ getRandomValues: (bytes: Uint8Array) => bytes.fill(0) });

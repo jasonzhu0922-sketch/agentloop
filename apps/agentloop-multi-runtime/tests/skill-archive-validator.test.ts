@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import JSZip from "jszip";
-import { validateSkillArchive } from "../web/skill-archive-validator.mjs";
+import { validateSkillArchive } from "../web/server/admin/skill-archive-validator.mjs";
 
 async function archive(entries: Record<string, string>) {
   const zip = new JSZip();

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { createWebServer } from "../web/server.mjs";
-import { mountRuntimeReload } from "../web/pages/cloud-runtime-reload.js";
+import { mountRuntimeReload } from "../web/admin/cloud-runtime-reload.js";
 
 async function until<T>(read: () => Promise<T>, ready: (value: T) => boolean): Promise<T> {
   const end = Date.now() + 5000;

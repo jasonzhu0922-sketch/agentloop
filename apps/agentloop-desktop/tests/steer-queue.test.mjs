@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createSteerDrafts, renderSteerMessages } from '../../agentloop-multi-runtime/web/client/ui/steer-queue.js';
+import { createSteerDrafts, renderSteerMessages } from '../../agentloop-multi-runtime/web/user/ui/steer-queue.js';
 
 test('unknown submission retains immutable identity and original Run across reload and lost response', () => {
   const data = new Map();

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { configurationForApply, mergeEnvLines, providerKeyNames, readEnvValue } from "../web/pages/cloud-model-config.js";
+import { configurationForApply, mergeEnvLines, providerKeyNames, readEnvValue } from "../web/admin/cloud-model-config.js";
 
 test("cloud model configuration exports preserve unrelated env settings and safely round-trip keys", () => {
   const original = ["# deployment keys", "OPENAI_API_KEY='old-key'", "WEB_SEARCH_DISABLED=1", "", "OPENAI_API_KEY='last-value'"];

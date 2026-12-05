@@ -26,20 +26,28 @@ Desktop → @zhujun/agentloop-local-runtime → 本机 Runtime
 ## 代码分层
 
 ```text
-web/client/api/          Router HTTP 与 Assignment SSE
-web/client/state/        会话、模型选择、缓存恢复与运行状态
-web/client/projections/  历史与执行事件投影
-web/client/ui/           Composer、滚动及交互
-web/pages/              工作台、登录与云端配置页面
-src/shared/             Router/Host 中立契约及部署配置
-src/router/api/         身份认证、云端任务、会话与产物 API
-src/router/service/     调度、容量、任务准入和状态观察
-src/router/persistence/ 控制面与不可变历史迁移
-src/router/runtime-control/ Cloud Host HTTP 适配器
-src/runtime-host/       内核装配、任务准入、资源导入与 dispatch ledger
+web/user/                   用户工作台、会话状态、事件投影、运行操作、样式
+web/admin/                  平台管理、云端模型/Skill/MCP 配置页面
+web/shared/                 登录、HTTP 客户端、品牌资源及公共样式
+web/server/admin/           服务端运维代理、开发控制器、Skill 上传校验
+web/server/shared/          静态 URL 兼容映射与安装包下载
+web/server.mjs              Web 服务装配入口
+src/router/api/user/        用户任务、会话、附件、SSE 与 Run 控制接口
+src/router/api/admin/       平台管理 HTTP 接口
+src/router/api/internal/    Host 心跳、模块授权与内部附件接口
+src/router/admin/service/   管理员授权、Release/授权/排空操作
+src/router/composition/     服务身份与绑定 Host 客户端装配
+src/router/service/         调度、容量、任务准入和状态观察
+src/router/persistence/     控制面与不可变历史迁移
+src/router/runtime-control/ Host HTTP 适配器
+src/platform/               模块协议、注册、Release 与公共 Runtime 工厂
+src/runtime-host/           独立执行宿主、资源导入与 dispatch ledger
+src/shared/                 Router/Host wire 契约、配置及基础设施
 ```
 
 Router 与 Host 通过 `src/shared/contracts.ts` 交互，不能互相导入实现。MCP 是 Host-owned 集成：每个 Host 从部署配置加载工具，内核统一执行授权、Evidence、Assessment 与 Outcome。Provider 密钥只提供给 Host。
+
+用户端与管理端的源码及 API 入口已分开，当前仍由同一 Web/Router 进程托管；独立执行隔离由 Runtime Host 部署负责。目录、路由、依赖规则及扩展位置见 [代码结构与职责](CODE-STRUCTURE.md)。
 
 验证入口：
 

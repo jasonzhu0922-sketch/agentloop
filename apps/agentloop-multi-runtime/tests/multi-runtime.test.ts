@@ -36,7 +36,7 @@ import {
 import { assertRuntimeDispatchEnvelope } from "../src/runtime-host/service/runtime-host-service.ts";
 import { assignmentIdFromPath, bindRouterEvents, streamEvents, taskFromRequest, webOriginMatches } from "../src/router/api/router-api.ts";
 import { HttpRuntimeControl } from "../src/router/runtime-control/http-runtime-control.ts";
-import { cancellationTarget, persistedCancellableAssistant } from "../web/client/state/cancellation-target.js";
+import { cancellationTarget, persistedCancellableAssistant } from "../web/user/state/cancellation-target.js";
 import { EventEmitter } from "node:events";
 import { AppDatabase, CanonicalRunStateRepository, createCanonicalRunState, understandTask, type SqlConnection } from "@zhujun/agentloop";
 import { ControlPlaneStore, ConversationDeleteConflictError } from "../src/router/persistence/control-plane-store.ts";
@@ -49,19 +49,19 @@ import { applyVersionedMigrations, SchemaMigrationError, isEpochMillisecondColum
 import { migrateRouterState } from "../src/router/persistence/state-migrations.ts";
 import { migrateRuntimeState } from "../src/runtime-host/persistence/state-migrations.ts";
 import type { RuntimeArtifact, RuntimeControlPort, RuntimeDispatchEnvelope, RuntimeInstance } from "../src/shared/contracts.ts";
-import { hasIncompleteCompletedPlan, liveProgressForEvent, mergeRuntimeEvents, projectAssistantEvent, replayAssistantEvents } from "../web/client/projections/assistant-event-projection.js";
-import { createCoalescedUpdater } from "../web/client/state/live-update-scheduler.js";
-import { persistSessions } from "../web/client/state/session-persistence.js";
+import { hasIncompleteCompletedPlan, liveProgressForEvent, mergeRuntimeEvents, projectAssistantEvent, replayAssistantEvents } from "../web/user/projections/assistant-event-projection.js";
+import { createCoalescedUpdater } from "../web/user/state/live-update-scheduler.js";
+import { persistSessions } from "../web/user/state/session-persistence.js";
 import { renderMarkdown } from "@zhujun/agentloop-artifact-preview";
-import { isNearBottom, nextScrollTop } from "../web/client/ui/scroll-follow.js";
-import { conversationMessagesFromTurns } from "../web/client/projections/conversation-history.js";
-import { conversationRuntimeBinding } from "../web/client/state/conversation-runtime-binding.js";
-import { executionLocationLabel, executionProvenanceParts } from "../web/client/projections/execution-provenance.js";
-import { assistantMessagePresentation, completedArtifactSummary, terminalAwarePlanStepStatus } from "../web/client/presentation/assistant-message-presentation.js";
-import { humanLoopResponseText } from "../web/client/presentation/human-loop-response.js";
-import { isExecutionLogArtifact, isFinalDeliveryArtifact } from "../web/client/presentation/artifact-display.js";
-import { commandToolCallIds, executionActivities } from "../web/client/projections/execution-detail-projection.js";
-import { hasSelectedTextWithin } from "../web/client/ui/message-selection.js";
+import { isNearBottom, nextScrollTop } from "../web/user/ui/scroll-follow.js";
+import { conversationMessagesFromTurns } from "../web/user/projections/conversation-history.js";
+import { conversationRuntimeBinding } from "../web/user/state/conversation-runtime-binding.js";
+import { executionLocationLabel, executionProvenanceParts } from "../web/user/projections/execution-provenance.js";
+import { assistantMessagePresentation, completedArtifactSummary, terminalAwarePlanStepStatus } from "../web/user/presentation/assistant-message-presentation.js";
+import { humanLoopResponseText } from "../web/user/presentation/human-loop-response.js";
+import { isExecutionLogArtifact, isFinalDeliveryArtifact } from "../web/user/presentation/artifact-display.js";
+import { commandToolCallIds, executionActivities } from "../web/user/projections/execution-detail-projection.js";
+import { hasSelectedTextWithin } from "../web/user/ui/message-selection.js";
 import {
   LOCAL_MARKITDOWN_VERSION,
   localRuntimeHostEnvironment,
@@ -801,8 +801,8 @@ test("completed artifact delivery supplies a stable summary when prose is empty"
 
 test("Multi Runtime Web requests and appends conversation pages of 30", async () => {
   const [app, overrides] = await Promise.all([
-    readFile(new URL("../web/client/app.js", import.meta.url), "utf8"),
-    readFile(new URL("../web/styles/runtime-overrides.css", import.meta.url), "utf8"),
+    readFile(new URL("../web/user/app.js", import.meta.url), "utf8"),
+    readFile(new URL("../web/user/styles/runtime-overrides.css", import.meta.url), "utf8"),
   ]);
   assert.match(app, /const CONVERSATION_PAGE_SIZE = 30/);
   assert.match(app, /const conversationState = createConversationState\(CONVERSATION_PAGE_SIZE\)/);
@@ -959,37 +959,35 @@ test("Web runtime config keeps browser API traffic same-origin while the server 
 
 test("Web serves authentication as a dedicated page rather than sidebar controls", async () => {
   const [index, login, loginScript, server] = await Promise.all([
-    readFile(new URL("../web/pages/app.html", import.meta.url), "utf8"),
-    readFile(new URL("../web/pages/login.html", import.meta.url), "utf8"),
-    readFile(new URL("../web/pages/login.js", import.meta.url), "utf8"),
+    readFile(new URL("../web/user/index.html", import.meta.url), "utf8"),
+    readFile(new URL("../web/shared/auth/login.html", import.meta.url), "utf8"),
+    readFile(new URL("../web/shared/auth/login.js", import.meta.url), "utf8"),
     readFile(new URL("../web/server.mjs", import.meta.url), "utf8"),
   ]);
   assert.doesNotMatch(index, /id="auth-form"|id="auth-email"|id="auth-password"/);
   assert.match(login, /id="auth-form"/);
   assert.match(login, /id="auth-mode-toggle"/);
-  assert.match(index, /href="\/styles\/styles\.css"/);
-  assert.match(index, /src="\/client\/app\.js"/);
+  assert.match(index, /href="\/user\/styles\/styles\.css"/);
+  assert.match(index, /src="\/user\/app\.js"/);
   assert.match(loginScript, /location\.replace\(safeNextLocation\(\)\)/);
-  assert.match(server, /decodedPathname === "\/login" \|\| decodedPathname === "\/register"/);
-  assert.match(server, /"pages\/app\.html"/);
-  assert.match(server, /"pages\/login\.html"/);
-  assert.match(server, /decodedPathname === "\/index\.html"/);
-  assert.match(server, /decodedPathname === "\/login\.html"/);
-  assert.match(server, /decodedPathname\.slice\(1\)/);
-  assert.match(server, /file\.startsWith\(`\$\{root\}\$\{sep\}`\)/);
+  assert.equal(staticFilePath("/register"), staticFilePath("/login"));
+  assert.equal(staticFilePath("/pages/app.html"), staticFilePath("/app"));
+  assert.equal(staticFilePath("/pages/login.html"), staticFilePath("/login"));
+  assert.equal(staticFilePath("/index.html"), staticFilePath("/app"));
+  assert.equal(staticFilePath("/server.mjs"), undefined);
   assert.match(server, /pathname === "\/api" \|\| pathname\.startsWith\("\/api\/"\)/);
 });
 
 test("Web static entry aliases resolve after the modular directory migration", () => {
-  assert.equal(staticFilePath("/")?.endsWith("/web/pages/app.html"), true);
-  assert.equal(staticFilePath("/index.html")?.endsWith("/web/pages/app.html"), true);
-  assert.equal(staticFilePath("/app")?.endsWith("/web/pages/app.html"), true);
-  assert.equal(staticFilePath("/login")?.endsWith("/web/pages/login.html"), true);
-  assert.equal(staticFilePath("/login.html")?.endsWith("/web/pages/login.html"), true);
-  assert.equal(staticFilePath("/cloud-models")?.endsWith("/web/pages/cloud-models.html"), true);
-  assert.equal(staticFilePath("/cloud-models/")?.endsWith("/web/pages/cloud-models.html"), true);
-  assert.equal(staticFilePath("/cloud-skills")?.endsWith("/web/pages/cloud-skills.html"), true);
-  assert.equal(staticFilePath("/cloud-skills/")?.endsWith("/web/pages/cloud-skills.html"), true);
+  assert.equal(staticFilePath("/")?.endsWith("/web/user/index.html"), true);
+  assert.equal(staticFilePath("/index.html")?.endsWith("/web/user/index.html"), true);
+  assert.equal(staticFilePath("/app")?.endsWith("/web/user/index.html"), true);
+  assert.equal(staticFilePath("/login")?.endsWith("/web/shared/auth/login.html"), true);
+  assert.equal(staticFilePath("/login.html")?.endsWith("/web/shared/auth/login.html"), true);
+  assert.equal(staticFilePath("/cloud-models")?.endsWith("/web/admin/cloud-models.html"), true);
+  assert.equal(staticFilePath("/cloud-models/")?.endsWith("/web/admin/cloud-models.html"), true);
+  assert.equal(staticFilePath("/cloud-skills")?.endsWith("/web/admin/cloud-skills.html"), true);
+  assert.equal(staticFilePath("/cloud-skills/")?.endsWith("/web/admin/cloud-skills.html"), true);
   assert.equal(staticFilePath("/%2e%2e/package.json"), undefined);
 });
 
@@ -999,17 +997,17 @@ test("Web source disables caching so Router and browser protocol changes deploy 
 });
 
 test("Web leaves conversation classification to the Runtime", async () => {
-  const app = await readFile(new URL("../web/client/app.js", import.meta.url), "utf8");
+  const app = await readFile(new URL("../web/user/app.js", import.meta.url), "utf8");
   assert.doesNotMatch(app, /conversationIntent/);
 });
 
 test("Web uses the shared format-aware preview component instead of text-only artifact output", async () => {
   const [html, app, server, markdownStyles, overrides, overlay, dockerfile] = await Promise.all([
-    readFile(new URL("../web/pages/app.html", import.meta.url), "utf8"),
-    readFile(new URL("../web/client/app.js", import.meta.url), "utf8"),
+    readFile(new URL("../web/user/index.html", import.meta.url), "utf8"),
+    readFile(new URL("../web/user/app.js", import.meta.url), "utf8"),
     readFile(new URL("../web/server.mjs", import.meta.url), "utf8"),
     readFile(new URL("../../../packages/agentloop-artifact-preview/markdown.css", import.meta.url), "utf8"),
-    readFile(new URL("../web/styles/runtime-overrides.css", import.meta.url), "utf8"),
+    readFile(new URL("../web/user/styles/runtime-overrides.css", import.meta.url), "utf8"),
     readFile(new URL("../Dockerfile.runtime-host-overlay", import.meta.url), "utf8"),
     readFile(new URL("../Dockerfile", import.meta.url), "utf8"),
   ]);
@@ -1047,8 +1045,8 @@ test("Runtime Host images build and verify the Plan Template workspace they impo
 
 test("Web follows Desktop process folding and attaches compact artifacts to terminal replies", async () => {
   const [app, html] = await Promise.all([
-    readFile(new URL("../web/client/app.js", import.meta.url), "utf8"),
-    readFile(new URL("../web/pages/app.html", import.meta.url), "utf8"),
+    readFile(new URL("../web/user/app.js", import.meta.url), "utf8"),
+    readFile(new URL("../web/user/index.html", import.meta.url), "utf8"),
   ]);
   assert.match(app, /renderProcess.*from "\.\.\/\.\.\/\.\.\/\.\.\/packages\/agentloop-conversation-ui\/process.js"/);
   assert.match(app, /data-process-toggle/);
@@ -1063,7 +1061,7 @@ test("Web follows Desktop process folding and attaches compact artifacts to term
 });
 
 test("Web keeps an earlier reply's artifact preview selected while a newer turn is active", async () => {
-  const app = await readFile(new URL("../web/client/app.js", import.meta.url), "utf8");
+  const app = await readFile(new URL("../web/user/app.js", import.meta.url), "utf8");
   assert.match(app, /renderArtifacts\(\);/);
   assert.match(app, /function renderArtifacts\(\) \{/);
   assert.match(app, /const previewAssistant = inlineArtifactPreview/);
@@ -1073,7 +1071,7 @@ test("Web keeps an earlier reply's artifact preview selected while a newer turn 
 });
 
 test("Web preserves an active artifact player across conversation re-renders", async () => {
-  const app = await readFile(new URL("../web/client/app.js", import.meta.url), "utf8");
+  const app = await readFile(new URL("../web/user/app.js", import.meta.url), "utf8");
 
   assert.match(app, /updateArtifactPreviewMarkup/);
   assert.match(app, /updateArtifactPreviewMarkup\(previewHost, previewMarkup\)/);
@@ -1173,9 +1171,9 @@ test("Runtime Hosts load strict deployment-owned practice profile catalogs", asy
 
 test("execution details reserve the side panel for observable execution evidence", async () => {
   const [html, app, overrides] = await Promise.all([
-    readFile(new URL("../web/pages/app.html", import.meta.url), "utf8"),
-    readFile(new URL("../web/client/app.js", import.meta.url), "utf8"),
-    readFile(new URL("../web/styles/runtime-overrides.css", import.meta.url), "utf8"),
+    readFile(new URL("../web/user/index.html", import.meta.url), "utf8"),
+    readFile(new URL("../web/user/app.js", import.meta.url), "utf8"),
+    readFile(new URL("../web/user/styles/runtime-overrides.css", import.meta.url), "utf8"),
   ]);
   assert.doesNotMatch(html, /details-reasoning|<h3>模型思考<\/h3>/);
   assert.doesNotMatch(app, /details-reasoning/);
@@ -1232,7 +1230,7 @@ test("execution details preserve loaded Skills and complete command evidence per
 });
 
 test("command detail opens inline through the shared Desktop process", async () => {
-  const app = await readFile(new URL("../web/client/app.js", import.meta.url), "utf8");
+  const app = await readFile(new URL("../web/user/app.js", import.meta.url), "utf8");
   assert.doesNotMatch(app, /command-detail-modal|function openCommandDetail/);
   assert.match(app, /toolEvidence: message.commandEvidence/);
   assert.match(app, /hydrateCommandEvidence\(message/);
@@ -1240,8 +1238,8 @@ test("command detail opens inline through the shared Desktop process", async () 
 
 test("conversation Agent replies select their own Run execution detail", async () => {
   const [app, styles] = await Promise.all([
-    readFile(new URL("../web/client/app.js", import.meta.url), "utf8"),
-    readFile(new URL("../web/styles/runtime-overrides.css", import.meta.url), "utf8"),
+    readFile(new URL("../web/user/app.js", import.meta.url), "utf8"),
+    readFile(new URL("../web/user/styles/runtime-overrides.css", import.meta.url), "utf8"),
   ]);
   assert.match(app, /data-assistant-message/);
   assert.match(app, /function syncConversationMessages\(conversation, messages\)/);
@@ -1253,7 +1251,7 @@ test("conversation Agent replies select their own Run execution detail", async (
 });
 
 test("selecting reply text does not activate the reply card", async () => {
-  const app = await readFile(new URL("../web/client/app.js", import.meta.url), "utf8");
+  const app = await readFile(new URL("../web/user/app.js", import.meta.url), "utf8");
   const card = {};
   const selectedInsideCard = {
     isCollapsed: false,
@@ -1269,7 +1267,7 @@ test("selecting reply text does not activate the reply card", async () => {
 });
 
 test("conversation message copy actions are delegated for every message role", async () => {
-  const app = await readFile(new URL("../web/client/app.js", import.meta.url), "utf8");
+  const app = await readFile(new URL("../web/user/app.js", import.meta.url), "utf8");
   assert.match(app, /\$\("messages"\)\.addEventListener\("click", \(event\) => \{/);
   assert.match(app, /event\.target instanceof Element \? event\.target\.closest\("\[data-copy-message\]"\) : null/);
   assert.match(app, /activeConversation\(\)\?\.messages\?\.find\(\(item\) => item\.id === button\.dataset\.copyMessage\)/);
@@ -1278,11 +1276,11 @@ test("conversation message copy actions are delegated for every message role", a
 
 test("Multi Runtime proxies full tool arguments and command output from the owning Host Run", async () => {
   const [routerHttp, hostHttp, persistentRouter, runtimeHost, app] = await Promise.all([
-    readFile(new URL("../src/router/api/router-api.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/router/api/user/user-routes.ts", import.meta.url), "utf8"),
     readFile(new URL("../src/runtime-host/api/runtime-host-api.ts", import.meta.url), "utf8"),
     readFile(new URL("../src/router/service/router-service.ts", import.meta.url), "utf8"),
     readFile(new URL("../src/runtime-host/service/runtime-host-service.ts", import.meta.url), "utf8"),
-    readFile(new URL("../web/client/app.js", import.meta.url), "utf8"),
+    readFile(new URL("../web/user/app.js", import.meta.url), "utf8"),
   ]);
   for (const source of [routerHttp, hostHttp]) {
     assert.match(source, /commandOutputMatch/);
@@ -1298,8 +1296,8 @@ test("Multi Runtime proxies full tool arguments and command output from the owni
 
 test("live output, thought, and conversation scroll only follow readers who remain near the bottom", async () => {
   const [app, overrides] = await Promise.all([
-    readFile(new URL("../web/client/app.js", import.meta.url), "utf8"),
-    readFile(new URL("../web/styles/runtime-overrides.css", import.meta.url), "utf8"),
+    readFile(new URL("../web/user/app.js", import.meta.url), "utf8"),
+    readFile(new URL("../web/user/styles/runtime-overrides.css", import.meta.url), "utf8"),
   ]);
   assert.equal(isNearBottom({ scrollTop: 168, clientHeight: 200, scrollHeight: 400 }), true);
   assert.equal(isNearBottom({ scrollTop: 80, clientHeight: 200, scrollHeight: 400 }), false);
@@ -1316,8 +1314,8 @@ test("live output, thought, and conversation scroll only follow readers who rema
 
 test("artifact preview pane owns height and overflow instead of fixed-height previews", async () => {
   const [baseStyles, overrides] = await Promise.all([
-    readFile(new URL("../web/styles/styles.css", import.meta.url), "utf8"),
-    readFile(new URL("../web/styles/runtime-overrides.css", import.meta.url), "utf8"),
+    readFile(new URL("../web/user/styles/styles.css", import.meta.url), "utf8"),
+    readFile(new URL("../web/user/styles/runtime-overrides.css", import.meta.url), "utf8"),
   ]);
   assert.match(baseStyles, /\.workspace\{flex:1;min-height:0;display:grid/);
   assert.match(overrides, /\.app-shell\s*\{\s*grid-template-rows:\s*minmax\(0, 1fr\)/);
@@ -1331,9 +1329,9 @@ test("artifact preview pane owns height and overflow instead of fixed-height pre
 
 test("Web projects durable Plan transitions, formats final Markdown, and preserves mixed tool outcomes", async () => {
   const [app, overrides, detailProjection] = await Promise.all([
-    readFile(new URL("../web/client/app.js", import.meta.url), "utf8"),
-    readFile(new URL("../web/styles/runtime-overrides.css", import.meta.url), "utf8"),
-    readFile(new URL("../web/client/projections/execution-detail-projection.js", import.meta.url), "utf8"),
+    readFile(new URL("../web/user/app.js", import.meta.url), "utf8"),
+    readFile(new URL("../web/user/styles/runtime-overrides.css", import.meta.url), "utf8"),
+    readFile(new URL("../web/user/projections/execution-detail-projection.js", import.meta.url), "utf8"),
   ]);
   assert.match(app, /replayPersistedRunEvents/);
   assert.match(app, /\/v1\/assignments\/\$\{encodeURIComponent\(assistant\.assignmentId\)\}\/events\?afterSeq=0/);
@@ -1424,8 +1422,8 @@ test("Web clears answered Human-in-the-Loop requests during persisted event repl
 
 test("Web uses Desktop inline HIL with explicit answers and preserves the same request form", async () => {
   const [app, html] = await Promise.all([
-    readFile(new URL("../web/client/app.js", import.meta.url), "utf8"),
-    readFile(new URL("../web/pages/app.html", import.meta.url), "utf8"),
+    readFile(new URL("../web/user/app.js", import.meta.url), "utf8"),
+    readFile(new URL("../web/user/index.html", import.meta.url), "utf8"),
   ]);
   assert.doesNotMatch(html, /id="human-loop-panel"/);
   assert.match(app, /renderInlineHumanLoop\(message.humanLoop\)/);
@@ -1458,7 +1456,7 @@ test("Web renders resolved Human-in-the-Loop values with the labels the user sel
   assert.equal(humanLoopResponseText(confirmation, true), "同意降级完成");
   assert.equal(humanLoopResponseText(confirmation, { accepted: false }), "不同意降级");
 
-  const app = await readFile(new URL("../web/client/app.js", import.meta.url), "utf8");
+  const app = await readFile(new URL("../web/user/app.js", import.meta.url), "utf8");
   assert.match(app, /const responseLabel = entry\.request\?\.responseSchema\?\.type === "form" \? "已填写" : "已选择";/);
   assert.match(app, /<summary><span>\$\{responseLabel\}<\/span><strong>\$\{escapeHtml\(responseText\)\}<\/strong><\/summary>/);
   assert.doesNotMatch(app, /<summary>已回答：\$\{escapeHtml\(entry\.request\?\.title/);
@@ -1671,7 +1669,7 @@ test("Web batches high-frequency event rendering and persistence but flushes a t
 });
 
 test("Web tracks active Runs by conversation instead of imposing one global Run lock", async () => {
-  const app = await readFile(new URL("../web/client/app.js", import.meta.url), "utf8");
+  const app = await readFile(new URL("../web/user/app.js", import.meta.url), "utf8");
   assert.match(app, /const runState = createRunState\(\)/);
   assert.match(app, /runState\.activeByConversation\.has\(conversation\.id\)/);
   assert.match(app, /runState\.activeByConversation\.get\(conversation\.id\)/);
@@ -1709,8 +1707,8 @@ test("Web does not expose a stop control for a terminal message while browser de
 
 test("Web persists question and terminal-response timing for the conversation stream", async () => {
   const [app, overrides] = await Promise.all([
-    readFile(new URL("../web/client/app.js", import.meta.url), "utf8"),
-    readFile(new URL("../web/styles/runtime-overrides.css", import.meta.url), "utf8"),
+    readFile(new URL("../web/user/app.js", import.meta.url), "utf8"),
+    readFile(new URL("../web/user/styles/runtime-overrides.css", import.meta.url), "utf8"),
   ]);
   assert.match(app, /const submittedAt = Date\.now\(\)/);
   assert.match(app, /createdAt: submittedAt/);

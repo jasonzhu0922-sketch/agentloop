@@ -367,7 +367,7 @@ test('scroll follow and composer shortcuts match Multi Runtime boundaries', () =
 test('pure presentation snapshots remain exactly aligned with Multi Runtime, not its transport', async () => {
   for (const file of ['presentation/assistant-message-presentation.js', 'projections/assistant-event-projection.js', 'projections/execution-detail-projection.js', 'ui/scroll-follow.js', 'ui/composer-input.js', 'ui/message-selection.js', 'ui/steer-queue.js']) {
     const copied = await readFile(new URL(`../web/reference/${file}`, import.meta.url), 'utf8');
-    const original = await readFile(new URL(`../../agentloop-multi-runtime/web/client/${file}`, import.meta.url), 'utf8');
+    const original = await readFile(new URL(`../../agentloop-multi-runtime/web/user/${file}`, import.meta.url), 'utf8');
     assert.equal(copied.slice(copied.indexOf('\n') + 1), original, file);
   }
 });

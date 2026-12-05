@@ -7,8 +7,8 @@ import { RouterService } from "../src/router/service/router-service.ts";
 import { startAssignmentReconciler } from "../src/router/service/assignment-reconciler.ts";
 import { createRouterHttpServer } from "../src/router/api/router-api.ts";
 import { IdentityService } from "../src/router/identity/service.ts";
-import { observeAssignment } from "../web/client/api/assignment-stream.js";
-import { projectAssistantEvent } from "../web/client/projections/assistant-event-projection.js";
+import { observeAssignment } from "../web/user/api/assignment-stream.js";
+import { projectAssistantEvent } from "../web/user/projections/assistant-event-projection.js";
 
 test("HTTP Router latest-event recovery returns one event without reading the full event ledger", async () => {
   const database = new AppDatabase(":memory:"); const store = new ControlPlaneStore(database);

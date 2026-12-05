@@ -4,11 +4,11 @@ import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 import { renderProcess, visibleToolCalls } from '../../../packages/agentloop-conversation-ui/process.js';
 import { renderHumanLoop as renderInlineHumanLoop } from '../../../packages/agentloop-conversation-ui/human-loop.js';
-import { liveProgressForEvent, replayAssistantEvents } from '../web/client/projections/assistant-event-projection.js';
-import { assistantMessagePresentation, completedArtifactSummary } from '../web/client/presentation/assistant-message-presentation.js';
-import { isExecutionLogArtifact, isFinalDeliveryArtifact, artifactVerificationLabel } from '../web/client/presentation/artifact-display.js';
+import { liveProgressForEvent, replayAssistantEvents } from '../web/user/projections/assistant-event-projection.js';
+import { assistantMessagePresentation, completedArtifactSummary } from '../web/user/presentation/assistant-message-presentation.js';
+import { isExecutionLogArtifact, isFinalDeliveryArtifact, artifactVerificationLabel } from '../web/user/presentation/artifact-display.js';
 
-const source = await readFile(new URL('../web/client/app.js', import.meta.url), 'utf8');
+const source = await readFile(new URL('../web/user/app.js', import.meta.url), 'utf8');
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 const code = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 const view = runInNewContext(`${code('function planStepLabel(', 'function formatDuration(ms)')}

@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm';
 
 for (const [name, file, end, key] of [
   ['Desktop', new URL('../web/app.js', import.meta.url), "element('logout').onclick", 'agentloop.desktop.theme.v1'],
-  ['Multi Runtime', new URL('../../agentloop-multi-runtime/web/client/app.js', import.meta.url), '$("new-chat").addEventListener', 'agentloop.multi-runtime.theme.v1'],
+  ['Multi Runtime', new URL('../../agentloop-multi-runtime/web/user/app.js', import.meta.url), '$("new-chat").addEventListener', 'agentloop.multi-runtime.theme.v1'],
 ]) {
   test(`${name} cycles three themes and restores the chosen theme`, () => {
     const source = readFileSync(file, 'utf8');

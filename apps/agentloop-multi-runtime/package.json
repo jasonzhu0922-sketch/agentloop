@@ -38,6 +38,7 @@
     "test:full": "node --test --test-isolation=process tests/*.test.ts tests/*.test.mjs",
     "typecheck": "tsc -p tsconfig.json",
     "test:conversation": "node --test --test-isolation=process tests/desktop-conversation-alignment.test.mjs tests/assignment-stream.test.ts tests/partial-result-projection.test.ts",
-    "test:web-smoke": "node --test tests/cloud-web-smoke.test.mjs"
+    "test:web-smoke": "node --test tests/cloud-web-smoke.test.mjs",
+    "test:structure": "node --test tests/audience-boundaries.test.ts"
   }
 }

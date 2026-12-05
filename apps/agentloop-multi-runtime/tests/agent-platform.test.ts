@@ -90,7 +90,7 @@ test("unknown dispatch is retried with original instance and key after lease exp
 
 test("administrator grant and drain operations are authorized, audited, and survive bootstrap", async () => {
   const f = await fixture();
-  const { platformAdminRequest } = await import("../src/platform/admin-api.ts");
+  const { platformAdminRequest } = await import("../src/router/admin/service/platform-admin-service.ts");
   const principal = { tenantId: "tenant", userId: "user", email: "fixture@example.test" };
   try {
     await assert.rejects(platformAdminRequest(f.registry, principal, [], "POST", "/v1/platform/admin/disable", { agentId: "report" }), /platform_admin_required/);

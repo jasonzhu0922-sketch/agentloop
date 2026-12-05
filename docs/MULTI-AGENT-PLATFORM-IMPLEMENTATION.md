@@ -117,3 +117,21 @@ P0 完成；P1/P2 通用平台主要源码及合成协议链路已实现；P3 Re
 - 既有 headless 工作台浏览器 smoke 已适配 Agent 列表与 task/v3，1/1 通过，覆盖上传、提交、终态渲染及移动溢出检查；这里的 Router 响应为合成 mock，不冒充实际业务运行。
 - 真实本地 Router/Host 工作台的浏览器 E2E 正在核对，首轮定位器命中折叠过程中的文件名导致等待超时，尚不能称业务界面验收完成。
 - 两个独立 Runtime 的完整容器业务网络/模型/Connector 流程、真实供应商与企业接口、生产发布均未执行。没有推送或合并 main。
+
+## 用户端/管理端/内部接口职责整理（2026-12-05）
+
+用户指出代码结构不清晰。本轮在同一 multi-runtime 应用中完成源码与接口职责分离：
+
+- 前端改为 `web/user`、`web/admin`、`web/shared`；Node 运维代理与静态服务移至 `web/server/admin`、`web/server/shared`。用户专属状态、投影和样式归 user；登录、HTTP 客户端与品牌资源归 shared。
+- Router HTTP 拆为 `api/user`、`api/admin`、`api/internal` 与 `api/shared`；入口只做登录、认证、受众分发和错误响应。已认证用户上下文与 Host 服务上下文有不同类型。管理员用例移出平台中立目录到 `router/admin/service`。
+- `router/composition/runtime-services.ts` 统一服务身份与原 Assignment 绑定的 Host 客户端，消除运行控制/产物归档的重复装配。
+- `router-api.ts` 保留原导出；旧页面/静态 URL 使用单一兼容映射。部署脚本的模型配置 helper 路径、Desktop 对照引用、应用测试同步更新。Node 服务源码不再经静态服务开放。
+- 新增 `CODE-STRUCTURE.md` 说明归属与依赖规则；没有新建另一套账号/执行内核。源码分层完成不代表管理端已独立部署：当前仍共用 Web/Router，原 operator 和平台管理员权限尚未合并。
+
+验证：根 `npm run build`、Multi Runtime typecheck 通过；平台/权限/HTTP/SSE/独立进程/代理 21/21，通过包库存与开发控制器单独复测 5/5，客户端投影 20/20、Desktop 229/229。新增 3 个结构回归覆盖跨受众凭据拒绝和管理越权无副作用、前端依赖方向、旧 URL 及服务文件不可访问。
+
+完整应用回归最终 296 tests：263 pass、32 fail、1 skipped；相对重构前日志无新增失败名称。开发态 Skill 测试在全量中有 ENOTEMPTY 清理竞态，单独 3/3 通过；其余既有失败保留，不声称全量通过。首次重构后有一处仍断言旧资源 URL 的测试失败，已改为验证新源码入口和真实兼容映射，相关 3 项复测通过。
+
+一次性 QA 服务以当前代码启动，三个独立 Host，真实 Chrome 登录、Report/HR Agent 会话切换、正式 DOCX 内容预览、管理页、390px 工作台无溢出均验证通过，pageErrors=[]。Report/HR 并行经过同一 Router，Report DOCX 下载 41966 bytes（ZIP 头验证）、预览 200；HR 本轮仅合成对话。所有模型/企业数据均为合成。首轮移动端定位器要求折叠侧栏中的 select 可见导致超时，按实际折叠行为改为 attached 并保留溢出断言，复测通过。
+
+有界结果和截图见 `docs/verification/multi-agent-platform-20261205/structure-validation.json`、`workbench-report.png`、`report-preview.png`、`platform-admin.png`、`workbench-mobile.png`。本轮没有改 Kernel 实现、任务协议、数据表或生产服务；原 P3/P4/P6 未验证项继续保留。

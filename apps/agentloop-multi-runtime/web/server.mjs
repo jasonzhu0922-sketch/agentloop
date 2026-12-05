@@ -1,12 +1,14 @@
+import { staticFilePath } from "./server/shared/static-files.mjs";
+export { staticFilePath } from "./server/shared/static-files.mjs";
 import { createReadStream } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { serveInstaller } from "./installer-downloads.mjs";
-import { proxyRuntimeControl } from "./runtime-control-proxy.mjs";
-import { createDevRuntimeControl } from "./dev-runtime-control.mjs";
+import { serveInstaller } from "./server/shared/installer-downloads.mjs";
+import { proxyRuntimeControl } from "./server/admin/runtime-control-proxy.mjs";
+import { createDevRuntimeControl } from "./server/admin/dev-runtime-control.mjs";
 
 const root = resolve(fileURLToPath(new URL(".", import.meta.url)));
 const sharedPreview = fileURLToPath(new URL("../../../packages/agentloop-artifact-preview/dist/index.js", import.meta.url));
@@ -28,21 +30,6 @@ export function runtimeConfigScript(apiUrl, runtimeControl = {}) {
   return `globalThis.AGENTLOOP_ROUTER_URL = "/api";\nglobalThis.AGENTLOOP_ROUTER_PUBLIC_URL = ${JSON.stringify(String(apiUrl).trim())};\nglobalThis.AGENTLOOP_RUNTIME_CONTROL_DEV_MODE = ${runtimeControl.devMode === true ? "true" : "false"};\nglobalThis.AGENTLOOP_RUNTIME_CONTROL_DEV_TOKEN = ${JSON.stringify(runtimeControl.devToken ?? "")};\n`;
 }
 
-export function staticFilePath(pathname) {
-  const decodedPathname = decodeURIComponent(pathname);
-  const requested = decodedPathname === "/favicon.ico"
-    ? "assets/xuanwu-mascot-icon.png"
-    : decodedPathname === "/" || decodedPathname === "/index.html" || decodedPathname === "/app"
-    ? "pages/app.html"
-    : (decodedPathname === "/login" || decodedPathname === "/register" || decodedPathname === "/login.html"
-      ? "pages/login.html"
-        : decodedPathname === "/platform-admin" ? "pages/platform-admin.html"
-        : decodedPathname === "/cloud-models" || decodedPathname === "/cloud-models/" ? "pages/cloud-models.html"
-        : decodedPathname === "/cloud-skills" || decodedPathname === "/cloud-skills/" ? "pages/cloud-skills.html"
-          : decodedPathname === "/cloud-mcp" || decodedPathname === "/cloud-mcp/" ? "pages/cloud-mcp.html" : decodedPathname.slice(1));
-  const file = resolve(root, requested);
-  return file === root || file.startsWith(`${root}${sep}`) ? file : undefined;
-}
 
 export function createWebServer({ desktopUpdateDirectory = process.env.DESKTOP_UPDATE_DIR,
   runtimeControlSocket = process.env.RUNTIME_CONTROL_SOCKET,
@@ -57,7 +44,7 @@ export function createWebServer({ desktopUpdateDirectory = process.env.DESKTOP_U
     ? createDevRuntimeControl({ root: runtimeControlDevRoot, skillsRoot: runtimeControlDevSkillsRoot, token: runtimeControlDevToken, configurationPath: runtimeControlDevConfiguration, environmentPath: runtimeControlDevEnvironment, mcpConfigurationPath: runtimeControlDevMcpConfiguration })
     : undefined;
   return createServer(async (request, response) => {
-    // This is the local control-plane UI.  Its browser state and Router
+    // User and admin UI are composed here. Their browser state and Router
     // protocol evolve together, so a cached app.js can otherwise keep an old
     // SSE/recovery implementation alive after the Router has been restarted.
     response.setHeader("cache-control", "no-store");

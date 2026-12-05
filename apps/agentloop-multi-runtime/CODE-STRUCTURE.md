@@ -1,0 +1,49 @@
+# Multi Runtime 代码结构与职责
+
+本应用是多 Agent 平台的产品宿主。用户工作台、平台管理和内部服务使用独立源码入口，共用账号与平台状态；每个业务 Agent 在独立 Runtime Host 中执行，复用 AgentLoop 内核。
+
+## 入口与归属
+
+| 范围 | 前端源码 | 后端入口 | 主要职责 |
+| --- | --- | --- | --- |
+| 用户端 | `web/user/index.html`、`web/user/app.js` | `src/router/api/user/user-routes.ts` | 明确选择 Agent、会话、上传、运行控制、SSE、产物预览与下载 |
+| 平台管理 | `web/admin/platform-admin.html/js` | `src/router/api/admin/admin-routes.ts`、`src/router/admin/service/platform-admin-service.ts` | 授权、Release 激活/回退、禁用、排空、审计 |
+| 原有运维配置 | `web/admin/cloud-*.html/js/css` | `web/server/admin/` → 固定运维 socket | 云端模型、Skill、MCP 配置；保留原有 operator 认证 |
+| Host 内部服务 | 无浏览器页面 | `src/router/api/internal/host-routes.ts` | 服务身份校验、心跳、实时模块权限、绑定附件读取 |
+| 公共能力 | `web/shared/` | `src/router/api/shared/`、`src/shared/` | 登录、HTTP 传输、静态资源、响应/SSE 工具及 wire 契约 |
+| 执行宿主 | 无独立业务前端 | `src/runtime-host/main.ts` → `src/platform/runtime-factory.ts` | 单 Agent/Release 装配、Kernel 执行、恢复、产物、dispatch ledger |
+
+`src/router/api/server.ts` 只负责 HTTP 服务、公开登录入口、认证、受众分发和统一错误响应。`router-api.ts` 保留原导出路径供嵌入调用方使用；具体路由不再写回该文件。
+
+`src/router/main.ts` 是部署装配入口；`composition/runtime-services.ts` 统一创建使用服务凭据和原 Assignment 绑定的 Host 客户端，供运行控制和产物归档共同使用。
+
+## 依赖规则
+
+- `web/user` 与 `web/admin` 可以使用 `web/shared`，不能导入对方的页面或状态。导航链接不构成模块依赖。
+- `web/shared` 不能依赖用户端、管理端或服务端模块。`web/server` 是 Node 服务代码，不作为静态资源提供。
+- 用户和管理路由接收已认证的 `Principal`；内部路由只接收服务调用上下文。身份和权限必须来自可信认证，不能由请求主体声明。
+- 管理服务依赖平台注册领域，平台注册领域不反向依赖管理 HTTP 或页面。共享账号仍由独立 account-service 提供。
+- 调度和注册不包含 Report/HR 判断分支。私有业务包通过 AgentModule 协议提供 Prompt、Skill、规划、工具和授权适配。
+- Router 保留 Assignment、版本和执行绑定；Kernel Run 保留执行权威。浏览器当前 Agent 选择不能覆盖已有 Run 的绑定。
+
+当前代码分层不意味着管理端已经是独立部署的服务。用户端和管理端仍由同一 Web 进程提供静态页面，三类 API 仍由同一 Router 托管。平台管理员名单与原 operator 认证也尚未统一；本次保留两者原有授权边界。
+
+## URL 与数据兼容
+
+工作台 `/`、`/app`，登录 `/login`、`/register`，管理 `/platform-admin`（另有 `/admin` 别名）和 `/cloud-*` 地址保留。新页面引用 `/user/`、`/admin/`、`/shared/` 资源。
+
+原 `/client/*`、`/pages/*`、`/styles/*`、`/assets/*` 通过 `web/server/shared/static-files.mjs` 映射到唯一源码，供旧书签和缓存模块使用，不保留两份实现。Node 服务模块和目录外路径不对浏览器开放。
+
+本轮整理不改变任务/dispatch schema、数据库、历史数据、Kernel Prompt 布局、默认策略或持久运行绑定。
+
+## 后续代码放哪里
+
+| 新增内容 | 位置 |
+| --- | --- |
+| 用户运行交互 | `web/user/ui`、`state`、`projections`、`presentation`；API 放 `router/api/user` |
+| 管理页面与管理动作 | `web/admin`；HTTP 放 `router/api/admin`，用例放 `router/admin/service` |
+| Host 服务调用 | `router/api/internal`；服务凭据装配放 `router/composition` |
+| 新 Agent 业务 | 外部私有模块 + 注册/Release/部署配置，参考 `examples/platform-third-module` |
+| 跨宿主执行能力 | 优先复用 Kernel 公共 API；必要改动须按根 AGENTS.md 验证消费路径 |
+
+结构与权限回归：`npm run test:structure --workspace agentloop-multi-runtime`。测试覆盖跨受众凭据拒绝、管理越权无副作用、前端依赖方向、旧静态 URL 与服务源码不可访问。应用完整回归另见 README；结构测试不代替业务验收。

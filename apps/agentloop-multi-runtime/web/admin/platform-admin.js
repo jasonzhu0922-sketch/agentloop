@@ -1,9 +1,11 @@
+import { createRouterClient } from "../shared/api/router-client.js";
 const $ = id => document.getElementById(id);
 const api = globalThis.AGENTLOOP_ROUTER_URL || "/api";
 const token = () => sessionStorage.getItem("agentloop.multi-runtime.auth-token.v1");
+const client = createRouterClient({ baseUrl: api, tokenProvider: token });
 let snapshot;
 async function call(path, body) {
-  const response = await fetch(`${api}/v1/platform/admin${path}`, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${token() || ""}`, "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  const response = await client.request(`/v1/platform/admin${path}`, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${token() || ""}`, "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
   const result = await response.json(); if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`); return result;
 }
 function options(id, rows, label) {

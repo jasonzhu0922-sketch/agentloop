@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
-import { createModelCatalog } from "../web/client/state/model-catalog.js";
+import { createModelCatalog } from "../web/user/state/model-catalog.js";
 
 test("execution context changes invalidate selections immediately and discard late catalog responses", async () => {
   const cloud = { key: "user:cloud", local: false };

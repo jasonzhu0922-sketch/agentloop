@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createRunState, releaseTerminalRun } from "../web/client/state/run-state.js";
+import { createRunState, releaseTerminalRun } from "../web/user/state/run-state.js";
 
 test("run state isolates active execution coordination from conversation indexing", () => {
   const state = createRunState();

@@ -1,6 +1,6 @@
-import type { AgentRegistry } from "./registry.ts";
-import { PlatformError, type AgentGrant } from "./contracts.ts";
-import type { Principal } from "../router/identity/service.ts";
+import type { AgentRegistry } from "../../../platform/registry.ts";
+import { PlatformError } from "../../../platform/contracts.ts";
+import type { Principal } from "../../identity/service.ts";
 
 /** Account service establishes identity. Deployment assigns administrators; the request never assigns roles. */
 export async function platformAdminRequest(registry: AgentRegistry, principal: Principal, administrators: readonly { tenantId: string; userId: string }[], method: string | undefined, path: string, body?: unknown, canActivate?: (agentId: string, releaseId: string) => Promise<boolean>): Promise<unknown> {
@@ -17,7 +17,7 @@ export async function platformAdminRequest(registry: AgentRegistry, principal: P
   if (method === "POST" && path === "/v1/platform/admin/activate") {
     only(["agentId", "releaseId"]);
     const agentId = text("agentId"), releaseId = text("releaseId");
-    const deployments = await registry.list<import("./contracts.ts").AgentDeployment>("deployment");
+    const deployments = await registry.list<import("../../../platform/contracts.ts").AgentDeployment>("deployment");
     if (!deployments.some(d => d.agentId === agentId && d.releaseId === releaseId)) throw new PlatformError("release_has_no_deployment");
     if (!canActivate || !await canActivate(agentId, releaseId)) throw new PlatformError("release_has_no_ready_deployment");
     await registry.activate(agentId, releaseId, actor); return { activated: true };

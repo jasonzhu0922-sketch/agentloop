@@ -3,7 +3,7 @@ import { copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFil
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { validateSkillArchive } from "./skill-archive-validator.mjs";
-import { mergeEnvLines } from "./pages/cloud-model-config.js";
+import { mergeEnvLines } from "../../admin/cloud-model-config.js";
 
 const SKILL_ARCHIVE_LIMITS = Object.freeze({
   maxArchiveBytes: 90 * 1024 * 1024,

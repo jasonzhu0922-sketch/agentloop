@@ -74,8 +74,8 @@ test('cloud Host rejects bypass attempts carrying a retired execution target or 
 });
 
 test('Web exposes cloud controls only and does not inject a loopback Agent endpoint', async () => {
-  const html = await readFile(new URL('../web/pages/app.html', import.meta.url), 'utf8');
-  const source = await readFile(new URL('../web/client/app.js', import.meta.url), 'utf8');
+  const html = await readFile(new URL('../web/user/index.html', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../web/user/app.js', import.meta.url), 'utf8');
   assert.doesNotMatch(html, /enable-local-runtime|agent-settings-modal|use-local-runtime|\/downloads\/local-agent/);
   assert.doesNotMatch(source, /localAgentFetch|strict-local-runs|createLocalAgentClient|localSessionToken/);
   assert.doesNotMatch(runtimeConfigScript('http://router'), /LOCAL_AGENT/);

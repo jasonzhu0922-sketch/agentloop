@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { modelSelectionStatus } from "../web/client/ui/model-selection-status.js";
+import { modelSelectionStatus } from "../web/user/ui/model-selection-status.js";
 
 test("composer selection, rather than the first model catalog item, owns the model status", () => {
   const models = [

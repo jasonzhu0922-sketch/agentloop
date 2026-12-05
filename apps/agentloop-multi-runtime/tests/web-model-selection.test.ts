@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
-import { createModelSelection } from "../web/client/state/model-selection.js";
-import { createModelCatalog } from "../web/client/state/model-catalog.js";
-import { conversationMessagesFromTurns } from "../web/client/projections/conversation-history.js";
-import { persistSessions } from "../web/client/state/session-persistence.js";
+import { createModelSelection } from "../web/user/state/model-selection.js";
+import { createModelCatalog } from "../web/user/state/model-catalog.js";
+import { conversationMessagesFromTurns } from "../web/user/projections/conversation-history.js";
+import { persistSessions } from "../web/user/state/session-persistence.js";
 
 const cloud = { key: "user:cloud", local: false };
 const local = { key: "user:device", local: true };
@@ -92,7 +92,7 @@ test("requested selection survives history projection and browser recovery indep
 });
 
 test("page wiring restores history after hydration and resets a new chat with a cached catalog", async () => {
-  const app = await readFile(new URL("../web/client/app.js", import.meta.url), "utf8");
+  const app = await readFile(new URL("../web/user/app.js", import.meta.url), "utf8");
   let active = { id: "a", messages: [] as Array<{ id: string; role: string; requestedModelKey?: string }> };
   let context = cloud;
   const select = { value: "", innerHTML: "", disabled: false };
