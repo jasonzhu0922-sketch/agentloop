@@ -5,9 +5,11 @@ const $ = id => document.getElementById(id);
 export function createUsersController(context) {
   let selected, offset = 0, pageSize = 20, sequence = 0, hasMore = false;
   const { api, perform, confirm, notify, getSnapshot } = context;
+  const administratorPage = location.pathname === "/admin/administrators";
+  const role = administratorPage ? "administrator" : "platform";
   const summaryMetrics = summary => metrics([["全部账号", summary?.total, "统一账号服务", "users"], ["正常账号", summary?.enabled, "可登录平台的账号", "shield", "green"], ["已停用", summary?.disabled, "停止登录与后续授权", "users", "amber"], ["有效会话", summary?.activeSessions, "未过期的登录会话", "clock", "purple"]]);
   function view(summary) {
-    return `<div id="user-metrics">${summaryMetrics(summary)}</div>
+    return `${administratorPage ? '<div class="note">后台管理员由受信任的部署配置授予，普通用户不能在页面中提权。账号凭据共用统一账号服务，管理权限独立检查。</div>' : ""}<div id="user-metrics">${summaryMetrics(summary)}</div>
       <section class="card"><div class="toolbar"><form id="search-form">${search("query", "搜索邮箱或姓名")}<select id="user-state" aria-label="账号状态"><option value="all">全部状态</option><option value="enabled">正常账号</option><option value="disabled">已停用账号</option></select><button type="submit">查询</button></form><span class="muted small">账号资料由统一账号服务管理</span></div>
       ${table(["用户", "账号角色", "状态", "有效会话", "创建时间", "操作"], '<tr><td colspan="6"><div class="loading"><span class="spinner"></span><p>正在读取账号…</p></div></td></tr>', "users")}
       <div class="pagination"><span id="user-range">正在加载</span><div class="pagination-actions"><span class="pagination-label">每页</span><select id="page-size" aria-label="每页条数"><option>20</option><option>50</option><option>100</option></select><button id="previous" type="button">上一页</button><span id="page-number" class="page-number">1</span><button id="next" type="button">下一页</button></div></div></section>`;
@@ -30,7 +32,7 @@ export function createUsersController(context) {
   }
   async function load() {
     const requestSequence = ++sequence;
-    const data = await api(`/users?query=${encodeURIComponent($("query").value)}&state=${$("user-state").value}&limit=${pageSize}&offset=${offset}`);
+    const data = await api(`/users?query=${encodeURIComponent($("query").value)}&state=${$("user-state").value}&role=${role}&limit=${pageSize}&offset=${offset}`);
     if (requestSequence !== sequence || !$("users")) return;
     context.userRows = data.users; hasMore = data.hasMore;
     $("users").innerHTML = data.users.length ? data.users.map(user => `<tr data-user-id="${e(user.userId)}"><td><div class="person-cell"><span class="avatar">${e((user.displayName || user.email).slice(0, 1).toUpperCase())}</span><div><strong>${e(user.displayName || user.email.split("@")[0])}</strong><small>${e(user.email)}</small></div></div></td><td>${user.platformAdministrator ? badge("平台管理员", "purple") : badge("普通用户", "blue")}</td><td>${user.enabled ? badge("正常", "green") : badge("已停用", "neutral")}</td><td>${user.activeSessionCount}<small>个有效登录</small></td><td>${dateTime(user.createdAt)}</td><td class="actions"><button class="link-button" data-user-action="edit" data-id="${e(user.userId)}">资料与授权</button><button class="link-button" data-user-action="sessions" data-id="${e(user.userId)}">退出会话</button><button class="link-button ${user.enabled ? "text-danger" : ""}" data-user-action="toggle" data-id="${e(user.userId)}" ${user.platformAdministrator ? 'disabled title="受保护的平台管理员"' : ""}>${user.enabled ? "停用账号" : "恢复账号"}</button></td></tr>`).join("") : `<tr><td colspan="6">${empty("没有找到匹配的账号", "尝试更换搜索关键词或账号状态。", "users")}</td></tr>`;
@@ -69,6 +71,7 @@ export function createUsersController(context) {
       } });
     };
     if (!dialog.open) dialog.showModal();
+    if (user.platformAdministrator) dialog.querySelector('[data-user-tab="access"]').hidden = true;
     await perform(loadUserAudit, undefined, "user-error");
   }
   async function loadUserAudit() {

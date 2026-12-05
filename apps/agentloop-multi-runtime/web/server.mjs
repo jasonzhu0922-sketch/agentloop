@@ -32,6 +32,7 @@ export function runtimeConfigScript(apiUrl, runtimeControl = {}) {
 
 
 export function createWebServer({ routerUpstreamUrl = routerUrl, desktopUpdateDirectory = process.env.DESKTOP_UPDATE_DIR,
+  platformModelCatalog = process.env.PLATFORM_MODEL_CATALOG_ENABLED === "1",
   runtimeControlSocket = process.env.RUNTIME_CONTROL_SOCKET,
   runtimeControlDevMode = process.env.RUNTIME_CONTROL_DEV_MODE === "1",
   runtimeControlDevRoot = process.env.RUNTIME_CONTROL_DEV_ROOT ?? "./data/local/cloud-skills",
@@ -49,6 +50,13 @@ export function createWebServer({ routerUpstreamUrl = routerUrl, desktopUpdateDi
     // SSE/recovery implementation alive after the Router has been restarted.
     response.setHeader("cache-control", "no-store");
     const pathname = new URL(request.url ?? "/", "http://web.local").pathname;
+    if (platformModelCatalog && ["/cloud-models", "/cloud-models/"].includes(pathname)) {
+      response.writeHead(302, { location: "/admin/models" }); response.end(); return;
+    }
+    if (platformModelCatalog && pathname === "/api/operations/model-configuration") {
+      response.writeHead(409, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error: "platform_model_catalog_managed", managementUrl: "/admin/models" })); return;
+    }
     if (pathname === "/api/operations/runtime-reload" || pathname === "/api/operations/model-configuration" || pathname === "/api/operations/mcp-configuration" || pathname === "/api/operations/skill-configuration") {
       const operationPath = pathname.slice("/api/operations".length);
       if (devRuntimeControl) await devRuntimeControl.handle(request, response, operationPath);

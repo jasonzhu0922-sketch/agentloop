@@ -1,0 +1,11 @@
+✔ account authority and Router admin support users without exposing credentials; disable/revoke persist and deny subsequent access (417.753208ms)
+✔ admin user browser creates, searches, edits, grants, disables and re-enables through real Router and account service (3200.375792ms)
+✔ model console follows the model-centric editor through real account/Router persistence and blocks obsolete local writes (1383.786292ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 5433.594958

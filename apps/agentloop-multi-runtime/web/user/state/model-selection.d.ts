@@ -18,7 +18,7 @@ export function createModelSelection(input?: {
   resolve(input: {
     readonly conversation?: ModelSelectionConversation;
     readonly context: ModelCatalogContext;
-    readonly models: readonly { readonly key: string }[];
+    readonly models: readonly { readonly key: string; readonly isDefault?: boolean }[];
     readonly loading: boolean;
   }): string;
 };

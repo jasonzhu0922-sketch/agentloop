@@ -239,6 +239,8 @@ export interface RuntimeRunEvent {
 export interface RuntimeModelSummary {
   readonly key: string;
   readonly displayName: string;
+  /** Optional catalog default; older Hosts retain first-model selection compatibility. */
+  readonly isDefault?: boolean;
   readonly supportsRuntimePromptLayout?: boolean;
   readonly supportedPromptLayouts?: readonly ("legacy" | "stable-prefix-v1" | "history-prefix-v1")[];
 }

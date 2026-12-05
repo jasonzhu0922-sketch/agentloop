@@ -58,6 +58,8 @@ if (providerEnvFileSetting !== undefined && !existsSync(providerEnvFile)) {
 const providerEnvFiles = existsSync(providerEnvFile) ? [providerEnvFile] : [];
 const localEnvFiles = existsSync(join(appRoot, ".env")) ? [join(appRoot, ".env")] : [];
 const providerEnvironment = existsSync(providerEnvFile) ? parseEnv(readFileSync(providerEnvFile, "utf8")) : {};
+const modelCredentialKeys = Object.values(JSON.parse(readFileSync(providerConfigPath, "utf8")).providers ?? {})
+  .flatMap(provider => typeof provider.apiKeyEnv === "string" ? [provider.apiKeyEnv] : []);
 const runtimeStateBackend = process.env.AGENTLOOP_RUNTIME_STATE_BACKEND
   ?? providerEnvironment.AGENTLOOP_RUNTIME_STATE_BACKEND
   ?? "redis";
@@ -187,6 +189,7 @@ children.push(start("web", "web/server.mjs", {
   HOST: routerHost,
   WEB_PORT: String(webPort),
   ROUTER_URL: publicRouterUrl,
+  PLATFORM_MODEL_CATALOG_ENABLED: process.env.PLATFORM_MODEL_CATALOG_ENABLED ?? providerEnvironment.PLATFORM_MODEL_CATALOG_ENABLED ?? "0",
   LLM_PROVIDER_CONFIG_PATH: providerConfigPath,
   MCP_SERVERS_CONFIG_PATH: mcpConfigurationPath,
   RUNTIME_CONTROL_DEV_MODE: process.env.RUNTIME_CONTROL_DEV_MODE ?? "1",
@@ -211,7 +214,7 @@ process.on("SIGTERM", () => shutdown("SIGTERM"));
 
 function start(label, entrypoint, environment, envFiles = []) {
   const childEnvironment = localServiceEnvironment(label === "router" ? "router" : label === "web" ? "web" : "host", environment,
-    envFiles.map(file => readFileSync(file, "utf8")));
+    envFiles.map(file => readFileSync(file, "utf8")), { modelCredentialKeys });
   const child = spawn(process.execPath, [entrypoint], {
     cwd: appRoot,
     env: childEnvironment,

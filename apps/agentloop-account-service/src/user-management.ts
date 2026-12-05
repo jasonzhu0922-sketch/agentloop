@@ -32,15 +32,17 @@ export class AccountUserManagement {
     if (!row || Number(row.enabled) !== 1) throw new IdentityError(403, "account_disabled_or_unknown");
   }
 
-  async summary() {
+  async summary(audience?: { administratorIds: readonly string[]; role: "platform" | "administrator" }) {
+    const filter = audienceFilter(audience, "u.id");
     const row = await this.database.prepare(`SELECT COUNT(*) AS total,
       COALESCE(SUM(CASE WHEN COALESCE(s.enabled, 1) = 1 THEN 1 ELSE 0 END), 0) AS enabled
-      FROM mr_identity_users u LEFT JOIN ac_user_states s ON s.user_id = u.id`).get<{ total: number; enabled: number }>();
-    const sessions = await this.database.prepare("SELECT COUNT(*) AS count FROM mr_identity_sessions WHERE expires_at > ?").get<{ count: number }>(Date.now());
+      FROM mr_identity_users u LEFT JOIN ac_user_states s ON s.user_id = u.id WHERE ${filter.sql}`).get<{ total: number; enabled: number }>(...filter.params);
+    const sessions = await this.database.prepare(`SELECT COUNT(*) AS count FROM mr_identity_sessions u WHERE expires_at > ? AND ${audienceFilter(audience, "u.user_id").sql}`).get<{ count: number }>(Date.now(), ...filter.params);
     return { total: Number(row?.total ?? 0), enabled: Number(row?.enabled ?? 0), disabled: Number(row?.total ?? 0) - Number(row?.enabled ?? 0), activeSessions: Number(sessions?.count ?? 0) };
   }
 
-  async list(query: string, limit: number, offset: number, state = "all") {
+  async list(query: string, limit: number, offset: number, state = "all", audience?: { administratorIds: readonly string[]; role: "platform" | "administrator" }) {
+    const filter = audienceFilter(audience, "u.id");
     if (!["all", "enabled", "disabled"].includes(state)) throw new IdentityError(400, "invalid_user_query");
     if (query.length > 254 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100 || !Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) throw new IdentityError(400, "invalid_user_query");
     const rows = await this.database.prepare(`SELECT u.id, u.email, u.created_at, p.display_name, m.tenant_id,
@@ -50,9 +52,10 @@ export class AccountUserManagement {
       LEFT JOIN mr_identity_profiles p ON p.user_id = u.id LEFT JOIN ac_user_states s ON s.user_id = u.id
       WHERE (LOWER(u.email) LIKE ? OR LOWER(COALESCE(p.display_name, '')) LIKE ?)
       AND (? = 'all' OR COALESCE(s.enabled, 1) = ?)
+      AND ${filter.sql}
       ORDER BY u.created_at DESC, u.id, m.tenant_id LIMIT ? OFFSET ?`).all<{
         id: string; email: string; created_at: number; display_name: string | null; tenant_id: string; enabled: number; session_count: number;
-      }>(Date.now(), `%${query.trim().toLowerCase()}%`, `%${query.trim().toLowerCase()}%`, state, state === "disabled" ? 0 : 1, limit + 1, offset);
+      }>(Date.now(), `%${query.trim().toLowerCase()}%`, `%${query.trim().toLowerCase()}%`, state, state === "disabled" ? 0 : 1, ...filter.params, limit + 1, offset);
     return { users: rows.slice(0, limit).map(row => ({ userId: row.id, tenantId: row.tenant_id, email: row.email,
       displayName: row.display_name ?? "", createdAt: Number(row.created_at), enabled: Number(row.enabled) === 1, activeSessionCount: Number(row.session_count) })),
       hasMore: rows.length > limit, ...(rows.length > limit ? { nextOffset: offset + limit } : {}) };
@@ -115,4 +118,10 @@ export class AccountUserManagement {
     await this.database.prepare("INSERT INTO ac_user_audit(id, actor_user_id, actor_tenant_id, target_user_id, action, created_at) VALUES (?, ?, ?, ?, ?, ?)")
       .run(randomUUID(), actor.userId, actor.tenantId, userId, action, Date.now());
   }
+}
+
+function audienceFilter(audience: { administratorIds: readonly string[]; role: "platform" | "administrator" } | undefined, column: string) {
+  if (!audience) return { sql: "1=1", params: [] as string[] };
+  if (!audience.administratorIds.length) return { sql: audience.role === "administrator" ? "1=0" : "1=1", params: [] as string[] };
+  return { sql: `${column} ${audience.role === "platform" ? "NOT IN" : "IN"} (${audience.administratorIds.map(() => "?").join(",")})`, params: [...audience.administratorIds] };
 }

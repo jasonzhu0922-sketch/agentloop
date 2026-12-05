@@ -1,7 +1,9 @@
 import { escape as e, icon, badge, statusBadge, dateTime, empty, mono, effectiveRuntimes, actionName, normalizeAudit } from "./console-ui.js";
 export const pages = {
   overview: { title: "平台概览", eyebrow: "OVERVIEW", description: "掌握 Agent 服务、运行容量与平台访问情况。", icon: "grid", url: "/platform-admin" },
-  users: { title: "用户管理", eyebrow: "IDENTITY & ACCESS", description: "管理统一账号、登录安全和用户的 Agent 访问权限。", icon: "users", url: "/admin/users" },
+  users: { title: "平台用户", eyebrow: "IDENTITY & ACCESS", description: "管理使用 Agent 的业务用户、登录安全与访问授权。", icon: "users", url: "/admin/users" },
+  administrators: { title: "管理员账号", eyebrow: "ADMINISTRATORS", description: "独立查看后台管理员身份与登录安全，不与业务用户混列。", icon: "shield", url: "/admin/administrators" },
+  models: { title: "模型管理", eyebrow: "MODELS & PROVIDERS", description: "管理平台模型与供应商配置，按版本向 Runtime 提供执行策略。", icon: "grid", url: "/admin/models" },
   agents: { title: "Agent 管理", eyebrow: "AGENT WORKSPACE", description: "查看已注册的业务 Agent 与当前服务版本。", icon: "agent", url: "/admin/agents" },
   releases: { title: "Release 管理", eyebrow: "RELEASES", description: "核对不可变版本依赖，为新会话切换服务版本。", icon: "box", url: "/admin/releases" },
   runtimes: { title: "Runtime 实例", eyebrow: "INFRASTRUCTURE", description: "观察真实心跳、执行容量与实例调度状态。", icon: "server", url: "/admin/runtimes" },

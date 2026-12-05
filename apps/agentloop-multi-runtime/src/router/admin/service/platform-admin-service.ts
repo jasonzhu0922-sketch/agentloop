@@ -3,11 +3,18 @@ import { PlatformError } from "../../../platform/contracts.ts";
 import type { Principal } from "../../identity/service.ts";
 import type { AccountUserAdministrationPort } from "../ports/user-directory.ts";
 import type { PlatformOperationsPort } from "../ports/operations.ts";
+import type { ModelCatalogService } from "../../models/model-catalog-service.ts";
 
 /** Account service establishes identity. Deployment assigns administrators; the request never assigns roles. */
-export async function platformAdminRequest(registry: AgentRegistry, principal: Principal, administrators: readonly { tenantId: string; userId: string }[], method: string | undefined, path: string, body?: unknown, canActivate?: (agentId: string, releaseId: string) => Promise<boolean>, accounts?: { client: AccountUserAdministrationPort; authorization?: string }, operations?: () => Promise<PlatformOperationsPort>): Promise<unknown> {
+export async function platformAdminRequest(registry: AgentRegistry, principal: Principal, administrators: readonly { tenantId: string; userId: string }[], method: string | undefined, path: string, body?: unknown, canActivate?: (agentId: string, releaseId: string) => Promise<boolean>, accounts?: { client: AccountUserAdministrationPort; authorization?: string }, operations?: () => Promise<PlatformOperationsPort>, models?: Pick<ModelCatalogService, "adminSnapshot" | "save">): Promise<unknown> {
   if (!administrators.some(actor => actor.tenantId === principal.tenantId && actor.userId === principal.userId)) throw new PlatformError("platform_admin_required", 403);
   const pathname = new URL(path, "http://platform.local").pathname;
+  if (pathname === "/v1/platform/admin/models") {
+    if (!models) throw new PlatformError("model_catalog_not_configured", 503);
+    if (method === "GET") return models.adminSnapshot();
+    if (method === "POST") return models.save(body, `${principal.tenantId}/${principal.userId}`);
+    throw new PlatformError("method_not_allowed", 405);
+  }
   if (pathname === "/v1/platform/admin/users" || pathname.startsWith("/v1/platform/admin/users/")) {
     if (!accounts) throw new PlatformError("account_administration_unavailable", 503);
     return accounts.client.request(method, path, body, accounts.authorization);

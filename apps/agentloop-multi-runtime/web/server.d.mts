@@ -3,6 +3,7 @@ export function runtimeConfigScript(apiUrl: string, runtimeControl?: { devMode?:
 export function staticFilePath(pathname: string): string | undefined;
 export function createWebServer(options?: {
   routerUpstreamUrl?: string; desktopUpdateDirectory?: string;
+  platformModelCatalog?: boolean;
   runtimeControlSocket?: string;
   runtimeControlDevMode?: boolean;
   runtimeControlDevRoot?: string;

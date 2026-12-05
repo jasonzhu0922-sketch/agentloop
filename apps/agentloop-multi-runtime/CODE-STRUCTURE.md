@@ -8,8 +8,9 @@
 | --- | --- | --- | --- |
 | 用户端 | `web/user/index.html`、`web/user/app.js` | `src/router/api/user/user-routes.ts` | 明确选择 Agent、会话、上传、运行控制、SSE、产物预览与下载 |
 | 平台管理 | `web/admin/console.js`、`console-views.js`、`console-ui.js`、`console.css` | `src/router/api/admin/admin-routes.ts`、`src/router/admin/service/platform-admin-service.ts` | 授权、Release 激活/回退、禁用、排空、审计 |
-| 用户管理 | `web/admin/console-users.js`（用户抽屉与表格） | `router/admin/service` → `admin/ports/user-directory.ts` → `admin/infrastructure/account-user-client.ts` → account-service | 统一账号查询、创建、姓名、启停、会话撤销及账号审计；Agent 授权归平台注册 |
-| 原有运维配置 | `web/admin/cloud-*.html/js/css` | `web/server/admin/` → 固定运维 socket | 云端模型、Skill、MCP 配置；保留原有 operator 认证 |
+| 平台用户与管理员账号 | `web/admin/console-users.js`（用户抽屉与表格） | `router/admin/service` → `admin/ports/user-directory.ts` → `admin/infrastructure/account-user-client.ts` → account-service | 账号共用 account-service，按可信管理员名单在 SQL 分页前分开查询/统计；普通用户创建、启停、会话撤销与 Agent 授权独立于管理员权限配置 |
+| 平台模型 | `web/admin/console-models.js` | `router/admin/service` → `router/models/model-catalog-service.ts` | 模型编辑、版本 CAS、加密密钥、服务身份下发；Host 通过 `runtime-host/service/router-model-catalog.ts` 消费 |
+| 原有运维配置 | `web/admin/cloud-*.html/js/css` | `web/server/admin/` → 固定运维 socket | Skill/MCP 及旧文件模型配置的 operator 认证；统一模型目录启用时旧模型页跳转新后台，旧文件写入拒绝 |
 | Host 内部服务 | 无浏览器页面 | `src/router/api/internal/host-routes.ts` | 服务身份校验、心跳、实时模块权限、绑定附件读取 |
 | 公共能力 | `web/shared/` | `src/router/api/shared/`、`src/shared/` | 登录、HTTP 传输、静态资源、响应/SSE 工具及 wire 契约 |
 | 执行宿主 | 无独立业务前端 | `src/runtime-host/main.ts` → `src/platform/runtime-factory.ts` | 单 Agent/Release 装配、Kernel 执行、恢复、产物、dispatch ledger |
@@ -51,7 +52,15 @@
 
 ## 管理控制台与助手工作区
 
-- 管理入口 `/platform-admin`（概览）、`/admin/users`、`/admin/agents`、`/admin/releases`、`/admin/runtimes`、`/admin/access`、`/admin/audit` 共用 console 外壳。用户端不包含管理入口。原 platform-admin/users 资源 URL 仅作为兼容入口导入 console。
+- 管理入口 `/platform-admin`（概览）、`/admin/users`、`/admin/administrators`、`/admin/models`、`/admin/agents`、`/admin/releases`、`/admin/runtimes`、`/admin/access`、`/admin/audit` 共用 console 外壳。用户端不包含管理入口。原 platform-admin/users 资源 URL 仅作为兼容入口导入 console。
 - `console.js` 负责后台装配、HTTP、身份、错误、弹窗和页面动作；`console-views.js` 负责受转义的数据视图；`console-users.js` 负责分页、状态筛选、用户抽屉及账号操作；`console-ui.js` 提供纯显示函数。用户端不导入这些模块。
 - 后台运行容量从 `ControlPlaneStore.adminOperations()` 投影，与调度使用同一进程心跳；过期心跳显示离线，未知容量不伪造为零。账号统计与状态筛选由统一账号服务提供。
 - `web/user/ui/agent-picker.js` 仅接收后端授权目录，不知道业务工具或 Release。单助手显示安静的工作区标识，多助手提供搜索选择面板和移动入口；切换保留各助手草稿、会话与产物归属。空授权禁用提交，不提供客户端绕过。
+
+## 模型配置的权威与版本
+
+`PLATFORM_MODEL_CATALOG_ENABLED=1` 后，平台 SQL 的不可变模型目录版本是模型配置来源。Router 初次从部署文件导入，后续文件修改不覆盖 SQL。页面沿用 Data Agent 的模型列表/表单交互，字段定义复用 Kernel 公共模型编辑 schema；没有引入 Data Agent 私有实现或实际配置。
+
+`model-catalog-service.ts` 负责目录校验、CAS、当前密钥引用及审计；`router-model-catalog.ts` 负责服务身份读取、原生 Registry 适配和 Run 首次模型调用的持久版本记录。既有 Registry 仍执行模型请求，未实现第二套模型适配器。Prompt 布局保持 Runtime 所有，不作为模型编辑字段。
+
+新 Host 只拿到其注册 Release 所固定目录版本和模型白名单需要的凭据。`agentloop.hostModelConfiguration/v1` 是独立的新 wire 协议；现有目录摘要仅增加可选 `isDefault`，旧 Host 仍保持原选择行为。生产部署应通过 TLS 或受信任私网保护内部链路，Router 密钥文件单独挂载，禁止提供给 Host。局部关闭中央开关只适用于仍有旧部署配置的兼容环境；固定中央版本的业务 Release 不能假装回退为其他配置。

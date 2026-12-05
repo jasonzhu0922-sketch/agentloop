@@ -191,3 +191,35 @@ P0 完成；P1/P2 通用平台主要源码及合成协议链路已实现；P3 Re
 本机原验证栈无活跃/未知任务后重载 Account Service、Router/Web 和两个通用 Host；真实 PG 后台概览、两实例就绪心跳、账号统计、用户列表和业务目录真实空态由 Chrome 检查，pageErrors=[]，不保存真实用户截图。当前账号只有通用助手，多 HR/Report 界面证据来自合成授权目录，不冒充业务模块实际部署。未执行真实模型/企业任务，原业务迁移剩余验收继续保留。
 
 源码职责见 `apps/agentloop-multi-runtime/CODE-STRUCTURE.md`。合成界面截图与有界结果位于 `docs/verification/multi-agent-platform-20261205/console-redesign/`。审计目前为每来源最近 100 条，未实现无限历史导出；原云端模型/Skill/MCP 运维页保留原 operator 凭据边界。本轮完成源码和本机验证，不能称生产部署或整个平台业务验收完成。
+
+## 平台模型管理与账号受众划分（2026-12-05）
+
+按用户要求参考 Data Agent 当前 `web/settings.js`、`src/model-settings.ts` 和模型管理测试的交互流程，重建通用平台模型页；未修改 Data Agent，未复制其业务实现、真实配置或密钥。新入口 `/admin/models`：默认卡片、可搜索模型列表、新建/编辑弹窗、接入服务/协议/Base URL/API Key、温度/思考强度、上下文/输出预算、SDK 扩展参数及思考展示、设为默认、删除、密钥轮换。字段复用 Kernel `MODEL_CONFIGURATION_EDITOR_SCHEMA`；`promptLayout` 仍由 Runtime 配置，不能在模型页改动。旧模型 API/适配器和 Kernel 源码未改。
+
+账号沿用统一 account-service，但 `/admin/users` 只展示平台业务用户，`/admin/administrators` 展示可信部署配置中的后台管理员。SQL 在分页/统计前按受信名单过滤，查询参数不能授予管理员权限；旧无 role 请求保留合并列表兼容。管理员页不提供 Agent 授权页签或创建/提权入口。独立管理员角色的增删仍通过受信部署配置完成，尚无细粒度管理 RBAC。
+
+### 配置、凭据与消费路径
+
+- `PLATFORM_MODEL_CATALOG_ENABLED=1` 是显式部署开关，Router/Host/Web 需一致。空目录首次从现有部署文件导入；后续 SQL 目录为权威，不从文件自动覆盖。已启用本机验证环境，导入既有 1 个供应商、2 个模型；没有更改上游模型参数或发起真实模型任务。
+- 平台 SQL 复用 `mr_platform_records` 保存不可变 `agentloop.modelCatalog/v1`、当前头、密钥密文及无密钥审计。AES-256-GCM 密钥为独立 32 字节 0600 文件；不存 SQL、不交给 Host/Web。SQL 备份和密钥需分别保管且都可恢复；目录已存在时密钥丢失会拒绝启动，不生成新密钥伪装恢复成功。
+- 管理保存使用 expectedRevision CAS；PG 事务锁防止多个 Router 并发覆写。修改连接/执行参数生成新的模型标识；展示名称/默认设置不修改执行身份，旧目录可读。删除只影响新目录，保留旧版本。新业务 Release 可选固定 `modelCatalogRevision`（启用中央目录的业务 Host 必须提供），并按部署 modelKeys 白名单下发。
+- 新独立协议 `agentloop.hostModelConfiguration/v1` 经服务身份及部署绑定校验下发，仅包含注册实例需要的配置/凭据。既有 Host/任务 wire 未添加必填项；公开模型摘要新增可选 `isDefault`，无该字段仍走旧选择规则。初次选择尊重平台默认，历史/用户明确模型选择优先。
+- Host 继续使用 Kernel 原生 `LlmProviderRegistry`，保留两协议、预算估算、请求诊断、streamComplete、时限与 reasoning continuation。每次模型调用重新解析当前密钥；同配置版本保留 Registry，不因轮换丢失 Responses 内存 continuation。业务 Release 固定配置版本；legacy general 按 Run 首次模型调用写入持久目录版本，重启加载原记录。
+- 密钥轮换沿服务身份引用影响旧版本后续调用；连接/执行配置版本不可变。页面/公开目录不回传密钥。启动器开启中央目录时剥离 Host/Web 的部署模型密钥环境变量，保留 Connector 独立依赖；生产应由 Router 私有 secret mount 管理，内部链路需 TLS 或受信任私网。
+- 统一开关启用后 `/cloud-models` 跳转新后台，旧文件模型写入接口返回 409，避免两个配置权威；关闭时原运维 operator 入口仍兼容。Skill/MCP 运维权限未改。
+
+### 实际验证与证据
+
+- 根 `npm run build` 完整通过；multi-runtime、account-service typecheck 通过。
+- 模型分发/加密/CAS/重启与 Prompt 实际请求、Kernel 两种前缀、HTTP 代理和后台浏览器集中 51 项：50 pass、1 个专用 PG 测试在该命令跳过（下文补跑）。测试覆盖 Chat `messages/tools`、Responses `instructions/input` 高优先级尾部、stale sections 拒绝、旧 Run 保留版本、密钥轮换和 Host 代理流式消费（当前目录删除模型后旧 Run 仍使用原模型），使用真实本机 HTTP 的合成供应商，无真实供应商计费或企业连接。
+- 平台/独立进程/受众/模型/后台浏览器聚焦 32 项：31 pass，1 个需 PG 环境的测试在该命令下跳过；专用 `_test` PG 库补跑模型并发 CAS、加密历史重开与账号 v1/v2/v3 迁移，8/8，通过后自建模型 schema 和账号测试表均清理。未读取业务数据。
+- 应用既有契约 11+5+2 全通过；本机环境/默认模型补充回归 11/11；Desktop 构建完成后运行 229/229。最终浏览器 3/3，包含平台用户/管理员分页与全后台导航、模型表单完整增删改/默认/轮换、历史版本、390px 无溢出及 pageErrors=[]。
+- 首次普通沙箱不能监听本机端口（EPERM），在许可环境重跑通过。初次增强前缀测试的 fixture 未声明固定 system sections，断言错误；补齐类型化 fixture 后两协议验证通过，没有修改 Kernel 或降低断言。
+- 本机重载账号服务及双通用 Host 后，内部模型配置接口 200/v1/2 models/1 credential，普通用户登录和公开模型目录 200/2 models；真实工作台初始选择匹配平台默认，普通用户模型管理返回 403，pageErrors=[]，密钥文件为 0600。管理员私有凭据文件登录返回 401 invalid_credentials，因此未重置其当前密码，真实本机管理员页面登录未验收；完整管理交互证据来自隔离账号服务及合成管理员，不能混淆。
+- 合成截图与日志：`docs/verification/multi-agent-platform-20261205/model-management/`。不保存真实账号列表、口令、token 或模型密钥。
+
+### 发布、排空、回退与剩余边界
+
+发布先备份 SQL 和独立密钥，准备绑定目录 revision/modelKeys 的新 Release，启动匹配 Host 并确认注册/心跳，再激活新 Release。旧实例排空后仍保留历史 Run/HIL/恢复与归档服务。回退激活原 Release/目录/兼容 Host，只改变新会话；密钥仍取当前值，权限仍实时校验。不要修改旧目录或静默迁移活跃 Run。若退出统一目录兼容模式，应先排空中央目录 Run并提供匹配的旧部署配置；不能只关开关宣称旧 Run 已迁移。
+
+本轮不把整个多 Agent 平台标为完工：legacy general 的目录绑定时点是首次模型调用，尚未上移到 Router 接单/dispatch 原子窗口；尚无凭据单独撤销/供应商连通性检测或模型调用指标面板；历史配置与密钥引用当前保留不做 GC。真实企业 Report/HR 容器并行、旧版本完整依赖制品、业务资源隔离、真实模型及生产发布等前文未验收项继续保留。未再次执行全量 Multi Runtime，前文既有失败不视为已解决。本轮只完成源码、本机/合成消费路径验证和本地提交，不推送、不发布。

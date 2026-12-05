@@ -4,6 +4,10 @@ import type { RuntimeDispatchEnvelope } from "../../../shared/contracts.ts";
 
 export async function handleHostRoutes(context: HostRouterHttpContext): Promise<void> {
   const { request, response, url, router, options } = context;
+  if (request.method === "POST" && url.pathname === "/v1/internal/model-configuration") {
+    if (!options.modelConfiguration) return json(response, 503, { error: "model_catalog_not_configured" });
+    return json(response, 200, await options.modelConfiguration(await readJson(request), request.headers.authorization));
+  }
   if (request.method === "POST" && url.pathname === "/v1/internal/module-access") {
     if (!options.moduleAccess) return json(response, 503, { error: "module_access_unavailable" });
     return json(response, 200, await options.moduleAccess(await readJson(request), request.headers.authorization));

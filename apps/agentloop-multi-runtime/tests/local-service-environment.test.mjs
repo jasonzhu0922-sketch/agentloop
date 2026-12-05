@@ -16,3 +16,13 @@ test("local Hosts and Web never inherit account administration or Router PG cred
   assert.equal(router.AGENTLOOP_ROUTER_STATE_DATABASE_URL, "postgres://synthetic");
   assert.equal(localServiceEnvironment("router", {}, contents).MODEL_SETTING, "last");
 });
+
+test("central model catalog keeps bootstrap provider credentials on Router only", () => {
+  const environment = { PLATFORM_MODEL_CATALOG_ENABLED: "1", FIXTURE_MODEL_KEY: "synthetic-key", CONNECTOR_TOKEN: "synthetic-connector" };
+  for (const role of ["host", "web"]) {
+    const result = localServiceEnvironment(role, environment, [], { modelCredentialKeys: ["FIXTURE_MODEL_KEY"] });
+    assert.equal(result.FIXTURE_MODEL_KEY, undefined); assert.equal(result.CONNECTOR_TOKEN, "synthetic-connector");
+  }
+  assert.equal(localServiceEnvironment("router", environment, [], { modelCredentialKeys: ["FIXTURE_MODEL_KEY"] }).FIXTURE_MODEL_KEY, "synthetic-key");
+  assert.equal(localServiceEnvironment("host", { ...environment, PLATFORM_MODEL_CATALOG_ENABLED: "0" }, [], { modelCredentialKeys: ["FIXTURE_MODEL_KEY"] }).FIXTURE_MODEL_KEY, "synthetic-key");
+});

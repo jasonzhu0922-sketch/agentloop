@@ -1,12 +1,13 @@
 import { readBoundedJson } from "../../shared/http-json.ts";
 import { createServer, type Server } from "node:http";
 import { assertRuntimeDispatchEnvelope, type RuntimeHostService } from "../service/runtime-host-service.ts";
-import type { LlmProviderRegistry } from "@zhujun/agentloop";
+import type { ModelAdapter, ModelRetryReporter } from "@zhujun/agentloop";
 import type { RuntimeModelSummary } from "../../shared/contracts.ts";
 import { readModelRequest, responseAbortSignal, writeModelRecord } from "../../shared/model-proxy.ts";
 
 type ModelCatalogSource = readonly RuntimeModelSummary[] | (() => readonly RuntimeModelSummary[] | Promise<readonly RuntimeModelSummary[]>);
-type ProviderSource = LlmProviderRegistry | (() => LlmProviderRegistry | Promise<LlmProviderRegistry>);
+interface ModelProviderPort { create(modelKey: string, onRetry?: ModelRetryReporter): ModelAdapter }
+type ProviderSource = ModelProviderPort | (() => ModelProviderPort | Promise<ModelProviderPort>);
 
 /** Private Router-to-Host transport. It is not exposed as a browser API. */
 export function createRuntimeHostHttpServer(host: RuntimeHostService, options: { readonly dispatchToken?: string; readonly models?: ModelCatalogSource; readonly providers?: ProviderSource; readonly refresh?: () => void | Promise<void> } = {}): Server {
@@ -177,7 +178,7 @@ async function resolveModels(value: ModelCatalogSource | undefined): Promise<rea
   return typeof value === "function" ? await value() : value;
 }
 
-async function resolveProviders(value: ProviderSource | undefined): Promise<LlmProviderRegistry | undefined> {
+async function resolveProviders(value: ProviderSource | undefined): Promise<ModelProviderPort | undefined> {
   if (value === undefined) return undefined;
   return typeof value === "function" ? await value() : value;
 }

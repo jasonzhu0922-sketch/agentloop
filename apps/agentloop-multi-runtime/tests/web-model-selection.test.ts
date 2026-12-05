@@ -116,3 +116,11 @@ test("page wiring restores history after hydration and resets a new chat with a 
   page.syncModelSelection();
   assert.equal(select.value, "cloud-first");
 });
+
+
+test("platform model default applies to unselected conversations while explicit choices remain authoritative", () => {
+ const selection=createModelSelection(),models=[{key:"cloud-first"},{key:"cloud-second",isDefault:true}];
+ assert.equal(selection.resolve({conversation:{id:"default"},context:cloud,models,loading:false}),"cloud-second");
+ selection.choose("cloud-first",cloud);
+ assert.equal(selection.resolve({conversation:{id:"explicit"},context:cloud,models,loading:false}),"cloud-first");
+});

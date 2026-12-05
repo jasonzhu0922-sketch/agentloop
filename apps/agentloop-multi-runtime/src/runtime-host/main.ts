@@ -18,6 +18,7 @@ import {
   requiredRuntimePythonModules,
 } from "./service/runtime-command-preflight.ts";
 import { loadOptionalPlanTemplateObserver } from "./plan-template-observer.ts";
+import { RouterModelCatalog } from "./service/router-model-catalog.ts";
 
 const appRoot = fileURLToPath(new URL("../..", import.meta.url));
 const host = process.env.HOST ?? "127.0.0.1";
@@ -87,15 +88,21 @@ const stateConfig: RuntimeStateConfig = backend === "sqlite" ? { backend, filena
 const database = new AppDatabase(resolve(appRoot, process.env.RUNTIME_CATALOGUE_FILE ?? `./data/${runtimeId}/catalogue.db`));
 const runtimeState = await openRuntimeState(stateConfig);
 
-const policyFingerprint = modelPolicyFingerprint(JSON.parse(await readFile(providerConfigPath, "utf8")));
-if (agentHostConfig) {
+const centralModels = process.env.PLATFORM_MODEL_CATALOG_ENABLED === "1" ? new RouterModelCatalog({
+  routerUrl, runtimeId, token: runtimeDispatchToken, state: runtimeState,
+  ...(agentHostConfig ? { binding: { ...executionScope(agentHostConfig.deployment), runtimeId, protocolVersion: 2 }, revision: agentHostConfig.release.modelCatalogRevision } : {}),
+}) : undefined;
+if (centralModels && agentHostConfig && !agentHostConfig.release.modelCatalogRevision) throw new Error("release_model_catalog_revision_required");
+const initialCentralProviders = await centralModels?.refresh();
+const policyFingerprint = centralModels ? undefined : modelPolicyFingerprint(JSON.parse(await readFile(providerConfigPath, "utf8")));
+if (agentHostConfig && !centralModels) {
   const scope = "platform-release-model-policy/v1", id = agentHostConfig.release.releaseId;
   const prior = (await runtimeState.records.find("runtime_observations", { scope, id }))[0];
   if (prior && JSON.parse(prior.payload_json).fingerprint !== policyFingerprint) throw new Error("immutable_release_model_policy_changed");
   if (!prior) await runtimeState.records.insert("runtime_observations", { scope, id, category: "config", created_at: Date.now(), payload_json: JSON.stringify({ fingerprint: policyFingerprint }) });
 }
-let providers = await LlmProviderRegistry.fromConfigFile(providerConfigPath);
-let providerConfigMtimeMs = (await stat(providerConfigPath)).mtimeMs;
+let providers = initialCentralProviders ?? await LlmProviderRegistry.fromConfigFile(providerConfigPath);
+let providerConfigMtimeMs = centralModels ? 0 : (await stat(providerConfigPath)).mtimeMs;
 // MCP connections are Host-owned deployment integrations. The Router selects a
 // Host but never receives MCP credentials or materializes its tool catalog.
 const mcpIntegration = await loadOptionalMcpToolsFromConfigFile(mcpServersConfigPath);
@@ -117,7 +124,7 @@ const runtime = await createAgentRuntime({ runtimeId, state: runtimeState, catal
     ...(process.env.AGENTLOOP_PROMPT_LAYOUT === undefined ? {} : { promptLayout: process.env.AGENTLOOP_PROMPT_LAYOUT as "legacy" | "stable-prefix-v1" | "history-prefix-v1" }),
     requireExplicitModel: true,
     ...(process.env.AGENT_TIME_ZONE ? { timeZone: process.env.AGENT_TIME_ZONE } : {}),
-    modelFactory: (onRetry, modelKey) => { if (!modelKey) throw new Error("model_required"); return providers.create(modelKey, onRetry); },
+    modelFactory: (onRetry, modelKey) => { if (!modelKey) throw new Error("model_required"); return centralModels ? centralModels.create(modelKey, onRetry) : providers.create(modelKey, onRetry); },
     maxPlanningTurns: planningMaxTurns, maxSteps: stepMaxTurns, modelKeys: providers.modelKeys(),
     stepExecutionStrategy, practiceProfileCatalog, tools: [...integrationTools, ...mcpIntegration.tools],
     ...(planTemplateObserver === undefined ? {} : { planningExtensions: [planTemplateObserver.extension()] }),
@@ -140,6 +147,7 @@ const runtime = await createAgentRuntime({ runtimeId, state: runtimeState, catal
 });
 const { runs, ledger: dispatchStore, host: runtimeHost, skillSync: skillDirectorySync } = runtime;
 async function refreshProviderConfiguration(): Promise<LlmProviderRegistry> {
+  if (centralModels) { providers = await centralModels.refresh(); runs.setModelKeys(providers.modelKeys()); return providers; }
   const currentMtimeMs = (await stat(providerConfigPath)).mtimeMs;
   if (currentMtimeMs === providerConfigMtimeMs) return providers;
   if (agentHostConfig && modelPolicyFingerprint(JSON.parse(await readFile(providerConfigPath, "utf8"))) !== policyFingerprint) throw new Error("immutable_release_model_policy_changed");
@@ -157,8 +165,8 @@ await reconcileOwnedRuns();
 const server = createRuntimeHostHttpServer(runtimeHost, {
   dispatchToken: runtimeDispatchToken,
   refresh: async () => { await refreshProviderConfiguration(); },
-  providers: refreshProviderConfiguration,
-  models: async () => (await refreshProviderConfiguration()).modelCatalog().map(({ key, displayName }) => ({ key, displayName, supportsRuntimePromptLayout: true, supportedPromptLayouts: ["legacy", "stable-prefix-v1", "history-prefix-v1"] as const })),
+  providers: async () => { await refreshProviderConfiguration(); return centralModels ?? providers; },
+  models: async () => (await refreshProviderConfiguration()).modelCatalog().map(({ key, displayName }) => ({ key, displayName, ...(centralModels ? { isDefault: key === centralModels.defaultModelKey() } : {}), supportsRuntimePromptLayout: true, supportedPromptLayouts: ["legacy", "stable-prefix-v1", "history-prefix-v1"] as const })),
 });
 server.listen(port, host, () => {
   process.stdout.write(`AgentLoop Runtime Host ${runtimeId} listening on http://${host}:${port}; discovered ${skillDirectorySync.discoveredSkills.length} Skill package(s) from ${skillDirectories.join(", ")}\n`);

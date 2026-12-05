@@ -6,6 +6,7 @@ import type { RouterHttpOptions } from "../api/contracts.ts";
 import type { ControlPlaneStore } from "../persistence/control-plane-store.ts";
 import type { StoredAssignment } from "../ports/control-plane-contracts.ts";
 import { HttpRuntimeControl } from "../runtime-control/http-runtime-control.ts";
+import type { ModelCatalogService } from "../models/model-catalog-service.ts";
 
 /** Deployment credentials belong to service composition, never user or module request state. */
 export function createRuntimeServices(input: {
@@ -17,6 +18,8 @@ export function createRuntimeServices(input: {
   store: ControlPlaneStore;
   registry: AgentRegistry;
   authorizeSubject?: (subject: { tenantId: string; userId: string }) => Promise<void>;
+  models?: Pick<ModelCatalogService, "forHost">;
+  legacyRuntimeIds?: readonly string[];
 }) {
   const { deployments, environment, legacyGeneral, dispatchToken, attachmentToken, store, registry } = input;
   function authenticate(runtimeId: string, authorization: string | undefined) {
@@ -48,7 +51,21 @@ export function createRuntimeServices(input: {
     return new HttpRuntimeControl(endpoint, `Bearer ${token}`, binding);
   }
 
-  const api: Pick<RouterHttpOptions, "authorizeRuntime" | "authorizeRuntimeDispatch" | "moduleAccess" | "authorizeRuntimeAttachment"> = {
+  const api: Pick<RouterHttpOptions, "modelConfiguration" | "authorizeRuntime" | "authorizeRuntimeDispatch" | "moduleAccess" | "authorizeRuntimeAttachment"> = {
+    async modelConfiguration(body, authorization) {
+      const value = body as { runtimeId?: string; revision?: number; binding?: unknown };
+      if (!value || typeof value.runtimeId !== "string" || Object.keys(value).some(k => !["runtimeId", "revision", "binding"].includes(k)) || value.revision !== undefined && (!Number.isSafeInteger(value.revision) || value.revision < 1)) throw new PlatformError("invalid_model_configuration_request", 400);
+      const deployment = authenticate(value.runtimeId, authorization);
+      if (!input.models) throw new PlatformError("model_catalog_not_configured", 503);
+      if (deployment) {
+        if (canonicalJson({ ...executionScope(deployment), runtimeId: deployment.runtimeId, protocolVersion: 2 }) !== canonicalJson(value.binding)) throw new PlatformError("deployment_binding_denied", 403);
+        const release = await registry.release(deployment.agentId, deployment.releaseId);
+        if (!release.modelCatalogRevision || value.revision !== undefined && value.revision !== release.modelCatalogRevision) throw new PlatformError("release_model_revision_required", 403);
+        return input.models.forHost(release.modelCatalogRevision, deployment.modelKeys);
+      }
+      if (!input.legacyRuntimeIds?.includes(value.runtimeId)) throw new PlatformError("runtime_identity_denied", 403);
+      return input.models.forHost(value.revision);
+    },
     authorizeRuntime(runtimeId, authorization, binding) {
       const deployment = authenticate(runtimeId, authorization);
       if (deployment && canonicalJson({ ...executionScope(deployment), runtimeId: deployment.runtimeId, protocolVersion: 2 }) !== canonicalJson(binding)) throw new PlatformError("heartbeat_binding_mismatch", 403);

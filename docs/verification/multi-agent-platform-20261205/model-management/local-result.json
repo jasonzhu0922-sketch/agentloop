@@ -1,0 +1,16 @@
+{
+  "localOnly": true,
+  "modelCount": 2,
+  "defaultCount": 1,
+  "browserSelectedConfiguredDefault": true,
+  "ordinaryAdminStatus": 403,
+  "browserErrors": [],
+  "encryptionKeyMode": "600",
+  "realProviderInvoked": false,
+  "adminSavedCredentialLogin": "401 invalid_credentials; password untouched",
+  "pgTests": {
+    "passed": 8,
+    "failed": 0,
+    "testDatabaseOnly": true
+  }
+}

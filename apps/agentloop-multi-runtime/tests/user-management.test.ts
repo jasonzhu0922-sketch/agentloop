@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Server } from "node:http";
@@ -11,6 +11,7 @@ import { IdentityService, RemoteIdentityService } from "@zhujun/agentloop-identi
 import { chromium } from "playwright-core";
 import { AccountUserManagement } from "../../agentloop-account-service/src/user-management.ts";
 import { createAccountServer } from "../../agentloop-account-service/src/server.ts";
+import { ModelCatalogService } from "../src/router/models/model-catalog-service.ts";
 import { AgentRegistry } from "../src/platform/registry.ts";
 import { ControlPlaneStore } from "../src/router/persistence/control-plane-store.ts";
 import { AccountUserClient } from "../src/router/admin/infrastructure/account-user-client.ts";
@@ -38,14 +39,16 @@ async function fixture() {
   await registry.activate("third", "r1", "fixture");
   await store.seedRuntimes([{ id: "host", endpoint: "http://host.invalid", profile: "general", capabilities: [], status: "ready", maxConcurrentRuns: 4, activeRunCount: 0 }]);
   await store.heartbeat({ runtimeId: "host", status: "ready", activeRunCount: 1, queuedRunCount: 0, maxConcurrentRuns: 4, observedAt: Date.now() });
+  const models = new ModelCatalogService(control, registry, Buffer.alloc(32, 7));
+  await models.seed({defaultProvider:"synthetic",defaultModelKey:"initial",providers:{synthetic:{kind:"openai-compatible",baseUrl:"https://synthetic.invalid/v1",defaultModel:"initial",apiKeyEnv:"SYNTHETIC_KEY"}},models:{initial:{providerKey:"synthetic",providerModel:"initial",displayName:"初始合成模型"}}}, {SYNTHETIC_KEY:"synthetic-original-key"});
   const router = createRouterHttpServer({ submit: async () => { throw Error("unexpected submit"); }, assignment: async () => undefined }, { identity,
-    platformAdmin: (principal, method, path, body, authorization) => platformAdminRequest(registry, principal, [admin.principal], method, path, body, undefined, { client, authorization }, () => store.adminOperations()) });
+    platformAdmin: (principal, method, path, body, authorization) => platformAdminRequest(registry, principal, [admin.principal], method, path, body, undefined, { client, authorization }, () => store.adminOperations(), models) });
   const routerUrl = await listen(router);
   async function request(path: string, body?: unknown, token = admin.token) {
     return fetch(routerUrl + "/v1/platform/admin" + path, { headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }) });
   }
-  return { root, db, control, users, local, admin, ordinary, password, serviceToken, accountUrl, routerUrl, client, registry, request,
+  return { root, db, control, users, local, admin, ordinary, password, serviceToken, accountUrl, routerUrl, client, registry, models, request,
     async close() { await close(router); await close(account); await db.close(); await control.close(); await rm(root, { recursive: true, force: true }); } };
 }
 
@@ -68,6 +71,11 @@ test("account authority and Router admin support users without exposing credenti
   const moduleRequest = () => runtimeServices.api.moduleAccess!({ runtimeId: deployment.runtimeId, subject: session.principal }, "Bearer synthetic-host-service-token");
   assert.deepEqual((await moduleRequest() as { skillNames: string[] }).skillNames, ["fixture"]);
   const list = await (await f.request("/users?query=CREATED&limit=1&offset=0")).json(); assert.equal(list.users.length, 1); assert.equal(list.users[0].activeSessionCount, 2);
+  const ordinaryList = await (await f.request("/users?role=platform")).json();
+  assert.ok(ordinaryList.users.every((u: any) => !u.platformAdministrator)); assert.equal(ordinaryList.users.length, 2);
+  const adminList = await (await f.request("/users?role=administrator")).json(); assert.equal(adminList.users.length, 1); assert.equal(adminList.users[0].userId, f.admin.principal.userId);
+  assert.equal((await (await f.request("/users/summary?role=platform")).json()).total, 2);
+  assert.equal((await (await f.request("/users/summary?role=administrator")).json()).total, 1);
   const stats = await (await f.request("/users/summary")).json(); assert.equal(stats.total, 3); assert.equal(stats.enabled, 3);
   assert.equal((await f.request("/users?limit=1000")).status, 400);
   const firstPage = await (await f.request("/users?limit=1")).json(); assert.equal(firstPage.hasMore, true); assert.equal(firstPage.nextOffset, 1);
@@ -117,7 +125,7 @@ test("admin user browser creates, searches, edits, grants, disables and re-enabl
   page.on("dialog", dialog => { void dialog.accept(); });
   await page.goto(url + "/login?next=/admin/users");
   await page.locator("#auth-email").fill("admin-users@example.test"); await page.locator("#auth-password").fill(f.password); await page.locator("#auth-submit").click();
-  await page.getByRole("heading", { name: "用户管理", exact: true }).waitFor(); await page.locator("#users tr").first().waitFor();
+  await page.getByRole("heading", { name: "平台用户", exact: true }).waitFor(); await page.locator("#users tr").first().waitFor();
   await page.locator("#create-user-open").click();
   await page.locator("#create-email").fill("browser-synthetic@example.test"); await page.locator("#create-name").fill("浏览器测试"); await page.locator("#create-password").fill(f.password); await page.locator("#create-user button[type=submit]").click();
   const row = page.locator("#users tr").filter({ hasText: "browser-synthetic@example.test" }); await row.waitFor();
@@ -142,6 +150,8 @@ test("admin user browser creates, searches, edits, grants, disables and re-enabl
   await page.getByRole("link", { name: "平台概览", exact: true }).click();
   await page.locator(".metric-grid").waitFor();
   await page.screenshot({ path: "/tmp/platform-console-overview-20261205.png", fullPage: true });
+  await page.getByRole("link", { name: "管理员账号", exact: true }).click(); await page.locator("#users tr").first().waitFor();
+  assert.equal(await page.locator("#users tr").count(), 1); assert.equal(await page.locator("#create-user-open").count(), 0);
   await page.getByRole("link", { name: "Agent 管理", exact: true }).click();
   await page.locator("#agents").waitFor(); await page.screenshot({ path: "/tmp/platform-console-agents-20261205.png", fullPage: true });
   await page.getByRole("button", { name: "详情", exact: true }).first().click();
@@ -164,4 +174,63 @@ test("admin user browser creates, searches, edits, grants, disables and re-enabl
     await denied.locator("#error-text").filter({ hasText: "没有平台管理员权限" }).waitFor();
     assert.equal(await denied.getByRole("button", { name: "激活版本", exact: true }).count(), 0);
   } finally { await ordinaryContext.close(); }
+});
+
+
+test("model console follows the model-centric editor through real account/Router persistence and blocks obsolete local writes", { skip: !existsSync(chrome) }, async t => {
+  const f = await fixture(); t.after(() => f.close());
+  const web = createWebServer({ routerUpstreamUrl: f.routerUrl, platformModelCatalog: true });
+  const url = await listen(web); t.after(() => close(web));
+  assert.equal((await fetch(url + "/cloud-models", { redirect: "manual" })).headers.get("location"), "/admin/models");
+  assert.equal((await fetch(url + "/api/operations/model-configuration", { method: "POST", body: "{}" })).status, 409);
+  const browser = await chromium.launch({ executablePath: chrome, headless: true }); t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }), errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.goto(url + "/login?next=/admin/models");
+  await page.locator("#auth-email").fill("admin-users@example.test"); await page.locator("#auth-password").fill(f.password); await page.locator("#auth-submit").click();
+  await page.locator(".model-row").first().waitFor();
+  await page.locator("#new-model").click();
+  await page.locator("#model-name").fill("推理测试模型"); await page.locator("#model-upstream").fill("synthetic-reasoner");
+  await page.locator("#model-kind").selectOption("openai"); await page.locator("#model-protocol").selectOption("responses");
+  await page.locator("#model-url").fill("https://synthetic-model.invalid/v1"); await page.locator("#model-secret").fill("synthetic-browser-key");
+  await page.locator("#reasoning").selectOption("high"); await page.locator("details summary").click();
+  await page.locator("#contextWindowTokens").fill("64000"); await page.locator("#maxOutputTokens").fill("4096");
+  await page.locator("#model-options").fill('{"openai":{"store":false}}');
+  await page.locator("#form-dialog button[type=submit]").click();
+  const row = page.locator(".model-row").filter({ hasText: "推理测试模型" }); await row.waitFor();
+  let snapshot = await f.models.adminSnapshot(); let key = Object.keys(snapshot.configuration.models).find(k => k !== "initial")!;
+  assert.equal(snapshot.configuration.models[key].reasoning, "high");
+  assert.equal(snapshot.configuration.providers[String(snapshot.configuration.models[key].providerKey)].protocol, "responses");
+  assert.ok(!JSON.stringify(await (await f.request("/models")).json()).includes("synthetic-browser-key"));
+  await page.locator("#model-search").fill("推理测试"); assert.equal(await page.locator(".model-row").count(), 1);
+  await row.getByRole("button", { name: "编辑", exact: true }).click(); assert.equal(await page.locator("#model-secret").inputValue(), "");
+  await page.locator("#model-name").fill("推理测试模型更新"); await page.locator("#form-dialog button[type=submit]").click();
+  await row.getByText("推理测试模型更新", { exact: true }).waitFor();
+  assert.ok((await f.models.adminSnapshot()).configuration.models[key], "display-name edits retain model execution identity");
+  await row.getByRole("button", { name: "设为默认", exact: true }).click(); await page.locator(".model-default-summary strong").filter({ hasText: "推理测试模型更新" }).waitFor();
+  await page.locator("#model-search").fill("");
+  await page.locator(".model-row").filter({ hasText: "推理测试模型更新" }).getByRole("button", { name: "轮换密钥" }).click();
+  await page.locator("#rotation-key").fill("synthetic-rotated-key"); await page.locator("#form-dialog button[type=submit]").click();
+  await page.locator("#form-dialog").waitFor({ state: "hidden" });
+  snapshot = await f.models.adminSnapshot(); const providerKey = String(snapshot.configuration.models[key].providerKey);
+  assert.ok(Object.values((await f.models.forHost()).credentials).includes("synthetic-rotated-key"));
+  assert.equal(snapshot.credentialConfigured[providerKey], true);
+  // A semantic edit receives a new execution identity while the old revision remains readable.
+  const priorRevision = snapshot.revision;
+  await page.locator(".model-row").filter({ hasText: "推理测试模型更新" }).getByRole("button", { name: "编辑", exact: true }).click();
+  await page.locator("#model-upstream").fill("synthetic-reasoner-v2"); await page.locator("#form-dialog button[type=submit]").click();
+  await page.locator(".model-row code").filter({ hasText: "synthetic-reasoner-v2" }).waitFor();
+  snapshot = await f.models.adminSnapshot(); assert.notEqual(snapshot.configuration.defaultModelKey, key);
+  assert.ok((await f.models.forHost(priorRevision)).configuration.models[key]);
+  await page.locator(".model-row").filter({ hasText: "初始合成模型" }).getByRole("button", { name: "删除", exact: true }).click();
+  await page.locator("#confirm-action").click(); await page.waitForFunction(() => document.querySelectorAll(".model-row").length === 1);
+  const evidence = "docs/verification/multi-agent-platform-20261205/model-management";
+  await mkdir(evidence, { recursive: true }); await page.screenshot({ path: evidence + "/models-desktop.png", fullPage: true });
+  await page.locator(".model-row").getByRole("button", { name: "编辑", exact: true }).click(); await page.locator("details summary").click();
+  await page.screenshot({ path: evidence + "/model-editor.png", fullPage: true });
+  await page.locator("#form-dialog [data-close]").first().click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  await page.screenshot({ path: evidence + "/models-mobile.png", fullPage: true });
+  assert.deepEqual(errors, []);
 });

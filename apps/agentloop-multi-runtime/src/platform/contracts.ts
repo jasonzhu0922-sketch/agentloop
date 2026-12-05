@@ -16,6 +16,8 @@ export interface AgentRelease {
   readonly python: string;
   readonly executionConfig: string;
   readonly modelKeys: readonly string[];
+  /** Optional central catalog reference. Existing releases retain deployment-file compatibility. */
+  readonly modelCatalogRevision?: number;
 }
 export interface AgentExecutionScope {
   readonly agentId: string;

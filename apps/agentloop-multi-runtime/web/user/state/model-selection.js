@@ -69,7 +69,8 @@ export function createModelSelection({ storage, storageKey = "agentloop.multi-ru
       if (loading || models.length === 0) return "";
       if (!models.some((model) => model.key === selectedKey)) {
         const source = sourceFor(context);
-        selectedKey = models.find((model) => modelSource(model.key) === source)?.key
+        selectedKey = models.find((model) => modelSource(model.key) === source && model.isDefault)?.key
+          || models.find((model) => modelSource(model.key) === source)?.key
           || models[0]?.key
           || "";
       }

@@ -1,0 +1,40 @@
+✔ all assignment HTTP routes reject another principal before contacting Runtime, including recovery/HIL/preview/SSE (155.24375ms)
+✔ v2 Host validates exact deployment and persistent request content; restart retains run controls and wrong service binding has no side effect (23.969167ms)
+✔ separate Host processes run three modules through one authenticated Router; SSE reconnects and controls stay pinned (5381.087ms)
+✔ platform JSON survives nested persistence and immutable Release rejects drift (17.248416ms)
+✔ admin operations reports live admission health and unknown stale capacity without treating SQL ready as liveness (20.04625ms)
+✔ Agent/Release/domain/model capacity selection and durable endpoint survive deployment changes (32.395333ms)
+✔ session Release persists after activate/rollback; permission revocation blocks existing bindings (14.318333ms)
+✔ unknown dispatch is retried with original instance and key after lease expiry (12.601291ms)
+✔ administrator grant and drain operations are authorized, audited, and survive bootstrap (17.115667ms)
+✔ audience entrypoints reject user/service credential substitution before mutations (143.332375ms)
+✔ canonical and legacy Web URLs serve the same owned assets without exposing server modules (27.973709ms)
+✔ Web dependency graph keeps user, admin and shared ownership separate (13.771833ms)
+✔ cloud model configuration exports preserve unrelated env settings and safely round-trip keys (0.845792ms)
+✔ cloud model configuration reads provider key variables in declaration order (0.707584ms)
+✔ save payload sends the edited catalog and explicit credentials, preserving server env unless a complete file was imported (0.197792ms)
+✔ model catalogs retain immutable revisions, encrypt secrets, reject concurrent edits and use current credentials for old revisions (26.688084ms)
+✔ model management rejects users and wrong Host identities before access; scoped releases cannot fetch latest or other revisions (148.465291ms)
+✔ Router-distributed model config reaches real provider HTTP, preserves Runtime prompt sections, pins Run revision and rotates credentials (34.3105ms)
+﹣ PostgreSQL serializes concurrent catalog updates and retains encrypted old revisions after reopen (0.050125ms) # SKIP
+✔ account authority and Router admin support users without exposing credentials; disable/revoke persist and deny subsequent access (431.979417ms)
+✔ admin user browser creates, searches, edits, grants, disables and re-enables through real Router and account service (5118.594125ms)
+✔ model console follows the model-centric editor through real account/Router persistence and blocks obsolete local writes (2170.840167ms)
+✔ execution context changes invalidate selections immediately and discard late catalog responses (1.252667ms)
+✔ failed refresh removes the previously accepted catalog (0.886875ms)
+✔ composer selection, rather than the first model catalog item, owns the model status (0.627375ms)
+✔ new conversations default to the first model for the execution source (2.2455ms)
+✔ manual choices are remembered independently for local and cloud execution (0.401292ms)
+✔ history restores the last turn selection and falls back within its model source (0.298583ms)
+✔ loading, refreshes and control updates preserve manual choices while reopening restores history (0.1745ms)
+✔ requested selection survives history projection and browser recovery independently of resolved model (0.996625ms)
+✔ page wiring restores history after hydration and resets a new chat with a cached catalog (5.609041ms)
+✔ platform model default applies to unselected conversations while explicit choices remain authoritative (0.212708ms)
+ℹ tests 32
+ℹ suites 0
+ℹ pass 31
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 1
+ℹ todo 0
+ℹ duration_ms 8909.696291

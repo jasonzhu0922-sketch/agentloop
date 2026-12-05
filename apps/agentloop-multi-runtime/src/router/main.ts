@@ -1,12 +1,14 @@
 import { IsolatedArtifactCatalog } from "./artifacts/isolated-artifact-catalog.ts";
 import { platformAdminRequest } from "./admin/service/platform-admin-service.ts";
 import { AccountUserClient } from "./admin/infrastructure/account-user-client.ts";
+import { ModelCatalogService, modelCatalogEncryptionKey } from "./models/model-catalog-service.ts";
 import { readPlatformConfig, registerPlatformConfig } from "../platform/deployment-config.ts";
 import { AgentRegistry } from "../platform/registry.ts";
 import type { AgentDeployment } from "../platform/contracts.ts";
 import { createRuntimeServices } from "./composition/runtime-services.ts";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
+import { readFile } from "node:fs/promises";
 import { SharedFilesystemAttachmentBroker } from "./attachments/shared-filesystem-attachment-broker.ts";
 import { loadMultiRuntimeConfig, toRuntimeInstance } from "../shared/config.ts";
 import { ControlPlaneStore } from "./persistence/control-plane-store.ts";
@@ -51,6 +53,9 @@ const identity = new RemoteIdentityService(identityServiceUrl);
 await identity.ready();
 const accountUsers = process.env.ACCOUNT_ADMIN_SERVICE_TOKEN ? new AccountUserClient(identityServiceUrl, process.env.ACCOUNT_ADMIN_SERVICE_TOKEN) : undefined;
 if (platformConfig && !accountUsers) throw new Error("ACCOUNT_ADMIN_SERVICE_TOKEN is required for platform user management and live account authorization");
+const modelCatalog = process.env.PLATFORM_MODEL_CATALOG_ENABLED === "1" ? new ModelCatalogService(database, registry,
+  await modelCatalogEncryptionKey(resolve(appRoot, process.env.PLATFORM_MODEL_KEY_PATH ?? "./data/private/model-catalog.key"), !!await registry.get("model-catalog-head", "current"))) : undefined;
+if (modelCatalog && !await registry.get("model-catalog-head", "current")) await modelCatalog.seed(JSON.parse(await readFile(resolve(appRoot, process.env.LLM_PROVIDER_CONFIG_PATH ?? "./config/llm-providers.json"), "utf8")), process.env);
 const artifactsCatalog = new SharedWorkspaceArtifactCatalog(database, sharedWorkspaceRoot);
 await artifactsCatalog.ready();
 await store.seedRuntimes(config.runtimes.map((runtime) => ({ ...toRuntimeInstance(runtime), endpoint: runtime.endpoint })));
@@ -58,6 +63,7 @@ if (platformConfig) await store.seedRuntimes(platformConfig.deployments.map(d =>
 const runtimeServices = createRuntimeServices({
   deployments, environment: process.env, legacyGeneral: platformConfig?.legacyGeneral ?? true,
   dispatchToken: runtimeDispatchToken, attachmentToken: runtimeAttachmentToken, store, registry,
+  models: modelCatalog, legacyRuntimeIds: config.runtimes.map(runtime => runtime.id),
   ...(accountUsers ? { authorizeSubject: subject => accountUsers.assertEnabled(subject) } : {}),
 });
 const router = new RouterService({
@@ -83,7 +89,7 @@ const server = createRouterHttpServer(router, {
   platformAdmin: (principal, method, path, body, authorization) => platformAdminRequest(registry, principal, administrators, method, path, body,
     async (agentId, releaseId) => { for (const deployment of deployments.filter(d => d.agentId === agentId && d.releaseId === releaseId)) if (await store.deploymentReady(deployment.runtimeId)) return true; return false; },
     accountUsers ? { client: accountUsers, authorization } : undefined,
-    () => store.adminOperations(positiveInteger(process.env.RUNTIME_HEARTBEAT_TTL_MS, 15_000))),
+    () => store.adminOperations(positiveInteger(process.env.RUNTIME_HEARTBEAT_TTL_MS, 15_000)), modelCatalog),
   authorizeConversation: (tenant, user, conversation, agent, bind) => bind ? store.bindUploadSession(tenant, user, conversation, agent ?? "general-agent") : store.authorizeConversation(tenant, user, conversation, agent),
   ...runtimeServices.api,
   // Comma-separated explicit origins allow localhost and 127.0.0.1 during local development.

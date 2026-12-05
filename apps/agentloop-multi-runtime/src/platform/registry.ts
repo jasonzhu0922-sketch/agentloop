@@ -30,6 +30,7 @@ export class AgentRegistry {
   }
   async registerRelease(release: AgentRelease): Promise<void> {
     assertScope({ ...release, storageDomainId: "check" });
+    if (release.modelCatalogRevision !== undefined && (!Number.isSafeInteger(release.modelCatalogRevision) || release.modelCatalogRevision < 1)) throw new PlatformError("invalid_model_catalog_revision", 400);
     if (release.schema !== "agentloop.agentRelease/v1" || !/^[a-f0-9]{64}$/.test(release.module.sha256) || !release.module.specifier || !release.kernel || !release.skills || !release.python || !release.executionConfig || !release.modelKeys.length) throw new PlatformError("invalid_release", 400);
     if (!await this.get("manifest", release.agentId)) throw new PlatformError("unknown_agent", 404);
     await this.put("release", releaseKey(release.agentId, release.releaseId), release, true);
