@@ -165,3 +165,11 @@ P0 完成；P1/P2 通用平台主要源码及合成协议链路已实现；P3 Re
 真实 PG 回归 4/4：旧 v1/v2 身份库、带禁用状态/审计 v3 均迁移/回滚/重启验证通过。密码重置 API 和真实浏览器 2/2，identity 7/7、Desktop 229/229，相关账号/工作台/受众/环境兼容 8/8，环境/路径 3/3、启动器源码契约 2/2，根 build、账号与 multi-runtime typecheck 通过。全量 Multi Runtime 未因本轮重置再次运行，前文既有失败不视为已解决。
 
 本机账号服务、Router、Web 已启动，真实 Chrome 验证管理用户页、平台注册页、前端账号登录与普通用户管理越权拒绝，pageErrors=[]。没有保存包含真实用户列表的公开截图，没有启动 Report/HR 或 general Runtime，不声称业务验收或生产部署。结果见 `local-pg-validation.json`、`local-real-pg.log`、`password-reset.log`、`local-pg-compat.log`。
+
+## 用户手工验证环境启动（2026-12-05）
+
+按用户“运行起来验证”的要求，复用本机 PG 账号服务，将先前本聊天启动的 Router/Web 停止后交由 `AGENTLOOP_RUNTIME_STATE_BACKEND=sqlite RUNTIME_DATA_ROOT=./data/platform-local-verification npm run start:local -- --runtimes 2` 统一启动。Router 仍使用 .env 中 role-specific `agentloop_platform` PG 配置；通用 Host 在新验证目录使用各自 SQLite/catalogue/Skill store，不读取或迁移旧 Run。账号服务保持 `agentloop_accounts`。
+
+实际 Web 5174、Router 8788、账号 8795、general-01 8791、general-02 8792 已监听；15 个 Skill/Host、MCP 启动 1 成功/0 失败。已认证前端目录返回 general-agent、2 个模型和 2 个 Runtime。真实浏览器分别验证管理员用户页、前端 Agent/模型目录，无 pageerror。没有代用户提交真实模型任务；Report/HR 不在本次运行栈，不宣称业务迁移验收。控制台启动摘要的 shared-state 路径是 legacy fallback 值，实际 Router role-specific PG 优先；不要据此把 Router 误认成 SQLite。
+
+服务留在运行状态供用户手工验证；有界启动日志为私有 `apps/agentloop-multi-runtime/data/local-platform-stack.log`，未推送或操作生产服务。
