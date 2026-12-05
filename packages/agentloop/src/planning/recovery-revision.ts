@@ -4,7 +4,7 @@ import type { ExecutionPlan, PlanProposal, PlanStep, PlanStepProposal } from "./
 
 /** Expand explicitly declared structural changes; never rename an invalid model definition. */
 export function buildRecoveryRevision(proposal: PlanProposal, current: ExecutionPlan): PlanProposal {
-  proposal = resolveRecoveryCriteria(proposal, current);
+  proposal = resolveRecoveryCriteria(inheritRecoveryContracts(proposal, current), current);
   if (!proposal.stepReplacements?.length) return proposal;
   const reject = (message: string): never => { throw new AppError("PLAN_NOT_ADMITTED", message, 422, { recoveryStage: "structure" }); };
   const oldById = new Map(current.steps.map(step => [step.id, step]));
@@ -46,6 +46,54 @@ export function buildRecoveryRevision(proposal: PlanProposal, current: Execution
     steps: [...proposal.steps.map(rewire), ...generated] };
 }
 
+const CONTRACT_FIELDS = ["targetIds", "sourceConstraint", "inputResultRefs", "requiredFacts", "evidenceContract"] as const;
+
+/** The existing replacement edge is the sole source of implicit contract inheritance.
+ * Model parsing and direct host proposals both enter this boundary. */
+export function inheritRecoveryContracts<T extends { readonly basePlanVersion?: number; readonly stepReplacements?: PlanProposal["stepReplacements"]; readonly steps: readonly Record<string, unknown>[] }>(proposal: T, current: ExecutionPlan): T;
+export function inheritRecoveryContracts(proposal: PlanProposal, current: ExecutionPlan): PlanProposal;
+export function inheritRecoveryContracts(proposal: any, current: ExecutionPlan): any {
+  if (proposal.basePlanVersion !== undefined && proposal.basePlanVersion !== current.version) throw new AppError("PLAN_NOT_ADMITTED", "Recovery basePlanVersion is stale", 422);
+  const steps = proposal.steps.map((step: Record<string, unknown>, index: number) => {
+    const replacement = proposal.stepReplacements?.find((ref: { replacementStepId: string }) => ref.replacementStepId === step.id);
+    const legacyMatches = replacement === undefined && Array.isArray(step.targetIds) && step.targetIds.length > 0
+      ? current.steps.filter(old => old.retiredAt === undefined && !proposal.retainedStepIds?.includes(old.id)
+        && observationHash([...old.executionBinding.targetIds].sort()) === observationHash([...(step.targetIds as string[])].sort())) : [];
+    if (replacement === undefined && legacyMatches.length !== 1) return step;
+    const source = replacement === undefined ? legacyMatches[0] : current.steps.find(old => old.id === replacement.stepId && old.retiredAt === undefined);
+    if (source === undefined) throw new AppError("PLAN_NOT_ADMITTED", `Cannot replace unknown or retired Step ${replacement?.stepId}`, 422);
+    const original = persistedStepProposal(source);
+    const expanded = { ...step };
+    const changes = step.contractChanges as PlanStepProposal["contractChanges"];
+    if (changes !== undefined && (!Array.isArray(changes) || changes.some(change => !CONTRACT_FIELDS.includes(change.field) || !change.rationale?.trim())
+      || new Set(changes.map(change => change.field)).size !== changes.length)) throw new AppError("PLAN_NOT_ADMITTED", "contractChanges needs unique known fields and explicit rationale", 422);
+    for (const field of CONTRACT_FIELDS) {
+      if (replacement === undefined && (step[field] === undefined || original[field] === undefined)) continue;
+      if (step[field] === undefined) {
+        if (changes?.some(change => change.field === field)) throw new AppError("PLAN_NOT_ADMITTED", `contractChanges.${field} requires an explicit candidate value`, 422);
+        if (original[field] !== undefined) expanded[field] = structuredClone(original[field]);
+      } else if (observationHash(step[field]) !== observationHash(original[field]) && !changes?.some(change => change.field === field)) {
+        throw new AppError("PLAN_NOT_ADMITTED", `Replacement ${String(step.id)} changes ${field}; declare contractChanges with rationale`, 422, {
+          recoveryStage: "admission", contractDifference: { path: `planRevision.steps[${index}].${field}`, original: original[field], candidate: step[field],
+            allowedPaths: [`planRevision.steps[${index}].${field}`, `planRevision.steps[${index}].contractChanges`] },
+        });
+      }
+    }
+    // An omitted condition list is a reference to exact definitions, never an empty waiver.
+    if (replacement !== undefined && step.successCriteria === undefined && step.retainedCriterionRefs === undefined) {
+      if (proposal.basePlanVersion === undefined) throw new AppError("PLAN_NOT_ADMITTED", "Recovery contract inheritance requires basePlanVersion", 422);
+      expanded.successCriteria = [];
+      expanded.retainedCriterionRefs = original.successCriteria.map(criterion => ({ stepId: source.id, criterionId: criterion.id }));
+    }
+    return expanded;
+  });
+  return { ...proposal, goal: proposal.goal ?? current.goal,
+    selectedSkillIds: proposal.selectedSkillIds ?? [...new Set([
+      ...current.steps.filter(step => proposal.retainedStepIds?.includes(step.id)).flatMap(step => step.skillIds),
+      ...steps.flatMap((step: Record<string, unknown>) => Array.isArray(step.skillIds) ? step.skillIds : []),
+    ])], steps };
+}
+
 /** Shared by model parsing and host-authored recovery. No new evidence or
  * read grants are created by carrying a criterion reference. */
 export function resolveRecoveryCriteria(proposal: PlanProposal, current: ExecutionPlan): PlanProposal {
@@ -72,6 +120,19 @@ export function resolveRecoveryCriteria(proposal: PlanProposal, current: Executi
       const original = source(change.stepId, change.criterionId);
       if (!change.rationale.trim() || original.criterion.basis?.targetIds.some(id => !change.targetIds.includes(id)) || change.targetIds.some(id => !step.targetIds?.includes(id))) reject(`Criterion change ${change.criterionId} needs rationale and owned targetIds`);
       if (step.retainedCriterionRefs?.some(ref => ref.stepId === change.stepId && ref.criterionId === change.criterionId)) reject(`Criterion ${change.criterionId} cannot be both retained and changed`);
+    }
+    const replacementSource = proposal.stepReplacements?.find(ref => ref.replacementStepId === step.id)?.stepId;
+    const originalsForStep = current.steps.filter(old => old.retiredAt === undefined && !(proposal.retainedStepIds ?? []).includes(old.id)
+      && (replacementSource !== undefined ? old.id === replacementSource : (step.targetIds?.length ?? 0) > 0
+        && observationHash([...old.executionBinding.targetIds].sort()) === observationHash([...(step.targetIds ?? [])].sort())));
+    for (const original of originalsForStep) for (const criterion of original.successCriteria) {
+      if (criterion.id.startsWith("delivery_target:")) continue;
+      if (!criteria.some(candidate => candidate.id === criterion.id)
+        && !step.criterionChanges?.some(change => change.stepId === original.id && change.criterionId === criterion.id)) {
+        throw new AppError("PLAN_NOT_ADMITTED", `Omitting criterion ${criterion.id} requires explicit criterionChanges`, 422, {
+          recoveryStage: "admission", criterionDifference: { stepId: original.id, replacementStepId: step.id, original: criterion, candidate: null },
+        });
+      }
     }
     // Full legacy proposals still work. A reused identity must preserve its
     // admitted definition or explicitly declare the semantic change. Omission

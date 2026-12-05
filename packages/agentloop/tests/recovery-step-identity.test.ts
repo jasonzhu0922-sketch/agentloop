@@ -208,7 +208,8 @@ for (const tamper of [false, true]) test(`identity edits preserve distinct work 
   const proposal=call(revision(plan.goal)).arguments;
   const step=proposal.planRevision.steps[0];
   Object.assign(step,{inputResultRefs:[{schema:"agentloop.resultRef/v1",resultId:"rr_00000000-0000-4000-8000-000000000001"}],
-    sourceConstraint:{requiredToolSourceIds:["authorized-source"]}});
+    sourceConstraint:{requiredToolSourceIds:["authorized-source"]},
+    contractChanges:[{field:"sourceConstraint",rationale:"Explicitly bind the authorized source for this replacement."}]});
   proposal.planRevision.steps.push({...step,objective:"A distinct prerequisite that must survive.",targetIds:[]});
   const original=structuredClone(proposal);
   const planner=new ModelRecoveryPlanner({limits:TEST_MODEL_LIMITS,complete:async request=>{

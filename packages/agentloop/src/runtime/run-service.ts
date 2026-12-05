@@ -170,7 +170,7 @@ import {
   ModelPlanRevisionAssessor,
   ModelRecoveryPlanner,
   recoveryContinuationStepIds,
-  recoveryRevisionCorrection,
+  recoveryRevisionCorrection, recoveryRejectionProgressKey,
   type RecoveryDecisionProposal,
   type RecoveryPlanner,
   type RecoveryPlannerInput,
@@ -5048,12 +5048,12 @@ export class RunService {
           feedback: stringField(error.details, "feedback") ?? error.message,
           evidenceRefs: Array.isArray(error.details?.evidenceRefs) ? error.details.evidenceRefs as string[] : [],
           proposal: proposal ?? error.details?.rejectedProposal,
-          definitionChanges: error.details?.criterionDifference,
+          definitionChanges: error.details?.criterionDifference ?? error.details?.contractDifference,
           correction: recoveryRevisionCorrection(input.currentPlan, input.failedBoundary,
             stringField(error.details, "feedback") ?? error.message, catalog.canonicalState),
         };
         const repeatedRejection = diagnostic.proposal !== undefined && feedback.some(previous => previous.code === diagnostic.code
-          && previous.feedback === diagnostic.feedback && observationHash(previous.proposal) === observationHash(diagnostic.proposal));
+          && previous.feedback === diagnostic.feedback && recoveryRejectionProgressKey(previous) === recoveryRejectionProgressKey(diagnostic));
         feedback.push(diagnostic);
         await this.appendRunEvent(input.run.id, { type: "recovery.proposal_rejected", data: {
           actionId: input.action.id, expectedActionRevision: input.action.revision,

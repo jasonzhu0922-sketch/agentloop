@@ -17,3 +17,11 @@
 尚未完成其余阶段、真实模型对照及消费应用验证，不代表业务验收。禁止据此安装、重启或发布任何应用，也不推送远端。
 
 生产含 main 之外的模型流重试：现有隔离目录 `/private/tmp/agentloop-model-stream-retry-20261205` 的 agent-loop.ts / run-service.ts 尚有未提交差异。本轮保留，发布前必须与实际生产归档逐项比较，不能仅从 main 打包并假定已包含上线能力。
+
+## 第二阶段：增量恢复
+
+首次断点：已有条件引用机制仍要求模型重复提交目标、来源、Result 输入；旧完整提案省略条件能形成未声明差异。扩展原有 stepReplacements，在同一版本校验边界复制省略的 targetIds/sourceConstraint/inputResultRefs/requiredFacts/evidenceContract 及条件引用，goal/selectedSkillIds 可由 Runtime 派生。contractChanges 用字段与理由表达明确业务差异；criterionChanges 继续承担条件差异，原准入及独立评估不变。旧完整提案仍进入相同差异校验，省略已录用条件须显式声明。
+
+重复 ID 的现有 graph correction 继续使用；其它可定位字段使用 submit_recovery_field_correction，仅可修改 Runtime 提供的路径，保留其它候选字段。已解析 Runtime 条件从原候选按精确结构继承，避免把 Runtime 的 basis.intentId/requirement 再当作模型字段拒绝。诊断保留原值、候选值及可编辑路径。进展比较针对被拒字段和新增证据，忽略 rationale/reason 改写。结构修正不增加预算。
+
+恢复 4 个指定测试文件 34 项通过；contract-continuity 和两种非 legacy 前缀实际 HTTP 回归合计 47 项通过（包括原有 resolverRepairMessages 对畸形参数的诊断传输，未改写该已存在能力）。build:kernel 通过。未据此认定真实模型收益或消费应用验收。

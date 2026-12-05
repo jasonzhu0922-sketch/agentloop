@@ -558,6 +558,8 @@ export interface PlanStepProposal {
   readonly retainedCriterionRefs?: readonly { readonly stepId: string; readonly criterionId: string }[];
   /** Explicit semantic edits to a previously admitted condition. */
   readonly criterionChanges?: readonly { readonly stepId: string; readonly criterionId: string; readonly rationale: string; readonly targetIds: readonly string[] }[];
+  /** Explicit edits to inherited business contracts; omission preserves authority. */
+  readonly contractChanges?: readonly { readonly field: "targetIds" | "sourceConstraint" | "inputResultRefs" | "requiredFacts" | "evidenceContract"; readonly rationale: string }[];
   /** Select existing Results; this declaration cannot create read authority. */
   readonly inputResultRefs?: readonly RuntimeResultRef[];
   readonly kind?: PlanStepKind;

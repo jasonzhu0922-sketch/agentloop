@@ -92,7 +92,7 @@ test("general recovery copies host conditions exactly and permits explicit asses
   assert.throws(() => buildRecoveryRevision(altered, f.plan), /changes an admitted definition/);
   const explicit = { ...altered, steps: [{ ...altered.steps[0]!, criterionChanges: [{ stepId: "original", criterionId: f.criterion.id, rationale: "Authorized evidence establishes a different verification method; independent assessment must judge it", targetIds: f.proposal.steps[0]!.targetIds }] }] };
   assert.equal(buildRecoveryRevision(explicit, f.plan).steps[0]!.successCriteria[0]!.blocking, false);
-  assert.throws(() => buildRecoveryRevision({ ...f.proposal, steps: [{ ...f.proposal.steps[0]!, targetIds: [] }] }, f.plan), /target ownership/);
+  assert.throws(() => buildRecoveryRevision({ ...f.proposal, steps: [{ ...f.proposal.steps[0]!, targetIds: [] }] }, f.plan), /target ownership|changes targetIds/);
 });
 
 test("paged read state distinguishes final-window values from whole-source coverage", () => {
@@ -237,4 +237,50 @@ test("a temporal correction crosses actual recovery, canonical commit, execution
     await new PlanRepository(activeDatabase).validateRevision({ planId: currentPlan.id, expectedVersion: currentPlan.version, proposal: readmitted, retiredStepIds: [original.id], reassessmentStepIds: [original.id], temporalScopeRevision: correction, reason: correction.reason, actionId: "fixture-validation" });
   } finally { activeDatabase.close(); }
   assert.throws(() => proposeTemporalScopeRevision(final, correction), /terminal|mutat|completed/i, "finished Runs cannot mutate their interpretation");
+});
+
+test("incremental replacement inherits authoritative inputs, ownership and condition metadata without repetition", () => {
+  const f = recoveryFixture();
+  const revision = { basePlanVersion: f.plan.version, retainedStepIds: [], stepReplacements: f.proposal.stepReplacements,
+    steps: [{ id: "replacement", objective: "Explain with a different strategy", dependencies: [], skillIds: [], requiredCapabilities: ["conversation_delivery"] }] };
+  const parsed = parseRecoveryDecision(f.call(revision), f.state, f.plan).planRevision!;
+  assert.equal(parsed.goal, f.plan.goal);
+  assert.deepEqual(parsed.steps[0]!.successCriteria, [f.criterion]);
+  assert.deepEqual(parsed.steps[0]!.targetIds, f.plan.steps[0]!.executionBinding.targetIds);
+  assert.deepEqual(buildRecoveryRevision(parsed, f.plan).steps[0]!.successCriteria, [f.criterion]);
+  assert.throws(() => parseRecoveryDecision(f.call({ ...revision, basePlanVersion: 999 }), f.state, f.plan), /stale/);
+});
+
+test("legacy replacement cannot silently remove an admitted condition or source contract", () => {
+  const f = recoveryFixture();
+  const changed = { ...f.proposal, steps: [{ ...f.proposal.steps[0]!, retainedCriterionRefs: [],
+    successCriteria: [{ id: "different", description: "A weaker unrelated result", source: "planner" as const }] }] };
+  assert.throws(() => buildRecoveryRevision(changed, f.plan), /explicit criterionChanges/);
+  const sourcePlan = { ...f.plan, steps: f.plan.steps.map(step => ({ ...step, executionBinding: { ...step.executionBinding, requiredUploadedSourceIds: ["source-a"] } })) };
+  assert.throws(() => buildRecoveryRevision({ ...f.proposal, steps: [{ ...f.proposal.steps[0]!, sourceConstraint: { requiredUploadedSourceIds: [] } }] }, sourcePlan), /contractChanges/);
+});
+
+test("replacement contract changes remain explicit and inherited Result inputs do not create grants", () => {
+  const f = recoveryFixture();
+  const result = { schema: "agentloop.resultRef/v1" as const, resultId: "rr_00000000-0000-0000-0000-000000000001" };
+  const original = f.plan.steps[0]!;
+  const plan = { ...f.plan, steps: [{ ...original, executionBinding: { ...original.executionBinding,
+    inputResultRefs: [result], requiredToolSourceIds: ["source-a"], requiredUploadedSourceIds: ["uploaded-a"], requiredVisibleDirectoryIds: ["visible_dir_1"] } }] };
+  const revision = { basePlanVersion: plan.version, retainedStepIds: [], stepReplacements: f.proposal.stepReplacements,
+    steps: [{ id: "replacement", objective: "New strategy", dependencies: [], skillIds: [], requiredCapabilities: ["conversation_delivery"] }] };
+  const parsed = parseRecoveryDecision(f.call(revision), f.state, plan).planRevision!;
+  assert.deepEqual(parsed.steps[0]!.inputResultRefs, [result]);
+  assert.deepEqual(parsed.steps[0]!.sourceConstraint, { requiredToolSourceIds: ["source-a"], requiredUploadedSourceIds: ["uploaded-a"], requiredVisibleDirectoryIds: ["visible_dir_1"] });
+  const proposal = { ...parsed, steps: [{ ...parsed.steps[0]!, contractChanges: [{ field: "inputResultRefs" as const, rationale: "A different authorized input is needed; admission must check it" }], inputResultRefs: [] }] };
+  assert.deepEqual(buildRecoveryRevision(proposal, plan).steps[0]!.inputResultRefs, []);
+});
+
+test("recovery progress ignores rewritten justification and unrelated valid fields", async () => {
+  const { recoveryRejectionProgressKey } = await import("../src/runtime/recovery-planning.ts");
+  const base = { attempt: 1, stage: "parse", code: "PLANNING_ERROR", feedback: "Duplicate id", evidenceRefs: [],
+    correction: { invalidField: "planRevision.steps[].id" } as any,
+    proposal: { rationale: "First rationale", evidenceRefs: [], planRevision: { steps: [{ id: "bad", objective: "same" }] } } };
+  assert.equal(recoveryRejectionProgressKey(base), recoveryRejectionProgressKey({ ...base,
+    proposal: { ...base.proposal, rationale: "Very different words", planRevision: { steps: [{ id: "bad", objective: "Different valid wording" }] } } }));
+  assert.notEqual(recoveryRejectionProgressKey(base), recoveryRejectionProgressKey({ ...base, proposal: { ...base.proposal, evidenceRefs: ["new-observation"] } }));
 });

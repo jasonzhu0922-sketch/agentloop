@@ -344,6 +344,10 @@ test("revised production recovers to completion without rerunning its accepted p
         return { approved: true, feedback: "", evidenceRefs: [] };
       } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+        if (request.tools[0]?.name === "submit_recovery_graph_correction") {
+          recoveries += 1;
+          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "remove-rewritten", name: "submit_recovery_graph_correction", arguments: { steps: [{ sourceIndex: 1, id: "answer.repair.2", dependencies: ["facts"], parentId: null }] } }] };
+        }
         if (request.tools[0]?.name === "submit_recovery_decision") {
           recoveries += 1;
           const context = JSON.parse(request.runtimeContext!.content);
@@ -399,7 +403,7 @@ test("explicit replacements rewire unfinished dependents while preserving contra
     goal: plan.goal, shape: "recovery_patch" as const, selectedSkillIds: [], retainedStepIds: ["answer"],
     stepReplacements: [{ stepId: "facts", replacementStepId: "facts-fixed" }],
     steps: [{ id: "facts-fixed", objective: facts.objective, dependencies: [], skillIds: [], requiredCapabilities: [],
-      targetIds: [], successCriteria: [{ id: "facts", description: "Publish the supplied totals.", source: "task" as const }] }],
+      targetIds: [], successCriteria: facts.successCriteria }],
   };
   const expanded = buildRecoveryRevision(proposal, old);
   assert.deepEqual(expanded.retainedStepIds, []);

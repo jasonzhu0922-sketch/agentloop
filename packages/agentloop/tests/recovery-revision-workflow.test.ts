@@ -70,6 +70,10 @@ for (const mode of ["parse", "admission", "assessment", "assessment-format", "ex
               approved: assessments === 1 ? "invalid" : true, feedback: "Preserve the explanation.", evidenceRefs: [],
             } }] };
         }
+        if (request.tools[0]?.name === "submit_recovery_graph_correction") {
+          proposals++; corrections++;
+          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "correct-id", name: "submit_recovery_graph_correction", arguments: { steps: [{ sourceIndex: 0, id: "explanation-repaired", dependencies: [], parentId: null }] } }] };
+        }
         if (request.tools[0]?.name !== "submit_recovery_decision") {
           return { content: "The concrete explanation is supplied.", finishReason: "stop", toolCalls: [] };
         }
@@ -216,6 +220,13 @@ test("a second failed repair corrects illegal parent and rewritten Step drafts b
       } }),
       planRevisionAssessorFactory: () => ({ assess: async () => ({ approved: true, feedback: "", evidenceRefs: [resultId] }) }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+        if (request.tools[0]?.name === "submit_recovery_field_correction") {
+          recoveryCalls += 1;
+          const context = JSON.parse(request.runtimeContext!.content);
+          assert.equal(context.contractCorrection.allowedEdits[0].path, "planRevision.steps[0].parentId");
+          assert.equal(context.contractCorrection.allowedEdits[0].rejectedValue, "delivery");
+          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "correct-parent", name: "submit_recovery_field_correction", arguments: { edits: [{ path: "planRevision.steps[0].parentId", value: null }] } }] };
+        }
         if (request.tools[0]?.name === "submit_recovery_decision") {
           recoveryCalls += 1;
           const context = JSON.parse(request.runtimeContext!.content);
@@ -269,8 +280,8 @@ test("a second failed repair corrects illegal parent and rewritten Step drafts b
     const events = await runs.events("owner", run.id);
     assert.equal(run.status, "completed", JSON.stringify(events.filter(event => /failed|rejected/.test(event.type))));
     assert.equal(sourceReads, 1);
-    assert.equal(events.filter(event => event.type === "recovery.proposal_rejected").length, 2);
-    assert.deepEqual(events.filter(event => event.type === "recovery.proposal_rejected").map(event => event.data.stage), ["admission", "parse"]);
+    assert.equal(events.filter(event => event.type === "recovery.proposal_rejected").length, 1);
+    assert.deepEqual(events.filter(event => event.type === "recovery.proposal_rejected").map(event => event.data.stage), ["admission"]);
     assert.equal(events.filter(event => event.type === "recovery.decision_admitted").length, 2);
     assert.equal(events.filter(event => event.type === "recovery.plan_revision_applied").length, 2);
     assert.equal(events.filter(event => event.type === "terminal.delivery_committed").length, 1);
