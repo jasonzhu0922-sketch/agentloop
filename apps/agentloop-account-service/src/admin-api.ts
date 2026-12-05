@@ -26,9 +26,12 @@ export async function accountAdminRequest(request: IncomingMessage, identity: Id
   const principal = await identity.authenticate(request.headers.authorization);
   await options.users.assertEnabled(principal);
   if (!options.administrators.some(a => a.tenantId === principal.tenantId && a.userId === principal.userId)) throw new IdentityError(403, "platform_admin_required");
+  if (url.pathname === "/v1/admin/users/summary" && request.method === "GET") return { status: 200, body: await options.users.summary() };
   if (url.pathname === "/v1/admin/users" && request.method === "GET") {
     const limit = Number(url.searchParams.get("limit") ?? 30), offset = Number(url.searchParams.get("offset") ?? 0);
-    return { status: 200, body: await options.users.list(url.searchParams.get("query") ?? "", limit, offset) };
+    const result = await options.users.list(url.searchParams.get("query") ?? "", limit, offset, url.searchParams.get("state") ?? "all");
+    return { status: 200, body: { ...result, users: result.users.map(user => ({ ...user,
+      platformAdministrator: options.administrators.some(a => a.userId === user.userId && a.tenantId === user.tenantId) })) } };
   }
   if (url.pathname === "/v1/admin/users/audit" && request.method === "GET") return { status: 200, body: { audit: await options.users.auditEntries() } };
   if (url.pathname === "/v1/admin/users" && request.method === "POST") {

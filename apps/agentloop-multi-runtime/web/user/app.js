@@ -1,5 +1,6 @@
 import { renderProcess } from "../../../../packages/agentloop-conversation-ui/process.js";
 import { renderHumanLoop as renderInlineHumanLoop, bindHumanLoop } from "../../../../packages/agentloop-conversation-ui/human-loop.js";
+import { createAgentPicker } from "./ui/agent-picker.js";
 import { createSteerDrafts, createSteerQueueView, renderSteerMessages } from "./ui/steer-queue.js";
 import { clearToast, showToast } from "./ui/toast.js";
 import { hasIncompleteCompletedPlan, liveProgressForEvent, mergeRuntimeEvents, projectAssistantEvent, replayAssistantEvents } from "./projections/assistant-event-projection.js";
@@ -57,6 +58,7 @@ let artifactPanelWidth = loadArtifactPanelWidth();
 let resizeState;
 let selectedAgentId = "general-agent";
 let availableAgents = [];
+let agentCatalogLoaded = false;
 let availableModels = [];
 let modelsLoading = false;
 const modelSelection = createModelSelection({ storage: localStorage });
@@ -93,7 +95,7 @@ window.fetch = (input, init = {}) => {
 };
 
 installAutoHideScrollbars();
-void bootstrapAuthenticatedApp();
+queueMicrotask(() => void bootstrapAuthenticatedApp().catch(error => { setStatus(`读取助手失败：${error.message}`, "error"); updateComposerControls(); }));
 document.querySelectorAll("[data-suggest]").forEach((button) => button.addEventListener("click", () => { $("input").value = button.dataset.suggest || ""; autoResizeComposerInput($("input")); $("input").focus(); }));
 const themeButton = $("theme-toggle");
 const themeKey = 'agentloop.multi-runtime.theme.v1';
@@ -183,20 +185,32 @@ function loadSessions(key) {
 }
 function sessionKey(userId) { return `${STORAGE_KEY}.${encodeURIComponent(userId)}`; }
 
+const agentPicker = createAgentPicker({ root: $("agent-workspace"), select: $("agent-select"), onError: error => setStatus(`切换助手失败：${error.message}`, "error"), onSelect: async agentId => {
+  if (!availableAgents.some(agent => agent.agentId === agentId)) return;
+  const previous = activeConversation();
+  if (previous) previous.agentDraft = $("input").value;
+  selectedAgentId = agentId;
+  const target = conversationState.sessions.find(item => (item.agentId || "general-agent") === selectedAgentId);
+  conversationState.activeId = target?.id || newConversation().id;
+  $("input").value = activeConversation()?.agentDraft || ""; autoResizeComposerInput($("input")); resetArtifactWorkspace(); updateComposerControls();
+  agentPicker.welcome(availableAgents.find(agent => agent.agentId === selectedAgentId)); render();
+  await selectConversation(conversationState.activeId); await loadModels();
+} });
 async function loadAgents() {
   const response = await routerClient.request("/v1/agents");
   if (!response.ok) throw new Error(`agent_catalog_unavailable:${response.status}`);
   const body = await response.json(); availableAgents = Array.isArray(body.agents) ? body.agents : [];
+  agentCatalogLoaded = true;
   if (!availableAgents.some(agent => agent.agentId === selectedAgentId)) selectedAgentId = availableAgents[0]?.agentId || "";
-  $("agent-select").innerHTML = availableAgents.map(agent => `<option value="${escapeHtml(agent.agentId)}">${escapeHtml(agent.displayName)}</option>`).join("");
-  $("agent-select").value = selectedAgentId;
+  agentPicker.update(availableAgents, selectedAgentId);
+  agentPicker.welcome(availableAgents.find(agent => agent.agentId === selectedAgentId));
+  if (!availableAgents.length) {
+    $("empty-state").querySelector("h2").textContent = "还没有可用的助手";
+    $("empty-state").querySelector(".empty-sub").textContent = "请联系管理员为你的账号开通助手权限。";
+    $("empty-state").querySelector(".suggestions").hidden = true;
+    $("input").disabled = true;
+  }
 }
-$("agent-select").addEventListener("change", async () => {
-  selectedAgentId = $("agent-select").value;
-  const target = conversationState.sessions.find(item => (item.agentId || "general-agent") === selectedAgentId);
-  conversationState.activeId = target?.id || newConversation().id;
-  $("input").value = ""; resetArtifactWorkspace(); render(); await loadModels();
-});
 async function bootstrapAuthenticatedApp() {
   if (!(await restoreIdentitySession())) return;
   render();
@@ -253,9 +267,12 @@ function retiredDeviceConversation(conversation = activeConversation()) {
     || (conversation?.messages || []).some(message => ["local", "strict_local"].includes(message.executionLocation));
 }
 function updateComposerControls() {
-  const blocked = retiredDeviceConversation();
+  const retired = retiredDeviceConversation();
+  const unavailable = agentCatalogLoaded && !availableAgents.some(agent => agent.agentId === selectedAgentId);
+  const blocked = retired || unavailable;
   $("input").disabled = blocked;
-  if (blocked) setStatus("旧本机会话已停止接入，请使用 Desktop；云端任务请新建会话", "error");
+  if (retired) setStatus("旧本机会话已停止接入，请使用 Desktop；云端任务请新建会话", "error");
+  else if (unavailable) setStatus("暂无可用助手，请联系管理员开通权限", "error");
   void modelCatalog.load(modelCatalogContext());
   syncModelSelection();
 }
@@ -801,6 +818,7 @@ async function submit() {
   const input = $("input").value.trim();
   const conversation = activeConversation();
   if (!input || !conversation) return;
+  if (agentCatalogLoaded && !availableAgents.some(agent => agent.agentId === (conversation.agentId || "general-agent"))) { setStatus("当前助手不可用，请联系管理员确认权限", "error"); return; }
   if (retiredDeviceConversation(conversation)) { setStatus("旧本机会话已停止接入，请使用 Desktop 或新建云端会话", "error"); return; }
   const modelContext = modelCatalogContext();
   void modelCatalog.load(modelContext);
@@ -1263,17 +1281,18 @@ function render() {
   const activeRun = runState.activeByConversation.get(conversation.id);
   const cancelTarget = cancellationTarget(activeRun, messages);
   const deviceConversationRetired = retiredDeviceConversation(conversation);
+  const agentUnavailable = agentCatalogLoaded && !availableAgents.some(agent => agent.agentId === (conversation.agentId || "general-agent"));
   const cancellingKey = cancelTarget.assignmentId;
   const primaryAction = $("submit");
   const stopping = cancelTarget.canCancel;
-  primaryAction.disabled = uploadCount(conversation.id) > 0 || (!stopping && (activeRun !== undefined || deviceConversationRetired));
+  primaryAction.disabled = uploadCount(conversation.id) > 0 || agentUnavailable || (!stopping && (activeRun !== undefined || deviceConversationRetired));
   primaryAction.classList.remove("is-stop"); primaryAction.textContent = "↑";
   primaryAction.setAttribute("aria-label", stopping ? "加入待处理队列" : "发送任务"); primaryAction.title = stopping ? "加入待处理队列" : "发送任务";
   let stop = $("steer-stop");
   if (!stop) { stop = document.createElement("button"); stop.id = "steer-stop"; stop.type = "button"; stop.textContent = "■"; stop.title = "停止当前任务"; stop.setAttribute("aria-label", "停止当前任务"); stop.onclick = () => void cancelActive(); primaryAction.before(stop); }
   stop.hidden = !stopping; stop.disabled = cancellingKey !== undefined && runState.cancellingAssignmentIds.has(cancellingKey);
   renderSteerQueue(conversation);
-  $("upload-file").disabled = deviceConversationRetired || activeRun !== undefined || uploadCount(conversation.id) > 0 || pendingAttachments(conversation).length >= MAX_PENDING_ATTACHMENTS;
+  $("upload-file").disabled = agentUnavailable || deviceConversationRetired || activeRun !== undefined || uploadCount(conversation.id) > 0 || pendingAttachments(conversation).length >= MAX_PENDING_ATTACHMENTS;
   renderPendingAttachments(conversation);
   // The artifact pane has its own selection: while a new turn is running the
   // user can still preview a product from any earlier assistant reply. Do not

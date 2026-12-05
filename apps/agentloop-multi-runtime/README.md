@@ -340,3 +340,9 @@ Router 与 Runtime Host 启动时会各自执行其版本化 TiDB 迁移；`rebu
 真实部署应通过 Secret manager 注入 Provider 配置和服务身份，而不是把这些值提交到仓库。这里的 `RUNTIME_*_TOKEN` 仅适合本地开发，生产中应替换为工作负载身份或 mTLS。
 
 身份由独立 Account Service 验证，任务 owner 从认证会话派生。Router 对新会话只选择未过期、`ready`、capability 匹配且未满的节点，并在同一事务中创建 Task、Assignment 和 30 秒可过期预留。评分是 `(activeRuns + pendingAdmissions + 0.5 × queuedRuns) / maxConcurrentRuns`；Host 仍会按自己已接受且正在运行的 Run 执行容量准入。`reserved` 不形成永久会话绑定，但数据库中的会话派发锁会拒绝第二条并发消息，避免同一会话并发派发。派发失败或预留过期后该锁释放。Host 返回非空 `remoteRunId` 后，云端会话只绑定云端执行位置，后续新 Run 继续按健康度与容量选择云端 Runtime。历史本机会话不能继续派发，也不会改为云端会话。
+
+## 平台管理与助手工作区
+
+管理入口 `/platform-admin` 为统一控制台，包含用户、Agent、Release、Runtime、访问授权及审计页面。用户端不提供管理跳转。账号状态/统计使用统一 account-service，实例健康和容量来自 Router 当前实际心跳。
+
+用户只拥有一个 Agent 时无需选择；获得多个 Agent 授权后，侧栏工作区入口提供搜索选择面板，手机提供顶栏入口。每个 Agent 保留自己的会话与草稿；切换不会更改已有 Run 的执行绑定。当前本机仅启动 general 兼容实例，Report/HR 需按受信任模块部署与授权后才会出现。

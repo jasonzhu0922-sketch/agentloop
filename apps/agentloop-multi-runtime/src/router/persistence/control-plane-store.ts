@@ -325,6 +325,23 @@ export class ControlPlaneStore implements ControlPlaneRepository {
     return await this.database.prepare("SELECT id, endpoint FROM mr_runtime_nodes WHERE kind = 'cloud' ORDER BY id").all() as StoredRuntimeEndpoint[];
   }
 
+  /** Admin projection uses the SAME live heartbeat authority as capacity admission. No SQL liveness fallback. */
+  async adminOperations(heartbeatTtlMs = 15_000, now = Date.now()): Promise<import("../admin/ports/operations.ts").PlatformOperationsPort> {
+    const nodes = await this.database.prepare("SELECT id, endpoint, max_concurrent_runs FROM mr_runtime_nodes WHERE kind = 'cloud' ORDER BY id")
+      .all<{ id: string; endpoint: string; max_concurrent_runs: number }>();
+    const states = await this.registry.list<{ runtimeId: string; status: "ready" | "draining" | "offline" }>("runtime-state");
+    return { observedAt: now, runtimeNodes: nodes.map(node => {
+      const heartbeat = this.runtimeHeartbeats.get(node.id), fresh = !!heartbeat && heartbeat.observedAt >= now - heartbeatTtlMs;
+      const override = states.find(state => state.runtimeId === node.id)?.status;
+      const heartbeatStatus = fresh ? heartbeat.status : "offline";
+      return { id: node.id, endpoint: node.endpoint, heartbeatStatus,
+        status: heartbeatStatus === "offline" ? "offline" : override ?? heartbeatStatus,
+        lastHeartbeatAt: heartbeat?.observedAt ?? null, activeRunCount: fresh ? heartbeat.activeRunCount : null,
+        queuedRunCount: fresh ? heartbeat.queuedRunCount : null,
+        maxConcurrentRuns: Math.min(Number(node.max_concurrent_runs), heartbeat?.maxConcurrentRuns ?? Number(node.max_concurrent_runs)) };
+    }) };
+  }
+
   /** Cloud Hosts only; old device registrations are retained as historical records. */
   async runtimeCatalog(_tenantId?: string, _ownerUserId?: string): Promise<readonly RuntimeCatalogEntry[]> {
     const rows = await this.database.prepare("SELECT id, display_name, profile, status FROM mr_runtime_nodes WHERE kind = 'cloud' ORDER BY id").all() as Array<{ id: string; display_name: string | null; profile: RuntimeProfile; status: "ready" | "draining" | "offline" }>;

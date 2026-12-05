@@ -39,6 +39,22 @@ test("platform JSON survives nested persistence and immutable Release rejects dr
   } finally { await f.db.close(); }
 });
 
+test("admin operations reports live admission health and unknown stale capacity without treating SQL ready as liveness", async () => {
+  const f = await fixture();
+  try {
+    const current = await f.store.adminOperations(1000, 101);
+    assert.equal(current.runtimeNodes.length, 4);
+    assert.equal(current.runtimeNodes[0].status, "ready");
+    assert.equal(current.runtimeNodes[0].activeRunCount, 0);
+    await f.registry.setRuntimeState("report-a", "draining", "test-admin");
+    const drain = (await f.store.adminOperations(1000, 101)).runtimeNodes.find(n => n.id === "report-a")!;
+    assert.equal(drain.status, "draining"); assert.equal(drain.heartbeatStatus, "ready");
+    const stale = (await f.store.adminOperations(1000, 1101)).runtimeNodes;
+    assert.ok(stale.every(n => n.status === "offline" && n.activeRunCount === null && n.queuedRunCount === null));
+    assert.ok(stale.every(n => n.lastHeartbeatAt === 100));
+  } finally { await f.db.close(); }
+});
+
 test("Agent/Release/domain/model capacity selection and durable endpoint survive deployment changes", async () => {
   const f = await fixture();
   const input = { heartbeatTtlMs: 1000, reservationTtlMs: 100, now: 101 };

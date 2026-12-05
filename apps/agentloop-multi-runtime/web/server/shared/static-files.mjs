@@ -10,6 +10,7 @@ export function staticFilePath(pathname) {
     "/login": "shared/auth/login.html", "/register": "shared/auth/login.html", "/login.html": "shared/auth/login.html",
     "/platform-admin": "admin/platform-admin.html", "/admin": "admin/platform-admin.html",
     "/admin/users": "admin/users.html",
+    ...Object.fromEntries(["agents", "releases", "runtimes", "access", "audit"].map(page => [`/admin/${page}`, "admin/platform-admin.html"])),
     "/cloud-models": "admin/cloud-models.html", "/cloud-models/": "admin/cloud-models.html",
     "/cloud-skills": "admin/cloud-skills.html", "/cloud-skills/": "admin/cloud-skills.html",
     "/cloud-mcp": "admin/cloud-mcp.html", "/cloud-mcp/": "admin/cloud-mcp.html",

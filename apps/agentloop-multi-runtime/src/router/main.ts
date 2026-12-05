@@ -82,7 +82,8 @@ const server = createRouterHttpServer(router, {
   runtimeDispatchToken,
   platformAdmin: (principal, method, path, body, authorization) => platformAdminRequest(registry, principal, administrators, method, path, body,
     async (agentId, releaseId) => { for (const deployment of deployments.filter(d => d.agentId === agentId && d.releaseId === releaseId)) if (await store.deploymentReady(deployment.runtimeId)) return true; return false; },
-    accountUsers ? { client: accountUsers, authorization } : undefined),
+    accountUsers ? { client: accountUsers, authorization } : undefined,
+    () => store.adminOperations(positiveInteger(process.env.RUNTIME_HEARTBEAT_TTL_MS, 15_000))),
   authorizeConversation: (tenant, user, conversation, agent, bind) => bind ? store.bindUploadSession(tenant, user, conversation, agent ?? "general-agent") : store.authorizeConversation(tenant, user, conversation, agent),
   ...runtimeServices.api,
   // Comma-separated explicit origins allow localhost and 127.0.0.1 during local development.

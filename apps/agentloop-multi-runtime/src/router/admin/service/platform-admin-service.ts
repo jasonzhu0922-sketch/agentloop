@@ -2,9 +2,10 @@ import type { AgentRegistry } from "../../../platform/registry.ts";
 import { PlatformError } from "../../../platform/contracts.ts";
 import type { Principal } from "../../identity/service.ts";
 import type { AccountUserAdministrationPort } from "../ports/user-directory.ts";
+import type { PlatformOperationsPort } from "../ports/operations.ts";
 
 /** Account service establishes identity. Deployment assigns administrators; the request never assigns roles. */
-export async function platformAdminRequest(registry: AgentRegistry, principal: Principal, administrators: readonly { tenantId: string; userId: string }[], method: string | undefined, path: string, body?: unknown, canActivate?: (agentId: string, releaseId: string) => Promise<boolean>, accounts?: { client: AccountUserAdministrationPort; authorization?: string }): Promise<unknown> {
+export async function platformAdminRequest(registry: AgentRegistry, principal: Principal, administrators: readonly { tenantId: string; userId: string }[], method: string | undefined, path: string, body?: unknown, canActivate?: (agentId: string, releaseId: string) => Promise<boolean>, accounts?: { client: AccountUserAdministrationPort; authorization?: string }, operations?: () => Promise<PlatformOperationsPort>): Promise<unknown> {
   if (!administrators.some(actor => actor.tenantId === principal.tenantId && actor.userId === principal.userId)) throw new PlatformError("platform_admin_required", 403);
   const pathname = new URL(path, "http://platform.local").pathname;
   if (pathname === "/v1/platform/admin/users" || pathname.startsWith("/v1/platform/admin/users/")) {
@@ -14,7 +15,11 @@ export async function platformAdminRequest(registry: AgentRegistry, principal: P
   const actor = `${principal.tenantId}/${principal.userId}`;
   if (method === "GET" && path === "/v1/platform/admin") return {
     agents: await registry.list("manifest"), releases: await registry.list("release"), deployments: await registry.list("deployment"),
-    active: await registry.list("active"), grants: await registry.list("grant"), runtimeStates: await registry.list("runtime-state"), audit: (await registry.list("audit")).slice(-100),
+    active: await registry.list("active"), grants: await registry.list("grant"), runtimeStates: await registry.list("runtime-state"),
+    audit: (await registry.list<{ at: number }>("audit")).sort((a, b) => b.at - a.at).slice(0, 100),
+    ...(operations ? await operations() : { runtimeNodes: [], observedAt: Date.now() }),
+    currentUser: { userId: principal.userId, email: principal.email, displayName: principal.displayName },
+    legacyGeneral: registry.legacyGeneral,
   };
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new PlatformError("invalid_admin_request", 400);
   const value = body as Record<string, unknown>;

@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="/shared/styles/xuanwu.css" />
     <link rel="stylesheet" href="/artifact-markdown.css" />
     <link rel="stylesheet" href="/user/styles/runtime-overrides.css" />
+    <link rel="stylesheet" href="/user/styles/agent-workspace.css" />
     <script type="importmap">{"imports":{"marked":"/marked.js"}}</script>
     <link rel="stylesheet" href="/packages/agentloop-conversation-ui/conversation.css" />
   </head>
@@ -16,8 +17,7 @@
     <div class="app-shell">
       <aside class="sidebar">
         <div class="brand"><img class="logo logo-image" src="/shared/assets/xuanwu-mascot-icon.png" alt="玄武" /><div class="brand-text"><strong>AgentLoop</strong><small>智能助手</small></div></div>
-        <a href="/platform-admin">平台管理</a>
-        <label class="chip">Agent<select id="agent-select" aria-label="选择 Agent"><option value="general-agent">通用助手</option></select></label>
+        <div id="agent-workspace"></div><select id="agent-select" class="agent-native-select" aria-label="选择 Agent" tabindex="-1" aria-hidden="true"></select>
         <button id="new-chat" class="new-chat" type="button">＋ 新对话</button>
         <div class="sidebar-label">会话</div>
         <div id="sessions" class="sessions"></div>
@@ -34,7 +34,7 @@
         </header>
         <div id="workspace" class="workspace">
           <section class="conversation">
-            <div id="conversation-scroll" class="conversation-scroll"><div id="empty-state" class="empty-state"><img class="empty-logo empty-logo-image" src="/shared/assets/xuanwu-mascot-icon.png" alt="玄武" /><h2>我能帮你做什么？</h2><p class="empty-sub">我可以在不同 Runtime Host 上执行任务，并通过 Planner、Step Agent Loop 和工具链给出可核验的结果。</p><p class="empty-hint">在下方输入任务，我会先制定计划、执行，并在完成后给出结果。你可以在同一个对话里继续提出后续要求。</p><div class="suggestions"><button type="button" class="suggestion" data-suggest="帮我写一份清晰的项目周报">帮我写一份清晰的项目周报</button><button type="button" class="suggestion" data-suggest="把这段内容整理成要点">把这段内容整理成要点</button><button type="button" class="suggestion" data-suggest="检查并修复这段代码的问题">检查并修复这段代码的问题</button></div></div><div id="messages" class="messages"></div></div>
+            <div id="conversation-scroll" class="conversation-scroll"><div id="empty-state" class="empty-state"><img class="empty-logo empty-logo-image" src="/shared/assets/xuanwu-mascot-icon.png" alt="玄武" /><div id="welcome-agent-mark" class="welcome-agent-mark" hidden></div><h2>今天，想完成点什么？</h2><p class="empty-sub">从一个想法、一份资料，或一件待办开始。</p><p class="empty-hint">你的对话与文件保留在当前助手的工作区。</p><div class="suggestions"><button type="button" class="suggestion" data-suggest="帮我写一份清晰的项目周报">帮我写一份清晰的项目周报</button><button type="button" class="suggestion" data-suggest="把这段内容整理成要点">把这段内容整理成要点</button><button type="button" class="suggestion" data-suggest="检查并修复这段代码的问题">检查并修复这段代码的问题</button></div></div><div id="messages" class="messages"></div></div>
             <form id="composer" class="composer">
               <div class="composer-box">
                 <div id="pending-attachments" class="source-row" aria-label="本次上传文件" hidden></div>

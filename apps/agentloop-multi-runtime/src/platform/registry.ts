@@ -102,7 +102,7 @@ export class AgentRegistry {
     for (const manifest of await this.list<AgentManifest>("manifest")) {
       try { const scope = await this.resolve(tenantId, userId, manifest.agentId); result.push({ ...manifest, activeReleaseId: scope.releaseId }); } catch { /* no unauthorized metadata */ }
     }
-    if (this.legacyGeneral && !await this.get("manifest", "general-agent")) result.push({ schema: "agentloop.agentManifest/v1", agentId: "general-agent", displayName: "通用助手", description: "通用 AgentLoop Runtime", capabilities: [], activeReleaseId: LEGACY_GENERAL_SCOPE.releaseId });
+    if (this.legacyGeneral && !await this.get("manifest", "general-agent")) result.push({ schema: "agentloop.agentManifest/v1", agentId: "general-agent", displayName: "通用助手", description: "处理写作、资料整理与日常工作。", capabilities: [], activeReleaseId: LEGACY_GENERAL_SCOPE.releaseId });
     return result;
   }
   async setRuntimeState(runtimeId: string, status: "ready" | "draining" | "offline", actor: string): Promise<void> {

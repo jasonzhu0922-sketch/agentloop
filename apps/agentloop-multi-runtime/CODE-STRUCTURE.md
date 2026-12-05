@@ -7,8 +7,8 @@
 | 范围 | 前端源码 | 后端入口 | 主要职责 |
 | --- | --- | --- | --- |
 | 用户端 | `web/user/index.html`、`web/user/app.js` | `src/router/api/user/user-routes.ts` | 明确选择 Agent、会话、上传、运行控制、SSE、产物预览与下载 |
-| 平台管理 | `web/admin/platform-admin.html/js` | `src/router/api/admin/admin-routes.ts`、`src/router/admin/service/platform-admin-service.ts` | 授权、Release 激活/回退、禁用、排空、审计 |
-| 用户管理 | `web/admin/users.html/js/css` | `router/admin/service` → `admin/ports/user-directory.ts` → `admin/infrastructure/account-user-client.ts` → account-service | 统一账号查询、创建、姓名、启停、会话撤销及账号审计；Agent 授权归平台注册 |
+| 平台管理 | `web/admin/console.js`、`console-views.js`、`console-ui.js`、`console.css` | `src/router/api/admin/admin-routes.ts`、`src/router/admin/service/platform-admin-service.ts` | 授权、Release 激活/回退、禁用、排空、审计 |
+| 用户管理 | `web/admin/console-users.js`（用户抽屉与表格） | `router/admin/service` → `admin/ports/user-directory.ts` → `admin/infrastructure/account-user-client.ts` → account-service | 统一账号查询、创建、姓名、启停、会话撤销及账号审计；Agent 授权归平台注册 |
 | 原有运维配置 | `web/admin/cloud-*.html/js/css` | `web/server/admin/` → 固定运维 socket | 云端模型、Skill、MCP 配置；保留原有 operator 认证 |
 | Host 内部服务 | 无浏览器页面 | `src/router/api/internal/host-routes.ts` | 服务身份校验、心跳、实时模块权限、绑定附件读取 |
 | 公共能力 | `web/shared/` | `src/router/api/shared/`、`src/shared/` | 登录、HTTP 传输、静态资源、响应/SSE 工具及 wire 契约 |
@@ -48,3 +48,10 @@
 | 跨宿主执行能力 | 优先复用 Kernel 公共 API；必要改动须按根 AGENTS.md 验证消费路径 |
 
 结构与权限回归：`npm run test:structure --workspace agentloop-multi-runtime`。测试覆盖跨受众凭据拒绝、管理越权无副作用、前端依赖方向、旧静态 URL 与服务源码不可访问。应用完整回归另见 README；结构测试不代替业务验收。
+
+## 管理控制台与助手工作区
+
+- 管理入口 `/platform-admin`（概览）、`/admin/users`、`/admin/agents`、`/admin/releases`、`/admin/runtimes`、`/admin/access`、`/admin/audit` 共用 console 外壳。用户端不包含管理入口。原 platform-admin/users 资源 URL 仅作为兼容入口导入 console。
+- `console.js` 负责后台装配、HTTP、身份、错误、弹窗和页面动作；`console-views.js` 负责受转义的数据视图；`console-users.js` 负责分页、状态筛选、用户抽屉及账号操作；`console-ui.js` 提供纯显示函数。用户端不导入这些模块。
+- 后台运行容量从 `ControlPlaneStore.adminOperations()` 投影，与调度使用同一进程心跳；过期心跳显示离线，未知容量不伪造为零。账号统计与状态筛选由统一账号服务提供。
+- `web/user/ui/agent-picker.js` 仅接收后端授权目录，不知道业务工具或 Release。单助手显示安静的工作区标识，多助手提供搜索选择面板和移动入口；切换保留各助手草稿、会话与产物归属。空授权禁用提交，不提供客户端绕过。

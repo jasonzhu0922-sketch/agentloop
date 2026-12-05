@@ -36,8 +36,10 @@ async function fixture() {
   await registry.registerRelease({ schema: "agentloop.agentRelease/v1", agentId: "third", releaseId: "r1", module: { specifier: "fixture", sha256: "1".repeat(64) }, kernel: "fixture", skills: "fixture", python: "none", executionConfig: "fixture", modelKeys: ["fixture"] });
   await registry.registerDeployment({ agentId: "third", releaseId: "r1", storageDomainId: "third-domain", runtimeId: "host", protocolVersion: 2, endpoint: "http://host.invalid", serviceTokenEnv: "FIXTURE", modelKeys: ["fixture"], capabilities: [] });
   await registry.activate("third", "r1", "fixture");
+  await store.seedRuntimes([{ id: "host", endpoint: "http://host.invalid", profile: "general", capabilities: [], status: "ready", maxConcurrentRuns: 4, activeRunCount: 0 }]);
+  await store.heartbeat({ runtimeId: "host", status: "ready", activeRunCount: 1, queuedRunCount: 0, maxConcurrentRuns: 4, observedAt: Date.now() });
   const router = createRouterHttpServer({ submit: async () => { throw Error("unexpected submit"); }, assignment: async () => undefined }, { identity,
-    platformAdmin: (principal, method, path, body, authorization) => platformAdminRequest(registry, principal, [admin.principal], method, path, body, undefined, { client, authorization }) });
+    platformAdmin: (principal, method, path, body, authorization) => platformAdminRequest(registry, principal, [admin.principal], method, path, body, undefined, { client, authorization }, () => store.adminOperations()) });
   const routerUrl = await listen(router);
   async function request(path: string, body?: unknown, token = admin.token) {
     return fetch(routerUrl + "/v1/platform/admin" + path, { headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -66,6 +68,7 @@ test("account authority and Router admin support users without exposing credenti
   const moduleRequest = () => runtimeServices.api.moduleAccess!({ runtimeId: deployment.runtimeId, subject: session.principal }, "Bearer synthetic-host-service-token");
   assert.deepEqual((await moduleRequest() as { skillNames: string[] }).skillNames, ["fixture"]);
   const list = await (await f.request("/users?query=CREATED&limit=1&offset=0")).json(); assert.equal(list.users.length, 1); assert.equal(list.users[0].activeSessionCount, 2);
+  const stats = await (await f.request("/users/summary")).json(); assert.equal(stats.total, 3); assert.equal(stats.enabled, 3);
   assert.equal((await f.request("/users?limit=1000")).status, 400);
   const firstPage = await (await f.request("/users?limit=1")).json(); assert.equal(firstPage.hasMore, true); assert.equal(firstPage.nextOffset, 1);
   const secondPage = await (await f.request("/users?limit=1&offset=1")).json(); assert.notEqual(firstPage.users[0].userId, secondPage.users[0].userId);
@@ -75,6 +78,8 @@ test("account authority and Router admin support users without exposing credenti
   assert.equal((await f.request(`/users/${userId}`, { enabled: false, role: "admin" })).status, 400);
   assert.equal((await f.request(`/users/${f.admin.principal.userId}`, { enabled: false })).status, 409);
   assert.equal((await f.request(`/users/${userId}`, { enabled: false })).status, 200);
+  const disabledUsers = await (await f.request("/users?state=disabled")).json(); assert.equal(disabledUsers.users.length, 1); assert.equal(disabledUsers.users[0].userId, userId);
+  assert.equal((await (await f.request("/users/summary")).json()).disabled, 1);
   for (const token of [session.token, second.token]) await assert.rejects(f.local.authenticate(`Bearer ${token}`), /invalid|expired/i);
   await assert.rejects(f.local.login("created@example.test", f.password), /account_disabled/);
   await assert.rejects(f.client.assertEnabled(session.principal), /account_disabled/);
@@ -113,18 +118,50 @@ test("admin user browser creates, searches, edits, grants, disables and re-enabl
   await page.goto(url + "/login?next=/admin/users");
   await page.locator("#auth-email").fill("admin-users@example.test"); await page.locator("#auth-password").fill(f.password); await page.locator("#auth-submit").click();
   await page.getByRole("heading", { name: "用户管理", exact: true }).waitFor(); await page.locator("#users tr").first().waitFor();
-  await page.locator("#create-email").fill("browser-synthetic@example.test"); await page.locator("#create-name").fill("浏览器测试"); await page.locator("#create-password").fill(f.password); await page.locator("#create-user button").click();
+  await page.locator("#create-user-open").click();
+  await page.locator("#create-email").fill("browser-synthetic@example.test"); await page.locator("#create-name").fill("浏览器测试"); await page.locator("#create-password").fill(f.password); await page.locator("#create-user button[type=submit]").click();
   const row = page.locator("#users tr").filter({ hasText: "browser-synthetic@example.test" }); await row.waitFor();
   await page.locator("#query").fill("browser-synthetic"); await page.locator("#search-form button").click(); await page.waitForFunction(() => document.querySelectorAll("#users tr").length === 1);
   await row.getByRole("button", { name: "资料与授权" }).click(); await page.locator("#display-name").fill("已更新姓名"); await page.locator("#save-profile").click(); await row.getByText("已更新姓名", { exact: false }).waitFor();
+  await page.getByRole("tab", { name: "Agent 授权", exact: true }).click();
   await page.locator("#grant-skills").fill("synthetic-skill"); await page.locator("#save-grant").click(); await page.locator("#grants").filter({ hasText: "synthetic-skill" }).waitFor();
-  await row.getByRole("button", { name: "停用账号", exact: true }).click(); await row.getByRole("button", { name: "恢复账号", exact: true }).waitFor();
-  await row.getByRole("button", { name: "恢复账号", exact: true }).click(); await row.getByRole("button", { name: "停用账号", exact: true }).waitFor();
-  await page.locator("#new-password").fill("browser-reset-password-123"); await page.locator("#save-password").click();
-  await page.locator("#audit").filter({ hasText: "user.password.reset" }).waitFor();
+  await page.getByRole("button", { name: "关闭用户详情", exact: true }).click();
+  await row.getByRole("button", { name: "停用账号", exact: true }).click();
+  await page.locator("#confirm-action").click(); await row.getByRole("button", { name: "恢复账号", exact: true }).waitFor();
+  await row.getByRole("button", { name: "恢复账号", exact: true }).click(); await page.locator("#confirm-action").click(); await row.getByRole("button", { name: "停用账号", exact: true }).waitFor();
+  await row.getByRole("button", { name: "资料与授权" }).click();
+  await page.getByRole("tab", { name: "登录安全", exact: true }).click();
+  await page.locator("#new-password").fill("browser-reset-password-123"); await page.locator("#save-password").click(); await page.locator("#confirm-action").click();
+  await page.locator("#audit").filter({ hasText: "重置密码" }).waitFor();
   assert.equal((await f.local.login("browser-synthetic@example.test", "browser-reset-password-123")).principal.email, "browser-synthetic@example.test");
+  await page.getByRole("button", { name: "关闭用户详情", exact: true }).click();
+  await page.locator("#create-user-open").click();
   assert.equal(await page.locator("#create-password").inputValue(), "");
+  await page.locator("#form-dialog [data-close]").first().click();
+  await page.screenshot({ path: "/tmp/platform-console-users-20261205.png", fullPage: true });
+  await page.getByRole("link", { name: "平台概览", exact: true }).click();
+  await page.locator(".metric-grid").waitFor();
+  await page.screenshot({ path: "/tmp/platform-console-overview-20261205.png", fullPage: true });
+  await page.getByRole("link", { name: "Agent 管理", exact: true }).click();
+  await page.locator("#agents").waitFor(); await page.screenshot({ path: "/tmp/platform-console-agents-20261205.png", fullPage: true });
+  await page.getByRole("button", { name: "详情", exact: true }).first().click();
+  await page.locator("#detail-dialog").waitFor();
+  await page.locator("#detail-dialog [data-close]").click();
+  await page.getByRole("link", { name: "Runtime 实例", exact: true }).click(); await page.locator("#runtime-rows").waitFor();
+  await page.getByRole("button", { name: "调度设置", exact: true }).click(); await page.locator("#runtime-state").selectOption("draining");
+  await page.locator("#form-dialog button[type=submit]").click(); await page.locator("#runtime-rows").getByText("排空中", { exact: true }).waitFor();
+  await page.screenshot({ path: "/tmp/platform-console-runtimes-20261205.png", fullPage: true });
+  await page.getByRole("link", { name: "Release 管理", exact: true }).click(); await page.locator("#release-filter").waitFor();
+  await page.getByRole("link", { name: "访问授权", exact: true }).click(); await page.locator("#resource-query").waitFor();
+  await page.getByRole("link", { name: "审计日志", exact: true }).click(); await page.locator("#audit").waitFor();
   await page.screenshot({ path: "/tmp/platform-user-management-20261205.png", fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 }); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   assert.deepEqual(errors, []);
+  const ordinaryContext = await browser.newContext();
+  try {
+    await ordinaryContext.addInitScript(token => sessionStorage.setItem("agentloop.multi-runtime.auth-token.v1", token), f.ordinary.token);
+    const denied = await ordinaryContext.newPage(); await denied.goto(url + "/platform-admin");
+    await denied.locator("#error-text").filter({ hasText: "没有平台管理员权限" }).waitFor();
+    assert.equal(await denied.getByRole("button", { name: "激活版本", exact: true }).count(), 0);
+  } finally { await ordinaryContext.close(); }
 });

@@ -32,17 +32,27 @@ export class AccountUserManagement {
     if (!row || Number(row.enabled) !== 1) throw new IdentityError(403, "account_disabled_or_unknown");
   }
 
-  async list(query: string, limit: number, offset: number) {
+  async summary() {
+    const row = await this.database.prepare(`SELECT COUNT(*) AS total,
+      COALESCE(SUM(CASE WHEN COALESCE(s.enabled, 1) = 1 THEN 1 ELSE 0 END), 0) AS enabled
+      FROM mr_identity_users u LEFT JOIN ac_user_states s ON s.user_id = u.id`).get<{ total: number; enabled: number }>();
+    const sessions = await this.database.prepare("SELECT COUNT(*) AS count FROM mr_identity_sessions WHERE expires_at > ?").get<{ count: number }>(Date.now());
+    return { total: Number(row?.total ?? 0), enabled: Number(row?.enabled ?? 0), disabled: Number(row?.total ?? 0) - Number(row?.enabled ?? 0), activeSessions: Number(sessions?.count ?? 0) };
+  }
+
+  async list(query: string, limit: number, offset: number, state = "all") {
+    if (!["all", "enabled", "disabled"].includes(state)) throw new IdentityError(400, "invalid_user_query");
     if (query.length > 254 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100 || !Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) throw new IdentityError(400, "invalid_user_query");
     const rows = await this.database.prepare(`SELECT u.id, u.email, u.created_at, p.display_name, m.tenant_id,
       COALESCE(s.enabled, 1) AS enabled,
       (SELECT COUNT(*) FROM mr_identity_sessions t WHERE t.user_id = u.id AND t.expires_at > ?) AS session_count
       FROM mr_identity_users u JOIN mr_identity_memberships m ON m.user_id = u.id AND m.role = 'owner'
       LEFT JOIN mr_identity_profiles p ON p.user_id = u.id LEFT JOIN ac_user_states s ON s.user_id = u.id
-      WHERE LOWER(u.email) LIKE ? OR LOWER(COALESCE(p.display_name, '')) LIKE ?
+      WHERE (LOWER(u.email) LIKE ? OR LOWER(COALESCE(p.display_name, '')) LIKE ?)
+      AND (? = 'all' OR COALESCE(s.enabled, 1) = ?)
       ORDER BY u.created_at DESC, u.id, m.tenant_id LIMIT ? OFFSET ?`).all<{
         id: string; email: string; created_at: number; display_name: string | null; tenant_id: string; enabled: number; session_count: number;
-      }>(Date.now(), `%${query.trim().toLowerCase()}%`, `%${query.trim().toLowerCase()}%`, limit + 1, offset);
+      }>(Date.now(), `%${query.trim().toLowerCase()}%`, `%${query.trim().toLowerCase()}%`, state, state === "disabled" ? 0 : 1, limit + 1, offset);
     return { users: rows.slice(0, limit).map(row => ({ userId: row.id, tenantId: row.tenant_id, email: row.email,
       displayName: row.display_name ?? "", createdAt: Number(row.created_at), enabled: Number(row.enabled) === 1, activeSessionCount: Number(row.session_count) })),
       hasMore: rows.length > limit, ...(rows.length > limit ? { nextOffset: offset + limit } : {}) };
