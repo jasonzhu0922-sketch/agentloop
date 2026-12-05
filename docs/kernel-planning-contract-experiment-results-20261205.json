@@ -1,0 +1,804 @@
+{
+  "baselineCommit": "950a1fe81449d5f068b4144431a910d661ab4ea5",
+  "sourceCommits": [
+    "79df810",
+    "35bd11a",
+    "1c9d481",
+    "9d6cfd2",
+    "7889c80"
+  ],
+  "model": "qwen3.8-flash",
+  "modelKey": "model-2e312fa2",
+  "samplesIncludeFailures": true,
+  "fullRunExperiments": {
+    "baseline-legacy": {
+      "initial": {
+        "samples": 3,
+        "firstPlanPassRate": 0.6666666666666666,
+        "fullAnswerCorrectRate": 0,
+        "p50Ms": 15848.089916,
+        "p90Ms": 19835.221499999985,
+        "requests": [
+          4,
+          5,
+          0
+        ],
+        "inputTokens": [
+          62369,
+          73978,
+          0
+        ],
+        "outputTokens": [
+          1236,
+          1710,
+          0
+        ],
+        "usageCoverage": [
+          1,
+          1,
+          0
+        ],
+        "failures": [
+          {
+            "sample": 0,
+            "runId": "08419215-0a77-4829-b0b4-d48baecb9ff5",
+            "status": "running"
+          },
+          {
+            "sample": 1,
+            "runId": "8fc9aa80-535e-416e-bc21-995c45b08f6b",
+            "status": "running"
+          },
+          {
+            "sample": 2,
+            "runId": "0689ed08-3c15-42d2-97c6-3db77b365f37",
+            "status": "failed"
+          }
+        ]
+      },
+      "recovery": {
+        "samples": 3,
+        "firstPlanPassRate": 0.6666666666666666,
+        "recoverySuccessRate": 0,
+        "fullAnswerCorrectRate": 0,
+        "p50Ms": 101230.51462500001,
+        "p90Ms": 419518.406875,
+        "requests": [
+          7,
+          9,
+          0
+        ],
+        "inputTokens": [
+          128350,
+          167385,
+          0
+        ],
+        "outputTokens": [
+          2064,
+          4031,
+          0
+        ],
+        "usageCoverage": [
+          1,
+          1,
+          0
+        ],
+        "failures": [
+          {
+            "sample": 0,
+            "runId": "8b37519c-3e61-4d26-8915-c0369c2dd8c9",
+            "status": "failed",
+            "answer": "本次处理未完成，暂时无法提供可靠结果。"
+          },
+          {
+            "sample": 1,
+            "runId": "186bf2fb-5600-4670-934b-d35818ac0ae9",
+            "status": "failed",
+            "answer": "本次处理未完成，暂时无法提供可靠结果。"
+          },
+          {
+            "sample": 2,
+            "runId": "a5255428-b7b4-4257-b229-e5e7bdce5db9",
+            "status": "failed"
+          }
+        ]
+      }
+    },
+    "candidate-legacy": {
+      "initial": {
+        "samples": 3,
+        "firstPlanPassRate": 0.3333333333333333,
+        "fullAnswerCorrectRate": 0.3333333333333333,
+        "p50Ms": 33012.18283300003,
+        "p90Ms": 386372.98608299997,
+        "requests": [
+          1,
+          7,
+          0
+        ],
+        "inputTokens": [
+          11686,
+          114612,
+          0
+        ],
+        "outputTokens": [
+          331,
+          2340,
+          0
+        ],
+        "usageCoverage": [
+          1,
+          1,
+          0
+        ],
+        "failures": [
+          {
+            "sample": 0,
+            "runId": "732c5610-f239-479b-bce8-c0543146bdbd",
+            "status": "failed"
+          },
+          {
+            "sample": 2,
+            "runId": "4624a273-9910-4d04-a107-cbbbfe40e9bd",
+            "status": "failed"
+          }
+        ]
+      },
+      "recovery": {
+        "samples": 3,
+        "firstPlanPassRate": 0.3333333333333333,
+        "recoverySuccessRate": 0,
+        "fullAnswerCorrectRate": 0,
+        "p50Ms": 35457.31658300001,
+        "p90Ms": 45182.07591700001,
+        "requests": [
+          0,
+          2,
+          0
+        ],
+        "inputTokens": [
+          0,
+          23183,
+          0
+        ],
+        "outputTokens": [
+          0,
+          988,
+          0
+        ],
+        "usageCoverage": [
+          0,
+          1,
+          0
+        ],
+        "failures": [
+          {
+            "sample": 0,
+            "runId": "1699dd5f-fde4-466a-afa3-fa3c3e926338",
+            "status": "failed"
+          },
+          {
+            "sample": 1,
+            "runId": "69ce3679-73bb-49bb-a97d-a7e1dc5243d7",
+            "status": "running"
+          },
+          {
+            "sample": 2,
+            "runId": "c1b699bd-4e93-4cce-9f22-23ce24f86710",
+            "status": "failed"
+          }
+        ]
+      }
+    },
+    "frozen-baseline": {
+      "initial": {
+        "samples": 1,
+        "firstPlanPassRate": 1,
+        "fullAnswerCorrectRate": 1,
+        "p50Ms": 22539.043792,
+        "p90Ms": 22539.043792,
+        "requests": [
+          6
+        ],
+        "inputTokens": [
+          94495
+        ],
+        "outputTokens": [
+          2099
+        ],
+        "usageCoverage": [
+          1
+        ],
+        "failures": []
+      },
+      "recovery": {
+        "samples": 1,
+        "firstPlanPassRate": 1,
+        "recoverySuccessRate": 0,
+        "fullAnswerCorrectRate": 0,
+        "p50Ms": 16923.838624999997,
+        "p90Ms": 16923.838624999997,
+        "requests": [
+          4
+        ],
+        "inputTokens": [
+          62403
+        ],
+        "outputTokens": [
+          1544
+        ],
+        "usageCoverage": [
+          1
+        ],
+        "failures": [
+          {
+            "sample": 0,
+            "runId": "37cd5462-5977-48cb-bc30-0167004a5214",
+            "status": "running"
+          }
+        ]
+      }
+    },
+    "frozen-candidate": {
+      "initial": {
+        "samples": 1,
+        "firstPlanPassRate": 1,
+        "fullAnswerCorrectRate": 1,
+        "p50Ms": 24423.113999999998,
+        "p90Ms": 24423.113999999998,
+        "requests": [
+          6
+        ],
+        "inputTokens": [
+          96042
+        ],
+        "outputTokens": [
+          2089
+        ],
+        "usageCoverage": [
+          1
+        ],
+        "failures": []
+      },
+      "recovery": {
+        "samples": 1,
+        "firstPlanPassRate": 0,
+        "recoverySuccessRate": 0,
+        "fullAnswerCorrectRate": 0,
+        "p50Ms": 26817.137083,
+        "p90Ms": 26817.137083,
+        "requests": [
+          5
+        ],
+        "inputTokens": [
+          73526
+        ],
+        "outputTokens": [
+          1994
+        ],
+        "usageCoverage": [
+          1
+        ],
+        "failures": [
+          {
+            "sample": 0,
+            "runId": "d2a5d081-b15a-4f77-8504-798ac4b5e9cc",
+            "status": "running"
+          }
+        ]
+      }
+    }
+  },
+  "preliminaryRequestAccounting": [
+    {
+      "arm": "baseline-legacy",
+      "sample": "0-initial",
+      "requestAttempts": 4,
+      "completedRequests": 4,
+      "failedRequests": 0,
+      "usageCoverageAllAttempts": 1.0,
+      "failureCodes": []
+    },
+    {
+      "arm": "baseline-legacy",
+      "sample": "0-recovery",
+      "requestAttempts": 9,
+      "completedRequests": 7,
+      "failedRequests": 2,
+      "usageCoverageAllAttempts": 0.7777777777777778,
+      "failureCodes": [
+        {
+          "code": "MODEL_ERROR",
+          "causeCode": null,
+          "message": "Model request timed out"
+        },
+        {
+          "code": "MODEL_ERROR",
+          "causeCode": null,
+          "message": "Model provider is unreachable"
+        }
+      ]
+    },
+    {
+      "arm": "baseline-legacy",
+      "sample": "1-initial",
+      "requestAttempts": 5,
+      "completedRequests": 5,
+      "failedRequests": 0,
+      "usageCoverageAllAttempts": 1.0,
+      "failureCodes": []
+    },
+    {
+      "arm": "baseline-legacy",
+      "sample": "1-recovery",
+      "requestAttempts": 11,
+      "completedRequests": 9,
+      "failedRequests": 2,
+      "usageCoverageAllAttempts": 0.8181818181818182,
+      "failureCodes": [
+        {
+          "code": "MODEL_ERROR",
+          "causeCode": null,
+          "message": "Model provider is unreachable"
+        },
+        {
+          "code": "MODEL_ERROR",
+          "causeCode": null,
+          "message": "Model provider is unreachable"
+        }
+      ]
+    },
+    {
+      "arm": "baseline-legacy",
+      "sample": "2-initial",
+      "requestAttempts": 1,
+      "completedRequests": 0,
+      "failedRequests": 1,
+      "usageCoverageAllAttempts": 0.0,
+      "failureCodes": [
+        {
+          "code": "MODEL_ERROR",
+          "causeCode": null,
+          "message": "Model provider is unreachable"
+        }
+      ]
+    },
+    {
+      "arm": "baseline-legacy",
+      "sample": "2-recovery",
+      "requestAttempts": 1,
+      "completedRequests": 0,
+      "failedRequests": 1,
+      "usageCoverageAllAttempts": 0.0,
+      "failureCodes": [
+        {
+          "code": "MODEL_ERROR",
+          "causeCode": null,
+          "message": "Model provider is unreachable"
+        }
+      ]
+    },
+    {
+      "arm": "candidate-legacy",
+      "sample": "0-initial",
+      "requestAttempts": 2,
+      "completedRequests": 1,
+      "failedRequests": 1,
+      "usageCoverageAllAttempts": 0.5,
+      "failureCodes": [
+        {
+          "code": "MODEL_ERROR",
+          "causeCode": null,
+          "message": "Model request timed out"
+        }
+      ]
+    },
+    {
+      "arm": "candidate-legacy",
+      "sample": "0-recovery",
+      "requestAttempts": 1,
+      "completedRequests": 0,
+      "failedRequests": 1,
+      "usageCoverageAllAttempts": 0.0,
+      "failureCodes": [
+        {
+          "code": "MODEL_ERROR",
+          "causeCode": null,
+          "message": "Model provider is unreachable"
+        }
+      ]
+    },
+    {
+      "arm": "candidate-legacy",
+      "sample": "1-initial",
+      "requestAttempts": 7,
+      "completedRequests": 7,
+      "failedRequests": 0,
+      "usageCoverageAllAttempts": 1.0,
+      "failureCodes": []
+    },
+    {
+      "arm": "candidate-legacy",
+      "sample": "1-recovery",
+      "requestAttempts": 3,
+      "completedRequests": 2,
+      "failedRequests": 1,
+      "usageCoverageAllAttempts": 0.6666666666666666,
+      "failureCodes": [
+        {
+          "code": "MODEL_ERROR",
+          "causeCode": null,
+          "message": "Model provider returned an unreadable streaming response"
+        }
+      ]
+    },
+    {
+      "arm": "candidate-legacy",
+      "sample": "2-initial",
+      "requestAttempts": 1,
+      "completedRequests": 0,
+      "failedRequests": 1,
+      "usageCoverageAllAttempts": 0.0,
+      "failureCodes": [
+        {
+          "code": "MODEL_ERROR",
+          "causeCode": null,
+          "message": "Model provider is unreachable"
+        }
+      ]
+    },
+    {
+      "arm": "candidate-legacy",
+      "sample": "2-recovery",
+      "requestAttempts": 1,
+      "completedRequests": 0,
+      "failedRequests": 1,
+      "usageCoverageAllAttempts": 0.0,
+      "failureCodes": [
+        {
+          "code": "MODEL_ERROR",
+          "causeCode": null,
+          "message": "Model provider is unreachable"
+        }
+      ]
+    }
+  ],
+  "recoveryBoundaryExperiments": {
+    "recovery-boundary-baseline": {
+      "modelKey": "model-2e312fa2",
+      "kernel": "/private/tmp/agentloop-platform-main-baseline-20261205/packages/agentloop",
+      "samples": 3,
+      "firstPassRate": 0,
+      "recoveryContractPassRate": 0.6666666666666666,
+      "p50Ms": 20333.991,
+      "p90Ms": 32218.821125,
+      "requests": [
+        6,
+        4,
+        4
+      ],
+      "inputTokens": [
+        51746,
+        43069,
+        43200
+      ],
+      "outputTokens": [
+        3290,
+        2123,
+        2119
+      ],
+      "usageCoverage": [
+        1,
+        1,
+        1
+      ],
+      "limitation": "Frozen failed-plan planning/admission/independent-assessment only. No repaired execution or full-Run correctness is inferred."
+    },
+    "recovery-boundary-candidate": {
+      "modelKey": "model-2e312fa2",
+      "kernel": "/private/tmp/agentloop-kernel-planning-main-20261205/packages/agentloop",
+      "samples": 3,
+      "firstPassRate": 0,
+      "recoveryContractPassRate": 0,
+      "p50Ms": 9045.940458,
+      "p90Ms": 12008.206584000001,
+      "requests": [
+        3,
+        3,
+        3
+      ],
+      "inputTokens": [
+        32675,
+        32418,
+        32235
+      ],
+      "outputTokens": [
+        1264,
+        1114,
+        1056
+      ],
+      "usageCoverage": [
+        1,
+        1,
+        1
+      ],
+      "limitation": "Frozen failed-plan planning/admission/independent-assessment only. No repaired execution or full-Run correctness is inferred."
+    },
+    "recovery-boundary-candidate-v2": {
+      "modelKey": "model-2e312fa2",
+      "kernel": "/private/tmp/agentloop-kernel-planning-main-20261205/packages/agentloop",
+      "samples": 3,
+      "firstPassRate": 0.3333333333333333,
+      "recoveryContractPassRate": 0.6666666666666666,
+      "p50Ms": 9105.131667000001,
+      "p90Ms": 13491.41875,
+      "requests": [
+        2,
+        3,
+        3
+      ],
+      "inputTokens": [
+        16490,
+        33866,
+        25117
+      ],
+      "outputTokens": [
+        660,
+        1434,
+        882
+      ],
+      "usageCoverage": [
+        1,
+        1,
+        1
+      ],
+      "limitation": "Frozen failed-plan planning/admission/independent-assessment only. No repaired execution or full-Run correctness is inferred."
+    },
+    "final-recovery-baseline": {
+      "modelKey": "model-2e312fa2",
+      "kernel": "/private/tmp/agentloop-platform-main-baseline-20261205/packages/agentloop",
+      "samples": 3,
+      "firstPassRate": 0,
+      "recoveryContractPassRate": 0.3333333333333333,
+      "p50Ms": 18499.213709,
+      "p90Ms": 18645.778,
+      "requests": [
+        3,
+        3,
+        4
+      ],
+      "inputTokens": [
+        39027,
+        37370,
+        43738
+      ],
+      "outputTokens": [
+        2000,
+        2182,
+        2345
+      ],
+      "usageCoverage": [
+        1,
+        1,
+        1
+      ],
+      "limitation": "Frozen failed-plan planning/admission/independent-assessment only. No repaired execution or full-Run correctness is inferred."
+    },
+    "final-recovery-candidate": {
+      "modelKey": "model-2e312fa2",
+      "kernel": "/private/tmp/agentloop-kernel-planning-main-20261205/packages/agentloop",
+      "samples": 3,
+      "firstPassRate": 0.3333333333333333,
+      "recoveryContractPassRate": 0.6666666666666666,
+      "p50Ms": 13998.882292000002,
+      "p90Ms": 17495.128625,
+      "requests": [
+        2,
+        4,
+        3
+      ],
+      "inputTokens": [
+        16523,
+        38023,
+        34497
+      ],
+      "outputTokens": [
+        794,
+        1526,
+        1686
+      ],
+      "usageCoverage": [
+        1,
+        1,
+        1
+      ],
+      "limitation": "Frozen failed-plan planning/admission/independent-assessment only. No repaired execution or full-Run correctness is inferred."
+    }
+  },
+  "standardSuiteComparison": {
+    "unit": {
+      "baselineFailures": [
+        "Run reviews current files when model never returns a candidate; outcome=approve",
+        "Run reviews current files when model never returns a candidate; outcome=mutate",
+        "Run reviews current files when model never returns a candidate; outcome=reject",
+        "Run reviews current files when model never returns a candidate; outcome=unavailable",
+        "a canonical synthesis gap allows a corrected answer from unchanged observations",
+        "a repair changes construction capabilities and consumes the original committed upload without reacquisition",
+        "all model phases use one persisted clock across midnight; derived bounds remain separate from user constraints",
+        "an accepted file receipt cannot route a requested content property through rule-only assessment",
+        "an invalid Recovery response commits a stopped Outcome and retains the open Gap",
+        "canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=false)",
+        "canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=true)",
+        "first artifact publishes with honest optional observations and persists (csv, failed=false)",
+        "first artifact publishes with honest optional observations and persists (html, failed=false)",
+        "first artifact publishes with honest optional observations and persists (html, failed=true)",
+        "first artifact publishes with honest optional observations and persists (txt, failed=false)",
+        "production-shaped repair publishes bounded authorized evidence (contradictory=false, assessment tail read=false)",
+        "production-shaped repair publishes bounded authorized evidence (contradictory=false, assessment tail read=true)",
+        "production-shaped repair publishes bounded authorized evidence (contradictory=true, assessment tail read=false)",
+        "tidb profile migration replaces only the profile constraint and is idempotent"
+      ],
+      "candidateFailures": [
+        "Run reviews current files when model never returns a candidate; outcome=approve",
+        "Run reviews current files when model never returns a candidate; outcome=mutate",
+        "Run reviews current files when model never returns a candidate; outcome=reject",
+        "Run reviews current files when model never returns a candidate; outcome=unavailable",
+        "a canonical synthesis gap allows a corrected answer from unchanged observations",
+        "a repair changes construction capabilities and consumes the original committed upload without reacquisition",
+        "all model phases use one persisted clock across midnight; derived bounds remain separate from user constraints",
+        "an accepted file receipt cannot route a requested content property through rule-only assessment",
+        "an invalid Recovery response commits a stopped Outcome and retains the open Gap",
+        "canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=false)",
+        "canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=true)",
+        "first artifact publishes with honest optional observations and persists (csv, failed=false)",
+        "first artifact publishes with honest optional observations and persists (html, failed=false)",
+        "first artifact publishes with honest optional observations and persists (html, failed=true)",
+        "first artifact publishes with honest optional observations and persists (txt, failed=false)",
+        "production-shaped repair publishes bounded authorized evidence (contradictory=false, assessment tail read=false)",
+        "production-shaped repair publishes bounded authorized evidence (contradictory=false, assessment tail read=true)",
+        "production-shaped repair publishes bounded authorized evidence (contradictory=true, assessment tail read=false)",
+        "tidb profile migration replaces only the profile constraint and is idempotent"
+      ],
+      "newFailures": []
+    },
+    "kernel": {
+      "baselineFailures": [
+        "126 Mail remains callable in reply after a plan revision",
+        "Redis: explicit empty initialization starts without legacy history and preserves source commits",
+        "Redis: offline CLI exports legacy changesets read-only, maps host receipts and verifies native import",
+        "Run delivery persists every target and repairs only the unresolved surface (figure)",
+        "Run delivery persists every target and repairs only the unresolved surface (figure, direct recovery)",
+        "Run delivery persists every target and repairs only the unresolved surface (findings)",
+        "Run delivery persists every target and repairs only the unresolved surface (findings, direct recovery)",
+        "RunService preserves provider release capability through action and interrupt wrappers for a non-file task",
+        "a Recovery Planner cannot turn an unverified result into a user approval",
+        "a blocked source follows the canonical Recovery chain with its failed Result: alternate",
+        "a blocked source follows the canonical Recovery chain with its failed Result: stop",
+        "a question about a prior artifact remains a direct reply despite an over-eager resolver",
+        "a recovery exception reports later committed receipts rather than the original leaf's stale draft",
+        "a reply reads a bound prior Result exactly and publishes its provenance without resolver repair",
+        "a resource-free artifact conversation turn fails closed after using the canonical Resolver contract",
+        "a response cannot pass assessment with a false Memory receipt when the commit was not saved",
+        "accepted selection, form and confirmation survive resume, independent assessment and replacement repair steps",
+        "an assessment gap cannot become a Recovery approval even when it carries extensive evidence",
+        "an unknown unsafe Action does not create a Recovery approval",
+        "api inventory comparison delivers the user goal after exact Result consumption and assessment",
+        "api role lookup delivers the user goal after exact Result consumption and assessment",
+        "automatic repair reuses committed Results and keeps one bounded GoalGap (approve=false)",
+        "automatic repair reuses committed Results and keeps one bounded GoalGap (approve=true)",
+        "fact acquisition synthesizes its owned facts before a delivery Step consumes the assessed Result",
+        "full RunService recovery reuses an accepted PNG, reads the bound producing Result and never regenerates",
+        "independent accepted artifact targets and unique final links survive completion (recovery=true)",
+        "local_script inventory comparison delivers the user goal after exact Result consumption and assessment",
+        "local_script role lookup delivers the user goal after exact Result consumption and assessment",
+        "ordinary relevance does not force an independent HR provider beside a selected sales workflow",
+        "reply can select a generic service reader and then a visible file without becoming execute",
+        "resumed Human-in-the-Loop artifact delivery updates canonical targets before terminal commit",
+        "revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can complete",
+        "revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can stop",
+        "same-Run recovery preserves an evidence conflict until a repaired observation resolves it",
+        "the real data-analysis package owns regional sales acquisition and passes first-turn Planner and final Admission without an HR source",
+        "unverified source-boundary prose enters canonical recovery instead of Result publication (repair=false)",
+        "unverified source-boundary prose enters canonical recovery instead of Result publication (repair=true)"
+      ],
+      "candidateFailures": [
+        "126 Mail remains callable in reply after a plan revision",
+        "Run delivery persists every target and repairs only the unresolved surface (figure)",
+        "Run delivery persists every target and repairs only the unresolved surface (figure, direct recovery)",
+        "Run delivery persists every target and repairs only the unresolved surface (findings)",
+        "Run delivery persists every target and repairs only the unresolved surface (findings, direct recovery)",
+        "RunService preserves provider release capability through action and interrupt wrappers for a non-file task",
+        "a Recovery Planner cannot turn an unverified result into a user approval",
+        "a blocked source follows the canonical Recovery chain with its failed Result: alternate",
+        "a blocked source follows the canonical Recovery chain with its failed Result: stop",
+        "a question about a prior artifact remains a direct reply despite an over-eager resolver",
+        "a recovery exception reports later committed receipts rather than the original leaf's stale draft",
+        "a reply reads a bound prior Result exactly and publishes its provenance without resolver repair",
+        "a resource-free artifact conversation turn fails closed after using the canonical Resolver contract",
+        "a response cannot pass assessment with a false Memory receipt when the commit was not saved",
+        "accepted selection, form and confirmation survive resume, independent assessment and replacement repair steps",
+        "an assessment gap cannot become a Recovery approval even when it carries extensive evidence",
+        "an unknown unsafe Action does not create a Recovery approval",
+        "api inventory comparison delivers the user goal after exact Result consumption and assessment",
+        "api role lookup delivers the user goal after exact Result consumption and assessment",
+        "automatic repair reuses committed Results and keeps one bounded GoalGap (approve=false)",
+        "automatic repair reuses committed Results and keeps one bounded GoalGap (approve=true)",
+        "fact acquisition synthesizes its owned facts before a delivery Step consumes the assessed Result",
+        "full RunService recovery reuses an accepted PNG, reads the bound producing Result and never regenerates",
+        "independent accepted artifact targets and unique final links survive completion (recovery=true)",
+        "local_script inventory comparison delivers the user goal after exact Result consumption and assessment",
+        "local_script role lookup delivers the user goal after exact Result consumption and assessment",
+        "ordinary relevance does not force an independent HR provider beside a selected sales workflow",
+        "reply can select a generic service reader and then a visible file without becoming execute",
+        "resumed Human-in-the-Loop artifact delivery updates canonical targets before terminal commit",
+        "revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can complete",
+        "revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can stop",
+        "same-Run recovery preserves an evidence conflict until a repaired observation resolves it",
+        "the real data-analysis package owns regional sales acquisition and passes first-turn Planner and final Admission without an HR source",
+        "unverified source-boundary prose enters canonical recovery instead of Result publication (repair=false)",
+        "unverified source-boundary prose enters canonical recovery instead of Result publication (repair=true)"
+      ],
+      "newFailures": []
+    }
+  },
+  "productionArchive": {
+    "path": "/Users/zhujun/coding/data-agent/vendor/zhujun-agentloop-0.1.0-stream-retry-20261205-556598e02430.tgz",
+    "sha256": "556598e024309fbcbb8b59f413dca03f89d7596a6dae2eed36555da518d3ce4a",
+    "installedDistMatchesArchive": true,
+    "missingFromMain": [
+      "RunService.modelStreamRetries",
+      "AgentLoopOptions.modelStreamRetries",
+      "safe pre-dispatch SSE read retry and retry events",
+      "checkpoint before retry and exhausted-stream final failure guard"
+    ]
+  },
+  "limitations": [
+    "No production database or Excel full-Run business acceptance",
+    "No real-provider cache benefit claim",
+    "No package installation, service restart, production release or remote push",
+    "Full Run recovery samples paused on unsolicited HIL and are failures/incomplete, not success",
+    "Standard suites retain baseline failures",
+    "Small N makes P90 descriptive only",
+    "Full Run generated Run/conversation IDs differ; final recovery comparison uses exactly identical fixture JSON"
+  ],
+  "finalTargetedLog": "data/qa/planning-contracts/validation/planning-final-targeted.log",
+  "finalHttpConsumerLog": "data/qa/planning-contracts/validation/planning-final-http-consumer.log",
+  "validation": {
+    "buildKernel": "passed",
+    "finalTargeted": {
+      "tests": 128,
+      "passed": 128
+    },
+    "httpPrefixLocalProxyResult": {
+      "tests": 100,
+      "passed": 100
+    },
+    "consumerTests": {
+      "dataAgent": {
+        "passed": 20,
+        "failed": 2,
+        "reason": "main lacks production modelStreamRetries"
+      },
+      "report": {
+        "passed": 16
+      },
+      "hr": {
+        "passed": 3
+      },
+      "localRuntime": {
+        "passed": 17
+      },
+      "desktop": {
+        "passed": 45
+      }
+    },
+    "typecheckPassed": [
+      "report",
+      "hr",
+      "localRuntime",
+      "multiRuntime",
+      "desktop"
+    ],
+    "dataAgentTypecheck": "modelStreamRetries missing from main"
+  }
+}

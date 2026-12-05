@@ -85,7 +85,8 @@ export function inheritRecoveryContracts(proposal: any, current: ExecutionPlan):
     const original = persistedStepProposal(source);
     const expanded = { ...step };
     const changes = step.contractChanges as PlanStepProposal["contractChanges"];
-    if (changes !== undefined && (!Array.isArray(changes) || changes.some(change => !CONTRACT_FIELDS.includes(change.field) || !change.rationale?.trim())
+    if (changes !== undefined && (!Array.isArray(changes) || changes.some(change => change === null || typeof change !== "object" || !CONTRACT_FIELDS.includes(change.field)
+      || typeof change.rationale !== "string" || !change.rationale.trim() || Object.keys(change).some(key => key !== "field" && key !== "rationale"))
       || new Set(changes.map(change => change.field)).size !== changes.length)) throw new AppError("PLAN_NOT_ADMITTED", "contractChanges needs unique known fields and explicit rationale", 422);
     for (const field of CONTRACT_FIELDS) {
       if (replacement === undefined && original[field] === undefined) continue;

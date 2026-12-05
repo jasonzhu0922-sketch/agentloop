@@ -220,13 +220,15 @@ function applyRecoveryFieldCorrection(draft: Record<string, unknown>, paths: rea
 /** Compare the rejected structure and evidence, never justification wording. */
 export function recoveryRejectionProgressKey(feedback: RecoveryRevisionFeedback): string {
   const proposal = feedback.proposal as Record<string, unknown> | undefined;
-  const field = feedback.correction?.invalidField;
+  const difference = feedback.definitionChanges as { path?: string; replacementStepId?: string; original?: { id?: string }; candidate?: unknown } | undefined;
+  const field = difference?.path ?? feedback.correction?.invalidField;
   let candidate: unknown = proposal;
   if (proposal && field?.startsWith("planRevision.")) {
     const revision = proposal.planRevision as Record<string, unknown> | undefined;
+    const exact = /^planRevision\.steps\[(\d+)\]\.(.+)$/u.exec(field);
     const match = /^planRevision\.steps\[\]\.(.+)$/u.exec(field);
-    candidate = match && Array.isArray(revision?.steps)
-      ? revision.steps.map(step => (step as Record<string, unknown>)[match[1]!])
+    candidate = exact && Array.isArray(revision?.steps) ? (revision.steps[Number(exact[1])] as Record<string, unknown>)?.[exact[2]!]
+      : match && Array.isArray(revision?.steps) ? revision.steps.map(step => (step as Record<string, unknown>)[match[1]!])
       : revision?.[field.slice("planRevision.".length)];
   }
   const substantive = (value: unknown): unknown => Array.isArray(value) ? value.map(substantive)
@@ -865,7 +867,7 @@ function parseContractChanges(value: unknown): NonNullable<PlanStepProposal["con
   if (!Array.isArray(value) || value.length > 5) throw badRequest("contractChanges must contain at most 5 changes");
   return value.map(item => {
     const row = requireRecord(item, "contract change");
-    if (!["targetIds", "sourceConstraint", "inputResultRefs", "requiredFacts", "evidenceContract"].includes(String(row.field))) throw badRequest("Unknown contractChanges field");
+    if (Object.keys(row).some(key => key !== "field" && key !== "rationale") || !["targetIds", "sourceConstraint", "inputResultRefs", "requiredFacts", "evidenceContract"].includes(String(row.field))) throw badRequest("Unknown contractChanges field");
     return { field: row.field as NonNullable<PlanStepProposal["contractChanges"]>[number]["field"], rationale: requireString(row.rationale, "contract change rationale", { max: 4000 }) };
   });
 }
@@ -892,6 +894,7 @@ function parseRecoveryRequiredFacts(value: unknown, canonicalState: CanonicalRun
 
 function parseRecoverySourceConstraint(value: unknown): NonNullable<PlanStepProposal["sourceConstraint"]> {
   const row = requireRecord(value, "sourceConstraint");
+  if (Object.keys(row).some(key => !["requiredToolSourceIds", "requiredUploadedSourceIds", "requiredVisibleDirectoryIds"].includes(key))) throw badRequest("sourceConstraint contains unsupported fields");
   return {
     ...(row.requiredToolSourceIds === undefined ? {} : { requiredToolSourceIds: requireStringArray(row.requiredToolSourceIds, "requiredToolSourceIds", 100) }),
     ...(row.requiredUploadedSourceIds === undefined ? {} : { requiredUploadedSourceIds: requireStringArray(row.requiredUploadedSourceIds, "requiredUploadedSourceIds", 100) }),

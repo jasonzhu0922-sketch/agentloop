@@ -340,3 +340,25 @@ test("empty legacy bindings compare by their documented absence semantics withou
   assert.throws(() => parseRecoveryDecision(f.call(proposal), f.state, plan), /changes sourceConstraint/);
   assert.throws(() => parseRecoveryDecision(f.call({ ...f.proposal, steps: [{ ...f.proposal.steps[0]!, contractMode: "inherit_replacement", targetIds: [] }] }), f.state, f.plan), /inherit_replacement.*targetIds/);
 });
+
+
+test("recovery progress compares the exact rejected contract path rather than unrelated strategy wording", async () => {
+  const { recoveryRejectionProgressKey } = await import("../src/runtime/recovery-planning.ts");
+  const base = { attempt: 1, stage: "parse", code: "PLAN_NOT_ADMITTED", feedback: "source changed", evidenceRefs: [],
+    definitionChanges: { path: "planRevision.steps[0].sourceConstraint" },
+    correction: { invalidField: "planRevision" } as any,
+    proposal: { evidenceRefs: [], planRevision: { steps: [{ objective: "First strategy", sourceConstraint: null }] } } };
+  assert.equal(recoveryRejectionProgressKey(base), recoveryRejectionProgressKey({ ...base,
+    proposal: { evidenceRefs: [], planRevision: { steps: [{ objective: "Completely reworded strategy", sourceConstraint: null }] } } }));
+  assert.notEqual(recoveryRejectionProgressKey(base), recoveryRejectionProgressKey({ ...base,
+    proposal: { evidenceRefs: [], planRevision: { steps: [{ objective: "First strategy", sourceConstraint: { requiredToolSourceIds: ["source"] } }] } } }));
+});
+
+
+test("recovery never ignores malformed change declarations or unsupported source fields", () => {
+  const f = recoveryFixture();
+  for (const contractChanges of [[null], [{ field: "sourceConstraint", rationale: 7 }], [{ field: "sourceConstraint", rationale: "Reason", ignored: true }]]) {
+    assert.throws(() => parseRecoveryDecision(f.call({ ...f.proposal, steps: [{ ...f.proposal.steps[0]!, contractChanges }] }), f.state, f.plan), (error: any) => error.code === "PLANNING_ERROR");
+  }
+  assert.throws(() => parseRecoveryDecision(f.call({ ...f.proposal, steps: [{ ...f.proposal.steps[0]!, sourceConstraint: { unauthorized: true } }] }), f.state, f.plan), /unsupported fields/);
+});
