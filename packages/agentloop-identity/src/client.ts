@@ -62,8 +62,8 @@ export class AccountServiceClient implements CloudAuthPort {
     }
     if (!response.ok) {
       const code = record(body).error;
-      if (["invalid_email", "invalid_password", "invalid_display_name", "invalid_credentials", "email_registered", "authentication_required", "session_invalid"].includes(String(code))) {
-        const status = code === "email_registered" ? 409 : ["invalid_email", "invalid_password", "invalid_display_name"].includes(String(code)) ? 400 : 401;
+      if (["invalid_email", "invalid_password", "invalid_display_name", "invalid_credentials", "email_registered", "authentication_required", "session_invalid", "account_disabled_or_unknown"].includes(String(code))) {
+        const status = code === "email_registered" ? 409 : code === "account_disabled_or_unknown" ? 403 : ["invalid_email", "invalid_password", "invalid_display_name"].includes(String(code)) ? 400 : 401;
         throw new IdentityError(status, String(code));
       }
       throw new IdentityError(response.status === 429 ? 429 : 503, response.status === 429 ? "cloud_auth_rate_limited" : "cloud_auth_unavailable");

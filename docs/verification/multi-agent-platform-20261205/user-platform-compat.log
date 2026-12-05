@@ -1,0 +1,29 @@
+✔ all assignment HTTP routes reject another principal before contacting Runtime, including recovery/HIL/preview/SSE (341.995458ms)
+✔ v2 Host validates exact deployment and persistent request content; restart retains run controls and wrong service binding has no side effect (48.454208ms)
+✔ separate Host processes run three modules through one authenticated Router; SSE reconnects and controls stay pinned (5771.162791ms)
+✔ platform JSON survives nested persistence and immutable Release rejects drift (85.165666ms)
+✔ Agent/Release/domain/model capacity selection and durable endpoint survive deployment changes (77.562625ms)
+✔ session Release persists after activate/rollback; permission revocation blocks existing bindings (12.694ms)
+✔ unknown dispatch is retried with original instance and key after lease expiry (33.685459ms)
+✔ administrator grant and drain operations are authorized, audited, and survive bootstrap (57.602416ms)
+✔ audience entrypoints reject user/service credential substitution before mutations (275.897791ms)
+✔ canonical and legacy Web URLs serve the same owned assets without exposing server modules (61.453333ms)
+✔ Web dependency graph keeps user, admin and shared ownership separate (12.071125ms)
+✔ cloud Web boots, uploads through Router, dispatches and renders a terminal reply without device requests (3434.446583ms)
+✔ Router HTTP and Desktop client use one independent account authority (328.562209ms)
+✔ proxy negotiates old Host and preserves NDJSON cache zero and unknown (18.194417ms)
+✔ proxy negotiates new Host and preserves NDJSON cache zero and unknown (3.754625ms)
+✔ proxy ingress rejects stale sections before model execution and never rewrites the complete content (0.173875ms)
+✔ a valid request enlarged past 16 MiB only by sections uses the complete legacy representation (176.40225ms)
+✔ stable-prefix-v1: authenticated HTTP Host validates sections before provider execution and returns actual adopted layout and cache usage (227.515833ms)
+✔ history-prefix-v1: authenticated HTTP Host validates sections before provider execution and returns actual adopted layout and cache usage (11.700208ms)
+✔ Runtime policy negotiation preserves the requested layout only on a capable peer (false) (0.293917ms)
+✔ Runtime policy negotiation preserves the requested layout only on a capable peer (true) (0.140709ms)
+ℹ tests 21
+ℹ suites 0
+ℹ pass 21
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 10284.064542

@@ -4,6 +4,7 @@
 
 1. Router/Web 使用当前仓库制品；Report/HR 镜像包含相同 Kernel 制品、各自 Python lock/venv、bubblewrap（Linux command sandbox）和业务运行依赖。业务包只进入对应私有镜像/只读挂载。
 2. 在 `private/` 分别准备 Router、Report、HR 配置与独立 service token。Router 的平台部署注册只存 token 环境变量引用；对应 env 文件只能含该角色所需凭据。禁止把两个业务凭据同时放入任何 Host。
+   Router 与账号服务还须配置相同的 `ACCOUNT_ADMIN_SERVICE_TOKEN`（至少 32 字符）及 `PLATFORM_ADMIN_SUBJECTS`，用于 `/admin/users` 和执行前账号状态核对。此凭据不提供给 Web 或 Host。新平台配置缺少凭据时 Router 拒绝启动；旧 general 无平台配置入口保留兼容。
 3. 每个 Host 配置 `agentloop.agentHost/v1`：`deployment`、`release`、`modulePath`（module-inventory.json）和业务 `moduleConfig`。平台配置 `agentloop.platformConfig/v1` 包含 agents/releases/deployments/grants/initialActive；旧 general 兼容可显式关闭 `legacyGeneral`。
 4. Host 必须有独立 state/workspace/archive/credential/network。当前同 Agent 不同新会话可分配不同实例；已有业务会话固定原实例以保持本地 Kernel 历史，不能把同一 SQLite 文件跨容器多写或静默换实例。
 5. 两个业务网络是 internal，禁止直接互联网访问。真实模型和 Connector 通过经审批的各域 egress gateway/代理接入，只允许所需目标；不得为“能跑通”直接加入对方网络或挂载对方目录。上传由绑定 HTTP 下载，不挂载 Router 文件目录。

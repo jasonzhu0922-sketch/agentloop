@@ -16,6 +16,7 @@ export function createRuntimeServices(input: {
   attachmentToken: string;
   store: ControlPlaneStore;
   registry: AgentRegistry;
+  authorizeSubject?: (subject: { tenantId: string; userId: string }) => Promise<void>;
 }) {
   const { deployments, environment, legacyGeneral, dispatchToken, attachmentToken, store, registry } = input;
   function authenticate(runtimeId: string, authorization: string | undefined) {
@@ -30,6 +31,7 @@ export function createRuntimeServices(input: {
     const deployment = authenticate(envelope.binding.runtimeId, authorization);
     if (!deployment || deployment.agentId !== envelope.binding.agentId || deployment.releaseId !== envelope.binding.releaseId || deployment.storageDomainId !== envelope.binding.storageDomainId) throw new PlatformError("deployment_binding_denied", 403);
     await store.authorizeDispatch(envelope);
+    await input.authorizeSubject?.(envelope.subject);
   }
 
   function endpoint(endpoint: string, assignment?: StoredAssignment) {
@@ -56,6 +58,7 @@ export function createRuntimeServices(input: {
       const request = body as { runtimeId: string; subject: { tenantId: string; userId: string } };
       const deployment = authenticate(request.runtimeId, authorization);
       if (!deployment || !request.subject?.tenantId || !request.subject.userId) throw new PlatformError("module_subject_denied", 403);
+      await input.authorizeSubject?.(request.subject);
       return registry.moduleAccess(request.subject.tenantId, request.subject.userId, deployment);
     },
     async authorizeRuntimeAttachment(id, authorization, header) {

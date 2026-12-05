@@ -1,0 +1,120 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { existsSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import type { Server } from "node:http";
+import test from "node:test";
+import { AppDatabase, SqliteConnection } from "@zhujun/agentloop";
+import { IdentityService, RemoteIdentityService } from "@zhujun/agentloop-identity";
+import { chromium } from "playwright-core";
+import { AccountUserManagement } from "../../agentloop-account-service/src/user-management.ts";
+import { createAccountServer } from "../../agentloop-account-service/src/server.ts";
+import { AgentRegistry } from "../src/platform/registry.ts";
+import { ControlPlaneStore } from "../src/router/persistence/control-plane-store.ts";
+import { AccountUserClient } from "../src/router/admin/infrastructure/account-user-client.ts";
+import { platformAdminRequest } from "../src/router/admin/service/platform-admin-service.ts";
+import { createRouterHttpServer } from "../src/router/api/router-api.ts";
+import { createWebServer } from "../web/server.mjs";
+import { createRuntimeServices } from "../src/router/composition/runtime-services.ts";
+
+async function listen(server: Server) { server.listen(0, "127.0.0.1"); await once(server, "listening"); return `http://127.0.0.1:${(server.address() as { port: number }).port}`; }
+async function close(server: Server) { server.closeAllConnections(); await new Promise<void>(done => server.close(() => done())); }
+async function fixture() {
+  const root = await mkdtemp(join(tmpdir(), "platform-user-admin-"));
+  const db = new SqliteConnection(join(root, "accounts.sqlite")), control = new AppDatabase(":memory:");
+  const users = new AccountUserManagement(db), local = new IdentityService(db, undefined, undefined, users);
+  await local.ready(); await users.ready();
+  const password = "synthetic-user-admin-password", admin = await local.register("admin-users@example.test", password, "测试管理员");
+  const ordinary = await local.register("ordinary-users@example.test", password, "测试用户");
+  const serviceToken = "synthetic-account-service-token-123456789";
+  const account = createAccountServer(local, { administration: { users, serviceToken, administrators: [admin.principal] } });
+  const accountUrl = await listen(account), identity = new RemoteIdentityService(accountUrl), client = new AccountUserClient(accountUrl, serviceToken);
+  const registry = new AgentRegistry(control, false), store = new ControlPlaneStore(control, registry); await store.ready();
+  await registry.registerAgent({ schema: "agentloop.agentManifest/v1", agentId: "third", displayName: "第三模块", description: "Synthetic", capabilities: [] });
+  await registry.registerRelease({ schema: "agentloop.agentRelease/v1", agentId: "third", releaseId: "r1", module: { specifier: "fixture", sha256: "1".repeat(64) }, kernel: "fixture", skills: "fixture", python: "none", executionConfig: "fixture", modelKeys: ["fixture"] });
+  await registry.registerDeployment({ agentId: "third", releaseId: "r1", storageDomainId: "third-domain", runtimeId: "host", protocolVersion: 2, endpoint: "http://host.invalid", serviceTokenEnv: "FIXTURE", modelKeys: ["fixture"], capabilities: [] });
+  await registry.activate("third", "r1", "fixture");
+  const router = createRouterHttpServer({ submit: async () => { throw Error("unexpected submit"); }, assignment: async () => undefined }, { identity,
+    platformAdmin: (principal, method, path, body, authorization) => platformAdminRequest(registry, principal, [admin.principal], method, path, body, undefined, { client, authorization }) });
+  const routerUrl = await listen(router);
+  async function request(path: string, body?: unknown, token = admin.token) {
+    return fetch(routerUrl + "/v1/platform/admin" + path, { headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }) });
+  }
+  return { root, db, control, users, local, admin, ordinary, password, serviceToken, accountUrl, routerUrl, client, registry, request,
+    async close() { await close(router); await close(account); await db.close(); await control.close(); await rm(root, { recursive: true, force: true }); } };
+}
+
+test("account authority and Router admin support users without exposing credentials; disable/revoke persist and deny subsequent access", async t => {
+  const f = await fixture(); t.after(() => f.close());
+  let userId: string;
+  assert.equal((await f.request("/users", undefined, f.ordinary.token)).status, 403);
+  assert.equal((await f.request("/users", { email: "unauthorized@example.test", password: f.password }, f.ordinary.token)).status, 403);
+  assert.equal((await f.db.prepare("SELECT id FROM mr_identity_users WHERE email = ?").get("unauthorized@example.test")), undefined);
+  const direct = await fetch(f.accountUrl + "/v1/admin/users", { headers: { authorization: `Bearer ${f.admin.token}` } }); assert.equal(direct.status, 403);
+  const ordinaryDirect = await fetch(f.accountUrl + "/v1/admin/users", { headers: { authorization: `Bearer ${f.ordinary.token}`, "x-agentloop-account-service-token": f.serviceToken } }); assert.equal(ordinaryDirect.status, 403);
+  const created = await f.request("/users", { email: "Created@example.test", password: f.password, displayName: "合成账号" }); assert.equal(created.status, 200);
+  const body = await created.json(); userId = body.user.userId; assert.equal(body.token, undefined); assert.equal(body.user.email, "created@example.test");
+  assert.equal((await f.db.prepare("SELECT id FROM mr_identity_sessions WHERE user_id = ?").all(userId)).length, 0);
+  const session = await f.local.login("created@example.test", f.password), second = await f.local.login("created@example.test", f.password);
+  const deployment = (await f.registry.list<import("../src/platform/contracts.ts").AgentDeployment>("deployment"))[0];
+  await f.registry.grant({ ...session.principal, agentId: deployment.agentId, storageDomainId: deployment.storageDomainId, enabled: true, skillNames: ["fixture"] }, "fixture");
+  const runtimeServices = createRuntimeServices({ deployments: [deployment], environment: { FIXTURE: "synthetic-host-service-token" }, legacyGeneral: false,
+    dispatchToken: "unused", attachmentToken: "unused", store: new ControlPlaneStore(f.control, f.registry), registry: f.registry, authorizeSubject: subject => f.client.assertEnabled(subject) });
+  const moduleRequest = () => runtimeServices.api.moduleAccess!({ runtimeId: deployment.runtimeId, subject: session.principal }, "Bearer synthetic-host-service-token");
+  assert.deepEqual((await moduleRequest() as { skillNames: string[] }).skillNames, ["fixture"]);
+  const list = await (await f.request("/users?query=CREATED&limit=1&offset=0")).json(); assert.equal(list.users.length, 1); assert.equal(list.users[0].activeSessionCount, 2);
+  assert.equal((await f.request("/users?limit=1000")).status, 400);
+  const firstPage = await (await f.request("/users?limit=1")).json(); assert.equal(firstPage.hasMore, true); assert.equal(firstPage.nextOffset, 1);
+  const secondPage = await (await f.request("/users?limit=1&offset=1")).json(); assert.notEqual(firstPage.users[0].userId, secondPage.users[0].userId);
+  const encoded = JSON.stringify(list); for (const secret of [f.password, session.token, "password_hash", "token_hash"]) assert.ok(!encoded.includes(secret));
+  assert.equal((await f.request(`/users/${userId}`, { displayName: "更新姓名" })).status, 200);
+  assert.equal((await f.local.authenticate(`Bearer ${session.token}`)).displayName, "更新姓名");
+  assert.equal((await f.request(`/users/${userId}`, { enabled: false, role: "admin" })).status, 400);
+  assert.equal((await f.request(`/users/${f.admin.principal.userId}`, { enabled: false })).status, 409);
+  assert.equal((await f.request(`/users/${userId}`, { enabled: false })).status, 200);
+  for (const token of [session.token, second.token]) await assert.rejects(f.local.authenticate(`Bearer ${token}`), /invalid|expired/i);
+  await assert.rejects(f.local.login("created@example.test", f.password), /account_disabled/);
+  await assert.rejects(f.client.assertEnabled(session.principal), /account_disabled/);
+  await assert.rejects(moduleRequest(), /account_disabled/, "already admitted Host cannot keep resolving revoked user Skills");
+  const reopened = new SqliteConnection(join(f.root, "accounts.sqlite"));
+  try {
+    const persisted = new AccountUserManagement(reopened); await persisted.ready(); await assert.rejects(persisted.assertEnabled(session.principal), /account_disabled/);
+    const restartedIdentity = new IdentityService(reopened, undefined, undefined, persisted);
+    await assert.rejects(restartedIdentity.login("created@example.test", f.password), /account_disabled/);
+  }
+  finally { await reopened.close(); }
+  assert.equal((await f.request(`/users/${userId}`, { enabled: true })).status, 200);
+  const relogin = await f.local.login("created@example.test", f.password); await f.client.assertEnabled(relogin.principal);
+  assert.deepEqual((await moduleRequest() as { skillNames: string[] }).skillNames, ["fixture"]);
+  assert.equal((await f.request(`/users/${userId}/revoke-sessions`, {})).status, 200);
+  await assert.rejects(f.local.authenticate(`Bearer ${relogin.token}`));
+  const audits = await (await f.request("/users/audit")).json(); assert.deepEqual(new Set(audits.audit.map((a: any) => a.action)), new Set(["user.create", "user.profile.update", "user.disable", "user.enable", "user.sessions.revoke"]));
+  assert.deepEqual(await f.control.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'ac_%' OR name LIKE 'mr_identity_%'").all(), [], "Router has no account data tables");
+});
+
+const chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+test("admin user browser creates, searches, edits, grants, disables and re-enables through real Router and account service", { skip: !existsSync(chrome) }, async t => {
+  const f = await fixture(); t.after(() => f.close());
+  const web = createWebServer({ routerUpstreamUrl: f.routerUrl }); const url = await listen(web); t.after(() => close(web));
+  const browser = await chromium.launch({ executablePath: chrome, headless: true }); t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }), errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("dialog", dialog => { void dialog.accept(); });
+  await page.goto(url + "/login?next=/admin/users");
+  await page.locator("#auth-email").fill("admin-users@example.test"); await page.locator("#auth-password").fill(f.password); await page.locator("#auth-submit").click();
+  await page.getByRole("heading", { name: "用户管理", exact: true }).waitFor(); await page.locator("#users tr").first().waitFor();
+  await page.locator("#create-email").fill("browser-synthetic@example.test"); await page.locator("#create-name").fill("浏览器测试"); await page.locator("#create-password").fill(f.password); await page.locator("#create-user button").click();
+  const row = page.locator("#users tr").filter({ hasText: "browser-synthetic@example.test" }); await row.waitFor();
+  await page.locator("#query").fill("browser-synthetic"); await page.locator("#search-form button").click(); await page.waitForFunction(() => document.querySelectorAll("#users tr").length === 1);
+  await row.getByRole("button", { name: "资料与授权" }).click(); await page.locator("#display-name").fill("已更新姓名"); await page.locator("#save-profile").click(); await row.getByText("已更新姓名", { exact: false }).waitFor();
+  await page.locator("#grant-skills").fill("synthetic-skill"); await page.locator("#save-grant").click(); await page.locator("#grants").filter({ hasText: "synthetic-skill" }).waitFor();
+  await row.getByRole("button", { name: "停用账号", exact: true }).click(); await row.getByRole("button", { name: "恢复账号", exact: true }).waitFor();
+  await row.getByRole("button", { name: "恢复账号", exact: true }).click(); await row.getByRole("button", { name: "停用账号", exact: true }).waitFor();
+  assert.equal(await page.locator("#create-password").inputValue(), "");
+  await page.screenshot({ path: "/tmp/platform-user-management-20261205.png", fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 }); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  assert.deepEqual(errors, []);
+});

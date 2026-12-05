@@ -49,6 +49,8 @@ Router 与 Host 通过 `src/shared/contracts.ts` 交互，不能互相导入实�
 
 用户端与管理端的源码及 API 入口已分开，当前仍由同一 Web/Router 进程托管；独立执行隔离由 Runtime Host 部署负责。目录、路由、依赖规则及扩展位置见 [代码结构与职责](CODE-STRUCTURE.md)。
 
+平台管理 `/platform-admin` 包含 `/admin/users` 用户管理入口：分页查询、创建账号、姓名编辑、停用/恢复、退出全部会话、Agent/Skill/存储域授权与审计。账号资料和状态只存于 account-service；Router 通过服务端凭据和当前管理员会话调用。配置与回退边界见 [账号服务说明](../agentloop-account-service/README.md#平台用户管理)。
+
 验证入口：
 
 ```sh

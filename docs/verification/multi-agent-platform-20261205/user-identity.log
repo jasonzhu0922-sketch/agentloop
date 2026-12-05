@@ -1,0 +1,20 @@
+npm warn Unknown builtin config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @zhujun/agentloop-identity@0.1.0 test
+> node --test tests/*.test.ts
+
+✔ account egress is HTTPS or loopback and account scopes include issuer, tenant and user (1.01825ms)
+✔ identity client never follows redirects or reflects untrusted upstream messages (1.595958ms)
+✔ invalid, expired or oversized cloud session envelopes are rejected (0.849416ms)
+✔ legacy Router identity rows migrate into the single Account Service authority (33.657084ms)
+✔ legacy email conflicts reuse the Account Service user and rewrite session ownership (48.962083ms)
+✔ existing accounts without profiles upgrade without changing identity or invalidating sessions (48.589708ms)
+✔ pre-profile Router accounts migrate and retire without modifying the source schema (24.986833ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 525.10375

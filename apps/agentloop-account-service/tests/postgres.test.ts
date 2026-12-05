@@ -29,7 +29,7 @@ for (const sourceVersion of ["v1", "v2"]) test(`real PostgreSQL cutover from ${s
   const pg = await openAccountDatabase({ driver: "postgres", url: url!, poolSize: 3 });
   let ownsTables = false;
   t.after(async () => {
-    if (ownsTables) await pg.exec("DROP TABLE IF EXISTS mr_identity_sessions, mr_identity_memberships, mr_identity_profiles, mr_identity_tenants, mr_identity_users");
+    if (ownsTables) await pg.exec("DROP TABLE IF EXISTS ac_user_states, ac_user_audit, mr_identity_sessions, mr_identity_memberships, mr_identity_profiles, mr_identity_tenants, mr_identity_users");
     await pg.close();
   });
   const existing = await pg.prepare("SELECT tablename FROM pg_tables WHERE schemaname='public'").all();

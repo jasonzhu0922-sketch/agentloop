@@ -8,6 +8,7 @@
 | --- | --- | --- | --- |
 | 用户端 | `web/user/index.html`、`web/user/app.js` | `src/router/api/user/user-routes.ts` | 明确选择 Agent、会话、上传、运行控制、SSE、产物预览与下载 |
 | 平台管理 | `web/admin/platform-admin.html/js` | `src/router/api/admin/admin-routes.ts`、`src/router/admin/service/platform-admin-service.ts` | 授权、Release 激活/回退、禁用、排空、审计 |
+| 用户管理 | `web/admin/users.html/js/css` | `router/admin/service` → `admin/ports/user-directory.ts` → `admin/infrastructure/account-user-client.ts` → account-service | 统一账号查询、创建、姓名、启停、会话撤销及账号审计；Agent 授权归平台注册 |
 | 原有运维配置 | `web/admin/cloud-*.html/js/css` | `web/server/admin/` → 固定运维 socket | 云端模型、Skill、MCP 配置；保留原有 operator 认证 |
 | Host 内部服务 | 无浏览器页面 | `src/router/api/internal/host-routes.ts` | 服务身份校验、心跳、实时模块权限、绑定附件读取 |
 | 公共能力 | `web/shared/` | `src/router/api/shared/`、`src/shared/` | 登录、HTTP 传输、静态资源、响应/SSE 工具及 wire 契约 |

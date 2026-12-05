@@ -71,7 +71,8 @@ export class IdentityService {
   private readonly database: SqlConnection;
   private readonly sessionTtlMs: number;
 
-  constructor(database: SqlConnection, sessionTtlMs = 7 * 24 * 60 * 60 * 1000, private readonly initialize?: () => Promise<void>) {
+  constructor(database: SqlConnection, sessionTtlMs = 7 * 24 * 60 * 60 * 1000, private readonly initialize?: () => Promise<void>,
+    private readonly accessPolicy?: { assertEnabled(principal: Principal): Promise<void> }) {
     this.database = database;
     this.sessionTtlMs = sessionTtlMs;
   }
@@ -81,6 +82,12 @@ export class IdentityService {
   }
 
   async register(emailInput: unknown, passwordInput: unknown, displayNameInput?: unknown): Promise<IdentitySession> {
+    return this.issueSession(await this.createAccount(emailInput, passwordInput, displayNameInput));
+  }
+
+  /** Administrative creation does not sign the new account in or expose a session token. */
+  async createAccount(emailInput: unknown, passwordInput: unknown, displayNameInput?: unknown,
+    onCreated?: (principal: Principal) => Promise<void>): Promise<Principal> {
     await this.ready();
     const email = normalizeEmail(emailInput);
     const password = validatePassword(passwordInput);
@@ -89,6 +96,7 @@ export class IdentityService {
     const userId = `user_${randomUUID()}`;
     const tenantId = `tenant_${randomUUID()}`;
     const now = Date.now();
+    const principal = { userId, tenantId, email, ...(displayName === undefined ? {} : { displayName }) };
     try {
       await this.database.transaction(async () => {
         await this.database.prepare("INSERT INTO mr_identity_users(id, email, password_hash, created_at) VALUES (?, ?, ?, ?)")
@@ -98,6 +106,7 @@ export class IdentityService {
           .run(tenantId, `${email} workspace`, now);
         await this.database.prepare("INSERT INTO mr_identity_memberships(tenant_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)")
           .run(tenantId, userId, now);
+        await onCreated?.(principal);
       });
     } catch (error) {
       const failure = error as { code?: string; constraint?: string; errno?: number };
@@ -108,7 +117,7 @@ export class IdentityService {
       }
       throw error;
     }
-    return this.issueSession({ userId, tenantId, email, ...(displayName === undefined ? {} : { displayName }) });
+    return principal;
   }
 
   async login(emailInput: unknown, passwordInput: unknown): Promise<IdentitySession> {
@@ -144,7 +153,9 @@ export class IdentityService {
       ORDER BY m.created_at ASC LIMIT 1
     `).get(hashToken(match[1]), Date.now()) as { id: string; email: string; tenant_id: string; display_name: string | null } | undefined;
     if (row === undefined) throw new IdentityError(401, "session_invalid", "Session is invalid or expired");
-    return { userId: row.id, tenantId: row.tenant_id, email: row.email, ...(row.display_name === null ? {} : { displayName: row.display_name }) };
+    const principal = { userId: row.id, tenantId: row.tenant_id, email: row.email, ...(row.display_name === null ? {} : { displayName: row.display_name }) };
+    await this.accessPolicy?.assertEnabled(principal);
+    return principal;
   }
 
   async revoke(authorization: string | string[] | undefined): Promise<void> {
@@ -158,10 +169,13 @@ export class IdentityService {
     const token = randomBytes(SESSION_TOKEN_BYTES).toString("base64url");
     const now = Date.now();
     const expiresAt = now + this.sessionTtlMs;
-    await this.database.prepare(`
-      INSERT INTO mr_identity_sessions(id, user_id, token_hash, expires_at, created_at)
-      VALUES (?, ?, ?, ?, ?)
-    `).run(`session_${randomUUID()}`, principal.userId, hashToken(token), expiresAt, now);
+    await this.database.transaction(async () => {
+      await this.accessPolicy?.assertEnabled(principal);
+      await this.database.prepare(`
+        INSERT INTO mr_identity_sessions(id, user_id, token_hash, expires_at, created_at)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(`session_${randomUUID()}`, principal.userId, hashToken(token), expiresAt, now);
+    });
     return { token, expiresAt, principal };
   }
 }

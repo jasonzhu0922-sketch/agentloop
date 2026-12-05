@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { IdentityError, type IdentityService, type IdentitySession } from "@zhujun/agentloop-identity";
+import { accountAdminRequest, type AccountAdministration } from "./admin-api.ts";
 
 function json(response: ServerResponse, status: number, body?: unknown) {
   response.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store",
@@ -25,13 +26,19 @@ async function credentials(request: IncomingMessage, registering: boolean): Prom
   return { email, password, ...(displayName === undefined ? {} : { displayName: displayName as string }) };
 }
 /** Deploy behind an HTTPS ingress. No Router, Runtime, business APIs, cookies or credential logs. */
-export function createAccountServer(identity: Pick<IdentityService, "register" | "login" | "authenticate" | "revoke">) {
+export function createAccountServer(identity: Pick<IdentityService, "register" | "login" | "authenticate" | "revoke"> & Partial<Pick<IdentityService, "createAccount">>, options: { administration?: AccountAdministration } = {}) {
+  if (options.administration && (options.administration.serviceToken.length < 32 || options.administration.serviceToken.length > 512)) throw new Error("account_admin_service_token_invalid");
   // Fixed-size per-process abuse protection. Ingress must impose shared rate/body/time limits in production.
   let windowStart = Date.now(), attempts = 0, inFlight = 0;
   const server = createServer(async (request, response) => {
     try {
       const path = request.url;
       if (request.method === "GET" && path === "/healthz") { json(response, 200, { status: "ok" }); return; }
+      if (path?.startsWith("/v1/admin/") || path?.startsWith("/v1/internal/")) {
+        if (!identity.createAccount) throw new IdentityError(503, "account_administration_unavailable");
+        const result = await accountAdminRequest(request, identity as IdentityService, options.administration);
+        json(response, result.status, result.body); return;
+      }
       if (request.method === "POST" && ["/v1/auth/login", "/v1/auth/register"].includes(path ?? "")) {
         if (Date.now() - windowStart >= 60_000) { windowStart = Date.now(); attempts = 0; }
         if (attempts >= 120 || inFlight >= 4) { json(response, 429, { error: "rate_limited" }); return; }
@@ -44,6 +51,7 @@ export function createAccountServer(identity: Pick<IdentityService, "register" |
       }
       if (request.method === "GET" && path === "/v1/auth/me") {
         const principal = await identity.authenticate(request.headers.authorization);
+        await options.administration?.users.assertEnabled(principal);
         json(response, 200, { user: { id: principal.userId, email: principal.email, displayName: principal.displayName }, tenant: { id: principal.tenantId } }); return;
       }
       if (request.method === "POST" && path === "/v1/auth/logout") {

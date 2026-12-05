@@ -31,7 +31,7 @@ export function runtimeConfigScript(apiUrl, runtimeControl = {}) {
 }
 
 
-export function createWebServer({ desktopUpdateDirectory = process.env.DESKTOP_UPDATE_DIR,
+export function createWebServer({ routerUpstreamUrl = routerUrl, desktopUpdateDirectory = process.env.DESKTOP_UPDATE_DIR,
   runtimeControlSocket = process.env.RUNTIME_CONTROL_SOCKET,
   runtimeControlDevMode = process.env.RUNTIME_CONTROL_DEV_MODE === "1",
   runtimeControlDevRoot = process.env.RUNTIME_CONTROL_DEV_ROOT ?? "./data/local/cloud-skills",
@@ -78,7 +78,7 @@ export function createWebServer({ desktopUpdateDirectory = process.env.DESKTOP_U
       return;
     }
     if (pathname === "/api" || pathname.startsWith("/api/")) {
-      proxyRouterRequest(request, response);
+      proxyRouterRequest(request, response, routerUpstreamUrl);
       return;
     }
     if (pathname === "/runtime-config.js") {
@@ -157,10 +157,10 @@ export function createWebServer({ desktopUpdateDirectory = process.env.DESKTOP_U
   });
 }
 
-function proxyRouterRequest(request, response) {
+function proxyRouterRequest(request, response, upstreamUrl) {
   const incoming = new URL(request.url ?? "/api", "http://web.local");
   const suffix = incoming.pathname === "/api" ? "/" : incoming.pathname.slice("/api".length);
-  const target = new URL(`${suffix}${incoming.search}`, routerUrl);
+  const target = new URL(`${suffix}${incoming.search}`, upstreamUrl);
   const requestToRouter = target.protocol === "https:" ? httpsRequest : httpRequest;
   const headers = { ...request.headers, host: target.host };
   delete headers.origin;

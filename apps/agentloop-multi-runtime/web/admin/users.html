@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>用户管理 · Agent 平台</title><link rel="stylesheet" href="/admin/users.css"></head>
+<body>
+  <header><a href="/platform-admin">平台管理</a><a href="/app">用户工作台</a></header>
+  <h1>用户管理</h1><p>管理统一账号及其 Agent 访问权限。停用账号会退出该用户的全部会话；恢复账号后需要重新登录。</p>
+  <p id="status" role="status" aria-live="polite"></p>
+  <section><h2>账号列表</h2><form id="search-form"><label>邮箱或姓名 <input id="query" maxlength="254"></label><button>查询</button></form>
+    <div class="table-wrap"><table><thead><tr><th>用户</th><th>租户 / 用户 ID</th><th>状态</th><th>有效会话</th><th>操作</th></tr></thead><tbody id="users"></tbody></table></div>
+    <button id="previous" type="button">上一页</button><button id="next" type="button">下一页</button>
+  </section>
+  <section><h2>创建账号</h2><form id="create-user">
+    <label>邮箱 <input id="create-email" type="email" required maxlength="254" autocomplete="off"></label>
+    <label>姓名 <input id="create-name" minlength="2" maxlength="40" autocomplete="off"></label>
+    <label>初始密码 <input id="create-password" type="password" required minlength="12" maxlength="256" autocomplete="new-password"></label>
+    <button>创建账号</button></form><p>创建后由用户使用初始密码登录，账号不会自动获得 Agent 权限。</p>
+  </section>
+  <section><h2>用户资料与 Agent 授权</h2><p id="selected-user">从账号列表选择用户。</p>
+    <form id="profile"><label>姓名 <input id="display-name" minlength="2" maxlength="40" required></label><button id="save-profile" disabled>保存资料</button></form>
+    <div id="grants"></div>
+    <form id="grant-user"><label>Agent <select id="grant-agent" required></select></label><label>存储域 <select id="grant-domain" required></select></label>
+      <label>Skill 名称（逗号分隔）<input id="grant-skills" placeholder="空值表示无业务 Skill"></label>
+      <label><input id="grant-enabled" type="checkbox" checked>允许访问</label><button id="save-grant" disabled>保存 Agent 授权</button></form>
+    <p>仅提供已注册部署的存储域；更改授权在后续访问与执行检查时生效。</p>
+  </section>
+  <section><h2>账号操作审计</h2><div class="table-wrap"><table><thead><tr><th>时间</th><th>操作</th><th>操作人</th><th>目标用户</th></tr></thead><tbody id="audit"></tbody></table></div></section>
+  <script src="/runtime-config.js"></script><script type="module" src="/admin/users.js"></script>
+</body></html>

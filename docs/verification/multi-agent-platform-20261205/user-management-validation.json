@@ -1,0 +1,72 @@
+{
+  "date": "2026-12-05",
+  "scope": "admin user management",
+  "syntheticAccountsOnly": true,
+  "realAccountAndRouterHttp": true,
+  "browserUsesMockApi": false,
+  "productionDeployed": false,
+  "monorepoBuild": "passed",
+  "typechecks": [
+    "identity",
+    "account-service",
+    "multi-runtime"
+  ],
+  "tests": {
+    "user-management": {
+      "pass": 2,
+      "fail": 0,
+      "browserIncluded": true
+    },
+    "identity": {
+      "pass": 7,
+      "fail": 0
+    },
+    "account-service": {
+      "pass": 2,
+      "fail": 0,
+      "skipped": 2,
+      "note": "real PostgreSQL migration tests require a dedicated database; not run"
+    },
+    "platform-compat": {
+      "pass": 21,
+      "fail": 0
+    },
+    "desktop": {
+      "pass": 229,
+      "fail": 0
+    },
+    "full-multi-runtime": {
+      "tests": 298,
+      "pass": 266,
+      "fail": 31,
+      "skipped": 1,
+      "newFailureNames": []
+    }
+  },
+  "verified": [
+    "User creation does not issue a session",
+    "No hashes/passwords/tokens in account list",
+    "User and service identity required for admin endpoints",
+    "Non-admin rejected before account creation",
+    "Disable revokes multiple tokens and blocks login",
+    "Disabled state survives reopen and new IdentityService",
+    "Host module access denies disabled accounts",
+    "Restore requires new login",
+    "Protected deployment admins cannot be disabled",
+    "Name edit, search, pagination and page bounds",
+    "Browser creates/searches/edits/grants/disables/re-enables using real HTTP services",
+    "Mobile 390px document has no overflow",
+    "Browser has no pageerror"
+  ],
+  "notImplemented": [
+    "password reset",
+    "account deletion",
+    "email changes",
+    "administrator role assignment through UI"
+  ],
+  "unverified": [
+    "live PostgreSQL user-state/audit and migrated disabled-state behavior",
+    "production deployment",
+    "real enterprise accounts and connectors"
+  ]
+}

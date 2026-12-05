@@ -9,6 +9,7 @@ export function staticFilePath(pathname) {
     "/": "user/index.html", "/index.html": "user/index.html", "/app": "user/index.html",
     "/login": "shared/auth/login.html", "/register": "shared/auth/login.html", "/login.html": "shared/auth/login.html",
     "/platform-admin": "admin/platform-admin.html", "/admin": "admin/platform-admin.html",
+    "/admin/users": "admin/users.html",
     "/cloud-models": "admin/cloud-models.html", "/cloud-models/": "admin/cloud-models.html",
     "/cloud-skills": "admin/cloud-skills.html", "/cloud-skills/": "admin/cloud-skills.html",
     "/cloud-mcp": "admin/cloud-mcp.html", "/cloud-mcp/": "admin/cloud-mcp.html",

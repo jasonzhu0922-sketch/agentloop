@@ -135,3 +135,19 @@ P0 完成；P1/P2 通用平台主要源码及合成协议链路已实现；P3 Re
 一次性 QA 服务以当前代码启动，三个独立 Host，真实 Chrome 登录、Report/HR Agent 会话切换、正式 DOCX 内容预览、管理页、390px 工作台无溢出均验证通过，pageErrors=[]。Report/HR 并行经过同一 Router，Report DOCX 下载 41966 bytes（ZIP 头验证）、预览 200；HR 本轮仅合成对话。所有模型/企业数据均为合成。首轮移动端定位器要求折叠侧栏中的 select 可见导致超时，按实际折叠行为改为 attached 并保留溢出断言，复测通过。
 
 有界结果和截图见 `docs/verification/multi-agent-platform-20261205/structure-validation.json`、`workbench-report.png`、`report-preview.png`、`platform-admin.png`、`workbench-mobile.png`。本轮没有改 Kernel 实现、任务协议、数据表或生产服务；原 P3/P4/P6 未验证项继续保留。
+
+## 管理端用户管理（2026-12-05）
+
+用户明确要求管理端具备用户管理。本轮完成 `/admin/users` 及平台管理页入口，支持邮箱/姓名分页查询、创建账号、姓名编辑、停用/恢复、退出全部会话、选择用户配置 Agent/Skill/存储域授权，以及账号操作审计。没有增加账号删除、邮箱修改、密码重置或页面授予平台管理员角色。
+
+账号服务是资料、状态和会话的唯一权威，Router 不复制账号表。`router/admin/ports/user-directory.ts` 定义管理端口，infrastructure 使用 AccountUserClient；管理服务经端口转发，浏览器只有普通管理员会话。账号 API 同时校验独立服务凭据和当前受信任管理员；普通用户与 Host 凭据均不能代用。管理员创建账号复用统一 scrypt/邮箱/姓名校验，不签发用户会话；列表不返回密码、哈希或 Token。
+
+共享 identity API 采用新增可选 accessPolicy 和 createAccount 方法保持旧消费方兼容；不修改已有身份表定义或历史迁移摘要。账号服务启动幂等增加 `ac_user_states`/`ac_user_audit`；没有状态行的旧账号保持启用。停用、全会话撤销和审计在事务中提交，登录签发与状态更新在 PostgreSQL 通过账号行锁序列化。登录、认证、Host module-access 与原 dispatch 授权重新核对当前账号；已发出的外部调用不做追溯撤销。配置中的平台管理员不可停用。
+
+部署需 Router 和 Account Service 配置相同 `ACCOUNT_ADMIN_SERVICE_TOKEN`（至少 32 字符）及 `PLATFORM_ADMIN_SUBJECTS`，不注入 Web 或业务 Host。显式平台配置缺少服务凭据时 Router 拒绝启动，旧 general 配置入口保留兼容。SQLite→PG 迁移工具已增加状态/审计保留，兼容旧四/五表快照。新增表只在受信任账号服务初始化，不在 Router 初始化。备份需包含新增表；已有停用状态时不能回退到不理解状态的旧账号服务，须保留状态校验版本而回退 Router/Web 或 Agent Release。未对真实数据执行迁移。
+
+验证：身份库 7/7；账号服务 2 pass、2 PostgreSQL tests skipped；真实 Account Service + Router API/浏览器 2/2，覆盖多 Token 撤销、重新打开数据库/新身份服务后禁用仍生效、Host 后续 Skill 拒绝、保护管理员、分页限制及真实浏览器创建/搜索/编辑/授权/停用/恢复；pageerror=[]，390px 无全页溢出。浏览器无 mock API，全部为隔离临时库与合成账号。初次服务校验误发送 Principal 的额外 email 字段被严格协议拒绝，已改为只发送 tenantId/userId；新增内部执行撤权用例首次缺少合成 Agent 激活，补齐 fixture 后通过。
+
+相关平台/独立 Host/SSE/旧账号消费/Prompt 代理/工作台回归 21/21，Desktop 229/229；根 build 和 identity/account-service/multi-runtime 类型检查通过。完整 Multi Runtime 最终 298 tests：266 pass、31 fail、1 skipped，相对上一结构整理结果无新增失败名称，不宣称全量通过。真实 PG 状态/审计与切换后的禁用语义未执行验证。
+
+结果见 `docs/verification/multi-agent-platform-20261205/user-management-validation.json`、`user-management.png` 及同目录有界测试日志。阶段提交继续保留在功能分支，无推送、上线或生产重启；一次性 QA 服务已停止。原 Report HTML、HR 上传和完整业务容器等未验收事项仍然有效。

@@ -65,7 +65,7 @@ export interface RouterTaskApi {
 }
 
 export type RouterHttpOptions = {
-  readonly platformAdmin?: (principal: Principal, method: string | undefined, path: string, body?: unknown) => Promise<unknown>;
+  readonly platformAdmin?: (principal: Principal, method: string | undefined, path: string, body?: unknown, authorization?: string) => Promise<unknown>;
   readonly authorizeConversation?: (tenantId: string, userId: string, conversationId: string, agentId?: string, bind?: boolean) => Promise<unknown>;
   readonly moduleAccess?: (body: unknown, authorization: string | undefined) => Promise<unknown>;
   readonly authorizeRuntime?: (runtimeId: string, authorization: string | undefined, binding: unknown) => void | Promise<void>;
