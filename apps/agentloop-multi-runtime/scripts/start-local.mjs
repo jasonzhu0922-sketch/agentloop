@@ -9,6 +9,7 @@ import { parseEnv } from "node:util";
 import { runtimeHostPaths, assertRuntimeHistoryConfiguration } from "./local-deployment-paths.mjs";
 import { colorizeTerminalLogLabel } from "@zhujun/agentloop";
 import { ensureLocalRuntimeTools, localRuntimeHostEnvironment } from "./local-runtime-tools.mjs";
+import { localServiceEnvironment } from "./local-service-environment.mjs";
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const runtimeCount = parseRuntimeCount(process.argv.slice(2));
@@ -57,6 +58,8 @@ if (providerEnvFileSetting !== undefined && !existsSync(providerEnvFile)) {
 const providerEnvFiles = existsSync(providerEnvFile) ? [providerEnvFile] : [];
 const localEnvFiles = existsSync(join(appRoot, ".env")) ? [join(appRoot, ".env")] : [];
 const providerEnvironment = existsSync(providerEnvFile) ? parseEnv(readFileSync(providerEnvFile, "utf8")) : {};
+const modelCredentialKeys = Object.values(JSON.parse(readFileSync(providerConfigPath, "utf8")).providers ?? {})
+  .flatMap(provider => typeof provider.apiKeyEnv === "string" ? [provider.apiKeyEnv] : []);
 const runtimeStateBackend = process.env.AGENTLOOP_RUNTIME_STATE_BACKEND
   ?? providerEnvironment.AGENTLOOP_RUNTIME_STATE_BACKEND
   ?? "redis";
@@ -186,6 +189,7 @@ children.push(start("web", "web/server.mjs", {
   HOST: routerHost,
   WEB_PORT: String(webPort),
   ROUTER_URL: publicRouterUrl,
+  PLATFORM_MODEL_CATALOG_ENABLED: process.env.PLATFORM_MODEL_CATALOG_ENABLED ?? providerEnvironment.PLATFORM_MODEL_CATALOG_ENABLED ?? "0",
   LLM_PROVIDER_CONFIG_PATH: providerConfigPath,
   MCP_SERVERS_CONFIG_PATH: mcpConfigurationPath,
   RUNTIME_CONTROL_DEV_MODE: process.env.RUNTIME_CONTROL_DEV_MODE ?? "1",
@@ -209,9 +213,9 @@ process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 
 function start(label, entrypoint, environment, envFiles = []) {
-  const envFileArgs = envFiles.flatMap((file) => ["--env-file", file]);
-  const childEnvironment = { ...environment };
-  const child = spawn(process.execPath, [...envFileArgs, entrypoint], {
+  const childEnvironment = localServiceEnvironment(label === "router" ? "router" : label === "web" ? "web" : "host", environment,
+    envFiles.map(file => readFileSync(file, "utf8")), { modelCredentialKeys });
+  const child = spawn(process.execPath, [entrypoint], {
     cwd: appRoot,
     env: childEnvironment,
     stdio: ["inherit", "pipe", "pipe"],

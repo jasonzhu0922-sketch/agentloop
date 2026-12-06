@@ -1,0 +1,102 @@
+{
+  "date": "2026-12-05",
+  "scope": "user/admin/internal source ownership and Web compatibility",
+  "kernelImplementationChanged": false,
+  "productionDeployed": false,
+  "typecheck": "passed",
+  "monorepoBuild": "passed",
+  "focused": {
+    "tests": 21,
+    "pass": 21
+  },
+  "moduleAndDevControlRecheck": {
+    "tests": 5,
+    "pass": 5
+  },
+  "clientProjection": {
+    "tests": 20,
+    "pass": 20
+  },
+  "desktop": {
+    "tests": 229,
+    "pass": 229
+  },
+  "fullMultiRuntime": {
+    "tests": 296,
+    "pass": 263,
+    "fail": 32,
+    "skipped": 1,
+    "newFailureNamesComparedWithBeforeRefactor": [],
+    "failureNames": [
+      "AIHOT declares package-owned query actions with no fabricated workspace computation input",
+      "AIHOT month boundary emits the declared source receipt without network access",
+      "HTTP Router + browser observer survives upstream error and socket loss, reconciles final state without redispatch",
+      "HTTP Router latest-event recovery returns one event without reading the full event ledger",
+      "HTTP Router returns a durable failed Assignment when a Runtime rejects dispatch before Run admission",
+      "LLM config update preserves secrets and recreates only the two Runtime services",
+      "LLM update uses all 1 deployed nodes even if desired count differs",
+      "LLM update uses all 12 deployed nodes even if desired count differs",
+      "LLM update uses all 3 deployed nodes even if desired count differs",
+      "Router preserves Host round-limit failures for browser replay and recovery",
+      "Runtime readiness failure restores both config and complete env file",
+      "Runtime reload validates fresh Compose environments on all deployed nodes before recreating only Runtimes",
+      "Skill configuration validates, preserves Skill env files, replaces the mounted directory, and recreates all Runtimes",
+      "Skill removal deletes only the requested directory, preserves its backup path, and recreates all Runtimes",
+      "a healthy Runtime with the wrong live catalog fails apply and restores the old configuration",
+      "cloud failure restores old image and actual topology count",
+      "cloud release reuses immutable build inputs and preserves deployed port config",
+      "code release after resize finds serving release build manifest",
+      "deploy.sh up applies configured count through production lifecycle; health reads active topology",
+      "development cloud Skill control validates and persists a ZIP without invoking production operations",
+      "failed resize restores previous topology and active count after desired .env edit",
+      "identity registration hashes credentials, normalizes email, and revokes bearer sessions",
+      "nonterminal Runs block a config switch",
+      "page credential edits merge into the complete server environment without discarding integration variables",
+      "render count=1, capacity=20: real Compose and Router catalog agree",
+      "render count=12, capacity=20: real Compose and Router catalog agree",
+      "render count=2, capacity=20: real Compose and Router catalog agree",
+      "render count=256, capacity=20: real Compose and Router catalog agree",
+      "render count=4, capacity=8: real Compose and Router catalog agree",
+      "subsequent resize uses the generated deployment's original release templates",
+      "topology change 2 -> 4 renders services/catalog and retains volumes",
+      "topology change 4 -> 1 renders services/catalog and retains volumes"
+    ]
+  },
+  "browser": {
+    "synthetic": true,
+    "realRouter": true,
+    "separateHosts": true,
+    "agentOptions": [
+      "人事助手",
+      "经营报告",
+      "第三合成模块"
+    ],
+    "previewControls": 1,
+    "previewRendered": true,
+    "mobileOverflow": false,
+    "pageErrors": []
+  },
+  "api": {
+    "synthetic": true,
+    "results": [
+      {
+        "runtimeId": "report-qa-host",
+        "status": "completed",
+        "artifactCount": 1,
+        "docxBytes": 41966,
+        "previewStatus": 200
+      },
+      {
+        "runtimeId": "hr-qa-host",
+        "status": "completed",
+        "artifactCount": 0
+      }
+    ]
+  },
+  "limitations": [
+    "No real provider or enterprise connector",
+    "HR current Router/browser check is a greeting; salary HIL separately verified before this refactor",
+    "Admin/user still share Web/Router processes",
+    "Existing suite failures remain including dev control cleanup race; standalone recheck passed"
+  ]
+}

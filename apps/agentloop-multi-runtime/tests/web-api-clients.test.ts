@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createRouterClient, routerProxyPath } from "../web/client/api/router-client.js";
+import { createRouterClient, routerProxyPath } from "../web/shared/api/router-client.js";
 
 test("Router client adds the current bearer token without replacing caller headers", async () => {
   let captured: RequestInit | undefined;

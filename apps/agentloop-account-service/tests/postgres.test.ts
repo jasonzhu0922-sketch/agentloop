@@ -10,6 +10,7 @@ import { AccountServiceClient, IdentityError, IdentityService, installIdentitySc
 import { accountDatabaseConfiguration, openAccountDatabase } from "../src/database.ts";
 import { migrateAccountSqliteToPostgres } from "../src/migrate-sqlite-postgres.ts";
 import { createAccountServer } from "../src/server.ts";
+import { AccountUserManagement } from "../src/user-management.ts";
 
 test("account database selection never falls back from a configured PostgreSQL authority", () => {
   assert.equal(accountDatabaseConfiguration({}).driver, "sqlite");
@@ -24,12 +25,12 @@ test("account database selection never falls back from a configured PostgreSQL a
 });
 
 const url = process.env.ACCOUNT_SERVICE_TEST_DATABASE_URL;
-for (const sourceVersion of ["v1", "v2"]) test(`real PostgreSQL cutover from ${sourceVersion} preserves identities, hashes and sessions, rolls back failures, and survives restart`, { skip: !url }, async t => {
+for (const sourceVersion of ["v1", "v2", "v3"]) test(`real PostgreSQL cutover from ${sourceVersion} preserves identities, hashes and sessions, rolls back failures, and survives restart`, { skip: !url }, async t => {
   assert.match(new URL(url!).pathname, /_test$/, "use a dedicated empty test database");
   const pg = await openAccountDatabase({ driver: "postgres", url: url!, poolSize: 3 });
   let ownsTables = false;
   t.after(async () => {
-    if (ownsTables) await pg.exec("DROP TABLE IF EXISTS mr_identity_sessions, mr_identity_memberships, mr_identity_profiles, mr_identity_tenants, mr_identity_users");
+    if (ownsTables) await pg.exec("DROP TABLE IF EXISTS ac_user_states, ac_user_audit, mr_identity_sessions, mr_identity_memberships, mr_identity_profiles, mr_identity_tenants, mr_identity_users");
     await pg.close();
   });
   const existing = await pg.prepare("SELECT tablename FROM pg_tables WHERE schemaname='public'").all();
@@ -42,7 +43,11 @@ for (const sourceVersion of ["v1", "v2"]) test(`real PostgreSQL cutover from ${s
   const oldIdentity = new IdentityService(sqlite);
   const password = "migration-fixture-password";
   const oldSession = await oldIdentity.register("cutover@example.test", password, sourceVersion === "v2" ? "账号迁移" : undefined);
-  await oldIdentity.register("second@example.test", password);
+  const second = await oldIdentity.register("second@example.test", password);
+  if (sourceVersion === "v3") {
+    const management = new AccountUserManagement(sqlite); await management.ready();
+    await management.update(oldSession.principal, second.principal.userId, { enabled: false }, []);
+  }
   if (sourceVersion === "v1") await sqlite.exec("DROP TABLE mr_identity_profiles");
   await sqlite.close();
   const digest = () => readFile(path).then(bytes => createHash("sha256").update(bytes).digest("hex"));
@@ -54,6 +59,13 @@ for (const sourceVersion of ["v1", "v2"]) test(`real PostgreSQL cutover from ${s
   await pg.exec("ALTER TABLE mr_identity_users DROP CONSTRAINT migration_failure_fixture");
   const result = await migrateAccountSqliteToPostgres(path, pg);
   assert.equal(result.counts.mr_identity_users, 2);
+  if (sourceVersion === "v3") {
+    const management = new AccountUserManagement(pg); await management.ready();
+    assert.equal(result.counts.ac_user_states, 1); assert.equal(result.counts.ac_user_audit, 1);
+    await assert.rejects(management.assertEnabled(second.principal), /account_disabled/);
+    const restricted = new IdentityService(pg, undefined, undefined, management);
+    await assert.rejects(restricted.login("second@example.test", password), /account_disabled/);
+  }
   assert.equal(await digest(), before, "source file is unchanged");
   assert.deepEqual(await migrateAccountSqliteToPostgres(path, pg, true), result);
   await assert.rejects(migrateAccountSqliteToPostgres(path, pg), /destination_not_empty/);

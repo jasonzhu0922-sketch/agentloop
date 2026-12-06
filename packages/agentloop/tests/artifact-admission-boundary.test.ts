@@ -110,6 +110,19 @@ test("explicit verification requirements retain their checks, blocking policy an
   assert.throws(() => admit(proposalFor(contract, [criterion]), false, true), /cannot be produced|unavailable|capabilit/i);
 });
 
+test("mandatory artifact receipts need a producer even when their generated success criterion is advisory", () => {
+  for (const evaluationContract of [false, true]) {
+    for (const kind of ["format_matches_request", "artifact_openable"] as const) {
+      const contract: EvidenceContract = { requiredKinds: [kind], caveatPolicy: "none" };
+      for (const criteria of [[], [{ id: kind, description: "Optional inspection", source: "planner" as const, blocking: false }]]) {
+        assert.throws(() => admit(proposalFor(contract, criteria), true, evaluationContract),
+          /cannot produce|capability unavailable/i,
+          "Execution treats requiredKinds as mandatory regardless of criterion blocking or evaluation-contract version");
+      }
+    }
+  }
+});
+
 for (const evaluationContract of [false, true]) test(`ordinary delivery records unified evidence without adding QA criteria (contract=${evaluationContract})`, async () => {
   const root = await mkdtemp(join(tmpdir(), "artifact-admission-boundary-"));
   const database = new AppDatabase(join(root, "state.db"));

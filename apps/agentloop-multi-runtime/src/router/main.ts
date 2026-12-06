@@ -1,10 +1,21 @@
+import { IntegrationProbeService } from "./settings/integration-probe-service.ts";
+import { IntegrationSettingsService } from "./settings/integration-settings-service.ts";
+import { RunSettingsService } from "./settings/run-settings-service.ts";
+import { IsolatedArtifactCatalog } from "./artifacts/isolated-artifact-catalog.ts";
+import { platformAdminRequest } from "./admin/service/platform-admin-service.ts";
+import { AccountUserClient } from "./admin/infrastructure/account-user-client.ts";
+import { ModelCatalogService, modelCatalogEncryptionKey } from "./models/model-catalog-service.ts";
+import { readPlatformConfig, registerPlatformConfig } from "../platform/deployment-config.ts";
+import { AgentRegistry } from "../platform/registry.ts";
+import type { AgentDeployment } from "../platform/contracts.ts";
+import { createRuntimeServices } from "./composition/runtime-services.ts";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
+import { readFile } from "node:fs/promises";
 import { SharedFilesystemAttachmentBroker } from "./attachments/shared-filesystem-attachment-broker.ts";
 import { loadMultiRuntimeConfig, toRuntimeInstance } from "../shared/config.ts";
 import { ControlPlaneStore } from "./persistence/control-plane-store.ts";
 import { createRouterHttpServer } from "./api/router-api.ts";
-import { HttpRuntimeControl } from "./runtime-control/http-runtime-control.ts";
 import { RouterService } from "./service/router-service.ts";
 import { startAssignmentReconciler } from "./service/assignment-reconciler.ts";
 import { openStateDatabase, stateDatabaseConfigFromEnvironment } from "../shared/persistence/state-database.ts";
@@ -30,7 +41,11 @@ const database = await openStateDatabase(stateDatabaseConfigFromEnvironment({
   environmentPrefix: "AGENTLOOP_ROUTER_STATE",
 }), { schema: "router" });
 await migrateRouterState(database);
-const store = new ControlPlaneStore(database);
+const platformConfig = process.env.AGENT_PLATFORM_CONFIG_PATH ? await readPlatformConfig(resolve(appRoot, process.env.AGENT_PLATFORM_CONFIG_PATH)) : undefined;
+const registry = new AgentRegistry(database, platformConfig?.legacyGeneral ?? true);
+if (platformConfig) await registerPlatformConfig(registry, platformConfig);
+const deployments = await registry.list<AgentDeployment>("deployment");
+const store = new ControlPlaneStore(database, registry);
 await store.ready();
 const identityServiceUrl = process.env.IDENTITY_SERVICE_URL;
 if (identityServiceUrl === undefined || identityServiceUrl.trim().length === 0) {
@@ -39,26 +54,55 @@ if (identityServiceUrl === undefined || identityServiceUrl.trim().length === 0) 
 }
 const identity = new RemoteIdentityService(identityServiceUrl);
 await identity.ready();
+const accountUsers = process.env.ACCOUNT_ADMIN_SERVICE_TOKEN ? new AccountUserClient(identityServiceUrl, process.env.ACCOUNT_ADMIN_SERVICE_TOKEN) : undefined;
+if (platformConfig && !accountUsers) throw new Error("ACCOUNT_ADMIN_SERVICE_TOKEN is required for platform user management and live account authorization");
+const modelCatalog = process.env.PLATFORM_MODEL_CATALOG_ENABLED === "1" ? new ModelCatalogService(database, registry,
+  await modelCatalogEncryptionKey(resolve(appRoot, process.env.PLATFORM_MODEL_KEY_PATH ?? "./data/private/model-catalog.key"), !!await registry.get("model-catalog-head", "current"))) : undefined;
+if (modelCatalog && !await registry.get("model-catalog-head", "current")) await modelCatalog.seed(JSON.parse(await readFile(resolve(appRoot, process.env.LLM_PROVIDER_CONFIG_PATH ?? "./config/llm-providers.json"), "utf8")), process.env);
+const integrations = new IntegrationSettingsService(database, registry,
+  await modelCatalogEncryptionKey(resolve(appRoot, process.env.PLATFORM_INTEGRATION_KEY_PATH ?? "./data/private/integrations.key"), !!await registry.get("platform-integrations", "current")));
+await integrations.adminSnapshot(); // Validate the persisted key before accepting traffic.
+const runSettings = new RunSettingsService(database, registry, {
+  assessmentMode: (process.env.AGENTLOOP_STEP_ASSESSMENT_MODE || "auto_approve") as "auto_approve" | "model",
+  promptLayout: (process.env.AGENTLOOP_PROMPT_LAYOUT || "legacy") as "legacy" | "stable-prefix-v1" | "history-prefix-v1",
+});
 const artifactsCatalog = new SharedWorkspaceArtifactCatalog(database, sharedWorkspaceRoot);
 await artifactsCatalog.ready();
 await store.seedRuntimes(config.runtimes.map((runtime) => ({ ...toRuntimeInstance(runtime), endpoint: runtime.endpoint })));
+if (platformConfig) await store.seedRuntimes(platformConfig.deployments.map(d => ({ id: d.runtimeId, endpoint: d.endpoint, profile: "general", capabilities: d.capabilities, maxConcurrentRuns: d.maxConcurrentRuns, status: "ready", activeRunCount: 0 })));
+const runtimeServices = createRuntimeServices({
+  deployments, environment: process.env, legacyGeneral: platformConfig?.legacyGeneral ?? true,
+  dispatchToken: runtimeDispatchToken, attachmentToken: runtimeAttachmentToken, store, registry,
+  runSettings, integrations, models: modelCatalog, legacyRuntimeIds: config.runtimes.map(runtime => runtime.id),
+  ...(accountUsers ? { authorizeSubject: subject => accountUsers.assertEnabled(subject) } : {}),
+});
+const integrationProbes = new IntegrationProbeService(integrations, () => store.adminOperations(positiveInteger(process.env.RUNTIME_HEARTBEAT_TTL_MS, 15_000)), runtimeServices.probeIntegration);
 const router = new RouterService({
-  store,
-  endpointFactory: (endpoint) => new HttpRuntimeControl(endpoint, `Bearer ${runtimeDispatchToken}`),
+  store, registry,
+  endpointFactory: runtimeServices.endpoint,
   heartbeatTtlMs: positiveInteger(process.env.RUNTIME_HEARTBEAT_TTL_MS, 15_000),
   reservationTtlMs: positiveInteger(process.env.RUNTIME_RESERVATION_TTL_MS, 30_000),
-  artifactsCatalog,
+  artifactsCatalog: new IsolatedArtifactCatalog({ registry, store, root: resolve(appRoot, process.env.PLATFORM_ARTIFACT_ARCHIVE_ROOT ?? "./data/platform-artifact-archive"), legacy: artifactsCatalog,
+    endpoint: assignment => runtimeServices.endpoint(assignment.runtimeEndpoint, assignment),
+  }),
   onDispatchFailure: (event) => process.stderr.write(`${JSON.stringify({ event: "router.dispatch_failed", ...event })}\n`),
 });
 // Attachment metadata is shared with every Router through the state database;
 // bytes require an RWX mount when Router replicas run on different machines.
 const attachments = new SharedFilesystemAttachmentBroker(database, attachmentRoot, attachmentBaseUrl);
 await attachments.ready();
+const administrators = JSON.parse(process.env.PLATFORM_ADMIN_SUBJECTS ?? "[]");
 const server = createRouterHttpServer(router, {
   identity,
   attachments,
   runtimeAttachmentToken,
   runtimeDispatchToken,
+  platformAdmin: (principal, method, path, body, authorization) => platformAdminRequest(registry, principal, administrators, method, path, body,
+    async (agentId, releaseId) => { for (const deployment of deployments.filter(d => d.agentId === agentId && d.releaseId === releaseId)) if (await store.deploymentReady(deployment.runtimeId)) return true; return false; },
+    accountUsers ? { client: accountUsers, authorization } : undefined,
+    () => store.adminOperations(positiveInteger(process.env.RUNTIME_HEARTBEAT_TTL_MS, 15_000)), modelCatalog, runSettings, integrations, integrationProbes),
+  authorizeConversation: (tenant, user, conversation, agent, bind) => bind ? store.bindUploadSession(tenant, user, conversation, agent ?? "general-agent") : store.authorizeConversation(tenant, user, conversation, agent),
+  ...runtimeServices.api,
   // Comma-separated explicit origins allow localhost and 127.0.0.1 during local development.
   ...(process.env.WEB_ORIGIN === undefined ? {} : { webOrigin: process.env.WEB_ORIGIN }),
 });

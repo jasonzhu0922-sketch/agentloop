@@ -1,0 +1,13 @@
+✔ development cloud Skill control validates and persists a ZIP without invoking production operations (103.131917ms)
+✔ development cloud model control persists the applied catalog for the next Runtime restart (4.078ms)
+✔ development cloud MCP control validates, persists, and reloads JSON configuration (2.759334ms)
+✔ external modules pin the complete reviewed inventory, reject state, and detect dependency drift (13.99825ms)
+✔ Release model policy allows credential rotation and rejects semantic/endpoint drift (0.731583ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 209.959083

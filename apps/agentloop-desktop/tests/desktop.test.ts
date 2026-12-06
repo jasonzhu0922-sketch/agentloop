@@ -270,7 +270,7 @@ test("Desktop serves its own Multi Runtime presentation without importing the cl
     assert.match(response.headers.get("content-security-policy")!, /default-src 'none'/);
   }
   const icon = Buffer.from(await (await fetch(`${app.origin}/assets/xuanwu-mascot-icon.png`)).arrayBuffer());
-  assert.deepEqual(icon, await readFile(new URL("../../agentloop-multi-runtime/web/assets/xuanwu-mascot-icon.png", import.meta.url)));
+  assert.deepEqual(icon, await readFile(new URL("../../agentloop-multi-runtime/web/shared/assets/xuanwu-mascot-icon.png", import.meta.url)));
   const script = await (await fetch(`${app.origin}/app.js`)).text();
   assert.doesNotMatch(script, /innerHTML|insertAdjacentHTML|runtime-config|\/router\/|https?:\/\//);
   assert.match(script, /textContent/);

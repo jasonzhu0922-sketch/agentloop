@@ -1,0 +1,34 @@
+✔ Agent workspace with 0 authorized choices keeps selection explicit and histories isolated (1425.105875ms)
+✔ Agent workspace with 1 authorized choices keeps selection explicit and histories isolated (850.289875ms)
+✔ Agent workspace with 3 authorized choices keeps selection explicit and histories isolated (943.311458ms)
+✔ all assignment HTTP routes reject another principal before contacting Runtime, including recovery/HIL/preview/SSE (183.671167ms)
+✔ v2 Host validates exact deployment and persistent request content; restart retains run controls and wrong service binding has no side effect (27.517875ms)
+✔ separate Host processes run three modules through one authenticated Router; SSE reconnects and controls stay pinned (5696.646042ms)
+✔ platform JSON survives nested persistence and immutable Release rejects drift (24.057125ms)
+✔ admin operations reports live admission health and unknown stale capacity without treating SQL ready as liveness (13.909708ms)
+✔ Agent/Release/domain/model capacity selection and durable endpoint survive deployment changes (14.329209ms)
+✔ session Release persists after activate/rollback; permission revocation blocks existing bindings (10.128834ms)
+✔ unknown dispatch is retried with original instance and key after lease expiry (10.793459ms)
+✔ administrator grant and drain operations are authorized, audited, and survive bootstrap (21.241958ms)
+✔ audience entrypoints reject user/service credential substitution before mutations (212.831458ms)
+✔ canonical and legacy Web URLs serve the same owned assets without exposing server modules (34.358584ms)
+✔ Web dependency graph keeps user, admin and shared ownership separate (56.292ms)
+✔ cloud Web boots, uploads through Router, dispatches and renders a terminal reply without device requests (2177.396875ms)
+✔ proxy negotiates old Host and preserves NDJSON cache zero and unknown (7.25625ms)
+✔ proxy negotiates new Host and preserves NDJSON cache zero and unknown (0.831042ms)
+✔ proxy ingress rejects stale sections before model execution and never rewrites the complete content (0.357542ms)
+✔ a valid request enlarged past 16 MiB only by sections uses the complete legacy representation (80.900125ms)
+✔ stable-prefix-v1: authenticated HTTP Host validates sections before provider execution and returns actual adopted layout and cache usage (79.047833ms)
+✔ history-prefix-v1: authenticated HTTP Host validates sections before provider execution and returns actual adopted layout and cache usage (16.505292ms)
+✔ Runtime policy negotiation preserves the requested layout only on a capable peer (false) (0.796625ms)
+✔ Runtime policy negotiation preserves the requested layout only on a capable peer (true) (0.453209ms)
+✔ account authority and Router admin support users without exposing credentials; disable/revoke persist and deny subsequent access (655.714083ms)
+✔ admin user browser creates, searches, edits, grants, disables and re-enables through real Router and account service (3122.758583ms)
+ℹ tests 26
+ℹ suites 0
+ℹ pass 26
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 9359.348667

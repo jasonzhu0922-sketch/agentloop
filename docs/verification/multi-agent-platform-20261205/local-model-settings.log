@@ -1,0 +1,25 @@
+✔ public model settings execute responses, preserve credentials and survive reopen (240.7835ms)
+✔ public model settings execute chat-completions, preserve credentials and survive reopen (124.958166ms)
+✔ serialized settings reject stale edits and a moved endpoint cannot reuse an old key (23.021958ms)
+✔ active Run blocks model changes without discarding the saved configuration (62.513709ms)
+✔ injected host models are explicitly read-only rather than silently ignoring saved models (45.138625ms)
+✔ missing vault key never silently generates a new key for existing ciphertext (6.030583ms)
+✔ a model profile awaiting replacement credentials stays visible and cannot be used until repaired (45.180041ms)
+✔ a SQLite write failure keeps the previous catalog and removes only the uncommitted credential (40.321667ms)
+✔ post-commit cleanup failure is reported without restoring a potentially deleted old credential (27.495584ms)
+✔ draft probes reuse the saved credential without persisting edits or changing revision (28.854625ms)
+✔ failed draft probes preserve a bounded provider reason and redact the effective key (25.977083ms)
+✔ native provider kind, standard reasoning and SDK extensions survive persistence and reopening (28.598333ms)
+✔ SiliconFlow preset persists independently of model name and sends its documented thinking switch (40.853792ms)
+✔ a platform preset cannot claim a different SDK driver (24.9545ms)
+✔ stable-prefix-v1 survives configuration persistence, executes both protocols and reopens without changing old defaults (139.06975ms)
+✔ history-prefix-v1 survives configuration persistence, executes both protocols and reopens without changing old defaults (135.510917ms)
+✔ reasoning history capability survives local configuration and reopen without becoming a provider parameter (91.047083ms)
+ℹ tests 17
+ℹ suites 0
+ℹ pass 17
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1527.546625

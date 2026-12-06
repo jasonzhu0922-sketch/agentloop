@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/png" href="/shared/assets/xuanwu-mascot-icon.png" />
+    <title>登录玄武 · AgentLoop</title>
+    <link rel="stylesheet" href="/shared/auth/login.css" />
+    <link rel="stylesheet" href="/shared/styles/xuanwu.css" />
+  </head>
+  <body>
+    <main class="auth-page">
+      <section class="auth-intro" aria-label="玄武 AgentLoop 产品说明">
+        <div class="brand"><img class="logo logo-image" src="/shared/assets/xuanwu-mascot-icon.png" alt="玄武" /><strong>玄武 <span class="brand-english">AgentLoop</span></strong></div>
+        <div class="intro-copy">
+          <p class="eyebrow">YOUR AGENT WORKSPACE</p>
+          <h1>让每一项工作<br />都有得力助手</h1>
+          <p>为不同工作选择合适的助手。对话、资料与成果，有序保存在你的工作区。</p>
+        </div>
+      </section>
+      <section class="auth-card-wrap">
+        <form id="auth-form" class="auth-card" data-mode="login" autocomplete="on">
+          <div class="auth-heading"><h2 id="auth-title">欢迎回来</h2><p id="auth-subtitle">登录后继续使用你的工作区。</p></div>
+          <label>邮箱<input id="auth-email" type="email" autocomplete="email" placeholder="name@example.com" required /></label>
+          <label>密码<input id="auth-password" type="password" autocomplete="current-password" placeholder="至少 12 位" minlength="12" required /></label>
+          <p id="auth-error" class="auth-error" role="alert" hidden></p>
+          <button id="auth-submit" class="auth-submit" type="submit">登录</button>
+          <p class="auth-switch"><span id="auth-switch-copy">还没有账号？</span> <a id="auth-mode-toggle" href="/register">创建账号</a></p>
+        </form>
+      </section>
+    </main>
+    <script src="/runtime-config.js"></script>
+    <script type="module" src="/shared/auth/login.js"></script>
+  </body>
+</html>

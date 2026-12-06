@@ -2,7 +2,7 @@
 
 Desktop 产品的独立云端账号服务，复用原 Multi Runtime 账号实现，**不需要启动 Router 或 Runtime Host**。源码位于本仓库，部署位置应为我们运营的云端服务；本机运行仅用于开发联调，不意味着正式服务已上线。
 
-`@zhujun/agentloop-identity` 提供账号权威、HTTP 客户端和 Router 适配器。此服务只保存账号、个人 tenant、membership 和会话凭据摘要，不接受对话、Plan、Run、Evidence、文件、Connector 凭据或本机路径。
+`@zhujun/agentloop-identity` 提供账号权威、HTTP 客户端和 Router 适配器。此服务只保存账号、个人 tenant、membership、会话凭据摘要、账号状态及操作审计，不接受对话、Plan、Run、Evidence、文件、Connector 凭据或本机路径。
 
 ## 本机启动
 
@@ -23,6 +23,8 @@ npm run start:accounts
 | `ACCOUNT_SERVICE_DATABASE_PATH` | `data/accounts.db` | 仅 SQLite 开发模式使用的本地文件路径 |
 | `ACCOUNT_SERVICE_DATABASE_URL` | 无 | PostgreSQL 连接串；使用独立账号数据库和专用角色 |
 | `ACCOUNT_SERVICE_DATABASE_POOL_SIZE` | `5` | 每个账号服务进程的 PG 连接池上限，1 至 50 |
+| `ACCOUNT_ADMIN_SERVICE_TOKEN` | 无 | 用户管理及服务端主体状态校验；与 Router 相同的独立凭据，至少 32 字符 |
+| `PLATFORM_ADMIN_SUBJECTS` | `[]` | 受信任的 `{tenantId,userId}` 数组；与 Router 一致，不能由浏览器授予 |
 
 另一个终端启动 Desktop（根目录脚本已固定指向 `127.0.0.1:8795`）：
 
@@ -40,7 +42,7 @@ npm run start:desktop
 | `POST /v1/auth/logout` | 撤销当前 Bearer 会话，204 |
 | `GET /healthz` | 进程健康，非数据库/业务端到端验收 |
 
-注册/登录返回 `{token,expiresAt,user:{id,email},tenant:{id}}`，邮箱规范化，密码 12 至 256 位，scrypt 哈希；服务仅保存 Token 的 SHA-256 哈希，会话默认 7 天。没有用户资料编辑、邮箱验证、找回密码、OAuth/PKCE 或刷新 Token 接口，不伪装这些功能已存在。
+注册/登录返回 `{token,expiresAt,user:{id,email},tenant:{id}}`，邮箱规范化，密码 12 至 256 位，scrypt 哈希；服务仅保存 Token 的 SHA-256 哈希，会话默认 7 天。没有用户自助资料编辑、邮箱验证、找回密码、OAuth/PKCE 或刷新 Token 接口；管理员姓名编辑见下文。
 
 不开放 CORS，不发浏览器 cookie，不记录请求正文或凭据。Desktop 通过本机宿主转发认证，云端 Token 仅保留在宿主内存。不要把 Token/密码放在 URL、日志或仓库中。已有的会话撤销不撤销同账号其他独立会话。
 
@@ -75,6 +77,22 @@ ACCOUNT_SERVICE_DATABASE_DRIVER=postgres npm run migrate:postgres --workspace ag
 连接串通过服务器私有 env 提供，不写入命令行。迁移验收包括逐表数量和全部字段指纹、切换前 token 在切换后仍可验证、密码登录、重复注册、退出和重启后会话连续性。PG 开始接受新写入后，不得回退到旧 SQLite 快照，否则会丢失切换后的账号和会话。
 
 服务有请求体、超时、连接数、并发及进程级认证总量限制；这不是按账号/IP 的完整防滥用体系。正式开放注册前必须在 ingress 配置共享限流、请求体/连接超时、TLS 与滥用防护；当前不宣称多副本/HA、密码找回、邮箱验证或生产安全验收已完成。不要为联调把明文账号接口暴露到公网。
+
+## 平台用户管理
+
+Multi Runtime 管理端 `/admin/users` 经 Router 调用本服务。`GET/POST /v1/admin/users` 提供分页查询和创建账号，`POST /v1/admin/users/:userId` 编辑姓名/启停，`POST /v1/admin/users/:userId/revoke-sessions` 撤销该账号全部会话，`POST /v1/admin/users/:userId/reset-password` 管理员设置新密码并撤销旧会话，`GET /v1/admin/users/audit` 返回有界操作审计。
+
+这些接口同时要求服务凭据（`x-agentloop-account-service-token`）和当前管理员 Bearer，会在账号服务重新认证和授权。管理员创建账号不签发新用户 Token；列表不包含密码、哈希或 Token。配置中的平台管理员不可停用。账号的 Agent/Skill/存储域授权由 Router 平台管理，账号服务不复制业务授权。
+
+`ac_user_states` 和 `ac_user_audit` 为账号服务独占的新增表，旧用户没有状态记录时保持启用；不改共享历史身份表定义，不迁移或删除旧数据。停用事务会保存状态、撤销全部会话和审计；登录和每次身份验证检查当前状态。Router 还通过服务端 `/v1/internal/subjects/authorize` 在 Host 模块/执行授权时重新核对账号，账号服务不可用时拒绝继续授权。已经发出的外部调用不会被追溯撤销。
+
+新版本启动会幂等创建新增空表；未设置服务凭据时管理接口不可用，但账号状态检查仍生效。数据库备份必须包含两个新表。SQLite→PG 工具同时保留状态和审计，旧四/五表快照仍兼容。**存在停用用户后不能直接回退到不支持状态检查的旧账号服务版本**；否则旧版本会绕过禁用状态。应保留支持状态检查的账号服务，仅回退 Router/Web 或 Agent Release。没有提供账号删除、用户自助找回密码或邮箱变更接口。管理员重置沿用统一密码校验/scrypt；哈希更新、旧会话撤销和审计在同一事务提交。
+
+## 本机独立 PostgreSQL 库
+
+当前开发配置将统一账号切换到 `127.0.0.1:5432/agentloop_accounts`，平台控制面使用独立的 `agentloop_platform`。两者有独立的非超级用户应用角色，撤销 PUBLIC 数据库连接权限并验证相互不能连接。连接串只保存在各自 Git ignore 的 `.env`，不得复制到 Web 或业务 Host。
+
+账号从一致 SQLite 快照逐字段验证迁移，旧 SQLite 和配置备份保留在本机 `data/migration-backups/`；启用 PG 后的新密码、账号和会话以 PG 为准，禁止直接切回旧快照。平台库只初始化 Router schema；旧业务执行/历史数据没有自动导入。管理界面本身不保存第二份用户数据库。
 
 本批只完成源码及本机隔离验收，没有指定或部署真实云域名。测试：
 

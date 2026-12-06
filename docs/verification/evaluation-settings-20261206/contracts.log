@@ -1,0 +1,60 @@
+npm warn Unknown builtin config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> agentloop-multi-runtime@0.1.9 test:contracts
+> node --test --test-isolation=process --test-name-pattern='^(shared state configuration switches between SQLite, PostgreSQL, and role-specific TiDB without changing Host code|cloud Runtime Host enables PlanTemplate only through its deployment switch|Docker Compose shares Router SQL with native Redis Runtime history|Router state never initializes Runtime kernel tables, while Runtime state does|role migrations record an immutable checksum and fail closed on history drift|PostgreSQL migration ledger stores millisecond timestamps without integer overflow|Runtime Host validates deployment-required commands before accepting Runs|persistent Router depends on control-plane and artifact ports, not their adapters|shared Router-Host contracts preserve artifact identity without importing Runtime kernel types|Multi Runtime TiDB DDL is owned by Router and Host persistence, not the AgentLoop kernel|local launcher gives Router and Runtime Hosts the same shared workspace mount)$' tests/multi-runtime.test.ts && node --test tests/cloud-only-boundary.test.ts && node --test tests/local-deployment-paths.test.mjs && node --test tests/cloud-task-tool-authorization.test.ts tests/platform-run-settings.test.ts
+
+✔ shared state configuration switches between SQLite, PostgreSQL, and role-specific TiDB without changing Host code (1.41175ms)
+✔ cloud Runtime Host enables PlanTemplate only through its deployment switch (12.486208ms)
+✔ Docker Compose shares Router SQL with native Redis Runtime history (0.669125ms)
+✔ Router state never initializes Runtime kernel tables, while Runtime state does (10.097792ms)
+✔ role migrations record an immutable checksum and fail closed on history drift (4.32775ms)
+✔ PostgreSQL migration ledger stores millisecond timestamps without integer overflow (0.06825ms)
+✔ Runtime Host validates deployment-required commands before accepting Runs (124.244042ms)
+✔ persistent Router depends on control-plane and artifact ports, not their adapters (1.473083ms)
+✔ shared Router-Host contracts preserve artifact identity without importing Runtime kernel types (0.49775ms)
+✔ Multi Runtime TiDB DDL is owned by Router and Host persistence, not the AgentLoop kernel (0.693417ms)
+✔ local launcher gives Router and Runtime Hosts the same shared workspace mount (0.53825ms)
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 540.994334
+✔ HTTP task construction rejects every retired device input before resolving attachments (0.887375ms)
+✔ persistent Router denies device tasks before persistence and cloud tasks still dispatch once (8.556416ms)
+✔ retired registration, control and release routes cannot reach a device service (20.906167ms)
+✔ cloud Host rejects bypass attempts carrying a retired execution target or directory capability (0.246334ms)
+✔ Web exposes cloud controls only and does not inject a loopback Agent endpoint (5.659917ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 358.863458
+✔ launcher preserves existing default Host data and isolates all files under an explicit root (1.100708ms)
+✔ Redis startup requires explicit history configuration without silently switching backend (0.316709ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 61.501458
+✔ default cloud tools reach artifact delivery after planning (unsupported receipt=false) (183.619792ms)
+✔ default cloud tools reach artifact delivery after planning (unsupported receipt=true) (95.711125ms)
+✔ run settings persist, reject stale/invalid writes, preserve legacy defaults and audit only accepted changes (32.98925ms)
+✔ authenticated admin save reaches Host startup and real Runs, while old Hosts and Runs keep their settings (206.799375ms)
+✔ old Router fallback is explicit; auth and invalid settings never silently fall back (0.557958ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 657.683917

@@ -1,0 +1,11 @@
+✔ Agent workspace with 0 authorized choices keeps selection explicit and histories isolated (1032.319958ms)
+✔ Agent workspace with 1 authorized choices keeps selection explicit and histories isolated (579.965ms)
+✔ Agent workspace with 3 authorized choices keeps selection explicit and histories isolated (791.6335ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2639.711709

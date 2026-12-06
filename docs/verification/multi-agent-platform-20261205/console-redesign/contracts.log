@@ -1,0 +1,24 @@
+✔ platform JSON survives nested persistence and immutable Release rejects drift (10.099375ms)
+✔ admin operations reports live admission health and unknown stale capacity without treating SQL ready as liveness (5.475375ms)
+✔ Agent/Release/domain/model capacity selection and durable endpoint survive deployment changes (12.787625ms)
+✔ session Release persists after activate/rollback; permission revocation blocks existing bindings (6.3685ms)
+✔ unknown dispatch is retried with original instance and key after lease expiry (5.023541ms)
+✔ administrator grant and drain operations are authorized, audited, and survive bootstrap (6.246166ms)
+✔ HTTP task construction rejects every retired device input before resolving attachments (1.023042ms)
+✔ persistent Router denies device tasks before persistence and cloud tasks still dispatch once (9.2165ms)
+✔ retired registration, control and release routes cannot reach a device service (25.7695ms)
+✔ cloud Host rejects bypass attempts carrying a retired execution target or directory capability (0.261375ms)
+✔ Web exposes cloud controls only and does not inject a loopback Agent endpoint (5.898ms)
+✔ sidebar identity and account actions share one horizontal layout group (3.365583ms)
+✔ Router client adds the current bearer token without replacing caller headers (24.266ms)
+✔ same-origin Router proxy resolves relative /api without constructing an invalid base URL (0.124042ms)
+✔ execution context changes invalidate selections immediately and discard late catalog responses (1.162167ms)
+✔ failed refresh removes the previously accepted catalog (0.147667ms)
+ℹ tests 16
+ℹ suites 0
+ℹ pass 16
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 468.183708

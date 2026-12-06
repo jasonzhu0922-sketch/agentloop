@@ -1,0 +1,80 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm, mkdir, writeFile, readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { AppDatabase, runtimePersistence, removeSkillPackage, type ModelAdapter, type ModelInvocation } from "@zhujun/agentloop";
+import { createAgentRuntime } from "../src/platform/runtime-factory.ts";
+import type { AgentModule } from "../src/platform/agent-module.ts";
+
+import { model } from "./fixtures/platform-synthetic-model.ts";
+
+test("public factory assembles a third module on the real Kernel, isolates tenant actors and drains", async () => {
+  const root = await mkdtemp(join(tmpdir(), "agent-platform-factory-")); const db = new AppDatabase(":memory:");
+  const binding = { agentId: "third-module", releaseId: "r1", runtimeId: "third-host", storageDomainId: "private-domain", protocolVersion: 2 as const };
+  let prepares = 0;
+  const module: AgentModule = { manifest: { schema: "agentloop.agentManifest/v1", agentId: binding.agentId, displayName: "Synthetic third", description: "Synthetic test", capabilities: [] },
+    prepare: () => { prepares++; return { runOptions: { systemPrompt: "Reply to synthetic fixtures truthfully." }, selectSkills: async (_subject, skills) => skills }; } };
+  const runtime = await createAgentRuntime({ runtimeId: binding.runtimeId, state: runtimePersistence(db), catalogue: db, namespace: "fixture", workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"),
+    skillOptions: { skillDirectories: [], packageStoreRoot: join(root, "skills") }, runOptions: { modelFactory: () => model, modelKeys: ["fixture"], requireExplicitModel: true, promptLayout: "history-prefix-v1" }, maxConcurrentRuns: 2, attachmentToken: "fixture-unused", module, deployment: { ...binding, endpoint: "http://fixture", serviceTokenEnv: "FIXTURE_TOKEN", modelKeys: ["fixture"], capabilities: [] },
+    release: { schema: "agentloop.agentRelease/v1", agentId: binding.agentId, releaseId: "r1", module: { specifier: "fixture", sha256: "1".repeat(64) }, kernel: "fixture", skills: "none", python: "none", executionConfig: "fixture", modelKeys: ["fixture"] }, authorize: async () => {}, resourceImporter: () => ({ importForRun: async () => [] }),
+  });
+  try {
+    assert.equal(prepares, 1);
+    const envelope = (tenantId: string, id: string) => ({ schema: "agentloop.runtimeDispatch/v2" as const, binding, subject: { tenantId, userId: "same-user" }, assignmentId: id, dispatchKey: id, conversationId: id, input: "Hello", allowDangerousTools: false, requestedModelKey: "fixture", resourceRefs: [] });
+    const [a, b] = await Promise.all([runtime.host.dispatch(envelope("tenant-a", "a")), runtime.host.dispatch(envelope("tenant-b", "b"))]);
+    assert.notEqual(a.remoteRunId, b.remoteRunId);
+    const state = runtimePersistence(db);
+    let rows = await state.records.find("runs");
+    for (let i = 0; i < 100 && rows.some(r => r.status === "running"); i++) { await new Promise(resolve => setTimeout(resolve, 20)); rows = await state.records.find("runs"); }
+    assert.equal(rows.length, 2); assert.notEqual(rows[0].owner_user_id, rows[1].owner_user_id);
+    assert.ok(rows.every(r => r.status === "completed"), JSON.stringify(rows.map(r => ({ status: r.status, error: r.error_code }))));
+    assert.equal((await runtime.host.getRun(a.remoteRunId)).output, "Synthetic greeting.");
+    assert.equal(await runtime.canRetire(), true);
+    await state.records.insert("run_checkpoints", { id: "pending-checkpoint", run_id: a.remoteRunId, reason: "execution_authority_lost", snapshot_json: "{}", created_at: Date.now() });
+    assert.equal(await runtime.canRetire(), false);
+    await assert.rejects(runtime.close(), /runtime_not_drained/);
+    await state.records.update("run_checkpoints", { id: "pending-checkpoint" }, () => ({ consumed_at: Date.now() }));
+    assert.equal(await runtime.canRetire(), true);
+    runtime.drain(); await assert.rejects(runtime.host.dispatch(envelope("tenant-a", "c")), /runtime_draining/);
+  } finally { await runtime.close(); await db.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+
+test("Agent creation unites Host kernel Skills and module Skills and derives the authorization inventory from actual loading", async () => {
+  const root = await mkdtemp(join(tmpdir(), "agent-catalog-runtime-"));
+  const db = new AppDatabase(":memory:");
+  const packageRoot = join(root, "packages");
+  const writeSkill = async (parent: string, name: string) => {
+    await mkdir(join(root, parent, name), { recursive: true });
+    await writeFile(join(root, parent, name, "SKILL.md"), `---\nname: ${name}\ndescription: Synthetic ${name} capability\n---\nPrivate instructions never included in the public inventory.\n`);
+    return join(root, parent, name);
+  };
+  const core = await writeSkill("kernel", "core-skill"), business = await writeSkill("business", "business-skill"), explicit = await writeSkill("explicit", "explicit-skill");
+  const binding = { agentId: "third-module", releaseId: "r1", runtimeId: "catalog-host", storageDomainId: "private", protocolVersion: 2 as const };
+  const module: AgentModule = {
+    manifest: { schema: "agentloop.agentManifest/v1", agentId: "third-module", displayName: "Synthetic", description: "Synthetic", capabilities: [] },
+    prepare: () => ({ skillOptions: { skillDirectories: [join(root, "business"), join(root, "kernel")], skillPackageRoots: [explicit] } }),
+  };
+  let runtime: Awaited<ReturnType<typeof createAgentRuntime>> | undefined;
+  try {
+    runtime = await createAgentRuntime({ runtimeId: binding.runtimeId, state: runtimePersistence(db), catalogue: db, namespace: "fixture", workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"),
+      // Host contributes kernel Skills; the module must extend this set without overwriting it.
+      skillOptions: { skillDirectories: [join(root, "kernel")], packageStoreRoot: packageRoot },
+      runOptions: { modelFactory: () => model, modelKeys: ["fixture"], requireExplicitModel: true, promptLayout: "stable-prefix-v1" },
+      maxConcurrentRuns: 1, attachmentToken: "fixture-unused", module,
+      deployment: { ...binding, endpoint: "http://fixture", serviceTokenEnv: "FIXTURE_TOKEN", modelKeys: ["fixture"], capabilities: [] },
+      release: { schema: "agentloop.agentRelease/v1", agentId: binding.agentId, releaseId: "r1", module: { specifier: "synthetic", sha256: "1".repeat(64) }, kernel: "fixture", skills: "fixture", python: "none", executionConfig: "fixture", modelKeys: ["fixture"] },
+      authorize: async () => {}, resourceImporter: () => ({ importForRun: async () => [] }),
+    });
+    assert.deepEqual(runtime.skillCatalog.map(skill => skill.name), ["business-skill", "core-skill", "explicit-skill"]);
+    assert.deepEqual(runtime.skillCatalog.map(skill => skill.name), runtime.skills.discovered().map(skill => skill.name).sort());
+    assert.ok(!JSON.stringify(runtime.skillCatalog).includes(root));
+    assert.ok(!JSON.stringify(runtime.skillCatalog).includes("Private instructions"));
+    assert.deepEqual(runtime.skillSync.diagnostics, []);
+  } finally {
+    await runtime?.close(); await db.close();
+    for (const name of await readdir(join(packageRoot, "discovered")).catch(() => [])) await removeSkillPackage(join(packageRoot, "discovered", name));
+    await rm(root, { recursive: true, force: true });
+  }
+});

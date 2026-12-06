@@ -1,0 +1,24 @@
+{
+  "schema": "agentloop.platformConfig/v1",
+  "legacyGeneral": true,
+  "agents": [
+    {
+      "schema": "agentloop.agentManifest/v1",
+      "agentId": "hr-agent",
+      "displayName": "HR Agent",
+      "description": "人事助手；业务能力按授权 Skill 与可信员工身份提供。",
+      "capabilities": ["document", "python"]
+    },
+    {
+      "schema": "agentloop.agentManifest/v1",
+      "agentId": "report-agent",
+      "displayName": "Report Agent",
+      "description": "经营报告助手；按授权目录执行确定性取数与正式报告交付。",
+      "capabilities": ["document", "python"]
+    }
+  ],
+  "releases": [],
+  "deployments": [],
+  "grants": [],
+  "initialActive": []
+}

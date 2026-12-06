@@ -72,7 +72,7 @@ else if(a.includes('pg_restore')) fs.readFileSync(0);
     await writeFile(join(bin, name), content);
     await chmod(join(bin, name), 0o755);
   }
-  const environment = { ...process.env, PATH: `${bin}:${process.env.PATH}`, AGENTLOOP_DEPLOY_ROOT: root, FIXTURE_ROOT: root, FIXTURE_COMPOSE: compose, INVALID_CONFIG: options.invalid ? "1" : "0", ACTIVE_RUNS: options.active ? "1" : "0", FAIL_READY: options.failReady ? "1" : "0", MISMATCH_CATALOG: options.mismatchCatalog ? "1" : "0", MERGE_MODULE: new URL("../web/pages/cloud-model-config.js", import.meta.url).href, VALIDATOR_SCRIPT: join(scripts, "validate-skill-archive.mjs") };
+  const environment = { ...process.env, PATH: `${bin}:${process.env.PATH}`, AGENTLOOP_DEPLOY_ROOT: root, FIXTURE_ROOT: root, FIXTURE_COMPOSE: compose, INVALID_CONFIG: options.invalid ? "1" : "0", ACTIVE_RUNS: options.active ? "1" : "0", FAIL_READY: options.failReady ? "1" : "0", MISMATCH_CATALOG: options.mismatchCatalog ? "1" : "0", MERGE_MODULE: new URL("../web/admin/cloud-model-config.js", import.meta.url).href, VALIDATOR_SCRIPT: join(scripts, "validate-skill-archive.mjs") };
   const run = (operation = "llm", extra: string[] = []) => spawnSync("bash", [helper, operation, job, ...extra], { env: environment, encoding: "utf8" });
   const commands = async (): Promise<string[][]> => (await readFile(join(root, "commands.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
   return { root, job, config, envFile, compose, environment, run, commands };

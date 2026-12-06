@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import JSZip from "jszip";
 import test from "node:test";
-import { createDevRuntimeControl } from "../web/dev-runtime-control.mjs";
+import { createDevRuntimeControl } from "../web/server/admin/dev-runtime-control.mjs";
 
 function response() {
   return {

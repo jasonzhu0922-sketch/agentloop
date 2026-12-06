@@ -1,0 +1,22 @@
+.logo-image,
+.brand-icon-image,
+.empty-logo-image {
+  object-fit: contain;
+  border: 1px solid color-mix(in srgb, var(--brand, #2474e8) 18%, transparent);
+  box-shadow: 0 5px 14px color-mix(in srgb, var(--brand, #2474e8) 12%, transparent);
+}
+
+.logo-image,
+.brand-icon-image {
+  padding: 3px;
+  background: radial-gradient(circle at 50% 28%, var(--bg-2, #fff) 0%, var(--brand-soft, #eaf3ff) 100%) !important;
+}
+
+.empty-logo-image {
+  padding: 7px;
+  background: radial-gradient(circle at 50% 28%, var(--bg-2, #fff) 0%, var(--brand-soft, #eaf3ff) 100%) !important;
+}
+
+.msg-avatar.logo-image {
+  padding: 2px;
+}

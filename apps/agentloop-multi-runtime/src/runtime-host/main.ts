@@ -1,15 +1,17 @@
-import { RuntimeHistoryView } from "@zhujun/agentloop";
-import { stat } from "node:fs/promises";
+import { RouterIntegrations, loadHostIntegrationTools } from "./service/router-integrations.ts";
+import { loadRouterRunSettings, runtimeOptionsFromSettings } from "./service/router-run-settings.ts";
+import { assertRunSettingsPlacement } from "../shared/run-settings-contracts.ts";
+import { modelPolicyFingerprint } from "../platform/release-policy.ts";
+import { executionScope } from "../platform/contracts.ts";
+import { createAgentRuntime } from "../platform/runtime-factory.ts";
+import { loadAgentHostConfig } from "../platform/deployment-config.ts";
+import { stat, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { colorizeTerminalLogLabel, colorizeTerminalLogLine, createStepExecutionStrategyProfile, createWebTools, DEFAULT_MAX_PLANNING_TURNS, DEFAULT_MAX_STEPS, LlmProviderRegistry, loadOptionalMcpToolsFromConfigFile, MAX_SUPPORTED_PLANNING_TURNS, MAX_SUPPORTED_STEP_TURNS, RunService, SkillService, AppDatabase, openRuntimeState, RuntimeRecordMaintenance, FileRuntimeArchiveStore, createRuntimeHistory, type RuntimeStateConfig } from "@zhujun/agentloop";
+import { assertPromptLayout, colorizeTerminalLogLabel, colorizeTerminalLogLine, createStepExecutionStrategyProfile, DEFAULT_MAX_PLANNING_TURNS, DEFAULT_MAX_STEPS, LlmProviderRegistry, MAX_SUPPORTED_PLANNING_TURNS, MAX_SUPPORTED_STEP_TURNS, AppDatabase, openRuntimeState, type RuntimeStateConfig } from "@zhujun/agentloop";
 import { bundledSkillDirectories } from "@zhujun/agentloop-skills";
 import { loadPracticeProfileConfig, loadSkillDirectoriesConfig, loadStepExecutionStrategyProfileConfig, mergeSkillDirectories, webToolsOptionsFromEnvironment } from "../shared/config.ts";
-import { HttpResourceImporter } from "./infrastructure/http-resource-importer.ts";
-import { AgentLoopRuntimeRunPort } from "./infrastructure/agentloop-runtime-run-port.ts";
-import { HostDispatchStore } from "./persistence/host-dispatch-store.ts";
 import { createRuntimeHostHttpServer } from "./api/runtime-host-api.ts";
-import { RuntimeHostService } from "./service/runtime-host-service.ts";
 import {
   assertRequiredRuntimeCommands,
   assertRequiredRuntimeNodeModules,
@@ -19,11 +21,14 @@ import {
   requiredRuntimePythonModules,
 } from "./service/runtime-command-preflight.ts";
 import { loadOptionalPlanTemplateObserver } from "./plan-template-observer.ts";
+import { RouterSkillCatalog } from "./service/router-skill-catalog.ts";
+import { RouterModelCatalog } from "./service/router-model-catalog.ts";
 
 const appRoot = fileURLToPath(new URL("../..", import.meta.url));
 const host = process.env.HOST ?? "127.0.0.1";
 const port = integer(process.env.PORT, 8791);
 const runtimeId = requiredEnv("RUNTIME_ID");
+const agentHostConfig = process.env.AGENT_HOST_CONFIG_PATH ? await loadAgentHostConfig(resolve(appRoot, process.env.AGENT_HOST_CONFIG_PATH), runtimeId) : undefined;
 if (process.env.AGENTLOOP_RUNTIME_STATE_BACKEND === undefined && (process.env.AGENTLOOP_RUNTIME_STATE_DRIVER || process.env.AGENTLOOP_RUNTIME_STATE_DATABASE_URL))
   throw new Error("Legacy Runtime SQL history requires offline migration and an explicit AGENTLOOP_RUNTIME_STATE_BACKEND selection");
 const databasePath = resolve(appRoot, process.env.DATABASE_PATH ?? `./data/${runtimeId}/agentloop.db`);
@@ -52,7 +57,19 @@ const stepMaxTurns = boundedPositiveInteger(
   MAX_SUPPORTED_STEP_TURNS,
   "STEP_MAX_TURNS",
 );
-const assessmentMode = configuredAssessmentMode(process.env.AGENTLOOP_STEP_ASSESSMENT_MODE);
+const platformRunSettings = await loadRouterRunSettings({ routerUrl, runtimeId, token: runtimeDispatchToken,
+  ...(agentHostConfig ? { binding: { ...executionScope(agentHostConfig.deployment), runtimeId, protocolVersion: 2 } } : {}),
+});
+if (!platformRunSettings) process.stderr.write(`${runtimeId}: Router does not support runtime settings; using deployment policy.\n`);
+const deploymentAssessmentMode = configuredAssessmentMode(process.env.AGENTLOOP_STEP_ASSESSMENT_MODE);
+if (process.env.AGENTLOOP_PROMPT_LAYOUT !== undefined) assertPromptLayout(process.env.AGENTLOOP_PROMPT_LAYOUT);
+const { assessmentMode, promptLayout } = runtimeOptionsFromSettings(platformRunSettings, {
+  ...(deploymentAssessmentMode === undefined ? {} : { assessmentMode: deploymentAssessmentMode }),
+  ...(process.env.AGENTLOOP_PROMPT_LAYOUT === undefined ? {} : { promptLayout: process.env.AGENTLOOP_PROMPT_LAYOUT as "legacy" | "stable-prefix-v1" | "history-prefix-v1" }),
+});
+const activeRunSettings = { revision: platformRunSettings?.saved ? platformRunSettings.revision : 0,
+  assessmentMode: assessmentMode ?? "auto_approve", ...(promptLayout === undefined ? {} : { promptLayout: promptLayout as "legacy" | "stable-prefix-v1" | "history-prefix-v1" }) };
+if (promptLayout !== undefined) assertPromptLayout(promptLayout);
 const heartbeatIntervalMs = positiveInteger(process.env.HEARTBEAT_INTERVAL_MS, 5_000);
 const logColorOptions = terminalLogColorOptions();
 const runtimeLogLabel = colorizeTerminalLogLabel(`[${runtimeId}]`, runtimeId, logColorOptions);
@@ -75,7 +92,7 @@ const stepExecutionStrategy = createStepExecutionStrategyProfile(
 // Web research is a generic Host capability. Source-provider Skills consume it
 // through their declared workflow, rather than an incidental shell command or
 // a Router-specific integration.
-const integrationTools = process.env.WEB_SEARCH_DISABLED === "1" ? [] : createWebTools(webToolsOptionsFromEnvironment(process.env));
+
 const backend = process.env.AGENTLOOP_RUNTIME_STATE_BACKEND ?? "redis";
 if (backend !== "sqlite" && backend !== "redis") throw new TypeError("AGENTLOOP_RUNTIME_STATE_BACKEND must be sqlite or redis");
 const stateConfig: RuntimeStateConfig = backend === "sqlite" ? { backend, filename: databasePath } : {
@@ -85,19 +102,31 @@ const stateConfig: RuntimeStateConfig = backend === "sqlite" ? { backend, filena
 // Host catalogue is local/control data. Router and business database settings remain independent.
 const database = new AppDatabase(resolve(appRoot, process.env.RUNTIME_CATALOGUE_FILE ?? `./data/${runtimeId}/catalogue.db`));
 const runtimeState = await openRuntimeState(stateConfig);
-const dispatchStore = new HostDispatchStore(runtimeState, runtimeId);
-await dispatchStore.ready();
-let providers = await LlmProviderRegistry.fromConfigFile(providerConfigPath);
-let providerConfigMtimeMs = (await stat(providerConfigPath)).mtimeMs;
-const skills = new SkillService(database, {
-  // Do not make Skill package synchronization contend on the shared task volume.
-  packageStoreRoot: skillPackageStoreRoot,
-  skillDirectories,
-});
-const skillDirectorySync = await skills.syncSkillDirectories();
-// MCP connections are Host-owned deployment integrations. The Router selects a
-// Host but never receives MCP credentials or materializes its tool catalog.
-const mcpIntegration = await loadOptionalMcpToolsFromConfigFile(mcpServersConfigPath);
+
+const centralModels = process.env.PLATFORM_MODEL_CATALOG_ENABLED === "1" ? new RouterModelCatalog({
+  routerUrl, runtimeId, token: runtimeDispatchToken, state: runtimeState,
+  ...(agentHostConfig ? { binding: { ...executionScope(agentHostConfig.deployment), runtimeId, protocolVersion: 2 }, revision: agentHostConfig.release.modelCatalogRevision } : {}),
+}) : undefined;
+if (centralModels && agentHostConfig && !agentHostConfig.release.modelCatalogRevision) throw new Error("release_model_catalog_revision_required");
+const initialCentralProviders = await centralModels?.refresh();
+const policyFingerprint = centralModels ? undefined : modelPolicyFingerprint(JSON.parse(await readFile(providerConfigPath, "utf8")));
+if (agentHostConfig && !centralModels) {
+  const scope = "platform-release-model-policy/v1", id = agentHostConfig.release.releaseId;
+  const prior = (await runtimeState.records.find("runtime_observations", { scope, id }))[0];
+  if (prior && JSON.parse(prior.payload_json).fingerprint !== policyFingerprint) throw new Error("immutable_release_model_policy_changed");
+  if (!prior) await runtimeState.records.insert("runtime_observations", { scope, id, category: "config", created_at: Date.now(), payload_json: JSON.stringify({ fingerprint: policyFingerprint }) });
+}
+let providers = initialCentralProviders ?? await LlmProviderRegistry.fromConfigFile(providerConfigPath);
+if (platformRunSettings?.saved) assertRunSettingsPlacement(platformRunSettings, initialCentralProviders
+  ? (await centralModels!.configurationForValidation()) : JSON.parse(await readFile(providerConfigPath, "utf8")));
+let providerConfigMtimeMs = centralModels ? 0 : (await stat(providerConfigPath)).mtimeMs;
+// The Router owns registration/credentials; only the bound Host materializes MCP tools.
+const integrationClient = new RouterIntegrations({ routerUrl, runtimeId, token: runtimeDispatchToken,
+  ...(agentHostConfig ? { binding: { ...executionScope(agentHostConfig.deployment), runtimeId, protocolVersion: 2 } } : {}) });
+const hostIntegrations = await loadHostIntegrationTools({ client: integrationClient, mcpConfigPath: mcpServersConfigPath,
+  webDisabled: process.env.WEB_SEARCH_DISABLED === "1", webOptions: webToolsOptionsFromEnvironment(process.env),
+  warn: message => process.stderr.write(`${runtimeId}: ${message}\n`) });
+const mcpIntegration = hostIntegrations.mcp;
 const planTemplateObserver = await loadOptionalPlanTemplateObserver({
   appRoot,
   enabled: process.env.PLAN_TEMPLATE_ENABLED,
@@ -105,50 +134,50 @@ const planTemplateObserver = await loadOptionalPlanTemplateObserver({
     ? {}
     : { configPath: process.env.PLAN_TEMPLATE_CONFIG_PATH }),
 });
-const archiveStore = new FileRuntimeArchiveStore(resolve(appRoot, process.env.RUNTIME_ARCHIVE_ROOT ?? "./data/runtime-archives"));
-const runs = new RunService({
-  artifactArchiveStore: archiveStore,
-  enableGoalEvaluationContract: process.env.AGENTLOOP_GOAL_EVALUATION_CONTRACT_ENABLED === "true",
-  ...(assessmentMode === undefined ? {} : { assessmentMode }),
-  executionRuntimeId: runtimeId,
-  requireExplicitModel: true,
-  database: runtimeState,
-  skills,
-  modelFactory: (onRetry, modelKey) => {
-    if (modelKey === undefined || modelKey.length === 0) throw new Error("model_required");
-    return providers.create(modelKey, onRetry);
-  },
-  maxPlanningTurns: planningMaxTurns,
-  maxSteps: stepMaxTurns,
-  modelKeys: providers.modelKeys(),
-  workspaceRoot,
-  stepExecutionStrategy,
-  practiceProfileCatalog,
-  tools: [...integrationTools, ...mcpIntegration.tools],
-  ...(planTemplateObserver === undefined ? {} : { planningExtensions: [planTemplateObserver.extension()] }),
-  runEventLogSink: (line) => process.stdout.write(`${runtimeLogLabel} ${colorizeTerminalLogLine(line, logColorOptions)}\n`),
-});
 const historyUrl = process.env.RUNTIME_HISTORY_DATABASE_URL ?? process.env.RUNTIME_HISTORY_TIDB_URL ?? process.env.RUNTIME_SUMMARY_TIDB_URL;
-const history = createRuntimeHistory({ state: runtimeState, namespace: stateConfig.backend === "redis" ? stateConfig.namespace : stateConfig.filename,
-  ...(stateConfig.backend === "redis" && historyUrl ? { config: { url: historyUrl,
+const runtime = await createAgentRuntime({ runtimeId, state: runtimeState, catalogue: database,
+  namespace: stateConfig.backend === "redis" ? stateConfig.namespace : stateConfig.filename, workspaceRoot,
+  archiveRoot: resolve(appRoot, process.env.RUNTIME_ARCHIVE_ROOT ?? "./data/runtime-archives"),
+  skillOptions: { packageStoreRoot: skillPackageStoreRoot, skillDirectories },
+  runOptions: {
+    enableGoalEvaluationContract: process.env.AGENTLOOP_GOAL_EVALUATION_CONTRACT_ENABLED === "true",
+    ...(assessmentMode === undefined ? {} : { assessmentMode }),
+    ...(promptLayout === undefined ? {} : { promptLayout: promptLayout as "legacy" | "stable-prefix-v1" | "history-prefix-v1" }),
+    requireExplicitModel: true,
+    ...(process.env.AGENT_TIME_ZONE ? { timeZone: process.env.AGENT_TIME_ZONE } : {}),
+    modelFactory: (onRetry, modelKey) => { if (!modelKey) throw new Error("model_required"); return centralModels ? centralModels.create(modelKey, onRetry) : providers.create(modelKey, onRetry); },
+    maxPlanningTurns: planningMaxTurns, maxSteps: stepMaxTurns, modelKeys: providers.modelKeys(),
+    stepExecutionStrategy, practiceProfileCatalog,
+    ...(planTemplateObserver === undefined ? {} : { planningExtensions: [planTemplateObserver.extension()] }),
+    runEventLogSink: line => process.stdout.write(`${runtimeLogLabel} ${colorizeTerminalLogLine(line, logColorOptions)}\n`),
+  },
+  platformTools: hostIntegrations.tools,
+  maxConcurrentRuns, attachmentToken: agentHostConfig ? runtimeDispatchToken : routerAttachmentToken, attachmentBaseUrl: routerUrl,
+  ...(stateConfig.backend === "redis" && historyUrl ? { historyConfig: { url: historyUrl,
     timeoutMs: positiveInteger(process.env.RUNTIME_HISTORY_TIMEOUT_MS, 3000), connectionLimit: positiveInteger(process.env.RUNTIME_HISTORY_CONNECTION_LIMIT, 2),
     batchSize: positiveInteger(process.env.RUNTIME_HISTORY_BATCH_SIZE, 100), intervalMs: positiveInteger(process.env.RUNTIME_HISTORY_INTERVAL_MS, 1000),
     retryBaseMs: positiveInteger(process.env.RUNTIME_HISTORY_RETRY_BASE_MS, 1000), retryMaxMs: positiveInteger(process.env.RUNTIME_HISTORY_RETRY_MAX_MS, 60000) } } : {}),
-  content: archiveStore, onError: error => process.stderr.write(`Runtime history projection: ${error.message}\n`) });
-history.worker?.start();
-const maintenance = new RuntimeRecordMaintenance({ state: runtimeState, namespace: stateConfig.backend === "redis" ? stateConfig.namespace : stateConfig.filename,
-  archive: archiveStore, artifacts: async runId => {
-    const run = (await runtimeState.records.find("runs", { id: runId }))[0];
-    return run ? await runs.processArtifacts(run.owner_user_id, runId) : [];
-  }, artifactContent: async artifact => {
-    const run = (await runtimeState.records.find("runs", { id: artifact.runId }))[0];
-    if (!run) throw new Error("Artifact Run is unavailable");
-    return (await runs.readProcessArtifact(run.owner_user_id,artifact.runId,artifact.id)).content;
-  } });
-maintenance.start();
+  ...(agentHostConfig ? { ...agentHostConfig, moduleAccess: async subject => {
+    const response = await fetch(new URL("/v1/internal/module-access", routerUrl), { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${runtimeDispatchToken}` },
+      body: JSON.stringify({ runtimeId, subject }), signal: AbortSignal.timeout(5000) });
+    if (!response.ok) throw new Error("module_access_denied"); return await response.json();
+  }, authorize: async envelope => {
+    const response = await fetch(new URL("/v1/internal/agent-authorization", routerUrl), { method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${runtimeDispatchToken}` }, body: JSON.stringify(envelope), signal: AbortSignal.timeout(5000) });
+    if (!response.ok) throw new Error("agent_authorization_denied");
+  } } : {}),
+});
+const { runs, ledger: dispatchStore, host: runtimeHost, skillSync: skillDirectorySync } = runtime;
+const routerSkills = agentHostConfig ? new RouterSkillCatalog({ routerUrl,
+  binding: { ...executionScope(agentHostConfig.deployment), runtimeId, protocolVersion: 2 }, skills: runtime.skillCatalog, token: runtimeDispatchToken,
+  warn: message => process.stderr.write(`${runtimeLogLabel} ${message}\n`),
+}) : undefined;
 async function refreshProviderConfiguration(): Promise<LlmProviderRegistry> {
+  if (centralModels) { providers = await centralModels.refresh(); if (promptLayout) assertRunSettingsPlacement({ assessmentMode: assessmentMode ?? "auto_approve", promptLayout }, centralModels.configurationForValidation()); runs.setModelKeys(providers.modelKeys()); return providers; }
   const currentMtimeMs = (await stat(providerConfigPath)).mtimeMs;
   if (currentMtimeMs === providerConfigMtimeMs) return providers;
+  if (agentHostConfig && modelPolicyFingerprint(JSON.parse(await readFile(providerConfigPath, "utf8"))) !== policyFingerprint) throw new Error("immutable_release_model_policy_changed");
+  if (promptLayout) assertRunSettingsPlacement({ assessmentMode: assessmentMode ?? "auto_approve", promptLayout }, JSON.parse(await readFile(providerConfigPath, "utf8")));
   const next = await LlmProviderRegistry.fromConfigFile(providerConfigPath);
   providers = next;
   providerConfigMtimeMs = currentMtimeMs;
@@ -160,15 +189,12 @@ const reconcileOwnedRuns = async (): Promise<void> => {
   await runs.reconcileInterruptedRuns(await dispatchStore.ownedRunIds());
 };
 await reconcileOwnedRuns();
-const runtimeHost = new RuntimeHostService(new AgentLoopRuntimeRunPort(runs, new RuntimeHistoryView(runtimeState, history.reader, runs, archiveStore)), new HttpResourceImporter(runs, routerAttachmentToken), {
-  maxConcurrentRuns,
-  activeRunCount: activeRunCount,
-}, dispatchStore);
 const server = createRuntimeHostHttpServer(runtimeHost, {
   dispatchToken: runtimeDispatchToken,
+  integrationProbe: { runtimeId, ...(agentHostConfig ? { binding: { ...executionScope(agentHostConfig.deployment), runtimeId, protocolVersion: 2 } } : {}) },
   refresh: async () => { await refreshProviderConfiguration(); },
-  providers: refreshProviderConfiguration,
-  models: async () => (await refreshProviderConfiguration()).modelCatalog().map(({ key, displayName }) => ({ key, displayName, supportsRuntimePromptLayout: true, supportedPromptLayouts: ["legacy", "stable-prefix-v1", "history-prefix-v1"] as const })),
+  providers: async () => { await refreshProviderConfiguration(); return centralModels ?? providers; },
+  models: async () => (await refreshProviderConfiguration()).modelCatalog().map(({ key, displayName }) => ({ key, displayName, ...(centralModels ? { isDefault: key === centralModels.defaultModelKey() } : {}), supportsRuntimePromptLayout: true, supportedPromptLayouts: ["legacy", "stable-prefix-v1", "history-prefix-v1"] as const })),
 });
 server.listen(port, host, () => {
   process.stdout.write(`AgentLoop Runtime Host ${runtimeId} listening on http://${host}:${port}; discovered ${skillDirectorySync.discoveredSkills.length} Skill package(s) from ${skillDirectories.join(", ")}\n`);
@@ -180,7 +206,7 @@ server.listen(port, host, () => {
     }
   }
 });
-const heartbeatTimer = setInterval(() => { void sendHeartbeat(); }, heartbeatIntervalMs);
+const heartbeatTimer = setInterval(() => { void sendHeartbeat(closing ? "draining" : "ready"); }, heartbeatIntervalMs);
 let reconciliationInFlight = false;
 const reconciliationTimer = setInterval(() => {
   if (reconciliationInFlight) return;
@@ -194,21 +220,21 @@ let closing = false;
 function shutdown(): void {
   if (closing) return;
   closing = true;
-  clearInterval(heartbeatTimer);
-  clearInterval(reconciliationTimer);
-  server.close(() => {
-    if (planTemplateObserver === undefined) {
-      void runs.closeRunEvents().then(() => maintenance.close()).then(() => history.close()).then(() => runtimeState.close()).then(() => database.close());
-      process.exitCode = 0;
-      return;
-    }
-    void planTemplateObserver.close()
-      .catch((error) => process.stderr.write(`PlanTemplate observer shutdown failed: ${String(error)}\n`))
-      .finally(() => {
-        void runs.closeRunEvents().then(() => maintenance.close()).then(() => history.close()).then(() => runtimeState.close()).then(() => database.close());
-        process.exitCode = 0;
+  runtime.drain();
+  void sendHeartbeat("draining");
+  // Keep controls/HIL/SSE reachable while draining. Never silently retire paused or recoverable Runs.
+  const drainTimer = setInterval(() => {
+    void runtime.canRetire().then(async ready => {
+      await sendHeartbeat("draining");
+      if (!ready) return;
+      clearInterval(drainTimer); clearInterval(heartbeatTimer); clearInterval(reconciliationTimer);
+      server.close(() => {
+        void runtime.close().then(() => planTemplateObserver?.close()).then(() => runtimeState.close()).then(() => database.close())
+          .then(() => { process.exitCode = 0; }).catch(error => { process.stderr.write(`Runtime retained: ${String(error)}\n`); process.exitCode = 1; });
       });
-  });
+    }).catch(error => process.stderr.write(`Runtime drain check failed: ${String(error)}\n`));
+  }, 1000);
+
 }
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
@@ -259,14 +285,17 @@ async function activeRunCount(): Promise<number> {
   return await dispatchStore.activeRunCount();
 }
 
-async function sendHeartbeat(): Promise<void> {
+async function sendHeartbeat(status: "ready" | "draining" = "ready"): Promise<void> {
   try {
+    await routerSkills?.synchronize();
     const response = await fetch(new URL(`/v1/internal/runtimes/${encodeURIComponent(runtimeId)}/heartbeat`, `${routerUrl.replace(/\/$/, "")}/`), {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${runtimeDispatchToken}` },
       body: JSON.stringify({
-        status: "ready",
+        status,
+        ...(agentHostConfig ? { binding: { ...executionScope(agentHostConfig.deployment), runtimeId, protocolVersion: 2 } } : {}),
         activeRunCount: await activeRunCount(),
+        runSettings: activeRunSettings,
         queuedRunCount: 0,
         maxConcurrentRuns,
       }),

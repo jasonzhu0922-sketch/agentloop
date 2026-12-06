@@ -1,17 +1,31 @@
+import { canonicalJson } from "../../platform/contracts.ts";
+import { probeHostIntegration } from "../service/integration-probe.ts";
+import { readBoundedJson } from "../../shared/http-json.ts";
 import { createServer, type Server } from "node:http";
 import { assertRuntimeDispatchEnvelope, type RuntimeHostService } from "../service/runtime-host-service.ts";
-import type { LlmProviderRegistry } from "@zhujun/agentloop";
+import type { ModelAdapter, ModelRetryReporter } from "@zhujun/agentloop";
 import type { RuntimeModelSummary } from "../../shared/contracts.ts";
 import { readModelRequest, responseAbortSignal, writeModelRecord } from "../../shared/model-proxy.ts";
 
 type ModelCatalogSource = readonly RuntimeModelSummary[] | (() => readonly RuntimeModelSummary[] | Promise<readonly RuntimeModelSummary[]>);
-type ProviderSource = LlmProviderRegistry | (() => LlmProviderRegistry | Promise<LlmProviderRegistry>);
+interface ModelProviderPort { create(modelKey: string, onRetry?: ModelRetryReporter): ModelAdapter }
+type ProviderSource = ModelProviderPort | (() => ModelProviderPort | Promise<ModelProviderPort>);
 
 /** Private Router-to-Host transport. It is not exposed as a browser API. */
-export function createRuntimeHostHttpServer(host: RuntimeHostService, options: { readonly dispatchToken?: string; readonly models?: ModelCatalogSource; readonly providers?: ProviderSource; readonly refresh?: () => void | Promise<void> } = {}): Server {
+export function createRuntimeHostHttpServer(host: RuntimeHostService, options: { readonly dispatchToken?: string; readonly models?: ModelCatalogSource; readonly providers?: ProviderSource; readonly refresh?: () => void | Promise<void>; readonly integrationProbe?: { runtimeId: string; binding?: unknown } } = {}): Server {
   return createServer(async (request, response) => {
     try {
       if (request.method === "GET" && request.url === "/healthz") return json(response, 200, { status: "ok" });
+      if (options.dispatchToken !== undefined && request.headers.authorization !== `Bearer ${options.dispatchToken}`) return json(response, 401, { error: "runtime_dispatch_unauthorized" });
+      if (request.method === "POST" && request.url === "/v1/integration-probes") {
+        if (!options.integrationProbe || !options.dispatchToken) return json(response, 404, { error: "integration_probe_not_supported" });
+        const body = readRecord(await readBoundedJson(request, 256 * 1024));
+        if (Object.keys(body).some(key => !["binding", "probe"].includes(key)) || canonicalJson(body.binding) !== canonicalJson(options.integrationProbe.binding)) return json(response, 403, { error: "integration_probe_binding_denied" });
+        response.setHeader("cache-control", "no-store");
+        return json(response, 200, await probeHostIntegration(options.integrationProbe.runtimeId, body.probe));
+      }
+      const protectedRun = request.url?.match(/^\/v1\/runtime-runs\/([^/?]+)/);
+      if (protectedRun) await host.assertControlBinding?.(decodeURIComponent(protectedRun[1]), typeof request.headers["x-agentloop-binding"] === "string" ? request.headers["x-agentloop-binding"] : undefined);
       await options.refresh?.();
       if (request.method === "GET" && request.url === "/v1/models") return json(response, 200, { models: await resolveModels(options.models) });
       if (request.method === "POST" && request.url === "/v1/model-completions") {
@@ -163,7 +177,7 @@ export function createRuntimeHostHttpServer(host: RuntimeHostService, options: {
       return json(response, 202, result);
     } catch (error) {
       const status = error !== null && typeof error === "object" && "status" in error && typeof error.status === "number" && [400, 403, 404, 409, 422].includes(error.status) ? error.status : 400;
-      return json(response, status, { error: error instanceof Error ? error.message : String(error) });
+      return json(response, (error as { statusCode?: number }).statusCode ?? status, { error: error instanceof Error ? error.message : String(error) });
     }
   });
 }
@@ -173,15 +187,13 @@ async function resolveModels(value: ModelCatalogSource | undefined): Promise<rea
   return typeof value === "function" ? await value() : value;
 }
 
-async function resolveProviders(value: ProviderSource | undefined): Promise<LlmProviderRegistry | undefined> {
+async function resolveProviders(value: ProviderSource | undefined): Promise<ModelProviderPort | undefined> {
   if (value === undefined) return undefined;
   return typeof value === "function" ? await value() : value;
 }
 
 async function readJson(request: import("node:http").IncomingMessage): Promise<unknown> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of request) chunks.push(Buffer.from(chunk));
-  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  return readBoundedJson(request, 16 * 1024 * 1024);
 }
 function readRecord(value: unknown): Record<string, unknown> { if (!value || typeof value !== "object" || Array.isArray(value)) throw new TypeError("request body must be an object"); return value as Record<string, unknown>; }
 

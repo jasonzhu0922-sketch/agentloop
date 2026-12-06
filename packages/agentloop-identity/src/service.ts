@@ -71,7 +71,8 @@ export class IdentityService {
   private readonly database: SqlConnection;
   private readonly sessionTtlMs: number;
 
-  constructor(database: SqlConnection, sessionTtlMs = 7 * 24 * 60 * 60 * 1000, private readonly initialize?: () => Promise<void>) {
+  constructor(database: SqlConnection, sessionTtlMs = 7 * 24 * 60 * 60 * 1000, private readonly initialize?: () => Promise<void>,
+    private readonly accessPolicy?: { assertEnabled(principal: Principal): Promise<void> }) {
     this.database = database;
     this.sessionTtlMs = sessionTtlMs;
   }
@@ -81,6 +82,12 @@ export class IdentityService {
   }
 
   async register(emailInput: unknown, passwordInput: unknown, displayNameInput?: unknown): Promise<IdentitySession> {
+    return this.issueSession(await this.createAccount(emailInput, passwordInput, displayNameInput));
+  }
+
+  /** Administrative creation does not sign the new account in or expose a session token. */
+  async createAccount(emailInput: unknown, passwordInput: unknown, displayNameInput?: unknown,
+    onCreated?: (principal: Principal) => Promise<void>): Promise<Principal> {
     await this.ready();
     const email = normalizeEmail(emailInput);
     const password = validatePassword(passwordInput);
@@ -89,6 +96,7 @@ export class IdentityService {
     const userId = `user_${randomUUID()}`;
     const tenantId = `tenant_${randomUUID()}`;
     const now = Date.now();
+    const principal = { userId, tenantId, email, ...(displayName === undefined ? {} : { displayName }) };
     try {
       await this.database.transaction(async () => {
         await this.database.prepare("INSERT INTO mr_identity_users(id, email, password_hash, created_at) VALUES (?, ?, ?, ?)")
@@ -98,6 +106,7 @@ export class IdentityService {
           .run(tenantId, `${email} workspace`, now);
         await this.database.prepare("INSERT INTO mr_identity_memberships(tenant_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)")
           .run(tenantId, userId, now);
+        await onCreated?.(principal);
       });
     } catch (error) {
       const failure = error as { code?: string; constraint?: string; errno?: number };
@@ -108,7 +117,7 @@ export class IdentityService {
       }
       throw error;
     }
-    return this.issueSession({ userId, tenantId, email, ...(displayName === undefined ? {} : { displayName }) });
+    return principal;
   }
 
   async login(emailInput: unknown, passwordInput: unknown): Promise<IdentitySession> {
@@ -144,7 +153,9 @@ export class IdentityService {
       ORDER BY m.created_at ASC LIMIT 1
     `).get(hashToken(match[1]), Date.now()) as { id: string; email: string; tenant_id: string; display_name: string | null } | undefined;
     if (row === undefined) throw new IdentityError(401, "session_invalid", "Session is invalid or expired");
-    return { userId: row.id, tenantId: row.tenant_id, email: row.email, ...(row.display_name === null ? {} : { displayName: row.display_name }) };
+    const principal = { userId: row.id, tenantId: row.tenant_id, email: row.email, ...(row.display_name === null ? {} : { displayName: row.display_name }) };
+    await this.accessPolicy?.assertEnabled(principal);
+    return principal;
   }
 
   async revoke(authorization: string | string[] | undefined): Promise<void> {
@@ -154,14 +165,61 @@ export class IdentityService {
     await this.database.prepare("DELETE FROM mr_identity_sessions WHERE token_hash = ?").run(hashToken(match[1]));
   }
 
+  /** Update only the authenticated account's display profile; login identity and grants stay fixed. */
+  async updateProfile(authorization: string | string[] | undefined, displayNameInput: unknown): Promise<Principal> {
+    const principal = await this.authenticate(authorization);
+    const displayName = validateDisplayName(displayNameInput);
+    if (displayName === undefined) throw new IdentityError(400, "invalid_display_name");
+    await this.database.transaction(async () => {
+      if (this.database.dialect !== "sqlite") await this.database.prepare("SELECT id FROM mr_identity_users WHERE id = ? FOR UPDATE").get(principal.userId);
+      await this.authenticate(authorization);
+      const prior = await this.database.prepare("SELECT user_id FROM mr_identity_profiles WHERE user_id = ?").get(principal.userId);
+      if (prior) await this.database.prepare("UPDATE mr_identity_profiles SET display_name = ? WHERE user_id = ?").run(displayName, principal.userId);
+      else await this.database.prepare("INSERT INTO mr_identity_profiles(user_id, display_name) VALUES (?, ?)").run(principal.userId, displayName);
+    });
+    return { ...principal, displayName };
+  }
+
+  /** Authenticated self-service; verifies the current password and revokes all sessions atomically. */
+  async changePassword(authorization: string | string[] | undefined, currentPassword: unknown, newPassword: unknown): Promise<void> {
+    const principal = await this.authenticate(authorization);
+    if (typeof currentPassword !== "string" || currentPassword.length > 256) throw new IdentityError(400, "current_password_invalid");
+    const passwordHash = await hashPassword(validatePassword(newPassword));
+    await this.database.transaction(async () => {
+      const user = await this.database.prepare(`SELECT password_hash FROM mr_identity_users WHERE id = ?${this.database.dialect === "sqlite" ? "" : " FOR UPDATE"}`)
+        .get(principal.userId) as { password_hash: string } | undefined;
+      // Serialize concurrent changes, then recheck session revocation under the lock.
+      await this.authenticate(authorization);
+      if (!user || !await verifyPassword(currentPassword, user.password_hash)) throw new IdentityError(400, "current_password_invalid");
+      await this.database.prepare("UPDATE mr_identity_users SET password_hash = ? WHERE id = ?").run(passwordHash, principal.userId);
+      await this.database.prepare("DELETE FROM mr_identity_sessions WHERE user_id = ?").run(principal.userId);
+    });
+  }
+
+  /** Trusted account administration only; revokes every old session in the same transaction. */
+  async resetPassword(userId: string, passwordInput: unknown, onReset?: () => Promise<void>): Promise<void> {
+    await this.ready();
+    const passwordHash = await hashPassword(validatePassword(passwordInput));
+    await this.database.transaction(async () => {
+      const user = await this.database.prepare(`SELECT id FROM mr_identity_users WHERE id = ?${this.database.dialect === "postgres" ? " FOR UPDATE" : ""}`).get(userId);
+      if (!user) throw new IdentityError(404, "user_not_found");
+      await this.database.prepare("UPDATE mr_identity_users SET password_hash = ? WHERE id = ?").run(passwordHash, userId);
+      await this.database.prepare("DELETE FROM mr_identity_sessions WHERE user_id = ?").run(userId);
+      await onReset?.();
+    });
+  }
+
   private async issueSession(principal: Principal): Promise<IdentitySession> {
     const token = randomBytes(SESSION_TOKEN_BYTES).toString("base64url");
     const now = Date.now();
     const expiresAt = now + this.sessionTtlMs;
-    await this.database.prepare(`
-      INSERT INTO mr_identity_sessions(id, user_id, token_hash, expires_at, created_at)
-      VALUES (?, ?, ?, ?, ?)
-    `).run(`session_${randomUUID()}`, principal.userId, hashToken(token), expiresAt, now);
+    await this.database.transaction(async () => {
+      await this.accessPolicy?.assertEnabled(principal);
+      await this.database.prepare(`
+        INSERT INTO mr_identity_sessions(id, user_id, token_hash, expires_at, created_at)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(`session_${randomUUID()}`, principal.userId, hashToken(token), expiresAt, now);
+    });
     return { token, expiresAt, principal };
   }
 }

@@ -1,3 +1,5 @@
+import { controlBinding } from "../../shared/runtime-binding.ts";
+import { canonicalJson, executionScope, PlatformError, assertScope, type AgentExecutionBinding } from "../../platform/contracts.ts";
 import type { PortableResourceRef, RuntimeArtifact, RuntimeArtifactPreview, RuntimeCommandOutput, RuntimeControlPort, RuntimeDispatchEnvelope, RuntimeDispatchResult, RuntimeHumanLoopRequest, RuntimeHumanLoopResponse, RuntimeRecoveryDetail, RuntimeRoundHistoryEntry, RuntimeRunEvent, RuntimeRunStatus, RuntimeToolArguments } from "../../shared/contracts.ts";
 import { HostDispatchStore, RuntimeDispatchInFlightError } from "../persistence/host-dispatch-store.ts";
 import type { RuntimeHostRunPort } from "../ports/runtime-run-port.ts";
@@ -5,6 +7,7 @@ import type { RuntimeHostRunPort } from "../ports/runtime-run-port.ts";
 export interface ResourceImporter {
   importForRun(input: {
     readonly subject: RuntimeDispatchEnvelope["subject"];
+    readonly dispatch?: RuntimeDispatchEnvelope;
     readonly conversationId: string;
     readonly resources: readonly PortableResourceRef[];
   }): Promise<readonly string[]>;
@@ -23,6 +26,11 @@ export class RuntimeHostService implements RuntimeControlPort {
   private readonly resourceImporter: ResourceImporter;
   private readonly capacity?: RuntimeCapacityGate;
   private readonly dispatchStore?: HostDispatchStore;
+  private readonly deployment?: AgentExecutionBinding;
+  private readonly authorize?: (envelope: RuntimeDispatchEnvelope) => Promise<void>;
+  private readonly fingerprints = new Map<string, string>();
+  private draining = false;
+  private readonly allowCommands: boolean;
   private admissionTail: Promise<void> = Promise.resolve();
 
   constructor(
@@ -30,11 +38,29 @@ export class RuntimeHostService implements RuntimeControlPort {
     resourceImporter: ResourceImporter,
     capacity?: RuntimeCapacityGate,
     dispatchStore?: HostDispatchStore,
+    policy?: { deployment: AgentExecutionBinding; authorize(envelope: RuntimeDispatchEnvelope): Promise<void>; modelKeys: readonly string[]; allowCommands?: boolean },
   ) {
     this.runs = runs;
     this.resourceImporter = resourceImporter;
     this.capacity = capacity;
     this.dispatchStore = dispatchStore;
+    this.allowCommands = policy?.allowCommands ?? false;
+    this.deployment = policy ? { ...executionScope(policy.deployment), runtimeId: policy.deployment.runtimeId, protocolVersion: 2 } : undefined;
+    this.authorize = policy ? async envelope => {
+      if (!envelope.requestedModelKey || !policy.modelKeys.includes(envelope.requestedModelKey)) throw new PlatformError("model_not_authorized", 403);
+      await policy.authorize(envelope);
+    } : undefined;
+  }
+
+  drain(): void { this.draining = true; }
+
+  async assertControlBinding(remoteRunId: string, header: string | undefined): Promise<void> {
+    const envelope = await this.dispatchStore?.envelopeForRun(remoteRunId);
+    if (!this.deployment && !envelope) return; // Explicit legacy host adapter only.
+    if (!envelope || envelope.schema !== "agentloop.runtimeDispatch/v2" || !header) throw new PlatformError("run_binding_required", 403);
+    const expected = controlBinding(envelope);
+    if (header !== expected) throw new PlatformError("run_binding_mismatch", 403);
+    await this.authorize?.(envelope);
   }
 
   async getRun(remoteRunId: string): Promise<RuntimeRunStatus> {
@@ -173,6 +199,7 @@ export class RuntimeHostService implements RuntimeControlPort {
     const checkpoint = await this.runs.checkpointForRun(ownerUserId, remoteRunId);
     if (checkpoint === undefined) throw new TypeError("runtime checkpoint not found");
     const run = await this.admit(() => this.runs.startFromCheckpoint!(ownerUserId, checkpoint.id));
+    await this.dispatchStore?.recordContinuation(remoteRunId, run.id);
     this.ownersByRunId.set(run.id, ownerUserId);
     return {
       remoteRunId: run.id,
@@ -197,21 +224,29 @@ export class RuntimeHostService implements RuntimeControlPort {
 
   dispatch(envelope: RuntimeDispatchEnvelope): Promise<RuntimeDispatchResult> {
     assertRuntimeDispatchEnvelope(envelope);
+    if (this.deployment && (envelope.schema !== "agentloop.runtimeDispatch/v2" || canonicalJson(envelope.binding) !== canonicalJson(this.deployment))) throw new PlatformError("deployment_binding_mismatch", 403);
+    if (!this.deployment && envelope.schema === "agentloop.runtimeDispatch/v2") throw new PlatformError("deployment_not_configured", 503);
+    const fingerprint = canonicalJson(envelope);
+    if (this.fingerprints.has(envelope.dispatchKey) && this.fingerprints.get(envelope.dispatchKey) !== fingerprint) throw new PlatformError("dispatch_content_conflict");
+    this.fingerprints.set(envelope.dispatchKey, fingerprint);
     const existing = this.dispatches.get(envelope.dispatchKey);
     if (existing !== undefined) return existing;
-    const started = this.start(envelope);
+    const started = this.start(envelope).catch(error => { this.dispatches.delete(envelope.dispatchKey); throw error; });
     this.dispatches.set(envelope.dispatchKey, started);
     return started;
   }
 
   private async start(envelope: RuntimeDispatchEnvelope): Promise<RuntimeDispatchResult> {
+    await this.authorize?.(envelope);
+
     if (this.dispatchStore !== undefined) {
       const claim = await this.dispatchStore.claim({
         dispatchKey: envelope.dispatchKey,
         assignmentId: envelope.assignmentId,
-        ownerUserId: envelope.subject.userId,
+        ownerUserId: await this.dispatchStore.actorFor(envelope),
         now: Date.now(),
         leaseMs: 30_000,
+        ...(envelope.schema === "agentloop.runtimeDispatch/v2" ? { envelope } : {}),
       });
       if (claim.kind === "accepted") {
         this.ownersByRunId.set(claim.remoteRunId, claim.ownerUserId);
@@ -228,22 +263,25 @@ export class RuntimeHostService implements RuntimeControlPort {
   }
 
   private async startClaimed(envelope: RuntimeDispatchEnvelope): Promise<RuntimeDispatchResult> {
+    if (this.draining) throw new RuntimeHostCapacityError("runtime_draining");
+    const actor = await this.dispatchStore?.actorFor(envelope) ?? envelope.subject.userId;
     const sourceIds = await this.resourceImporter.importForRun({
-      subject: envelope.subject,
+      subject: { ...envelope.subject, userId: actor },
       conversationId: envelope.conversationId,
       resources: envelope.resourceRefs,
+      dispatch: envelope,
     });
     const run = await this.admit(async () => {
-      await this.runs.ensureConversation(envelope.subject.userId, envelope.conversationId, envelope.input);
-      return await this.runs.startConversation(envelope.subject.userId, envelope.input, {
+      await this.runs.ensureConversation(actor, envelope.conversationId, envelope.input);
+      return await this.runs.startConversation(actor, envelope.input, {
           conversationId: envelope.conversationId,
           sourceIds,
-          allowDangerousTools: envelope.allowDangerousTools,
+          allowDangerousTools: this.deployment ? this.allowCommands : envelope.allowDangerousTools,
           ...(envelope.requestedModelKey === undefined ? {} : { modelKey: envelope.requestedModelKey }),
         }, { persist: async record => { await this.dispatchStore?.accept(envelope.dispatchKey, record.id); } });
     });
     await this.dispatchStore?.accept(envelope.dispatchKey, run.id);
-    this.ownersByRunId.set(run.id, envelope.subject.userId);
+    this.ownersByRunId.set(run.id, actor);
     return { remoteRunId: run.id };
   }
 
@@ -300,7 +338,11 @@ export function assertRuntimeDispatchEnvelope(input: unknown): asserts input is 
   if (value.executionTarget !== undefined && (!isRecord(value.executionTarget) || value.executionTarget.kind !== "cloud_pool")) throw new TypeError("cloud_pool execution is required");
   if (value.dataPolicy !== undefined && (!isRecord(value.dataPolicy) || value.dataPolicy.mode !== "cloud")) throw new TypeError("cloud data policy is required");
   if (typeof value.requestedModelKey === "string" && value.requestedModelKey.startsWith("local:")) throw new TypeError("Desktop is required for local models");
-  if (value.schema !== "agentloop.runtimeDispatch/v1") throw new TypeError("unsupported runtime dispatch schema");
+  if (value.schema === "agentloop.runtimeDispatch/v2") {
+    assertScope(value.binding);
+    const binding = value.binding as unknown as Record<string, unknown>;
+    if (binding.protocolVersion !== 2 || typeof binding.runtimeId !== "string" || !binding.runtimeId) throw new TypeError("invalid_runtime_binding");
+  } else if (value.schema !== "agentloop.runtimeDispatch/v1") throw new TypeError("unsupported runtime dispatch schema");
   for (const field of ["assignmentId", "dispatchKey", "conversationId", "input"]) {
     if (typeof value[field] !== "string" || value[field].length === 0) throw new TypeError(`${field} must be a non-empty string`);
   }

@@ -26,20 +26,36 @@ Desktop → @zhujun/agentloop-local-runtime → 本机 Runtime
 ## 代码分层
 
 ```text
-web/client/api/          Router HTTP 与 Assignment SSE
-web/client/state/        会话、模型选择、缓存恢复与运行状态
-web/client/projections/  历史与执行事件投影
-web/client/ui/           Composer、滚动及交互
-web/pages/              工作台、登录与云端配置页面
-src/shared/             Router/Host 中立契约及部署配置
-src/router/api/         身份认证、云端任务、会话与产物 API
-src/router/service/     调度、容量、任务准入和状态观察
-src/router/persistence/ 控制面与不可变历史迁移
-src/router/runtime-control/ Cloud Host HTTP 适配器
-src/runtime-host/       内核装配、任务准入、资源导入与 dispatch ledger
+web/user/                   用户工作台、会话状态、事件投影、运行操作、样式
+web/admin/                  平台管理、云端模型/Skill/MCP 配置页面
+web/shared/                 登录、HTTP 客户端、品牌资源及公共样式
+web/server/admin/           服务端运维代理、开发控制器、Skill 上传校验
+web/server/shared/          静态 URL 兼容映射与安装包下载
+web/server.mjs              Web 服务装配入口
+src/router/api/user/        用户任务、会话、附件、SSE 与 Run 控制接口
+src/router/api/admin/       平台管理 HTTP 接口
+src/router/api/internal/    Host 心跳、模块授权与内部附件接口
+src/router/admin/service/   管理员授权、Release/授权/排空操作
+src/router/composition/     服务身份与绑定 Host 客户端装配
+src/router/service/         调度、容量、任务准入和状态观察
+src/router/persistence/     控制面与不可变历史迁移
+src/router/runtime-control/ Host HTTP 适配器
+src/platform/               模块协议、注册、Release 与公共 Runtime 工厂
+src/runtime-host/           独立执行宿主、资源导入与 dispatch ledger
+src/shared/                 Router/Host wire 契约、配置及基础设施
 ```
 
 Router 与 Host 通过 `src/shared/contracts.ts` 交互，不能互相导入实现。MCP 是 Host-owned 集成：每个 Host 从部署配置加载工具，内核统一执行授权、Evidence、Assessment 与 Outcome。Provider 密钥只提供给 Host。
+
+云端任务由 Router 默认开启完整工具集（`allowDangerousTools: true`），包括工作区文件写入、文件转换和命令执行，供 Skill 完成实际产物交付。此值由服务端设置，浏览器字段不能覆盖。Host/业务模块的执行授权、工作区边界和显式部署限制继续生效；不修改历史 Run 的权限快照。修改此策略后需重启 Router，新提交的任务才会采用新值。
+
+用户端与管理端的源码及 API 入口已分开，当前仍由同一 Web/Router 进程托管；独立执行隔离由 Runtime Host 部署负责。目录、路由、依赖规则及扩展位置见 [代码结构与职责](CODE-STRUCTURE.md)。
+
+平台管理 `/platform-admin` 包含 `/admin/users` 用户管理入口：分页查询、创建账号、姓名编辑、密码重置、停用/恢复、退出全部会话、Agent 勾选授权与审计；Agent 管理统一配置存储位置和 Skill 范围。账号资料和状态只存于 account-service；Router 通过服务端凭据和当前管理员会话调用。配置与回退边界见 [账号服务说明](../agentloop-account-service/README.md#平台用户管理)。
+
+用户授权只勾选可使用的 Agent；存储位置和 Skill 范围在 Agent 管理中统一维护。Skill 清单由 Agent 创建时实际加载的自带 Skill 与内核 Skill 自动生成，来源、旧授权兼容与部署要求见 [授权配置与验证](../../docs/agent-authorization-configuration-20261206.md)。
+
+本机管理数据使用独立 PostgreSQL 数据库 `agentloop_platform`，统一账号使用 `agentloop_accounts`；配置通过各自私有 `.env`。`scripts/local-service-environment.mjs` 在本机启动时剥离 Web/Host 的账号管理与 Router PG 凭据，同时保持原 env 文件优先级。旧业务状态不自动迁移到新平台库。
 
 验证入口：
 
@@ -68,6 +84,11 @@ Host 装配浏览器验证器时探测实际 Chromium 启动路径。
 
 新 Run 默认使用 `auto_approve`：Runtime 写入自动通过的 assessment，不再为终态前的语义评估额外调用模型；TerminalCommitter 的当前产物、证据、交付绑定和 evaluation contract 校验仍会执行。设置 `AGENTLOOP_STEP_ASSESSMENT_MODE=model` 可让新 Run 恢复模型评估。模式会持久化在 Canonical Run State；缺少该字段的历史 Run 继续走模型评估。
 
+管理端 **评估管理**（`/admin/evaluation`）统一配置“答案评估”和“前缀缓存”，保存到 Router 的 SQL 管理库并记录审计。评估方式包括自动批准/模型评估，前缀布局包括兼容布局/稳定指令前缀/长历史前缀。保存后需重启 Runtime Host 才用于新任务；页面按有效心跳显示每个实例的实际配置，未上报、离线及待重启的实例不会显示为已生效。不会自动重启或切换正在运行的任务。
+
+首次保存前继续沿用 Host 环境变量与旧模型配置，不自动调整默认策略；首次保存后中央 Runtime 配置优先于环境变量及旧模型布局（包括显式 `legacy`）。模型编辑页不能单独修改布局，旧字段保留读取兼容且不删除。非兼容布局与 `user-envelope` 冲突时拒绝保存；Host 对独立模型配置也在启动/刷新时检查。旧 Router 不支持此接口时，更新后的 Host 记录明确提示并继续原部署策略；授权失败、无效响应和网络错误不会静默降级。前缀布局只是复用条件，不保证供应商实际缓存命中。
+
+
 ## 本地启动
 
 Multi Runtime 的 Host 默认使用原生 Redis 执行状态。Router PostgreSQL 是 Web 会话历史权威，保存输入、最终回复和调度状态；Runtime 的完整历史投影写入同一个数据库中的独立 `runtime_history_objects` 表。`RUNTIME_HISTORY_DATABASE_URL` 支持 PostgreSQL（`postgresql://`）和 TiDB（`mysql://` 或 `tidb://`）；未单独设置时，启动器和 Compose 从 `AGENTLOOP_ROUTER_STATE_DATABASE_URL`（兼容 `AGENTLOOP_STATE_DATABASE_URL`）继承同一连接串。源码本地既未配置 Router SQL URL 时使用本机 TiDB 的既有 Multi Runtime Router 库 `mysql://root@127.0.0.1:4000/agentloop_router`，因此先运行 `npm run start:multi-runtime:tidb-local-db` 或设置 PostgreSQL 地址。旧 `RUNTIME_HISTORY_TIDB_URL` 与 `RUNTIME_SUMMARY_TIDB_URL` 仍可用作 TiDB 兼容别名。启动器在创建状态和安装工具前检查 URL 形状，缺失或无效时明确退出，不切换后端。已有忽略的 `.env` 不会自动获得模板新增变量。
@@ -89,10 +110,14 @@ npm run start:multi-runtime -- --runtimes 4
 
 ### MCP 配置
 
-Cloud Runtime Host 默认读取 `config/mcp-servers.json`，可通过 `MCP_SERVERS_CONFIG_PATH` 指向部署专用文件。该仓库提供的默认配置保留可直接填写的 MCP key 占位符：`query_parameter` + `value` 用于 query 参数，`api_key_header` + `value` 用于 API-Key Header。生产部署仍建议使用环境变量形式（`query` + `secretEnv` 或 `headers_env` + `headerEnvs`），避免把真实密钥写入配置文件。每个 Cloud Host 都必须装载同一份 MCP 配置和对应密钥；连接或发现失败会记录为该 Host 的 MCP 启动诊断，其他已装载工具仍可运行。
+管理控制台新增 `/admin/mcp`：登记 HTTP MCP 服务、认证、启停、信任、请求超时、协议版本、别名和能力声明；在 `/admin/agents` 的 Agent 详情中勾选该 Agent 需要的 MCP。`/admin/search` 统一配置联网搜索协议、端点和 API Key。凭据由 Router 加密保存，管理接口仅返回是否已配置；服务目标不变时，编辑留空保留已有 Key，更换目标须重新填写。先升级 Router、Web 和 Host，再配置并重启对应 Host 加载；取消选择或修改已由统一目录加载的连接，会立即阻止旧配置的后续调用。登记成功只代表保存成功，不代表外部服务已连通。MCP 目录/编辑表单和搜索页提供连接测试：选择就绪 Runtime 后，从该实例测试已保存配置或当前草稿。MCP 检查握手与工具发现，HTTP tools 支持 2025-06-18 / 2025-03-26 协商并显示实际采用版本；搜索发送一条查询；测试不保存配置、不执行业务 MCP 工具，并明确区分失败和无结果。
+
+Router 使用 `PLATFORM_INTEGRATION_KEY_PATH`（默认 `./data/private/integrations.key`）保存 32 字节加密密钥，权限为 `0600`。密钥须持久化、独立保护；多个 Router 使用同一密钥。平台 Compose 已指向持久化的 `/state/private/integrations.key`；Kubernetes 示例要求预置 `agentloop-integration-key` Secret，字段为 `integrations.key`。已有配置的密钥丢失或错误会拒绝启动，不自动生成替代密钥。详细范围与验证见 [实现记录](../../docs/platform-integrations-management-20261206.md)。
+
+尚未保存统一 MCP 目录时，Cloud Runtime Host 默认读取 `config/mcp-servers.json`，可通过 `MCP_SERVERS_CONFIG_PATH` 指向部署专用文件。该仓库提供的默认配置保留可直接填写的 MCP key 占位符：`query_parameter` + `value` 用于 query 参数，`api_key_header` + `value` 用于 API-Key Header。生产部署仍建议使用环境变量形式（`query` + `secretEnv` 或 `headers_env` + `headerEnvs`），避免把真实密钥写入配置文件。此部署文件模式下，每个 Cloud Host 装载自己的 MCP 配置和对应密钥；连接或发现失败会记录为该 Host 的 MCP 启动诊断，其他已装载工具仍可运行。
 
 
-在同一个 `servers` 数组中注册多个服务即可。每项的 `key` 必须唯一：它决定工具名的 `mcp_<key>_<tool>` 命名空间和 ToolSource 身份。当前支持 HTTP MCP；每个服务可独立设置认证、信任级别、允许/阻止工具、别名和能力。Cloud Host 由内核 MCP loader 解析认证配置。示例：
+部署文件模式下，在同一个 `servers` 数组中注册多个服务即可。每项的 `key` 必须唯一：它决定工具名的 `mcp_<key>_<tool>` 命名空间和 ToolSource 身份。当前支持 HTTP MCP；每个服务可独立设置认证、信任级别、允许/阻止工具、别名和能力。Cloud Host 由内核 MCP loader 解析认证配置。示例：
 
 ```json
 {
@@ -328,3 +353,9 @@ Router 与 Runtime Host 启动时会各自执行其版本化 TiDB 迁移；`rebu
 真实部署应通过 Secret manager 注入 Provider 配置和服务身份，而不是把这些值提交到仓库。这里的 `RUNTIME_*_TOKEN` 仅适合本地开发，生产中应替换为工作负载身份或 mTLS。
 
 身份由独立 Account Service 验证，任务 owner 从认证会话派生。Router 对新会话只选择未过期、`ready`、capability 匹配且未满的节点，并在同一事务中创建 Task、Assignment 和 30 秒可过期预留。评分是 `(activeRuns + pendingAdmissions + 0.5 × queuedRuns) / maxConcurrentRuns`；Host 仍会按自己已接受且正在运行的 Run 执行容量准入。`reserved` 不形成永久会话绑定，但数据库中的会话派发锁会拒绝第二条并发消息，避免同一会话并发派发。派发失败或预留过期后该锁释放。Host 返回非空 `remoteRunId` 后，云端会话只绑定云端执行位置，后续新 Run 继续按健康度与容量选择云端 Runtime。历史本机会话不能继续派发，也不会改为云端会话。
+
+## 平台管理与助手工作区
+
+管理入口 `/platform-admin` 为统一控制台，包含用户、Agent、Release、Runtime、访问授权及审计页面。用户端不提供管理跳转。账号状态/统计使用统一 account-service，实例健康和容量来自 Router 当前实际心跳。
+
+用户只拥有一个 Agent 时无需选择；获得多个 Agent 授权后，侧栏工作区入口提供搜索选择面板，手机提供顶栏入口。每个 Agent 保留自己的会话与草稿；切换不会更改已有 Run 的执行绑定。当前本机仅启动 general 兼容实例，Report/HR 需按受信任模块部署与授权后才会出现。

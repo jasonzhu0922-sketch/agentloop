@@ -30,7 +30,7 @@ test("identity registration hashes credentials, normalizes email, and revokes be
 });
 
 test("Web removes a left-list conversation only after its owning persistent data planes acknowledge deletion", async () => {
-  const app = await readFile(new URL("../web/client/app.js", import.meta.url), "utf8");
+  const app = await readFile(new URL("../web/user/app.js", import.meta.url), "utf8");
   assert.match(app, /async function deleteConversation\(conversationId\)/);
   assert.match(app, /deletingConversationIds\.add\(conversationId\)/);
   assert.match(app, /const recoveryOnly = conversation\.historySource === "browser_recovery"/);

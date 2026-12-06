@@ -1,0 +1,41 @@
+✔ admin evaluation page saves real SQL settings, shows pending and active states, handles stale saves and fits mobile (6485.17ms)
+✔ model catalogs retain immutable revisions, encrypt secrets, reject concurrent edits and use current credentials for old revisions (19.051334ms)
+✔ model management rejects users and wrong Host identities before access; scoped releases cannot fetch latest or other revisions (129.051042ms)
+✔ Router-distributed model config reaches real provider HTTP, preserves Runtime prompt sections, pins Run revision and rotates credentials (73.124167ms)
+﹣ PostgreSQL serializes concurrent catalog updates and retains encrypted old revisions after reopen (0.0875ms) # SKIP
+✔ run settings persist, reject stale/invalid writes, preserve legacy defaults and audit only accepted changes (62.044458ms)
+✔ authenticated admin save reaches Host startup and real Runs, while old Hosts and Runs keep their settings (261.097042ms)
+✔ old Router fallback is explicit; auth and invalid settings never silently fall back (0.619291ms)
+✔ proxy negotiates old Host and preserves NDJSON cache zero and unknown (4.69725ms)
+✔ proxy negotiates new Host and preserves NDJSON cache zero and unknown (0.631417ms)
+✔ proxy ingress rejects stale sections before model execution and never rewrites the complete content (0.359708ms)
+✔ a valid request enlarged past 16 MiB only by sections uses the complete legacy representation (64.433208ms)
+✔ stable-prefix-v1: authenticated HTTP Host validates sections before provider execution and returns actual adopted layout and cache usage (68.265792ms)
+✔ history-prefix-v1: authenticated HTTP Host validates sections before provider execution and returns actual adopted layout and cache usage (12.832375ms)
+✔ Runtime policy negotiation preserves the requested layout only on a capable peer (false) (0.720875ms)
+✔ Runtime policy negotiation preserves the requested layout only on a capable peer (true) (0.201083ms)
+✔ public model settings execute responses, preserve credentials and survive reopen (358.503916ms)
+✔ public model settings execute chat-completions, preserve credentials and survive reopen (165.165542ms)
+✔ serialized settings reject stale edits and a moved endpoint cannot reuse an old key (33.465417ms)
+✔ active Run blocks model changes without discarding the saved configuration (72.809916ms)
+✔ injected host models are explicitly read-only rather than silently ignoring saved models (44.829875ms)
+✔ missing vault key never silently generates a new key for existing ciphertext (1.289958ms)
+✔ a model profile awaiting replacement credentials stays visible and cannot be used until repaired (30.040125ms)
+✔ a SQLite write failure keeps the previous catalog and removes only the uncommitted credential (24.04375ms)
+✔ post-commit cleanup failure is reported without restoring a potentially deleted old credential (22.223125ms)
+✔ draft probes reuse the saved credential without persisting edits or changing revision (22.2775ms)
+✔ failed draft probes preserve a bounded provider reason and redact the effective key (68.868291ms)
+✔ native provider kind, standard reasoning and SDK extensions survive persistence and reopening (53.763875ms)
+✔ SiliconFlow preset persists independently of model name and sends its documented thinking switch (36.458333ms)
+✔ a platform preset cannot claim a different SDK driver (21.20425ms)
+✔ stable-prefix-v1 survives configuration persistence, executes both protocols and reopens without changing old defaults (150.013625ms)
+✔ history-prefix-v1 survives configuration persistence, executes both protocols and reopens without changing old defaults (187.529167ms)
+✔ reasoning history capability survives local configuration and reopen without becoming a provider parameter (111.614833ms)
+ℹ tests 33
+ℹ suites 0
+ℹ pass 32
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 1
+ℹ todo 0
+ℹ duration_ms 7070.536958

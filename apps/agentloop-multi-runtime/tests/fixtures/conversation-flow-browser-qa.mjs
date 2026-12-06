@@ -9,17 +9,17 @@ import { createWebServer } from '../../web/server.mjs';
 
 // Exercise the production templates and DOM reconciliation without creating a
 // real Run or mutating an existing account. The Web server serves real assets.
-const app = await readFile(new URL('../../web/client/app.js', import.meta.url), 'utf8');
+const app = await readFile(new URL('../../web/user/app.js', import.meta.url), 'utf8');
 const part = (start, end) => app.slice(app.indexOf(start), app.indexOf(end, app.indexOf(start)));
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const fixture = `
 import { renderProcess } from './packages/agentloop-conversation-ui/process.js';
 import { renderHumanLoop as renderInlineHumanLoop, bindHumanLoop } from './packages/agentloop-conversation-ui/human-loop.js';
-import { liveProgressForEvent } from './apps/agentloop-multi-runtime/web/client/projections/assistant-event-projection.js';
-import { assistantMessagePresentation, completedArtifactSummary, terminalAwarePlanStepStatus } from './apps/agentloop-multi-runtime/web/client/presentation/assistant-message-presentation.js';
-import { isExecutionLogArtifact, isFinalDeliveryArtifact, artifactVerificationLabel } from './apps/agentloop-multi-runtime/web/client/presentation/artifact-display.js';
-import { isNearBottom, nextScrollTop } from './apps/agentloop-multi-runtime/web/client/ui/scroll-follow.js';
-import { hasSelectedTextWithin } from './apps/agentloop-multi-runtime/web/client/ui/message-selection.js';
+import { liveProgressForEvent } from './apps/agentloop-multi-runtime/web/user/projections/assistant-event-projection.js';
+import { assistantMessagePresentation, completedArtifactSummary, terminalAwarePlanStepStatus } from './apps/agentloop-multi-runtime/web/user/presentation/assistant-message-presentation.js';
+import { isExecutionLogArtifact, isFinalDeliveryArtifact, artifactVerificationLabel } from './apps/agentloop-multi-runtime/web/user/presentation/artifact-display.js';
+import { isNearBottom, nextScrollTop } from './apps/agentloop-multi-runtime/web/user/ui/scroll-follow.js';
+import { hasSelectedTextWithin } from './apps/agentloop-multi-runtime/web/user/ui/message-selection.js';
 import { renderMarkdown } from './packages/agentloop-artifact-preview/src/index.ts';
 const $ = id => document.getElementById(id);
 let renderedConversationId;
@@ -63,7 +63,7 @@ try {
   browser = await chromium.launch({ headless: true, executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
   const page = await browser.newPage({ viewport: { width: 1280, height: 960 } });
   const errors = []; page.on('pageerror', error => errors.push(error.message));
-  await page.route('**/__conversation-qa', route => route.fulfill({ contentType: 'text/html', body: `<!DOCTYPE html><html><head><link rel="stylesheet" href="/styles/styles.css"><link rel="stylesheet" href="/styles/runtime-overrides.css"><link rel="stylesheet" href="/artifact-markdown.css"><link rel="stylesheet" href="/packages/agentloop-conversation-ui/conversation.css"></head><body><main id="conversation-scroll"><div id="messages" class="messages"></div></main></body></html>` }));
+  await page.route('**/__conversation-qa', route => route.fulfill({ contentType: 'text/html', body: `<!DOCTYPE html><html><head><link rel="stylesheet" href="/shared/styles/styles.css"><link rel="stylesheet" href="/shared/styles/runtime-overrides.css"><link rel="stylesheet" href="/artifact-markdown.css"><link rel="stylesheet" href="/packages/agentloop-conversation-ui/conversation.css"></head><body><main id="conversation-scroll"><div id="messages" class="messages"></div></main></body></html>` }));
   await page.goto(`${base}/__conversation-qa`);
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   await page.evaluate(() => {

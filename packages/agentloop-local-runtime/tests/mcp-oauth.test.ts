@@ -104,7 +104,7 @@ test("unsafe callback URLs, unsupported scopes and insecure discovery are reject
   await assert.rejects(insecure.start("alice", redirect, ["read"]), /endpoint_invalid/);
 });
 
-test("an OAuth grant feeds the ordinary MCP initialize/list/call path with server-discovered schemas", async t => {
+for (const protocolVersion of ["2025-06-18", "2025-03-26"]) test(`an OAuth grant feeds MCP initialize/list/call with negotiated ${protocolVersion}`, async t => {
   const { oauth } = fixture();
   const { state } = await oauth.start("alice", redirect, ["read"]);
   const grant: McpOAuthGrant = await oauth.complete("alice", callback(state));
@@ -112,8 +112,10 @@ test("an OAuth grant feeds the ordinary MCP initialize/list/call path with serve
   t.mock.method(globalThis, "fetch", async (_input: unknown, init: RequestInit) => {
     assert.equal(new Headers(init.headers).get("authorization"), "Bearer access-private");
     const body = JSON.parse(init.body as string); methods.push(body.method);
+    if (body.method === "initialize") assert.equal(body.params.protocolVersion, "2025-06-18");
+    else assert.equal(new Headers(init.headers).get("mcp-protocol-version"), protocolVersion);
     if (body.method === "notifications/initialized") return new Response(null, { status: 202 });
-    const result = body.method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "arbitrary-archive", version: "1" } }
+    const result = body.method === "initialize" ? { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "arbitrary-archive", version: "1" } }
       : body.method === "tools/list" ? { tools: [{ name: "inspect-archive", description: "Inspect an authorized archive",
         inputSchema: { type: "object", required: ["archive"], properties: { archive: { type: "string" } } } }] }
       : { content: [{ type: "text", text: "verified fixture result" }] };

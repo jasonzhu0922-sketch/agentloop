@@ -8,7 +8,7 @@ import type { PrivateSkill } from "../src/skills/skill-service.ts";
 import { ModelPlanner } from "../src/planning/planner.ts";
 import { admitPlan } from "../src/planning/admission.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
-import { planningCapabilitiesFromToolNames, planningCapabilitiesFromSkills } from "../src/planning/step-execution-binding.ts";
+import { planningCapabilitiesFromTools, planningCapabilitiesFromSkills } from "../src/planning/step-execution-binding.ts";
 import type { ConversationTurnResolution, TaskSpec } from "../src/planning/contracts.ts";
 
 const documentSkills = Promise.all(["docx", "pdf"].map(async (name) => {
@@ -97,11 +97,15 @@ test("prior PDF transformation repairs the missing native Skill binding and pass
   const selected = selectPlanningSkillRoles(await documentSkills, understanding, []);
   const skills = selected.map(({ skill }) => skill);
   const names = ["load_skill", "computer_read_file", "computer_write_file", "computer_run_command", "verify_artifact_acceptance"];
-  const capabilities = [...planningCapabilitiesFromToolNames(names), ...planningCapabilitiesFromSkills(skills)];
+  const tools = names.map(name => ({ name, description: name, ...(name === "verify_artifact_acceptance" ? {
+    artifactVerification: [{ id: "fixture.pdf-format", version: "1", profiles: ["pdf"],
+      checks: ["artifact_path", "artifact_non_empty", "format_matches_request"], readiness: "ready" as const }],
+  } : {}) }));
+  const capabilities = [...planningCapabilitiesFromTools(tools), ...planningCapabilitiesFromSkills(skills)];
   const runId = "merge-prior-pdf";
   const task: TaskSpec = {
     runId, canonicalState: createCanonicalRunState({ runId, userInput: goal, understanding, turnResolution: resolution, now: 1 }),
-    availableSkills: skills, availableToolNames: names, availableCapabilities: capabilities,
+    availableSkills: skills, availableToolNames: names, availableTools: tools, availableCapabilities: capabilities,
     selectedSkillRoles: selected.map(({ selection }) => selection),
     conversationWorkingSet: { schema: "conversation.workset/v1", conversationId: "conversation", runCount: 1,
       planCursors: [], failedBoundaries: [], recommendedCapabilities: { skillIds: [], capabilityIds: [] },
@@ -130,7 +134,7 @@ test("prior PDF transformation repairs the missing native Skill binding and pass
   }, { maxPlanningTurns: 2 });
   const proposal = await planner.plan(task);
   const plan = admitPlan({ runId, canonicalState: task.canonicalState, proposal, availableSkills: skills,
-    availableToolNames: new Set(names), availableCapabilities: capabilities });
+    availableToolNames: new Set(names), availableTools: tools, availableCapabilities: capabilities });
   assert.equal(calls, 2);
   assert.deepEqual(plan.steps[0]?.skillIds, ["discovered:pdf"]);
 });
@@ -187,4 +191,112 @@ for (const version of ["v2", "v3"] as const) test(`explicit Skill remains mandat
   assert.equal(calls, 2);
   assert.deepEqual(proposal.steps[0]!.skillIds, ["required"]);
   assert.deepEqual(proposal.selectedSkillIds, ["required"]);
+});
+
+async function splitTransformationTask(input: "prior" | "uploaded" = "prior", grouped = false): Promise<TaskSpec> {
+  const goal = "把合并好的文件平均拆成三份";
+  const deliverables = (grouped ? ["parts"] : ["part-1", "part-2", "part-3"]).map(targetId => ({
+    targetId, purpose: `Split output ${targetId}`, expectedArtifactCount: grouped ? 3 : 1,
+    action: input === "uploaded" ? "transform" as const : "create" as const, kind: "document" as const, format: "pdf", surface: "workspace_artifact" as const,
+  }));
+  const resolution: ConversationTurnResolution = {
+    schema: "agentloop.conversationTurnResolution/v1", source: "model_guarded", mode: "execute", relation: "refine_prior",
+    inputMode: input === "prior" ? "prior_artifact" : "none", effectiveGoal: goal,
+    ...(input === "prior" ? { targetRunId: "prior", targetArtifact: { runId: "prior", path: "merged.pdf" } } : {}),
+    taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "transform_artifact", requiresExecution: true, deliverables },
+    evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, evidenceDemand: "none",
+    userConstraints: [], memoryAction: "none", memoryIntents: [],
+  };
+  const source = { id: "source", originalName: "merged.pdf", mimeType: "application/pdf", extension: ".pdf", byteSize: 1024,
+    sha256: "a".repeat(64), status: "ready" as const, chunkCount: 1, truncated: false };
+  const names = ["load_skill", "computer_read_file", "computer_write_file", "computer_run_command", "verify_artifact_acceptance",
+    ...(input === "uploaded" ? ["materialize_source_file", "read_source"] : [])];
+  const understanding = understandTask({ objective: goal, evidenceDemand: "none", resolvedTaskIntent: resolution.taskIntent,
+    ...(input === "uploaded" ? { uploadedSources: [source] } : {}) });
+  const skills = (await documentSkills).filter(skill => skill.name === "pdf");
+  return { runId: "split-native", canonicalState: createCanonicalRunState({ runId: "split-native", userInput: goal, understanding, turnResolution: resolution, now: 1 }),
+    availableSkills: skills, availableToolNames: names,
+    ...(input === "uploaded" ? { sources: [source] } : {}),
+    conversationWorkingSet: { schema: "conversation.workset/v1", conversationId: "conversation", runCount: 1,
+      planCursors: [], failedBoundaries: [], recommendedCapabilities: { skillIds: [], capabilityIds: [] },
+      reusableArtifacts: [{ runId: "prior", path: "merged.pdf", name: "merged.pdf", mimeType: "application/pdf", bytes: 1024, sourceTool: "computer_run_command", reusable: true }] },
+  };
+}
+
+function splitProposal(task: TaskSpec, tail = false) {
+  return { schema: "agentloop.outcomePlan/v2", shape: "multi_deliverable", roundScope: null, goal: task.canonicalState.intent.userInput,
+    selectedSkillRoles: [{ skillId: "discovered:pdf", role: "primary_builder", reason: "Own native PDF transformation and all outputs." }],
+    leaves: [{ id: "split", objective: "Read merged.pdf, split all pages into three balanced nonempty PDFs in original order, check and deliver each part with its actual page count.",
+      dependsOn: [], role: "produce", skillIds: ["discovered:pdf"], targetIds: Object.keys(task.canonicalState.targets),
+      requiredFacts: [], resultRequirements: [], requiredCapabilities: ["workspace_artifact_write", "workspace_file_read", "skill_instruction_load"],
+      sourceConstraint: null, evidenceContract: { requiredKinds: ["artifact_path", "artifact_non_empty"], caveatPolicy: "none" } },
+      ...(tail ? [{ id: "notes", objective: "Describe the delivered file set.", dependsOn: ["split"], role: "deliver", skillIds: [], targetIds: [],
+        requiredFacts: [], resultRequirements: [], requiredCapabilities: ["conversation_delivery"], sourceConstraint: null, evidenceContract: null }] : [])],
+  };
+}
+
+for (const input of ["prior", "uploaded"] as const) for (const grouped of [false, true]) {
+  test(`one native transformation may own three outputs without a delivery tail (${input}, grouped=${grouped})`, async () => {
+    const task = await splitTransformationTask(input, grouped);
+    const proposal = await new ModelPlanner({ limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 }, complete: async request => {
+      const schema = request.tools.find(tool => tool.name === "submit_outcome_plan")!.inputSchema as any;
+      assert.equal(schema.properties.leaves.maxItems, 1);
+      assert.ok(schema.properties.shape.enum.includes("multi_deliverable"));
+      assert.deepEqual(schema.properties.leaves.items.properties.dependsOn.maxItems, 0);
+      assert.ok(!schema.properties.leaves.items.properties.role.enum.includes("fact_acquisition"));
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: splitProposal(task) }] };
+    } }).plan(task);
+    const plan = admitPlan({ runId: task.runId, canonicalState: task.canonicalState, proposal, availableSkills: task.availableSkills,
+      availableToolNames: new Set(task.availableToolNames), ...(task.sources ? { availableUploadedSourceIds: ["source"] } : {}) });
+    assert.equal(plan.steps.length, 1);
+    assert.deepEqual(plan.steps[0]!.executionBinding.targetIds, Object.keys(task.canonicalState.targets));
+    assert.equal(plan.steps[0]!.executionBinding.artifactTargets!.length, 3);
+    assert.deepEqual(plan.steps[0]!.skillIds, ["discovered:pdf"]);
+  });
+}
+
+test("a redundant transformation tail gets exact structural feedback; the corrected one-leaf multi-output plan passes", async () => {
+  const task = await splitTransformationTask(); let calls = 0;
+  const proposal = await new ModelPlanner({ limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 }, complete: async request => {
+    calls++;
+    if (calls === 2) {
+      assert.match(request.runtimeContext?.content ?? "", /Rejected leaf count: 2/);
+      assert.match(request.runtimeContext?.content ?? "", /do not drop any requested output/i);
+    }
+    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `plan-${calls}`, name: "submit_outcome_plan", arguments: splitProposal(task, calls === 1) }] };
+  } }, { maxPlanningTurns: 2 }).plan(task);
+  assert.equal(calls, 2);
+  assert.equal(proposal.steps.length, 1);
+  assert.deepEqual(proposal.steps[0]!.targetIds, ["part-1", "part-2", "part-3"]);
+});
+
+for (const shape of ["single_leaf", "recovery_patch"] as const) {
+  test(`native multi-output transformation preserves existing ${shape} admission`, async () => {
+    const task = await splitTransformationTask();
+    const args = splitProposal(task);
+    args.shape = shape;
+    if (shape === "recovery_patch") args.leaves[0]!.role = "repair";
+    const proposal = await new ModelPlanner({ limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 }, complete: async request => {
+      const schema = request.tools.find(tool => tool.name === "submit_outcome_plan")!.inputSchema as any;
+      assert.ok(schema.properties.shape.enum.includes(shape));
+      assert.ok(schema.properties.leaves.items.properties.role.enum.includes(args.leaves[0]!.role));
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: args }] };
+    } }).plan(task);
+    const plan = admitPlan({ runId: task.runId, canonicalState: task.canonicalState, proposal,
+      availableSkills: task.availableSkills, availableToolNames: new Set(task.availableToolNames) });
+    assert.equal(plan.steps.length, 1);
+    assert.equal(plan.steps[0]!.executionBinding.artifactTargets!.length, 3);
+  });
+}
+
+test("one native producer still cannot omit a requested output", async () => {
+  const task = await splitTransformationTask();
+  const args = splitProposal(task);
+  args.leaves[0]!.targetIds = ["part-1", "part-2"];
+  await assert.rejects(async () => {
+    const proposal = await new ModelPlanner({ limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 }, complete: async () => ({ content: "", finishReason: "tool_calls",
+      toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: args }] }) }, { maxPlanningTurns: 1 }).plan(task);
+    admitPlan({ runId: task.runId, canonicalState: task.canonicalState, proposal,
+      availableSkills: task.availableSkills, availableToolNames: new Set(task.availableToolNames) });
+  }, /part-3/);
 });

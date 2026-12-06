@@ -4,6 +4,7 @@ import { isAbsolute } from "node:path";
 import type { SqlConnection, SqlValue } from "@zhujun/agentloop";
 import { installIdentitySchema } from "@zhujun/agentloop-identity";
 import { accountDatabaseConfiguration, openAccountDatabase } from "./database.ts";
+import { installAccountManagementSchema } from "./user-management.ts";
 
 const tables = [
   ["mr_identity_users", ["id", "email", "password_hash", "created_at"]],
@@ -11,7 +12,10 @@ const tables = [
   ["mr_identity_profiles", ["user_id", "display_name"]],
   ["mr_identity_memberships", ["tenant_id", "user_id", "role", "created_at"]],
   ["mr_identity_sessions", ["id", "user_id", "token_hash", "expires_at", "created_at"]],
+  ["ac_user_states", ["user_id", "enabled", "updated_at"]],
+  ["ac_user_audit", ["id", "actor_user_id", "actor_tenant_id", "target_user_id", "action", "created_at"]],
 ] as const;
+const optionalTables = new Set(["mr_identity_profiles", "ac_user_states", "ac_user_audit"]);
 type Row = Record<string, SqlValue>;
 type Snapshot = { table: string; columns: readonly string[]; rows: Row[] }[];
 
@@ -44,9 +48,9 @@ export async function migrateAccountSqliteToPostgres(sourcePath: string, destina
     const names = new Set(source.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => String(row.name)));
     const expectedNames = new Set(tables.map(([table]) => table));
     if ([...names].some(name => !expectedNames.has(name as typeof tables[number][0]))
-      || tables.some(([table]) => table !== "mr_identity_profiles" && !names.has(table))) throw new Error("account_migration_source_schema_invalid");
+      || tables.some(([table]) => !optionalTables.has(table) && !names.has(table))) throw new Error("account_migration_source_schema_invalid");
     snapshot = tables.map(([table, columns]) => ({ table, columns,
-      rows: table === "mr_identity_profiles" && !names.has(table) ? []
+      rows: optionalTables.has(table) && !names.has(table) ? []
         : source.prepare(`SELECT ${columns.join(",")} FROM ${table}`).all() as Row[] }));
     source.exec("COMMIT");
   } finally { source.close(); }
@@ -55,6 +59,7 @@ export async function migrateAccountSqliteToPostgres(sourcePath: string, destina
     await destination.prepare("SELECT pg_advisory_xact_lock(hashtext(?))").get("agentloop.account-service.identity-migration");
     if (!verifyOnly) {
       await installIdentitySchema(destination);
+      await installAccountManagementSchema(destination);
       const existing = await readDestination(destination);
       if (existing.some(table => table.rows.length > 0)) throw new Error("account_migration_destination_not_empty");
       for (const { table, columns, rows } of snapshot) {

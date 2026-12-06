@@ -1,10 +1,10 @@
-import { artifactVerificationLabel, isFinalDeliveryArtifact } from "../web/client/presentation/artifact-display.js";
+import { artifactVerificationLabel, isFinalDeliveryArtifact } from "../web/user/presentation/artifact-display.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import test from "node:test";
-import { projectAssistantEvent, replayAssistantEvents } from "../web/client/projections/assistant-event-projection.js";
-import { assistantMessagePresentation } from "../web/client/presentation/assistant-message-presentation.js";
+import { projectAssistantEvent, replayAssistantEvents } from "../web/user/projections/assistant-event-projection.js";
+import { assistantMessagePresentation } from "../web/user/presentation/assistant-message-presentation.js";
 
 const report = "已提取 12 条记录，但其中 3 条缺少日期，暂时无法计算月度趋势。";
 test("failed terminal event keeps its persisted final report separate from the failure status", () => {
@@ -32,7 +32,7 @@ test("explicit partial output is retained without exposing backend messages", ()
 
 // Run the actual browser snapshot function without its DOM/bootstrap side effects.
 test("browser reload restores a failed Run's persisted final report", () => {
-  const source = readFileSync(new URL("../web/client/app.js", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../web/user/app.js", import.meta.url), "utf8");
   const start = source.indexOf("function applyRecoveredRunState(");
   const end = source.indexOf("\nfunction recoveredFailureMessage", start);
   assert.ok(start >= 0 && end > start);
@@ -49,7 +49,7 @@ test("browser reload restores a failed Run's persisted final report", () => {
 });
 
 test("failed message shows its report once with the failure status and no boilerplate wrappers", () => {
-  const source = readFileSync(new URL("../web/client/app.js", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../web/user/app.js", import.meta.url), "utf8");
   const start = source.indexOf("function renderMessage(");
   const end = source.indexOf("\nfunction renderRoundHistory", start);
   assert.ok(start >= 0 && end > start);
@@ -79,7 +79,7 @@ test("failed message shows its report once with the failure status and no boiler
 
 
 test("artifact cards disclose observed verification scope and retain stage-file actions", () => {
-  const source = readFileSync(new URL("../web/client/app.js", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../web/user/app.js", import.meta.url), "utf8");
   const start = source.indexOf("function renderArtifactCard(");
   const end = source.indexOf("\nfunction renderLiveEventIndicator", start);
   const render = runInNewContext(`(${source.slice(start, end).trim()})`, {

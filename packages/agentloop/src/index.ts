@@ -61,12 +61,15 @@ export {
   loadMcpToolsFromConfigWithFactory,
   loadOptionalMcpToolsFromConfigFile,
   parseMcpServersConfig,
+  probeMcpServer,
+  MCP_HTTP_PROTOCOL_VERSIONS,
 } from "./mcp/mcp-loader.ts";
 export type {
   FailedMcpServer,
   LoadedMcpIntegration,
   LoadedMcpServer,
   McpAuthConfig,
+  McpConnectionProbe,
   McpLoaderOptions,
   McpServerRegistration,
   McpServersConfig,
@@ -297,6 +300,9 @@ export type {
   RuntimeDecisionOption,
 } from "./runtime/decision-ledger.ts";
 export { RunService } from "./runtime/run-service.ts";
+// Hosts with their own cached transcript must apply the same delivery boundary
+// as Runtime event replay, including to pre-upgrade records.
+export { publicDeliveryText as publicRuntimeDeliveryText } from "./runtime/internal-runtime-markup.ts";
 export type { RunToolProvider, RuntimeCapabilitySnapshotProvider, RunStartPersistence } from "./runtime/run-service.ts";
 export { assertUploadedSourceContent } from "./runtime/source-intake-service.ts";
 export { RunCheckpointRepository } from "./runtime/run-checkpoint-repository.ts";
@@ -478,5 +484,5 @@ export type { RuntimeObservation, ObservationSelector, ObservationSelection, Obs
   ToolObservationAdapter, SkillObservationRecipe, ObservationInputReference } from "./runtime/observation-identity.ts";
 export { projectObservationResult } from "./runtime/observation-identity.ts";
 
-export { assertModelPromptSections, legacyModelInvocation } from "./runtime/prompt-sections.ts";
+export { assertModelPromptSections, legacyModelInvocation, appendDynamicPromptSection } from "./runtime/prompt-sections.ts";
 export { assertPromptLayout, withPromptLayout } from "./runtime/prompt-configuration.ts";

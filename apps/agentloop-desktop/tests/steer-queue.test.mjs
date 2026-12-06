@@ -1,6 +1,28 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createSteerDrafts, renderSteerMessages } from '../../agentloop-multi-runtime/web/client/ui/steer-queue.js';
+import { createSteerDrafts, renderSteerMessages } from '../../agentloop-multi-runtime/web/user/ui/steer-queue.js';
+
+test('opening draft queues never writes storage, including full quota and interrupted requests', () => {
+  const scope = ['account', 'runtime', 'conversation'];
+  let saved = null;
+  let full = true;
+  const storage = { getItem: () => saved, setItem: (_key, value) => { if (full) throw new Error('quota'); saved = value; } };
+  const empty = createSteerDrafts(storage, scope);
+  assert.deepEqual(empty.list(), []);
+  empty.reconcile([]);
+  empty.reconcile([{ requestId: 'unrelated-event-message' }]);
+  assert.deepEqual(empty.list(), []);
+  assert.throws(() => empty.add('keep composer input'), /quota/);
+  saved = JSON.stringify([{ requestId: 'original', text: 'retained', state: 'submitting', runId: 'run' }]);
+  const restored = createSteerDrafts(storage, scope);
+  assert.equal(restored.list()[0].state, 'unknown');
+  assert.throws(() => restored.begin('original', 'other-run'), /归属已绑定/);
+  assert.equal(restored.list()[0].state, 'unknown');
+  full = false;
+  restored.begin('original', 'run');
+  assert.equal(restored.list()[0].state, 'submitting');
+  assert.throws(() => restored.begin('original', 'run'), /正在提交/);
+});
 
 test('unknown submission retains immutable identity and original Run across reload and lost response', () => {
   const data = new Map();

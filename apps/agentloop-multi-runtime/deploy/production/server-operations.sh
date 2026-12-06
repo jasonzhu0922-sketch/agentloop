@@ -606,7 +606,7 @@ elif [ "$operation" = llm ]; then
     if [ -f "$job/runtime.env" ]; then source_env=$job/runtime.env; fi
     python3 - "$source_env" "$job/credential-updates.json" <<'PY' | docker exec -i "${runtime_names[0]}" node --input-type=module -e '
       import fs from "node:fs";
-      import {mergeEnvLines} from "./web/pages/cloud-model-config.js";
+      import {mergeEnvLines} from "./web/admin/cloud-model-config.js";
       const input=JSON.parse(fs.readFileSync(0,"utf8"));
       process.stdout.write(mergeEnvLines(input.environment.split(/\r?\n/),Object.entries(input.updates)).join("\n")+"\n");
     ' > "$job/merged-runtime.env"

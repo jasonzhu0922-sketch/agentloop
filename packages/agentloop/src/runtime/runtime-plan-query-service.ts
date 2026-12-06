@@ -2,6 +2,7 @@ import type { ExecutionPlan, SkillComplianceAssessment } from "../planning/contr
 import { PlanRepository } from "../planning/plan-repository.ts";
 import { AppError } from "../shared/errors.ts";
 import type { RunRoundRepository, RoundHistoryEntry } from "./run-round-repository.ts";
+import { publicDeliveryText } from "./internal-runtime-markup.ts";
 
 export interface RuntimePlanQueryRun {
   readonly status: "running" | "completed" | "failed" | "cancelled";
@@ -85,7 +86,9 @@ export class RuntimePlanQueryService {
 
   async roundHistory(actorUserId: string, runId: string): Promise<readonly RoundHistoryEntry[]> {
     await this.run(actorUserId, runId);
-    return await this.rounds.history(runId);
+    return (await this.rounds.history(runId)).map(round => round.result === undefined ? round : {
+      ...round, result: { ...round.result, output: publicDeliveryText(round.result.output) },
+    });
   }
 
   async hostProjection(actorUserId: string, runId: string): Promise<RuntimeHostPlanProjection> {
@@ -97,7 +100,7 @@ export class RuntimePlanQueryService {
       steps: detail.plan.steps.filter((step) => step.retiredAt === undefined).map((step) => ({
         id: step.id, status: step.status, objective: step.objective, dependencies: step.dependencies,
         skillIds: step.skillIds, requiredCapabilities: step.requiredCapabilities, executionBinding: step.executionBinding,
-        ...(step.output === undefined ? {} : { output: truncate(step.output, 1_200) }),
+        ...(step.output === undefined ? {} : { output: truncate(publicDeliveryText(step.output), 1_200) }),
         ...(step.error === undefined ? {} : { error: truncate(step.error, 600) }),
       })),
       assessmentCount: detail.assessments.length,

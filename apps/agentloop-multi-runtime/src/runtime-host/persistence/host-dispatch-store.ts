@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { canonicalJson, PlatformError } from "../../platform/contracts.ts";
+import type { RuntimeDispatchEnvelope } from "../../shared/contracts.ts";
 import { runtimePersistence, type RuntimePersistence, type RuntimePersistenceInput, type SqlConnection } from "@zhujun/agentloop";
 import { TIDB_HOST_DISPATCH_SCHEMA_SQL } from "./tidb-schema.ts";
 import { migrateRuntimeState } from "./state-migrations.ts";
@@ -52,9 +55,23 @@ export class HostDispatchStore {
     if (this.legacySchema) await this.legacySchema.exec(this.legacySchema.dialect === "tidb" ? TIDB_HOST_DISPATCH_SCHEMA_SQL : canonicalSchema);
   }
 
-  async claim(input: { readonly dispatchKey: string; readonly assignmentId: string; readonly ownerUserId: string; readonly now: number; readonly leaseMs: number }): Promise<DispatchClaim> {
+  async claim(input: { readonly dispatchKey: string; readonly assignmentId: string; readonly ownerUserId: string; readonly now: number; readonly leaseMs: number; readonly envelope?: RuntimeDispatchEnvelope }): Promise<DispatchClaim> {
     return await this.database.transaction(async () => {
       const existing = (await this.database.records.find("runtime_dispatches", { dispatch_key: input.dispatchKey }))[0];
+      if (input.envelope) {
+        const id = input.dispatchKey;
+        const fingerprint = createHash("sha256").update(canonicalJson(input.envelope)).digest("hex");
+        const prior = (await this.database.records.find("runtime_observations", { scope: "platform-dispatch/v2", id }))[0];
+        if (prior) {
+          if (JSON.parse(prior.payload_json).fingerprint !== fingerprint) throw new PlatformError("dispatch_content_conflict");
+        } else {
+          if (existing) throw new PlatformError("dispatch_identity_unavailable");
+          await this.database.records.insert("runtime_observations", { scope: "platform-dispatch/v2", id, category: "dispatch", created_at: input.now,
+            payload_json: canonicalJson({ fingerprint, envelope: input.envelope, runtimeId: this.runtimeId }) });
+        }
+        if (existing?.state === "starting") return { kind: "in_flight" };
+      }
+      if (existing && (existing.assignment_id !== input.assignmentId || existing.owner_user_id !== input.ownerUserId)) throw new PlatformError("dispatch_content_conflict");
       if (existing?.state === "accepted" && existing.remote_run_id !== null) {
         return { kind: "accepted", remoteRunId: existing.remote_run_id, ownerUserId: existing.owner_user_id };
       }
@@ -84,7 +101,52 @@ export class HostDispatchStore {
 
   async ownerForRun(remoteRunId: string): Promise<string | undefined> {
     const row = (await this.database.records.find("runtime_dispatches", { remote_run_id: remoteRunId, state: "accepted" }))[0];
-    return row?.owner_user_id;
+    if (!row) {
+      const child = (await this.database.records.find("runtime_observations", { scope: "platform-continuation/v1", id: remoteRunId }))[0];
+      const binding = child ? JSON.parse(child.payload_json) : undefined;
+      return binding?.runtimeId === this.runtimeId ? binding.ownerUserId : undefined;
+    }
+    const executor = (await this.database.records.find("runtime_executors", { remote_run_id: remoteRunId }))[0];
+    return executor?.runtime_id === this.runtimeId ? row.owner_user_id : undefined;
+  }
+
+  async actorFor(envelope: RuntimeDispatchEnvelope): Promise<string> {
+    if (envelope.schema === "agentloop.runtimeDispatch/v1") return envelope.subject.userId;
+    const scope = { subject: envelope.subject, agentId: envelope.binding.agentId, storageDomainId: envelope.binding.storageDomainId };
+    const actor = `platform:${createHash("sha256").update(canonicalJson(scope)).digest("hex")}`;
+    await this.database.transaction(async () => {
+      const prior = (await this.database.records.find("runtime_observations", { scope: "platform-actor/v1", id: actor }))[0];
+      if (!prior) await this.database.records.insert("runtime_observations", { scope: "platform-actor/v1", id: actor, category: "identity", created_at: Date.now(), payload_json: canonicalJson(scope) });
+    });
+    return actor;
+  }
+
+  async subjectForActor(actor: string): Promise<RuntimeDispatchEnvelope["subject"] | undefined> {
+    const row = (await this.database.records.find("runtime_observations", { scope: "platform-actor/v1", id: actor }))[0];
+    return row ? JSON.parse(row.payload_json).subject : undefined;
+  }
+
+  async recordContinuation(parentRunId: string, childRunId: string): Promise<void> {
+    const parent = (await this.database.records.find("runtime_executors", { remote_run_id: parentRunId, runtime_id: this.runtimeId }))[0];
+    if (!parent) throw new PlatformError("parent_executor_missing");
+    // Kernel may have already persisted executor ownership for the child. Keep the original dispatch binding for controls.
+    const existing = (await this.database.records.find("runtime_executors", { remote_run_id: childRunId }))[0];
+    const source = await this.envelopeForRun(parentRunId);
+    if (!source) return;
+    await this.database.records.insert("runtime_observations", { scope: "platform-continuation/v1", id: childRunId, category: "binding", created_at: Date.now(), payload_json: canonicalJson({ envelope: source, ownerUserId: parent.owner_user_id, runtimeId: this.runtimeId }) }, "replace");
+  }
+
+  async envelopeForRun(remoteRunId: string): Promise<RuntimeDispatchEnvelope | undefined> {
+    const executor = (await this.database.records.find("runtime_executors", { remote_run_id: remoteRunId, runtime_id: this.runtimeId }))[0];
+    if (!executor) {
+      const child = (await this.database.records.find("runtime_observations", { scope: "platform-continuation/v1", id: remoteRunId }))[0];
+      const binding = child ? JSON.parse(child.payload_json) : undefined;
+      return binding?.runtimeId === this.runtimeId ? binding.envelope : undefined;
+    }
+    const child = (await this.database.records.find("runtime_observations", { scope: "platform-continuation/v1", id: remoteRunId }))[0];
+    if (child) return JSON.parse(child.payload_json).envelope;
+    const row = (await this.database.records.find("runtime_observations", { scope: "platform-dispatch/v2", id: executor.dispatch_key }))[0];
+    return row ? JSON.parse(row.payload_json).envelope : undefined;
   }
 
   async ownedRunIds(): Promise<readonly string[]> {

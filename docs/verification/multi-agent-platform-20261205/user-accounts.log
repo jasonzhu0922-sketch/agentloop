@@ -1,0 +1,23 @@
+npm warn Unknown builtin config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> agentloop-monorepo@0.1.0 test:accounts
+> npm run test --workspace agentloop-account-service
+
+npm warn Unknown builtin config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "electron-mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> agentloop-account-service@0.1.0 test
+> node --test tests/*.test.ts
+
+✔ independent accounts persist one authority for Desktop and Router without Runtime or business state (143.308417ms)
+✔ account database selection never falls back from a configured PostgreSQL authority (1.19175ms)
+﹣ real PostgreSQL cutover from v1 preserves identities, hashes and sessions, rolls back failures, and survives restart (0.043667ms) # SKIP
+﹣ real PostgreSQL cutover from v2 preserves identities, hashes and sessions, rolls back failures, and survives restart (0.028833ms) # SKIP
+ℹ tests 4
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 2
+ℹ todo 0
+ℹ duration_ms 458.694375

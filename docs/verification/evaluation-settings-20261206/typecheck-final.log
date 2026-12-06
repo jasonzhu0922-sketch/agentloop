@@ -1,0 +1,14 @@
+npm warn Unknown builtin config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> agentloop-multi-runtime@0.1.9 typecheck
+> tsc -p tsconfig.json
+
+tests/user-management.test.ts(197,95): error TS2339: Property 'checked' does not exist on type 'Element'.
+tests/user-management.test.ts(197,193): error TS2339: Property 'checked' does not exist on type 'Element'.
+npm error Lifecycle script `typecheck` failed with error:
+npm error code 1
+npm error path /Users/zhujun/coding/agentloop/apps/agentloop-multi-runtime
+npm error workspace agentloop-multi-runtime@0.1.9
+npm error location /Users/zhujun/coding/agentloop/apps/agentloop-multi-runtime
+npm error command failed
+npm error command sh -c tsc -p tsconfig.json

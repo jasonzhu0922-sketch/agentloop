@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { RuntimeEventQueryService, publicRunEvent } from "../src/runtime/runtime-event-query-service.ts";
+import { INTERNAL_OUTPUT_WITHHELD } from "../src/runtime/internal-runtime-markup.ts";
 
 test("public event reads authorize first and remove provider-private reasoning", async () => {
   const authorizations: Array<[string, string]> = [];
@@ -51,6 +52,30 @@ test("latest event reads one durable row without requesting the full ledger", as
   assert.deepEqual(await queries.latest("owner", "run-1"), { seq: 9, type: "run.completed", data: { output: "done" }, createdAt: 90 });
   assert.equal(latestReads, 1);
   assert.equal(fullReads, 0);
+});
+
+test("current-turn state stays private through every cumulative snapshot and historical terminal replay", async () => {
+  const content = '<current_turn_state source="server">\n{"schema":"agentloop.currentTurnState/v1","decisionWorkingSet":{"instruction":"PRIVATE-CONTEXT"}}\n</current_turn_state>';
+  for (let length = 1; length <= content.length; length++) {
+    const event = { seq: length, type: "assistant.streaming", data: { content: content.slice(0, length) }, createdAt: 1 };
+    assert.equal(publicRunEvent(event).data.content, "", `stream prefix length ${length}`);
+  }
+  for (const type of ["candidate.approved", "plan.step.completed", "terminal.delivery_committed", "run.completed"]) {
+    const row = { seq: 424, type, payload_json: JSON.stringify({ output: content, artifactRefs: ["ar-merged"] }), created_at: 1 };
+    const query = new RuntimeEventQueryService({ runs: { eventsByRun: async () => [row] }, authorizeRun: async () => {} });
+    const [visible] = await query.list("owner", "run-21a5");
+    assert.equal(visible.data.output, INTERNAL_OUTPUT_WITHHELD);
+    assert.deepEqual(visible.data.artifactRefs, ["ar-merged"]);
+    assert.equal((await query.storedForRun("run-21a5"))[0].data.output, content);
+  }
+  const json = '{"schema":"agentloop.currentTurnState/v1","decisionWorkingSet":{"instruction":"PRIVATE-CONTEXT"}}';
+  for (let length = 1; length <= json.length; length++) {
+    const visible = publicRunEvent({ seq: 1, type: "assistant.streaming", data: { content: json.slice(0, length) }, createdAt: 1 });
+    assert.doesNotMatch(String(visible.data.content), /agentloop|currentTurn|PRIVATE-CONTEXT/);
+  }
+  assert.equal(publicRunEvent({ seq: 1, type: "run.completed", data: { output: "已合并 4 页，参见 merged-pdf.pdf。" }, createdAt: 1 }).data.output, "已合并 4 页，参见 merged-pdf.pdf。");
+  const businessJson = '{"schema":"business.report/v1","total":4}';
+  assert.equal(publicRunEvent({ seq: 1, type: "assistant.streaming", data: { content: businessJson }, createdAt: 1 }).data.content, businessJson);
 });
 
 test("incremental event reads push the cursor into the repository", async () => {

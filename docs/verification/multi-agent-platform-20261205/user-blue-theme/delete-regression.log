@@ -1,0 +1,9 @@
+✔ history delete button removes a terminal conversation through real Router persistence and preserves active work (800.780458ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1126.076708

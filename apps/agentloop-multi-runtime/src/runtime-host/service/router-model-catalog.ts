@@ -1,0 +1,102 @@
+import { LlmProviderRegistry, type ModelAdapter, type ModelInvocation, type ModelRetryReporter, type RuntimePersistence } from "@zhujun/agentloop";
+import type { HostModelConfiguration } from "../../shared/model-catalog-contracts.ts";
+
+/** A run retains its first catalog revision; provider keys are re-resolved on every invocation for rotation. */
+export class RouterModelCatalog {
+  private current?: HostModelConfiguration;
+  private readonly registries = new Map<string, LlmProviderRegistry>();
+  private readonly environments = new Map<number, Record<string, string>>();
+  private readonly pinned = new Map<string, number>();
+  private readonly configurations = new Map<number, HostModelConfiguration>();
+  private readonly pinning = new Map<string, Promise<number>>();
+  private readonly options: {
+    routerUrl: string; runtimeId: string; token: string; binding?: unknown; revision?: number;
+    state: RuntimePersistence;
+    fetchImpl?: typeof fetch;
+  };
+  constructor(options: RouterModelCatalog["options"]) { this.options = options; }
+  configurationForValidation() { return this.current?.configuration; }
+  defaultModelKey() { return this.current?.configuration.defaultModelKey; }
+  async refresh() {
+    this.current = await this.fetch(this.options.revision);
+    this.configurations.set(this.current.revision, this.current);
+    for (const observation of await this.options.state.records.find("runtime_observations", { scope: "platform.run-model-catalog/v1" })) {
+      const revision = JSON.parse(observation.payload_json).revision;
+      this.pinned.set(observation.id, revision);
+      if (!this.configurations.has(revision)) this.configurations.set(revision, await this.fetch(revision));
+    }
+    return this.registry(this.current);
+  }
+  private registry(value: HostModelConfiguration) {
+    // Keep the registry across credential rotation to preserve native Responses continuation state.
+    const key = String(value.revision);
+    const environment = this.environments.get(value.revision) ?? {};
+    for (const key of Object.keys(environment)) delete environment[key];
+    Object.assign(environment, value.credentials); this.environments.set(value.revision, environment);
+    let registry = this.registries.get(key);
+    if (!registry) { registry = LlmProviderRegistry.fromConfigObject(value.configuration, environment); this.registries.set(key, registry); }
+    return registry;
+  }
+  create(modelKey: string, retry?: ModelRetryReporter): ModelAdapter {
+    if (!this.current) throw new Error("model_catalog_not_loaded");
+    const source = Object.hasOwn(this.current.configuration.models, modelKey) ? this.current
+      : [...this.configurations.values()].find(value => Object.hasOwn(value.configuration.models, modelKey));
+    if (!source) throw new Error("model_not_in_retained_catalog");
+    const initial = this.registry(source).create(modelKey, retry);
+    const adapter = (invocation: ModelInvocation) => {
+      const revision = this.pinned.get(invocation.runId) ?? source.revision;
+      const configuration = this.configurations.get(revision);
+      if (!configuration) throw new Error("pinned_model_configuration_unavailable");
+      return this.registry(configuration).create(modelKey, retry);
+    };
+    const resolve = async (invocation: ModelInvocation) => {
+      const runId = invocation.runId;
+      let revision = this.pinned.get(runId) ?? source.revision;
+      if (runId) {
+        let pending = this.pinning.get(runId);
+        if (!pending) {
+          pending = (async () => {
+            const scope = "platform.run-model-catalog/v1";
+            const prior = (await this.options.state.records.find("runtime_observations", { scope, id: runId }))[0];
+            if (prior) return JSON.parse(prior.payload_json).revision as number;
+            await this.options.state.records.insert("runtime_observations", { scope, id: runId, category: "config", created_at: Date.now(), payload_json: JSON.stringify({ revision }) });
+            return revision;
+          })();
+          this.pinning.set(runId, pending);
+        }
+        revision = await pending; this.pinned.set(runId, revision);
+      }
+      const current = await this.fetch(revision);
+      this.configurations.set(revision, current);
+      return this.registry(current).create(modelKey, retry);
+    };
+    return {
+      limits: initial.limits,
+      completedExchangePolicy: initial.completedExchangePolicy,
+      reasoningHistoryPolicy: initial.reasoningHistoryPolicy,
+      reasoningVisibility: initial.reasoningVisibility,
+      completeTimeoutMs: initial.completeTimeoutMs,
+      operationTimeoutMs: initial.operationTimeoutMs,
+      estimateInputTokens: invocation => adapter(invocation).estimateInputTokens?.(invocation),
+      requestLogContext: (invocation, stream) => adapter(invocation).requestLogContext?.(invocation, stream),
+      complete: async (invocation, signal) => (await resolve(invocation)).complete(invocation, signal),
+      ...(initial.streamComplete ? { streamComplete: async (invocation, emit, signal) => {
+        const model = await resolve(invocation);
+        if (!model.streamComplete) throw new Error("pinned_model_streaming_unavailable");
+        return model.streamComplete(invocation, emit, signal);
+      } } : {}),
+    };
+  }
+  private async fetch(revision?: number): Promise<HostModelConfiguration> {
+    const response = await (this.options.fetchImpl ?? fetch)(new URL("/v1/internal/model-configuration", this.options.routerUrl), {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000),
+      headers: { authorization: `Bearer ${this.options.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ runtimeId: this.options.runtimeId, ...(revision ? { revision } : {}), ...(this.options.binding ? { binding: this.options.binding } : {}) }),
+    });
+    if (!response.ok) throw new Error(`router_model_configuration_denied:${response.status}`);
+    const text = await response.text(); if (text.length > 1_048_576) throw new Error("router_model_configuration_oversize");
+    const value = JSON.parse(text) as HostModelConfiguration;
+    if (value.schema !== "agentloop.hostModelConfiguration/v1" || !Number.isSafeInteger(value.revision) || revision !== undefined && value.revision !== revision) throw new Error("router_model_configuration_invalid");
+    return value;
+  }
+}
