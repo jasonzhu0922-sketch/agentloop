@@ -1,3 +1,6 @@
+import { RouterIntegrations, loadHostIntegrationTools } from "./service/router-integrations.ts";
+import { loadRouterRunSettings, runtimeOptionsFromSettings } from "./service/router-run-settings.ts";
+import { assertRunSettingsPlacement } from "../shared/run-settings-contracts.ts";
 import { modelPolicyFingerprint } from "../platform/release-policy.ts";
 import { executionScope } from "../platform/contracts.ts";
 import { createAgentRuntime } from "../platform/runtime-factory.ts";
@@ -5,7 +8,7 @@ import { loadAgentHostConfig } from "../platform/deployment-config.ts";
 import { stat, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { assertPromptLayout, colorizeTerminalLogLabel, colorizeTerminalLogLine, createStepExecutionStrategyProfile, createWebTools, DEFAULT_MAX_PLANNING_TURNS, DEFAULT_MAX_STEPS, LlmProviderRegistry, loadOptionalMcpToolsFromConfigFile, MAX_SUPPORTED_PLANNING_TURNS, MAX_SUPPORTED_STEP_TURNS, AppDatabase, openRuntimeState, type RuntimeStateConfig } from "@zhujun/agentloop";
+import { assertPromptLayout, colorizeTerminalLogLabel, colorizeTerminalLogLine, createStepExecutionStrategyProfile, DEFAULT_MAX_PLANNING_TURNS, DEFAULT_MAX_STEPS, LlmProviderRegistry, MAX_SUPPORTED_PLANNING_TURNS, MAX_SUPPORTED_STEP_TURNS, AppDatabase, openRuntimeState, type RuntimeStateConfig } from "@zhujun/agentloop";
 import { bundledSkillDirectories } from "@zhujun/agentloop-skills";
 import { loadPracticeProfileConfig, loadSkillDirectoriesConfig, loadStepExecutionStrategyProfileConfig, mergeSkillDirectories, webToolsOptionsFromEnvironment } from "../shared/config.ts";
 import { createRuntimeHostHttpServer } from "./api/runtime-host-api.ts";
@@ -18,6 +21,7 @@ import {
   requiredRuntimePythonModules,
 } from "./service/runtime-command-preflight.ts";
 import { loadOptionalPlanTemplateObserver } from "./plan-template-observer.ts";
+import { RouterSkillCatalog } from "./service/router-skill-catalog.ts";
 import { RouterModelCatalog } from "./service/router-model-catalog.ts";
 
 const appRoot = fileURLToPath(new URL("../..", import.meta.url));
@@ -53,8 +57,19 @@ const stepMaxTurns = boundedPositiveInteger(
   MAX_SUPPORTED_STEP_TURNS,
   "STEP_MAX_TURNS",
 );
-const assessmentMode = configuredAssessmentMode(process.env.AGENTLOOP_STEP_ASSESSMENT_MODE);
+const platformRunSettings = await loadRouterRunSettings({ routerUrl, runtimeId, token: runtimeDispatchToken,
+  ...(agentHostConfig ? { binding: { ...executionScope(agentHostConfig.deployment), runtimeId, protocolVersion: 2 } } : {}),
+});
+if (!platformRunSettings) process.stderr.write(`${runtimeId}: Router does not support runtime settings; using deployment policy.\n`);
+const deploymentAssessmentMode = configuredAssessmentMode(process.env.AGENTLOOP_STEP_ASSESSMENT_MODE);
 if (process.env.AGENTLOOP_PROMPT_LAYOUT !== undefined) assertPromptLayout(process.env.AGENTLOOP_PROMPT_LAYOUT);
+const { assessmentMode, promptLayout } = runtimeOptionsFromSettings(platformRunSettings, {
+  ...(deploymentAssessmentMode === undefined ? {} : { assessmentMode: deploymentAssessmentMode }),
+  ...(process.env.AGENTLOOP_PROMPT_LAYOUT === undefined ? {} : { promptLayout: process.env.AGENTLOOP_PROMPT_LAYOUT as "legacy" | "stable-prefix-v1" | "history-prefix-v1" }),
+});
+const activeRunSettings = { revision: platformRunSettings?.saved ? platformRunSettings.revision : 0,
+  assessmentMode: assessmentMode ?? "auto_approve", ...(promptLayout === undefined ? {} : { promptLayout: promptLayout as "legacy" | "stable-prefix-v1" | "history-prefix-v1" }) };
+if (promptLayout !== undefined) assertPromptLayout(promptLayout);
 const heartbeatIntervalMs = positiveInteger(process.env.HEARTBEAT_INTERVAL_MS, 5_000);
 const logColorOptions = terminalLogColorOptions();
 const runtimeLogLabel = colorizeTerminalLogLabel(`[${runtimeId}]`, runtimeId, logColorOptions);
@@ -77,7 +92,7 @@ const stepExecutionStrategy = createStepExecutionStrategyProfile(
 // Web research is a generic Host capability. Source-provider Skills consume it
 // through their declared workflow, rather than an incidental shell command or
 // a Router-specific integration.
-const integrationTools = process.env.WEB_SEARCH_DISABLED === "1" ? [] : createWebTools(webToolsOptionsFromEnvironment(process.env));
+
 const backend = process.env.AGENTLOOP_RUNTIME_STATE_BACKEND ?? "redis";
 if (backend !== "sqlite" && backend !== "redis") throw new TypeError("AGENTLOOP_RUNTIME_STATE_BACKEND must be sqlite or redis");
 const stateConfig: RuntimeStateConfig = backend === "sqlite" ? { backend, filename: databasePath } : {
@@ -102,10 +117,16 @@ if (agentHostConfig && !centralModels) {
   if (!prior) await runtimeState.records.insert("runtime_observations", { scope, id, category: "config", created_at: Date.now(), payload_json: JSON.stringify({ fingerprint: policyFingerprint }) });
 }
 let providers = initialCentralProviders ?? await LlmProviderRegistry.fromConfigFile(providerConfigPath);
+if (platformRunSettings?.saved) assertRunSettingsPlacement(platformRunSettings, initialCentralProviders
+  ? (await centralModels!.configurationForValidation()) : JSON.parse(await readFile(providerConfigPath, "utf8")));
 let providerConfigMtimeMs = centralModels ? 0 : (await stat(providerConfigPath)).mtimeMs;
-// MCP connections are Host-owned deployment integrations. The Router selects a
-// Host but never receives MCP credentials or materializes its tool catalog.
-const mcpIntegration = await loadOptionalMcpToolsFromConfigFile(mcpServersConfigPath);
+// The Router owns registration/credentials; only the bound Host materializes MCP tools.
+const integrationClient = new RouterIntegrations({ routerUrl, runtimeId, token: runtimeDispatchToken,
+  ...(agentHostConfig ? { binding: { ...executionScope(agentHostConfig.deployment), runtimeId, protocolVersion: 2 } } : {}) });
+const hostIntegrations = await loadHostIntegrationTools({ client: integrationClient, mcpConfigPath: mcpServersConfigPath,
+  webDisabled: process.env.WEB_SEARCH_DISABLED === "1", webOptions: webToolsOptionsFromEnvironment(process.env),
+  warn: message => process.stderr.write(`${runtimeId}: ${message}\n`) });
+const mcpIntegration = hostIntegrations.mcp;
 const planTemplateObserver = await loadOptionalPlanTemplateObserver({
   appRoot,
   enabled: process.env.PLAN_TEMPLATE_ENABLED,
@@ -121,15 +142,16 @@ const runtime = await createAgentRuntime({ runtimeId, state: runtimeState, catal
   runOptions: {
     enableGoalEvaluationContract: process.env.AGENTLOOP_GOAL_EVALUATION_CONTRACT_ENABLED === "true",
     ...(assessmentMode === undefined ? {} : { assessmentMode }),
-    ...(process.env.AGENTLOOP_PROMPT_LAYOUT === undefined ? {} : { promptLayout: process.env.AGENTLOOP_PROMPT_LAYOUT as "legacy" | "stable-prefix-v1" | "history-prefix-v1" }),
+    ...(promptLayout === undefined ? {} : { promptLayout: promptLayout as "legacy" | "stable-prefix-v1" | "history-prefix-v1" }),
     requireExplicitModel: true,
     ...(process.env.AGENT_TIME_ZONE ? { timeZone: process.env.AGENT_TIME_ZONE } : {}),
     modelFactory: (onRetry, modelKey) => { if (!modelKey) throw new Error("model_required"); return centralModels ? centralModels.create(modelKey, onRetry) : providers.create(modelKey, onRetry); },
     maxPlanningTurns: planningMaxTurns, maxSteps: stepMaxTurns, modelKeys: providers.modelKeys(),
-    stepExecutionStrategy, practiceProfileCatalog, tools: [...integrationTools, ...mcpIntegration.tools],
+    stepExecutionStrategy, practiceProfileCatalog,
     ...(planTemplateObserver === undefined ? {} : { planningExtensions: [planTemplateObserver.extension()] }),
     runEventLogSink: line => process.stdout.write(`${runtimeLogLabel} ${colorizeTerminalLogLine(line, logColorOptions)}\n`),
   },
+  platformTools: hostIntegrations.tools,
   maxConcurrentRuns, attachmentToken: agentHostConfig ? runtimeDispatchToken : routerAttachmentToken, attachmentBaseUrl: routerUrl,
   ...(stateConfig.backend === "redis" && historyUrl ? { historyConfig: { url: historyUrl,
     timeoutMs: positiveInteger(process.env.RUNTIME_HISTORY_TIMEOUT_MS, 3000), connectionLimit: positiveInteger(process.env.RUNTIME_HISTORY_CONNECTION_LIMIT, 2),
@@ -146,11 +168,16 @@ const runtime = await createAgentRuntime({ runtimeId, state: runtimeState, catal
   } } : {}),
 });
 const { runs, ledger: dispatchStore, host: runtimeHost, skillSync: skillDirectorySync } = runtime;
+const routerSkills = agentHostConfig ? new RouterSkillCatalog({ routerUrl,
+  binding: { ...executionScope(agentHostConfig.deployment), runtimeId, protocolVersion: 2 }, skills: runtime.skillCatalog, token: runtimeDispatchToken,
+  warn: message => process.stderr.write(`${runtimeLogLabel} ${message}\n`),
+}) : undefined;
 async function refreshProviderConfiguration(): Promise<LlmProviderRegistry> {
-  if (centralModels) { providers = await centralModels.refresh(); runs.setModelKeys(providers.modelKeys()); return providers; }
+  if (centralModels) { providers = await centralModels.refresh(); if (promptLayout) assertRunSettingsPlacement({ assessmentMode: assessmentMode ?? "auto_approve", promptLayout }, centralModels.configurationForValidation()); runs.setModelKeys(providers.modelKeys()); return providers; }
   const currentMtimeMs = (await stat(providerConfigPath)).mtimeMs;
   if (currentMtimeMs === providerConfigMtimeMs) return providers;
   if (agentHostConfig && modelPolicyFingerprint(JSON.parse(await readFile(providerConfigPath, "utf8"))) !== policyFingerprint) throw new Error("immutable_release_model_policy_changed");
+  if (promptLayout) assertRunSettingsPlacement({ assessmentMode: assessmentMode ?? "auto_approve", promptLayout }, JSON.parse(await readFile(providerConfigPath, "utf8")));
   const next = await LlmProviderRegistry.fromConfigFile(providerConfigPath);
   providers = next;
   providerConfigMtimeMs = currentMtimeMs;
@@ -164,6 +191,7 @@ const reconcileOwnedRuns = async (): Promise<void> => {
 await reconcileOwnedRuns();
 const server = createRuntimeHostHttpServer(runtimeHost, {
   dispatchToken: runtimeDispatchToken,
+  integrationProbe: { runtimeId, ...(agentHostConfig ? { binding: { ...executionScope(agentHostConfig.deployment), runtimeId, protocolVersion: 2 } } : {}) },
   refresh: async () => { await refreshProviderConfiguration(); },
   providers: async () => { await refreshProviderConfiguration(); return centralModels ?? providers; },
   models: async () => (await refreshProviderConfiguration()).modelCatalog().map(({ key, displayName }) => ({ key, displayName, ...(centralModels ? { isDefault: key === centralModels.defaultModelKey() } : {}), supportsRuntimePromptLayout: true, supportedPromptLayouts: ["legacy", "stable-prefix-v1", "history-prefix-v1"] as const })),
@@ -259,6 +287,7 @@ async function activeRunCount(): Promise<number> {
 
 async function sendHeartbeat(status: "ready" | "draining" = "ready"): Promise<void> {
   try {
+    await routerSkills?.synchronize();
     const response = await fetch(new URL(`/v1/internal/runtimes/${encodeURIComponent(runtimeId)}/heartbeat`, `${routerUrl.replace(/\/$/, "")}/`), {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${runtimeDispatchToken}` },
@@ -266,6 +295,7 @@ async function sendHeartbeat(status: "ready" | "draining" = "ready"): Promise<vo
         status,
         ...(agentHostConfig ? { binding: { ...executionScope(agentHostConfig.deployment), runtimeId, protocolVersion: 2 } } : {}),
         activeRunCount: await activeRunCount(),
+        runSettings: activeRunSettings,
         queuedRunCount: 0,
         maxConcurrentRuns,
       }),

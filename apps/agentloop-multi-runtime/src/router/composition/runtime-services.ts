@@ -1,3 +1,6 @@
+import type { AdminRuntimeNode } from "../admin/ports/operations.ts";
+import type { IntegrationProbePayload, IntegrationProbeResult } from "../../shared/integration-probe-contracts.ts";
+import type { IntegrationSettingsService } from "../settings/integration-settings-service.ts";
 import { canonicalJson, executionScope, PlatformError, type AgentDeployment } from "../../platform/contracts.ts";
 import type { AgentRegistry } from "../../platform/registry.ts";
 import type { RuntimeDispatchEnvelope } from "../../shared/contracts.ts";
@@ -20,6 +23,8 @@ export function createRuntimeServices(input: {
   authorizeSubject?: (subject: { tenantId: string; userId: string }) => Promise<void>;
   models?: Pick<ModelCatalogService, "forHost">;
   legacyRuntimeIds?: readonly string[];
+  integrations?: IntegrationSettingsService;
+  runSettings?: { snapshot(): Promise<unknown> };
 }) {
   const { deployments, environment, legacyGeneral, dispatchToken, attachmentToken, store, registry } = input;
   function authenticate(runtimeId: string, authorization: string | undefined) {
@@ -51,7 +56,33 @@ export function createRuntimeServices(input: {
     return new HttpRuntimeControl(endpoint, `Bearer ${token}`, binding);
   }
 
-  const api: Pick<RouterHttpOptions, "modelConfiguration" | "authorizeRuntime" | "authorizeRuntimeDispatch" | "moduleAccess" | "authorizeRuntimeAttachment"> = {
+  const api: Pick<RouterHttpOptions, "registerRuntimeSkills" | "integrationConfiguration" | "runSettingsConfiguration" | "modelConfiguration" | "authorizeRuntime" | "authorizeRuntimeDispatch" | "moduleAccess" | "authorizeRuntimeAttachment"> = {
+    async registerRuntimeSkills(body, authorization) {
+      const value = body as { runtimeId?: string; binding?: unknown; skills?: unknown };
+      if (!value || typeof value.runtimeId !== "string" || Object.keys(value).some(key => !["runtimeId", "binding", "skills"].includes(key))) throw new PlatformError("invalid_skill_catalog_request", 400);
+      const deployment = authenticate(value.runtimeId, authorization);
+      if (!deployment || canonicalJson({ ...executionScope(deployment), runtimeId: deployment.runtimeId, protocolVersion: 2 }) !== canonicalJson(value.binding)) throw new PlatformError("deployment_binding_denied", 403);
+      await registry.registerRuntimeSkills({ ...executionScope(deployment), runtimeId: deployment.runtimeId, protocolVersion: 2 }, value.skills);
+      return { updated: true };
+    },
+    async integrationConfiguration(body, authorization) {
+      const value = body as { runtimeId: string; binding?: unknown; accessOnly?: boolean };
+      if (!value || typeof value.runtimeId !== "string" || Object.keys(value).some(key => !["runtimeId", "binding", "accessOnly"].includes(key)) || value.accessOnly !== undefined && typeof value.accessOnly !== "boolean") throw new PlatformError("invalid_integration_request", 400);
+      const deployment = authenticate(value.runtimeId, authorization);
+      if (deployment ? canonicalJson({ ...executionScope(deployment), runtimeId: deployment.runtimeId, protocolVersion: 2 }) !== canonicalJson(value.binding)
+        : !input.legacyRuntimeIds?.includes(value.runtimeId)) throw new PlatformError("deployment_binding_denied", 403);
+      if (!input.integrations) throw new PlatformError("integrations_not_configured", 503);
+      return input.integrations.forHost(deployment?.agentId ?? "general-agent", value.accessOnly);
+    },
+    async runSettingsConfiguration(body, authorization) {
+      const value = body as { runtimeId: string; binding?: unknown };
+      if (!value || typeof value.runtimeId !== "string" || Object.keys(value).some(key => !["runtimeId", "binding"].includes(key))) throw new PlatformError("invalid_run_settings_request", 400);
+      const deployment = authenticate(value.runtimeId, authorization);
+      if (deployment ? canonicalJson({ ...executionScope(deployment), runtimeId: deployment.runtimeId, protocolVersion: 2 }) !== canonicalJson(value.binding)
+        : !input.legacyRuntimeIds?.includes(value.runtimeId)) throw new PlatformError("deployment_binding_denied", 403);
+      if (!input.runSettings) throw new PlatformError("run_settings_not_configured", 503);
+      return input.runSettings.snapshot();
+    },
     async modelConfiguration(body, authorization) {
       const value = body as { runtimeId?: string; revision?: number; binding?: unknown };
       if (!value || typeof value.runtimeId !== "string" || Object.keys(value).some(k => !["runtimeId", "revision", "binding"].includes(k)) || value.revision !== undefined && (!Number.isSafeInteger(value.revision) || value.revision < 1)) throw new PlatformError("invalid_model_configuration_request", 400);
@@ -88,5 +119,20 @@ export function createRuntimeServices(input: {
       await store.authorizeAttachment(envelope.assignmentId, id);
     },
   };
-  return { endpoint, api };
+  async function probeIntegration(node: AdminRuntimeNode, payload: IntegrationProbePayload): Promise<IntegrationProbeResult> {
+    const deployment = deployments.find(deployment => deployment.runtimeId === node.id);
+    if (!deployment && (!legacyGeneral || !input.legacyRuntimeIds?.includes(node.id))) throw new PlatformError("runtime_identity_denied", 403);
+    const token = deployment ? environment[deployment.serviceTokenEnv] : dispatchToken;
+    if (!token || token.length < 16) throw new PlatformError("service_identity_unavailable", 503);
+    const response = await fetch(new URL("/v1/integration-probes", deployment?.endpoint ?? node.endpoint), {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(35000),
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ ...(deployment ? { binding: { ...executionScope(deployment), runtimeId: deployment.runtimeId, protocolVersion: 2 } } : {}), probe: payload }),
+    });
+    if (response.status === 404) throw new Error("Runtime Host 尚未支持连接测试，请升级该实例。");
+    if (!response.ok) throw new Error(`Runtime Host 测试请求失败：HTTP ${response.status}`);
+    const text = await response.text(); if (text.length > 64000) throw new Error("integration_probe_response_oversize");
+    return JSON.parse(text) as IntegrationProbeResult;
+  }
+  return { endpoint, api, probeIntegration };
 }

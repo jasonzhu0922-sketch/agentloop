@@ -1,5 +1,7 @@
 import { proposeTemporalScopeRevision, temporalReassessmentStepIds } from "./canonical-run-state.ts";
 import { assertPromptLayout, withPromptLayout } from "./prompt-configuration.ts";
+import { INTERNAL_INFORMATION_POLICY } from "./internal-information-policy.ts";
+import { publicDeliveryText } from "./internal-runtime-markup.ts";
 import { estimateModelInputTokens } from "./model-input-budget.ts";
 import { observationHash } from "./observation-identity.ts";
 import { resolverRepairMessages } from "./resolver-repair.ts";
@@ -1435,7 +1437,7 @@ export class RunService {
     const pending = row.status === "running" ? await new AssessmentCheckpoints(this.database).pending(row.id) : undefined;
     return pending === undefined ? run : { ...run, assessment: {
       status: "incomplete", label: "评估未完成", checkpointId: pending.id, stepId: pending.checkpoint.stepId,
-      candidateOutput: pending.checkpoint.candidate.output, feedback: pending.checkpoint.feedback, retryable: true,
+      candidateOutput: publicDeliveryText(pending.checkpoint.candidate.output), feedback: pending.checkpoint.feedback, retryable: true,
       retrying: pending.retrying,
     } };
   }
@@ -10787,6 +10789,7 @@ function strongerConversationEvidenceDemand(
 
 function conversationTurnResolverPrompt(repairFeedback: string | undefined): string {
   return [
+      INTERNAL_INFORMATION_POLICY,
       "Resolve the latest user turn against the full conversation transcript and canonical prior-Run metadata.",
       "Classify task relation semantically before selecting historical inputs. A self-contained new request is new_goal with inputMode=none unless the user asks to consume or refresh prior work; similar subjects, result-related words, and the presence or absence of historical Results do not establish that dependency. Mentioning the current task's future result does not require an existing published Result. Never replace an actionable new goal with a historical-target clarification solely because no prior Outcome is available.",
       USER_DELIVERY_SCOPE_INSTRUCTION,
@@ -11518,7 +11521,7 @@ function toRunRecord(row: RunRow, sources: readonly UploadedSourceSummary[] = []
     ...(row.model_key === null ? {} : { modelKey: row.model_key }),
     status: row.status,
     input: row.input,
-    ...(row.output === null ? {} : { output: row.output }),
+    ...(row.output === null ? {} : { output: publicDeliveryText(row.output) }),
     ...(row.error_code === null ? {} : { errorCode: row.error_code }),
     createdAt: row.created_at,
     ...(row.finished_at === null ? {} : { finishedAt: row.finished_at }),

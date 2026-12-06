@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, mkdir, writeFile, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { AppDatabase, runtimePersistence, type ModelAdapter, type ModelInvocation } from "@zhujun/agentloop";
+import { AppDatabase, runtimePersistence, removeSkillPackage, type ModelAdapter, type ModelInvocation } from "@zhujun/agentloop";
 import { createAgentRuntime } from "../src/platform/runtime-factory.ts";
 import type { AgentModule } from "../src/platform/agent-module.ts";
 
@@ -38,4 +38,43 @@ test("public factory assembles a third module on the real Kernel, isolates tenan
     assert.equal(await runtime.canRetire(), true);
     runtime.drain(); await assert.rejects(runtime.host.dispatch(envelope("tenant-a", "c")), /runtime_draining/);
   } finally { await runtime.close(); await db.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+
+test("Agent creation unites Host kernel Skills and module Skills and derives the authorization inventory from actual loading", async () => {
+  const root = await mkdtemp(join(tmpdir(), "agent-catalog-runtime-"));
+  const db = new AppDatabase(":memory:");
+  const packageRoot = join(root, "packages");
+  const writeSkill = async (parent: string, name: string) => {
+    await mkdir(join(root, parent, name), { recursive: true });
+    await writeFile(join(root, parent, name, "SKILL.md"), `---\nname: ${name}\ndescription: Synthetic ${name} capability\n---\nPrivate instructions never included in the public inventory.\n`);
+    return join(root, parent, name);
+  };
+  const core = await writeSkill("kernel", "core-skill"), business = await writeSkill("business", "business-skill"), explicit = await writeSkill("explicit", "explicit-skill");
+  const binding = { agentId: "third-module", releaseId: "r1", runtimeId: "catalog-host", storageDomainId: "private", protocolVersion: 2 as const };
+  const module: AgentModule = {
+    manifest: { schema: "agentloop.agentManifest/v1", agentId: "third-module", displayName: "Synthetic", description: "Synthetic", capabilities: [] },
+    prepare: () => ({ skillOptions: { skillDirectories: [join(root, "business"), join(root, "kernel")], skillPackageRoots: [explicit] } }),
+  };
+  let runtime: Awaited<ReturnType<typeof createAgentRuntime>> | undefined;
+  try {
+    runtime = await createAgentRuntime({ runtimeId: binding.runtimeId, state: runtimePersistence(db), catalogue: db, namespace: "fixture", workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"),
+      // Host contributes kernel Skills; the module must extend this set without overwriting it.
+      skillOptions: { skillDirectories: [join(root, "kernel")], packageStoreRoot: packageRoot },
+      runOptions: { modelFactory: () => model, modelKeys: ["fixture"], requireExplicitModel: true, promptLayout: "stable-prefix-v1" },
+      maxConcurrentRuns: 1, attachmentToken: "fixture-unused", module,
+      deployment: { ...binding, endpoint: "http://fixture", serviceTokenEnv: "FIXTURE_TOKEN", modelKeys: ["fixture"], capabilities: [] },
+      release: { schema: "agentloop.agentRelease/v1", agentId: binding.agentId, releaseId: "r1", module: { specifier: "synthetic", sha256: "1".repeat(64) }, kernel: "fixture", skills: "fixture", python: "none", executionConfig: "fixture", modelKeys: ["fixture"] },
+      authorize: async () => {}, resourceImporter: () => ({ importForRun: async () => [] }),
+    });
+    assert.deepEqual(runtime.skillCatalog.map(skill => skill.name), ["business-skill", "core-skill", "explicit-skill"]);
+    assert.deepEqual(runtime.skillCatalog.map(skill => skill.name), runtime.skills.discovered().map(skill => skill.name).sort());
+    assert.ok(!JSON.stringify(runtime.skillCatalog).includes(root));
+    assert.ok(!JSON.stringify(runtime.skillCatalog).includes("Private instructions"));
+    assert.deepEqual(runtime.skillSync.diagnostics, []);
+  } finally {
+    await runtime?.close(); await db.close();
+    for (const name of await readdir(join(packageRoot, "discovered")).catch(() => [])) await removeSkillPackage(join(packageRoot, "discovered", name));
+    await rm(root, { recursive: true, force: true });
+  }
 });

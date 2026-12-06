@@ -37,6 +37,8 @@ spec:
               value: "8788"
             - name: RUNTIME_CONFIG_PATH
               value: /etc/agentloop/runtimes.json
+            - name: PLATFORM_INTEGRATION_KEY_PATH
+              value: /run/agentloop-private/integrations.key
             - name: ATTACHMENT_ROOT
               value: /var/lib/agentloop/attachments
             - name: ATTACHMENT_BASE_URL
@@ -56,6 +58,9 @@ spec:
               valueFrom:
                 secretKeyRef: { name: agentloop-runtime-auth, key: attachment-token }
           volumeMounts:
+            - name: integration-key
+              mountPath: /run/agentloop-private
+              readOnly: true
             - name: runtime-config
               mountPath: /etc/agentloop
               readOnly: true
@@ -66,6 +71,12 @@ spec:
           livenessProbe:
             httpGet: { path: /healthz, port: http }
       volumes:
+        # Provision one shared 32-byte encryption key for every Router replica.
+        - name: integration-key
+          secret:
+            secretName: agentloop-integration-key
+            defaultMode: 0600
+            items: [{ key: integrations.key, path: integrations.key }]
         - name: runtime-config
           configMap: { name: agentloop-runtime-config }
         - name: attachments

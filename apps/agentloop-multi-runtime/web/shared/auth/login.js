@@ -5,6 +5,7 @@ const $ = (id) => document.getElementById(id);
 const registering = location.pathname === "/register";
 
 configureMode(registering);
+if (!registering && new URLSearchParams(location.search).get('password') === 'changed') $('auth-subtitle').textContent = '密码已修改，请使用新密码登录。';
 $("auth-form").addEventListener("submit", (event) => { event.preventDefault(); void authenticate(); });
 
 function configureMode(isRegistering) {

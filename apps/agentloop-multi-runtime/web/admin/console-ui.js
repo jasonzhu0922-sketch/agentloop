@@ -25,7 +25,7 @@ export const statusBadge = status => ({ ready: badge("就绪", "green"), drainin
 export const dateTime = value => value ? new Date(Number(value)).toLocaleString("zh-CN", { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—";
 export function empty(title, description, glyph = "box", action = "") { return `<div class="empty-state">${icon(glyph)}<h3>${escape(title)}</h3><p>${escape(description)}</p>${action}</div>`; }
 export const mono = value => `<span class="mono">${escape(value || "—")}</span>`;
-export const actionNames = { "release.activate": "激活 Release", "agent.disable": "禁用 Agent", "grant.update": "更新访问授权", "runtime.state": "更新实例状态", "runtime.state.update": "更新实例状态", "user.create": "创建账号", "user.profile.update": "修改用户资料", "user.disable": "停用账号", "user.enable": "恢复账号", "user.sessions.revoke": "撤销全部会话", "user.password.reset": "重置密码" };
+export const actionNames = { "user.agents.update": "更新用户 Agent 授权", "agent.settings.update": "更新 Agent 配置", "runtime.settings.update": "更新运行设置", "release.activate": "激活 Release", "agent.disable": "禁用 Agent", "grant.update": "更新访问授权", "runtime.state": "更新实例状态", "runtime.state.update": "更新实例状态", "user.create": "创建账号", "user.profile.update": "修改用户资料", "user.disable": "停用账号", "user.enable": "恢复账号", "user.sessions.revoke": "撤销全部会话", "user.password.reset": "重置密码" };
 export const actionName = action => actionNames[action] || action;
 export function normalizeAudit(snapshot, accountAudit = []) {
   return [...snapshot.audit.map((row, index) => ({ id: row.id || `${row.at}:${row.action}:${row.actor}:${index}`, at: row.at, action: row.action, actor: row.actor, target: row.agentId || row.detail?.runtimeId || "平台", detail: row.detail, source: "平台控制" })),

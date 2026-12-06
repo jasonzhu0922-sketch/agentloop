@@ -57,6 +57,12 @@
 - 后台运行容量从 `ControlPlaneStore.adminOperations()` 投影，与调度使用同一进程心跳；过期心跳显示离线，未知容量不伪造为零。账号统计与状态筛选由统一账号服务提供。
 - `web/user/ui/agent-picker.js` 仅接收后端授权目录，不知道业务工具或 Release。单助手显示安静的工作区标识，多助手提供搜索选择面板和移动入口；切换保留各助手草稿、会话与产物归属。空授权禁用提交，不提供客户端绕过。
 
+## 用户个人设置
+
+左下角用户名按钮打开 `web/user/ui/user-settings.js` 的原生 dialog；样式归属 `web/user/styles/user-settings.css`。窗口与当前会话、Run 控制独立；账号资料、密码和个人偏好共用外壳。修改显示用户名走 Router `/v1/auth/profile` → RemoteIdentityService → account-service，服务端只更新当前认证主体的 profile，不允许浏览器提供目标用户、租户或权限；原登录邮箱与账号 ID 保持不变。密码保留原自助修改接口与重新登录语义；旧 `/change-password` 地址继续可用。
+
+当前可用偏好为浏览器主题，保存失败明确提示。个人回复偏好、记忆、Connector 和本地模型归属后续本地代理。窗口未实现代理连接或凭据同步，不收集个人 Connector 凭据；126 仅标注已有只读模块、等待代理接入，飞书/WPS 标注待接入，本地模型标注规划中。云端个人记忆开关不可用，不能将此界面视为这些执行能力已完成。
+
 ## 模型配置的权威与版本
 
 `PLATFORM_MODEL_CATALOG_ENABLED=1` 后，平台 SQL 的不可变模型目录版本是模型配置来源。Router 初次从部署文件导入，后续文件修改不覆盖 SQL。页面沿用 Data Agent 的模型列表/表单交互，字段定义复用 Kernel 公共模型编辑 schema；没有引入 Data Agent 私有实现或实际配置。
@@ -72,3 +78,24 @@
 不再提供一级 Release 管理导航。运行版本、依赖和切换操作归属 Agent 详情，`console.js` 的 Agent 弹窗使用已有 `releasesTable` 展示原不可变配置；`/admin/releases?agent=...` 保留地址跳转兼容。内部版本和绑定协议不变。
 
 用户品牌使用“玄武 · AgentLoop”与现有绿色小乌龟图像；用户 CSS 语义变量提供默认蓝白、可选清新绿与深色。旧紫色偏好迁移只影响主题键，不清理账号、会话、草稿或历史。
+
+## 评估管理与 Runtime 配置
+
+- `src/router/settings/run-settings-service.ts`：SQL 运行配置、版本冲突与审计；由平台管理员 API 保存。
+- `src/shared/run-settings-contracts.ts`：Router/Host 配置及心跳生效状态协议，不依赖内核实现类型。
+- `src/runtime-host/service/router-run-settings.ts`：Host 启动读取并映射到 RunService 的 assessmentMode/promptLayout；保存不热更新运行实例。
+- `web/admin/console-evaluation.js`：评估管理表单及实例生效状态；模型编辑不拥有布局策略。
+
+
+## 平台 MCP 与联网搜索配置
+
+- `web/admin/console-integrations.js`：MCP 目录、搜索配置和 Agent MCP 勾选；入口 `/admin/mcp`、`/admin/search`。
+- `router/settings/integration-settings-service.ts`：SQL 修订控制、加密配置、凭据脱敏投影、按 Agent 下发以及连接指纹；审计不存凭据。
+- `shared/integration-contracts.ts`：平台输入与 Router–Host 配置协议。
+- `runtime-host/service/router-integrations.ts`：Host 启动读取、内核 MCP/web 工具装配、调用前重新检查当前授权和指纹。
+- `platform/runtime-factory.ts`：独立的可选 `platformTools` 追加到模块工具之后，避免模块的 `runOptions.tools` 覆盖平台集成；原有调用不传该字段时行为保持不变。
+
+配置登记由 Router 负责，MCP 连接、工具发现和实际调用仍由绑定 Host 负责。未保存统一配置时保留部署文件/环境变量读取；旧 Router 404 显式记录部署模式，认证和无效响应不得降级。当前目录加载需重启 Host，调用前检查立即阻止撤权或已变化的旧配置，不宣称旧 Run 内的工具投影被实时重建。
+
+
+连接测试的 Router 编排位于 `router/settings/integration-probe-service.ts`，凭据解析复用配置服务的 `resolveProbe`；Host 在 `runtime-host/service/integration-probe.ts` 使用内核 `probeMcpServer` 和既有 websearch 实现，结果协议及脱敏投影位于 `shared/integration-probe-contracts.ts`。`/v1/platform/admin/integrations/probe` 属于管理员入口，`/v1/integration-probes` 仅供经过服务认证与部署绑定检查的 Router–Host 调用。探测不创建 Run、不持久化草稿、不替换线上工具集合。

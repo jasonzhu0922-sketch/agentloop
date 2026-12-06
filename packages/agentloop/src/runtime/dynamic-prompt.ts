@@ -1,4 +1,5 @@
 import { renderPromptBlocks, type PromptBlock } from "./prompt-sections.ts";
+import { INTERNAL_INFORMATION_POLICY, INTERNAL_INFORMATION_SECTION } from "./internal-information-policy.ts";
 import { practiceGuidanceForPrompt, type PracticeProfileSelection } from "./practice-profiles.ts";
 
 export type DynamicPromptPhase = "planning" | "execution" | "assessment" | "compaction";
@@ -136,6 +137,7 @@ export function buildDynamicSystemPrompt(input: DynamicSystemPromptInput): strin
 
 export function buildDynamicSystemPromptRepresentation(input: DynamicSystemPromptInput) {
   const blocks: PromptBlock[] = [
+    { key: INTERNAL_INFORMATION_SECTION, stability: "stable", content: INTERNAL_INFORMATION_POLICY },
     { key: "system.base", stability: "stable", content: input.baseInstructions.join("\n\n") },
     { key: "system.contract", stability: "stable", content: [
       "<runtime_contract>",

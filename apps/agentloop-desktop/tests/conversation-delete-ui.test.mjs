@@ -4,7 +4,7 @@ import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import { randomUUID } from 'node:crypto';
-import { createSteerDrafts } from '../web/reference/ui/steer-queue.js';
+import { createBrowserSteerDrafts } from '../web/reference/ui/steer-queue.js';
 import { createComposerPreferences } from '../web/composer-preferences.js';
 import { artifactsVisible } from '../web/turn-projection.js';
 
@@ -33,7 +33,7 @@ async function fixture(preferencesStorage = new Map(), running = false, runtimeC
     document: { getElementById: element, createElement(tag) { const node = new Element(); node.tag = tag; return node; }, querySelectorAll: () => [], addEventListener: noop, documentElement: { dataset: {} } },
     window: { confirm: () => confirmed }, crypto: { randomUUID }, btoa: value => Buffer.from(value, 'binary').toString('base64'),
     sessionStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) },
-    createSteerDrafts, createSteerQueueView: () => ({ render: noop, reconcile: noop, add: noop }),
+    createBrowserSteerDrafts, createSteerQueueView: () => ({ render: noop, reconcile: noop, add: noop, dispose: noop }),
     localStorage: { getItem: key => preferencesStorage.get(key), setItem: (key, value) => preferencesStorage.set(key, value) }, createComposerPreferences,
     createArtifactWorkspace: () => ({ render: noop, collapse: noop, activate: noop }),
     createConversationView: () => ({ clear() { clearCount++; }, render: noop, submitting: noop, submitted: noop }),

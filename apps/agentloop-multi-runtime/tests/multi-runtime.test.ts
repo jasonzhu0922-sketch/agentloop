@@ -2147,14 +2147,14 @@ test("Router converts owned attachment IDs and never accepts browser resource re
       requestedModelKey: "model",
       attachmentIds: [attachment.id],
     }, { tenantId: "tenant", userId: "user", email: "test@example.test" }, attachments);
-    assert.equal(dispatched.allowDangerousTools, false, "browser cannot grant dangerous tools");
+    assert.equal(dispatched.allowDangerousTools, true, "cloud tasks enable the normal Agent toolset by default");
     assert.equal((await taskFromRequest({
       conversationId: "conversation-user",
       clientMessageId: "message-1-disabled",
       input: "summarize attachment",
       requestedModelKey: "model",
       allowDangerousTools: false,
-    }, { tenantId: "tenant", userId: "user", email: "test@example.test" }, attachments)).allowDangerousTools, false);
+    }, { tenantId: "tenant", userId: "user", email: "test@example.test" }, attachments)).allowDangerousTools, true, "browser flags do not override server-owned tool policy");
     assert.equal(dispatched.resourceRefs?.[0]?.originalName, "brief.txt");
     assert.equal(dispatched.resourceRefs?.[0]?.byteSize, "hello router attachment".length);
     await assert.rejects(taskFromRequest({

@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="/artifact-markdown.css" />
     <link rel="stylesheet" href="/user/styles/runtime-overrides.css" />
     <link rel="stylesheet" href="/user/styles/agent-workspace.css" />
+    <link rel="stylesheet" href="/user/styles/user-settings.css" />
     <script type="importmap">{"imports":{"marked":"/marked.js"}}</script>
     <link rel="stylesheet" href="/packages/agentloop-conversation-ui/conversation.css" />
   </head>
@@ -23,14 +24,14 @@
         <div id="sessions" class="sessions"></div>
         <div class="sidebar-foot">
           <input id="user-id" type="hidden" /><input id="tenant-id" type="hidden" />
-          <div id="identity-label" class="identity"></div>
+          <button id="user-settings-trigger" class="identity-button" type="button" aria-haspopup="dialog" aria-label="打开个人设置"><span id="identity-avatar" class="identity-avatar" aria-hidden="true">玄</span><span id="identity-label" class="identity"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg></button>
           <div class="foot-actions"><button id="theme-toggle" class="icon-btn theme-toggle" type="button" title="当前主题：蓝白；点击切换到清新绿" aria-label="当前主题：蓝白；点击切换到清新绿">◐</button><button id="auth-logout" class="icon-btn" type="button" title="退出登录">⇥</button></div>
         </div>
       </aside>
       <main class="main">
         <header class="topbar">
           <div class="crumb">会话 / <b id="conversation-title">新对话</b></div>
-          <div class="topbar-right"><span id="runtime-status" class="status-pill"><i class="status-dot"></i> 未配置模型</span></div>
+          <div class="topbar-right"><span id="runtime-status" class="status-pill"><i class="status-dot"></i> 未配置模型</span><button id="user-settings-mobile-trigger" class="user-settings-mobile-trigger identity-avatar" type="button" aria-haspopup="dialog" aria-label="打开个人设置">玄</button></div>
         </header>
         <div id="workspace" class="workspace">
           <section class="conversation">

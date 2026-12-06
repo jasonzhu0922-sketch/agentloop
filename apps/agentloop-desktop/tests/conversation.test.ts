@@ -70,7 +70,8 @@ test('consecutive progress events share one line and stay separated by visible c
   updateTurn(turn, run(), events);
   const html = renderAssistant(turn);
   const progress = [...html.matchAll(/<div class="process-progress">([^<]*)<\/div>/g)].map(match => match[1]);
-  assert.deepEqual(progress, ['正在执行当前步骤', '正在核验当前结果', '正在执行当前步骤']);
+  assert.deepEqual(progress, ['执行计划已确认，准备开始处理', '正在核验当前结果']);
+  assert.doesNotMatch(html, /正在执行当前步骤/);
   assert.ok(html.indexOf(progress[0]!) < html.indexOf('开始检查'));
   assert.ok(html.indexOf('开始检查') < html.indexOf(progress[1]!) && html.indexOf(progress[1]!) < html.indexOf('read_file'));
   assert.equal(turn.events.length, events.length);
@@ -123,7 +124,8 @@ test('routine execution updates between tool calls stay inside one ordered group
   assert.equal((html.match(/class="process-tool-group"/g) || []).length, 3);
   assert.match(html, /工具调用 · 3 次/);
   const first = html.slice(html.indexOf('data-tool-group="2"'), html.indexOf('检查完成'));
-  assert.ok(first.indexOf('read_file') < first.indexOf('正在执行当前步骤') && first.indexOf('正在执行当前步骤') < first.indexOf('read_result'));
+  assert.ok(first.indexOf('read_file') < first.indexOf('read_result') && first.indexOf('read_result') < first.indexOf('write_file'));
+  assert.doesNotMatch(html, /正在执行当前步骤/);
   assert.match(html, /正在核验当前结果/);
   assert.equal(turn.events.length, 10);
 });

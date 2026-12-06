@@ -6,7 +6,7 @@ import { identityFromRequest, taskFromRequest } from "../task-submission.ts";
 export async function handleUserRoutes(context: UserRouterHttpContext): Promise<void> {
   const { request, response, url, principal, router, options } = context;
   if (request.method === "GET" && url.pathname === "/v1/auth/me") {
-    return json(response, 200, { user: { id: principal.userId, email: principal.email }, tenant: { id: principal.tenantId } });
+    return json(response, 200, { user: { id: principal.userId, email: principal.email, ...(principal.displayName ? { displayName: principal.displayName } : {}) }, tenant: { id: principal.tenantId } });
   }
   if (request.method === "GET" && url.pathname === "/v1/agents") return json(response, 200, { agents: await router.agents?.(principal.tenantId, principal.userId) ?? [] });
   if (request.method === "GET" && url.pathname === "/v1/models") {
@@ -18,6 +18,20 @@ export async function handleUserRoutes(context: UserRouterHttpContext): Promise<
   if (request.method === "POST" && url.pathname === "/v1/auth/logout") {
     await options.identity?.revoke(request.headers.authorization);
     return json(response, 204, undefined);
+  }
+  if (request.method === "POST" && url.pathname === "/v1/auth/change-password") {
+    if (!options.identity?.changePassword) return json(response, 503, { error: "password_change_unavailable" });
+    const body = record(await readJson(request), "request body");
+    if (Object.keys(body).some(key => !["currentPassword", "newPassword"].includes(key))) return json(response, 400, { error: "invalid_password_fields" });
+    await options.identity.changePassword(request.headers.authorization, body.currentPassword, body.newPassword);
+    return json(response, 204, undefined);
+  }
+  if (request.method === "POST" && url.pathname === "/v1/auth/profile") {
+    if (!options.identity?.updateProfile) return json(response, 503, { error: "profile_update_unavailable" });
+    const body = record(await readJson(request), "request body");
+    if (Object.keys(body).some(key => key !== "displayName")) return json(response, 400, { error: "invalid_profile_fields" });
+    const updated = await options.identity.updateProfile(request.headers.authorization, body.displayName);
+    return json(response, 200, { user: { id: updated.userId, email: updated.email, displayName: updated.displayName }, tenant: { id: updated.tenantId } });
   }
   if (request.method === "GET" && url.pathname === "/v1/conversations") {
     if (router.conversations === undefined) return json(response, 501, { error: "conversations_not_configured" });

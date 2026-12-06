@@ -1,3 +1,4 @@
+import { assertRunSettingsPlacement, type RunSettingsSnapshot } from "../../shared/run-settings-contracts.ts";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, writeFile, stat } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -78,6 +79,10 @@ export class ModelCatalogService {
     }
     await this.database.transaction(async () => {
       if (this.database.dialect === "postgres") await this.database.prepare("SELECT pg_advisory_xact_lock(hashtext(?))").get("agentloop.platform.model-catalog");
+      const runSettings = await this.registry.get<RunSettingsSnapshot>("runtime-run-settings", "current");
+      if (runSettings?.saved) {
+        try { assertRunSettingsPlacement(runSettings, configuration); } catch { throw new PlatformError("run_settings_placement_conflict", 400); }
+      }
       const current = (await this.registry.get<{ revision: number }>("model-catalog-head", "current"))?.revision ?? 0;
       if (current !== input.expectedRevision) throw new PlatformError("model_catalog_revision_conflict", 409);
       // A model key is an execution identity. Semantic edits use a new key so Run adapter limits and

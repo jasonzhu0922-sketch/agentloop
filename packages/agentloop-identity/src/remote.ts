@@ -26,4 +26,13 @@ export class RemoteIdentityService {
   }
   async authenticate(authorization: string | string[] | undefined) { return this.client.current(this.token(authorization)); }
   async revoke(authorization: string | string[] | undefined) { await this.client.logout(this.token(authorization)); }
+  async updateProfile(authorization: string | string[] | undefined, displayName: unknown) {
+    if (typeof displayName !== "string") throw new IdentityError(400, "invalid_display_name");
+    return this.client.updateProfile(this.token(authorization), displayName);
+  }
+  async changePassword(authorization: string | string[] | undefined, currentPassword: unknown, newPassword: unknown) {
+    if (typeof currentPassword !== "string" || currentPassword.length > 256) throw new IdentityError(400, "current_password_invalid");
+    if (typeof newPassword !== "string" || newPassword.length < 12 || newPassword.length > 256) throw new IdentityError(400, "invalid_password");
+    await this.client.changePassword(this.token(authorization), currentPassword, newPassword);
+  }
 }

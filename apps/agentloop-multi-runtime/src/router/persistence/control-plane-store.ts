@@ -3,7 +3,7 @@ import { AgentRegistry } from "../../platform/registry.ts";
 import { canonicalJson, LEGACY_GENERAL_SCOPE, PlatformError, type AgentExecutionScope, type AgentExecutionBinding, type AgentDeployment } from "../../platform/contracts.ts";
 import { assertCloudTask } from "../service/cloud-task-policy.ts";
 import { randomUUID } from "node:crypto";
-import { sqlForDialect, upsertSql, type SqlConnection, type SqlValue } from "@zhujun/agentloop";
+import { publicRuntimeDeliveryText, sqlForDialect, upsertSql, type SqlConnection, type SqlValue } from "@zhujun/agentloop";
 import { TIDB_CONTROL_PLANE_SCHEMA_SQL } from "./tidb-schema.ts";
 import type {
   ConversationAttachmentSnapshot,
@@ -335,6 +335,7 @@ export class ControlPlaneStore implements ControlPlaneRepository {
       const override = states.find(state => state.runtimeId === node.id)?.status;
       const heartbeatStatus = fresh ? heartbeat.status : "offline";
       return { id: node.id, endpoint: node.endpoint, heartbeatStatus,
+        ...(fresh && heartbeat.runSettings ? { runSettings: heartbeat.runSettings } : {}),
         status: heartbeatStatus === "offline" ? "offline" : override ?? heartbeatStatus,
         lastHeartbeatAt: heartbeat?.observedAt ?? null, activeRunCount: fresh ? heartbeat.activeRunCount : null,
         queuedRunCount: fresh ? heartbeat.queuedRunCount : null,
@@ -538,7 +539,7 @@ export class ControlPlaneStore implements ControlPlaneRepository {
         ...(row.final_status === null || row.final_completed_at === null ? {} : {
           finalTurn: {
             status: row.final_status,
-            ...(row.final_assistant_output === null ? {} : { assistantOutput: row.final_assistant_output }),
+            ...(row.final_assistant_output === null ? {} : { assistantOutput: publicRuntimeDeliveryText(row.final_assistant_output) }),
             ...(row.final_error_code === null ? {} : { errorCode: row.final_error_code }),
             ...(row.final_model_key === null ? {} : { modelKey: row.final_model_key }),
             completedAt: row.final_completed_at,

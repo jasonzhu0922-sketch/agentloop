@@ -493,7 +493,6 @@ export function admitPlan(input: {
       stepId: step.id,
       role: step.role,
       evidenceContract: step.evidenceContract,
-      successCriteria: step.successCriteria,
       requiredCapabilities: step.executionBinding.requiredCapabilities,
       evidenceProducers: step.executionBinding.evidenceProducers,
       availableCapabilities,
@@ -883,7 +882,6 @@ function assertEvidenceContractIsProducible(input: {
   readonly stepId: string;
   readonly role?: PlanStep["role"];
   readonly evidenceContract?: EvidenceContract;
-  readonly successCriteria: readonly SuccessCriterion[];
   readonly requiredCapabilities: readonly string[];
   readonly evidenceProducers: StepExecutionBinding["evidenceProducers"];
   readonly availableCapabilities: readonly PlanningCapability[];
@@ -898,15 +896,11 @@ function assertEvidenceContractIsProducible(input: {
     .filter((producer) => producer.resolvedToolNames.length > 0)
     .map((producer) => producer.evidenceKind));
   const sourceProviderCapabilities = boundCapabilities.filter((capability) => capability.category === "skill_source_provider");
-  // Source acquisition remains an Admission responsibility even when it is
-  // intentionally absent from Assessment success criteria. Artifact delivery
-  // retains its existing result-level blocking semantics.
-  const blockingKinds = new Set(input.successCriteria
-    .filter((criterion) => criterion.blocking !== false)
-    .map((criterion) => criterion.id));
+  // requiredKinds is consumed as a hard receipt gate by the execution loop.
+  // An advisory success criterion cannot make that same receipt optional.
+  // Validate every required producer before admitting work that cannot finish.
   const unavailable = new Set(input.evidenceContract.requiredKinds.filter((kind) =>
     TOOL_PRODUCED_EVIDENCE_KINDS.has(kind)
-    && (SOURCE_GROUNDING_EVIDENCE_KINDS.has(kind) || blockingKinds.has(kind))
     && (!produced.has(kind) || !boundProducerKinds.has(kind)),
   ));
   // A fact-acquisition leaf may combine providers only for evidence that each

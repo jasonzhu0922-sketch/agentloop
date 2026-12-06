@@ -76,6 +76,30 @@ test('Multi Runtime uses Desktop ordered process, one row per call and chronolog
   assert.doesNotMatch(html, /内部评估秘密|class="live-output-text|role="button"|查看该轮执行详情/);
 });
 
+test('routine execution events stay in history without adding placeholder rows between tools', () => {
+  const events = [
+    event(1, 'plan.admitted', { steps: [{ id: 'step', status: 'pending' }] }),
+    event(2, 'plan.step.started', { stepId: 'step' }),
+    event(3, 'assistant.committed', { content: '先检查资料' }),
+    event(4, 'tool.completed', { toolCallId: 'a', toolName: 'read_file' }),
+    event(5, 'model.request.started', { phase: 'execution' }),
+    event(6, 'tool.completed', { toolCallId: 'b', toolName: 'read_result' }),
+    event(7, 'model.request.started'),
+  ];
+  const turn = message();
+  replayAssistantEvents(turn, events);
+  assert.equal(turn.progress, '');
+  assert.equal(turn.plan[0].status, 'running');
+  assert.equal(turn.events.length, events.length);
+  for (const status of ['running', 'failed']) {
+    const html = view({ ...turn, status, detailEvents: JSON.parse(JSON.stringify(events)) });
+    assert.doesNotMatch(html, /正在执行当前步骤|<div class="process-progress"><\/div>/);
+    assert.match(html, /工具调用 · 2 次/);
+    assert.ok(html.indexOf('read_file') < html.indexOf('read_result'));
+    assert.match(html, /process-tool-status[^>]*title="已完成"/);
+  }
+});
+
 test('terminal answer collapses process and shows three files, final first, with retained stage files', () => {
   const artifacts = Array.from({ length: 6 }, (_, i) => ({ id: `f${i}`, name: `f${i}.txt`, bytes: i, role: i === 4 ? 'final' : 'process', verification: { delivery: i === 4 ? 'committed' : 'uncommitted' } }));
   const turn = message({ status: 'completed', text: '最终回答', artifacts, detailEvents: [event(1, 'assistant.committed', { content: '处理过程' })] });

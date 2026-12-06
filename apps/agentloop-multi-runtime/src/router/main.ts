@@ -1,3 +1,6 @@
+import { IntegrationProbeService } from "./settings/integration-probe-service.ts";
+import { IntegrationSettingsService } from "./settings/integration-settings-service.ts";
+import { RunSettingsService } from "./settings/run-settings-service.ts";
 import { IsolatedArtifactCatalog } from "./artifacts/isolated-artifact-catalog.ts";
 import { platformAdminRequest } from "./admin/service/platform-admin-service.ts";
 import { AccountUserClient } from "./admin/infrastructure/account-user-client.ts";
@@ -56,6 +59,13 @@ if (platformConfig && !accountUsers) throw new Error("ACCOUNT_ADMIN_SERVICE_TOKE
 const modelCatalog = process.env.PLATFORM_MODEL_CATALOG_ENABLED === "1" ? new ModelCatalogService(database, registry,
   await modelCatalogEncryptionKey(resolve(appRoot, process.env.PLATFORM_MODEL_KEY_PATH ?? "./data/private/model-catalog.key"), !!await registry.get("model-catalog-head", "current"))) : undefined;
 if (modelCatalog && !await registry.get("model-catalog-head", "current")) await modelCatalog.seed(JSON.parse(await readFile(resolve(appRoot, process.env.LLM_PROVIDER_CONFIG_PATH ?? "./config/llm-providers.json"), "utf8")), process.env);
+const integrations = new IntegrationSettingsService(database, registry,
+  await modelCatalogEncryptionKey(resolve(appRoot, process.env.PLATFORM_INTEGRATION_KEY_PATH ?? "./data/private/integrations.key"), !!await registry.get("platform-integrations", "current")));
+await integrations.adminSnapshot(); // Validate the persisted key before accepting traffic.
+const runSettings = new RunSettingsService(database, registry, {
+  assessmentMode: (process.env.AGENTLOOP_STEP_ASSESSMENT_MODE || "auto_approve") as "auto_approve" | "model",
+  promptLayout: (process.env.AGENTLOOP_PROMPT_LAYOUT || "legacy") as "legacy" | "stable-prefix-v1" | "history-prefix-v1",
+});
 const artifactsCatalog = new SharedWorkspaceArtifactCatalog(database, sharedWorkspaceRoot);
 await artifactsCatalog.ready();
 await store.seedRuntimes(config.runtimes.map((runtime) => ({ ...toRuntimeInstance(runtime), endpoint: runtime.endpoint })));
@@ -63,9 +73,10 @@ if (platformConfig) await store.seedRuntimes(platformConfig.deployments.map(d =>
 const runtimeServices = createRuntimeServices({
   deployments, environment: process.env, legacyGeneral: platformConfig?.legacyGeneral ?? true,
   dispatchToken: runtimeDispatchToken, attachmentToken: runtimeAttachmentToken, store, registry,
-  models: modelCatalog, legacyRuntimeIds: config.runtimes.map(runtime => runtime.id),
+  runSettings, integrations, models: modelCatalog, legacyRuntimeIds: config.runtimes.map(runtime => runtime.id),
   ...(accountUsers ? { authorizeSubject: subject => accountUsers.assertEnabled(subject) } : {}),
 });
+const integrationProbes = new IntegrationProbeService(integrations, () => store.adminOperations(positiveInteger(process.env.RUNTIME_HEARTBEAT_TTL_MS, 15_000)), runtimeServices.probeIntegration);
 const router = new RouterService({
   store, registry,
   endpointFactory: runtimeServices.endpoint,
@@ -89,7 +100,7 @@ const server = createRouterHttpServer(router, {
   platformAdmin: (principal, method, path, body, authorization) => platformAdminRequest(registry, principal, administrators, method, path, body,
     async (agentId, releaseId) => { for (const deployment of deployments.filter(d => d.agentId === agentId && d.releaseId === releaseId)) if (await store.deploymentReady(deployment.runtimeId)) return true; return false; },
     accountUsers ? { client: accountUsers, authorization } : undefined,
-    () => store.adminOperations(positiveInteger(process.env.RUNTIME_HEARTBEAT_TTL_MS, 15_000)), modelCatalog),
+    () => store.adminOperations(positiveInteger(process.env.RUNTIME_HEARTBEAT_TTL_MS, 15_000)), modelCatalog, runSettings, integrations, integrationProbes),
   authorizeConversation: (tenant, user, conversation, agent, bind) => bind ? store.bindUploadSession(tenant, user, conversation, agent ?? "general-agent") : store.authorizeConversation(tenant, user, conversation, agent),
   ...runtimeServices.api,
   // Comma-separated explicit origins allow localhost and 127.0.0.1 during local development.

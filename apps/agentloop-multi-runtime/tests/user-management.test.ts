@@ -37,6 +37,7 @@ async function fixture() {
   await registry.registerRelease({ schema: "agentloop.agentRelease/v1", agentId: "third", releaseId: "r1", module: { specifier: "fixture", sha256: "1".repeat(64) }, kernel: "fixture", skills: "fixture", python: "none", executionConfig: "fixture", modelKeys: ["fixture"] });
   await registry.registerDeployment({ agentId: "third", releaseId: "r1", storageDomainId: "third-domain", runtimeId: "host", protocolVersion: 2, endpoint: "http://host.invalid", serviceTokenEnv: "FIXTURE", modelKeys: ["fixture"], capabilities: [] });
   await registry.activate("third", "r1", "fixture");
+  await registry.registerRuntimeSkills({ agentId: "third", releaseId: "r1", runtimeId: "host", storageDomainId: "third-domain", protocolVersion: 2 }, [{ name: "synthetic-skill", displayName: "合成测试能力", description: "测试用的业务能力。" }, { name: "second-skill", displayName: "第二项能力", description: "仅在管理员勾选后提供。" }]);
   await store.seedRuntimes([{ id: "host", endpoint: "http://host.invalid", profile: "general", capabilities: [], status: "ready", maxConcurrentRuns: 4, activeRunCount: 0 }]);
   await store.heartbeat({ runtimeId: "host", status: "ready", activeRunCount: 1, queuedRunCount: 0, maxConcurrentRuns: 4, observedAt: Date.now() });
   const models = new ModelCatalogService(control, registry, Buffer.alloc(32, 7));
@@ -121,6 +122,7 @@ test("account authority and Router admin support users without exposing credenti
 const chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 test("admin user browser creates, searches, edits, grants, disables and re-enables through real Router and account service", { skip: !existsSync(chrome) }, async t => {
   const f = await fixture(); t.after(() => f.close());
+  await f.registry.registerAgent({ schema: "agentloop.agentManifest/v1", agentId: "zz-unpublished", displayName: "待发布助手", description: "Synthetic", capabilities: [] });
   const initialRelease = await f.registry.release("third", "r1");
   await f.registry.registerRelease({ ...initialRelease, releaseId: "r2" });
   const initialDeployment = (await f.registry.list<import("../src/platform/contracts.ts").AgentDeployment>("deployment"))[0];
@@ -141,7 +143,29 @@ test("admin user browser creates, searches, edits, grants, disables and re-enabl
   await page.locator("#query").fill("browser-synthetic"); await page.locator("#search-form button").click(); await page.waitForFunction(() => document.querySelectorAll("#users tr").length === 1);
   await row.getByRole("button", { name: "资料与授权" }).click(); await page.locator("#display-name").fill("已更新姓名"); await page.locator("#save-profile").click(); await row.getByText("已更新姓名", { exact: false }).waitFor();
   await page.getByRole("tab", { name: "Agent 授权", exact: true }).click();
-  await page.locator("#grant-skills").fill("synthetic-skill"); await page.locator("#save-grant").click(); await page.locator("#grants").filter({ hasText: "synthetic-skill" }).waitFor();
+  assert.equal(await page.locator("#grant-domain, #grant-skills, #grant-agent").count(), 0);
+  assert.equal(await page.locator('[data-user-panel="access"]').getByText("Skill", { exact: false }).count(), 0);
+  await page.getByRole("checkbox", { name: "第三模块", exact: false }).check();
+  await page.getByRole("checkbox", { name: "待发布助手", exact: false }).check();
+  const saved = page.waitForResponse(response => response.url().endsWith("/user-agents") && response.status() === 200);
+  await page.locator("#save-grant").click(); await saved; await page.locator("#toast").filter({ hasText: "Agent 授权已更新" }).waitFor();
+  const targetUser = await f.local.login("browser-synthetic@example.test", f.password);
+  assert.deepEqual(await f.registry.moduleAccess(targetUser.principal.tenantId, targetUser.principal.userId, { agentId: "third", releaseId: "r1", storageDomainId: "third-domain" }), { skillNames: ["*"] });
+  assert.equal((await f.registry.userAgentAccess()).find(access => access.userId === targetUser.principal.userId && access.agentId === "zz-unpublished")?.enabled, true);
+  await assert.rejects(f.registry.resolve(targetUser.principal.tenantId, targetUser.principal.userId, "zz-unpublished"), /unknown_agent/);
+  await page.getByRole("button", { name: "关闭用户详情", exact: true }).click();
+  await row.getByRole("button", { name: "资料与授权" }).click();
+  await page.getByRole("tab", { name: "Agent 授权", exact: true }).click();
+  assert.equal(await page.getByRole("checkbox", { name: "第三模块", exact: false }).isChecked(), true);
+  assert.equal(await page.getByRole("checkbox", { name: "待发布助手", exact: false }).isChecked(), true);
+  await page.screenshot({ path: "/tmp/platform-agent-authorization-desktop.png", fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await page.locator("#user-drawer").evaluate(el => el.scrollWidth > el.clientWidth), false);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await page.screenshot({ path: "/tmp/platform-agent-authorization-mobile.png" });
+  await page.locator("#save-grant").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: "/tmp/platform-agent-authorization-mobile-save.png" });
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await page.getByRole("button", { name: "关闭用户详情", exact: true }).click();
   await row.getByRole("button", { name: "停用账号", exact: true }).click();
   await page.locator("#confirm-action").click(); await row.getByRole("button", { name: "恢复账号", exact: true }).waitFor();
@@ -166,6 +190,22 @@ test("admin user browser creates, searches, edits, grants, disables and re-enabl
   await page.getByRole("button", { name: "详情", exact: true }).first().click();
   await page.locator("#agent-dialog").waitFor();
   await page.getByRole("heading", { name: "运行配置", exact: true }).waitFor();
+  await page.locator("#agent-storage").selectOption("third-domain");
+  await page.getByRole("button", { name: "全选当前清单", exact: true }).click();
+  await page.getByRole("checkbox", { name: "第二项能力", exact: false }).uncheck();
+  const settingsSaved = page.waitForResponse(response => response.url().endsWith("/agent-settings") && response.status() === 200);
+  await page.getByRole("button", { name: "保存 Agent 配置", exact: true }).click(); await settingsSaved;
+  await page.locator("#toast").filter({ hasText: "Agent 配置已保存" }).waitFor();
+  await page.waitForFunction(() => document.querySelector<HTMLInputElement>('#agent-skills [data-all-skills]')?.checked === false && document.querySelector<HTMLInputElement>('#agent-skills [data-skill-name="synthetic-skill"]')?.checked === true);
+  await page.screenshot({ path: "/tmp/platform-agent-management-desktop.png", fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "保存 Agent 配置", exact: true }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: "/tmp/platform-agent-management-mobile.png" });
+  assert.equal(await page.locator("#agent-dialog").evaluate(el => el.scrollWidth > el.clientWidth), false);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+
+  assert.deepEqual((await f.registry.moduleAccess(targetUser.principal.tenantId, targetUser.principal.userId, { agentId: "third", releaseId: "r1", storageDomainId: "third-domain" })).skillNames, ["synthetic-skill"]);
+
   assert.equal(await page.getByRole("link", { name: "Release 管理", exact: true }).count(), 0);
   await page.locator("#agent-dialog [data-release-detail]").first().click(); await page.getByRole("heading", { name: "部署版本详情", exact: true }).waitFor();
   await page.locator("#detail-dialog [data-close]").click();
@@ -184,6 +224,12 @@ test("admin user browser creates, searches, edits, grants, disables and re-enabl
   await page.goto(url + "/admin/releases?agent=third"); await page.waitForURL("**/admin/agents?agent=third");
   await page.locator("#agent-dialog").waitFor(); await page.locator("#agent-dialog [data-close]").click();
   await page.getByRole("link", { name: "访问授权", exact: true }).click(); await page.locator("#resource-query").waitFor();
+  await page.locator("[data-edit-grant]").first().click();
+  assert.equal(await page.locator("#form-dialog [data-skill-name], #edit-domain").count(), 0);
+  assert.equal(await page.getByRole("checkbox", { name: "第三模块", exact: false }).isChecked(), true);
+  await page.getByRole("checkbox", { name: "第三模块", exact: false }).uncheck();
+  await page.locator("#form-dialog button[type=submit]").click(); await page.locator("#form-dialog").waitFor({ state: "hidden" });
+  await assert.rejects(f.registry.moduleAccess(targetUser.principal.tenantId, targetUser.principal.userId, { agentId: "third", releaseId: "r1", storageDomainId: "third-domain" }), /agent_not_authorized/);
   await page.getByRole("link", { name: "审计日志", exact: true }).click(); await page.locator("#audit").waitFor();
   await page.screenshot({ path: "/tmp/platform-user-management-20261205.png", fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 }); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
@@ -211,6 +257,25 @@ test("model console follows the model-centric editor through real account/Router
   await page.locator("#auth-email").fill("admin-users@example.test"); await page.locator("#auth-password").fill(f.password); await page.locator("#auth-submit").click();
   await page.locator(".model-row").first().waitFor();
   await page.locator("#new-model").click();
+  const defaultCheckbox = page.getByRole("checkbox", { name: "设为默认模型", exact: true });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 1000 });
+    const layout = await defaultCheckbox.evaluate(input => {
+      const box = input.getBoundingClientRect(), label = input.closest("label")!.getBoundingClientRect();
+      const text = document.createRange(); text.selectNodeContents(input.nextSibling!);
+      const caption = text.getBoundingClientRect();
+      return { width: box.width, height: box.height, rowHeight: label.height,
+        gap: caption.left - box.right, centerOffset: Math.abs((caption.top + caption.bottom - box.top - box.bottom) / 2),
+        overflow: document.querySelector("#form-dialog")!.scrollWidth > document.querySelector("#form-dialog")!.clientWidth };
+    });
+    assert.equal(layout.width, 16); assert.equal(layout.height, 16);
+    assert.ok(layout.rowHeight <= 24); assert.ok(layout.gap >= 6 && layout.gap <= 10);
+    assert.ok(layout.centerOffset < 3); assert.equal(layout.overflow, false);
+    await page.screenshot({ path: `/tmp/agentloop-model-default-${width}.png` });
+  }
+  await defaultCheckbox.locator("..").click(); assert.equal(await defaultCheckbox.isChecked(), true);
+  await defaultCheckbox.focus(); await page.keyboard.press("Space"); assert.equal(await defaultCheckbox.isChecked(), false);
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await page.locator("#model-name").fill("推理测试模型"); await page.locator("#model-upstream").fill("synthetic-reasoner");
   await page.locator("#model-kind").selectOption("openai"); await page.locator("#model-protocol").selectOption("responses");
   await page.locator("#model-url").fill("https://synthetic-model.invalid/v1"); await page.locator("#model-secret").fill("synthetic-browser-key");

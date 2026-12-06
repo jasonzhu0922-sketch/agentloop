@@ -7,6 +7,7 @@ import { HttpResourceImporter } from "../runtime-host/infrastructure/http-resour
 import { assertRequiredRuntimeCommands, assertRequiredRuntimePythonModules } from "../runtime-host/service/runtime-command-preflight.ts";
 import { PlatformError, type AgentDeployment, type AgentRelease } from "./contracts.ts";
 import { generalAgentModule, type AgentModule, type RunOptions, type SkillOptions, type AgentContributions } from "./agent-module.ts";
+import { mergeAgentSkillOptions, agentSkillCatalog } from "./skill-catalog.ts";
 import type { RuntimeDispatchEnvelope } from "../shared/contracts.ts";
 
 /** Single-Agent composition root shared by built-in and trusted external modules. */
@@ -14,6 +15,7 @@ export async function createAgentRuntime(input: {
   runtimeId: string; state: RuntimePersistence; catalogue: SqlConnection; namespace: string;
   workspaceRoot: string; archiveRoot: string; skillOptions: SkillOptions;
   runOptions: Omit<RunOptions, "database" | "skills" | "executionRuntimeId" | "workspaceRoot" | "artifactArchiveStore">;
+  platformTools?: readonly import("@zhujun/agentloop").RuntimeTool<unknown>[];
   maxConcurrentRuns: number; attachmentToken: string; attachmentBaseUrl?: string;
   historyConfig?: RuntimeHistoryConfig; module?: AgentModule; deployment?: AgentDeployment; release?: AgentRelease;
   moduleConfig?: Readonly<Record<string, unknown>>;
@@ -32,7 +34,7 @@ export async function createAgentRuntime(input: {
   assertRequiredRuntimePythonModules(module.requirements?.pythonModules ?? [], contributions.runOptions?.computerExecutableAliases?.python3 ?? module.requirements?.python);
   await mkdir(input.workspaceRoot, { recursive: true, mode: 0o700 });
   const archive = new FileRuntimeArchiveStore(input.archiveRoot);
-  const skills = new SkillService(input.catalogue, { ...input.skillOptions, ...contributions.skillOptions,
+  const skills = new SkillService(input.catalogue, { ...mergeAgentSkillOptions(input.skillOptions, contributions.skillOptions),
     ...(contributions.selectSkills ? { selectVisibleSkills: async ({ userId, skills: candidates }) => {
       const subject = await ledger.subjectForActor(userId); if (!subject) return [];
       return contributions.selectSkills!(subject, candidates, userId);
@@ -42,6 +44,7 @@ export async function createAgentRuntime(input: {
   const domainOptions: NonNullable<AgentContributions["runOptions"]> = contributions.runOptions ?? {};
   const originalPlanner = domainOptions.plannerFactory ?? input.runOptions.plannerFactory;
   const runs = new RunService({ ...input.runOptions, ...domainOptions, database: input.state, skills,
+    ...(input.platformTools ? { tools: [...(domainOptions.tools ?? input.runOptions.tools ?? []), ...input.platformTools] } : {}),
     modelFactory: (retry, key) => { const model = (domainOptions.modelFactory ?? input.runOptions.modelFactory)(retry, key); return contributions.wrapModel?.(model) ?? model; },
     workspaceRoot: input.workspaceRoot, executionRuntimeId: input.runtimeId, artifactArchiveStore: archive,
     ...(input.deployment ? { ownerScopedWorkspace: true, computerCommandSandbox: domainOptions.computerCommandSandbox ?? { mode: "required" as const },
@@ -89,6 +92,7 @@ export async function createAgentRuntime(input: {
     return true;
   };
   return { runs, skills, ledger, archive, history, historyView, maintenance, host, skillSync, canRetire,
+    skillCatalog: agentSkillCatalog(skills.discovered()),
     /** Stop admissions first while retaining the original control endpoint until all recovery/HIL is settled. */
     drain: () => host.drain(),
     close: async () => { host.drain(); if (!await canRetire()) throw new PlatformError("runtime_not_drained"); await runs.closeRunEvents(); await maintenance.close(); await history.close(); await contributions.close?.(); },

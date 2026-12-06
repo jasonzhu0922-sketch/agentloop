@@ -101,11 +101,12 @@ export function liveProgressForEvent(event) {
     if (data.purpose === "conversation_turn_resolver") return "正在理解本轮需求";
     if (data.phase === "planning") return "正在制定执行计划";
     if (data.phase === "assessment") return "正在核验当前结果";
-    return "正在执行当前步骤";
+    // Clear the previous phase without adding a routine execution placeholder.
+    return "";
   }
   if (event.type === "planning.started") return "正在生成执行计划";
   if (event.type === "plan.admitted") return "执行计划已确认，准备开始处理";
-  if (event.type === "plan.step.started") return "正在执行当前步骤";
+  if (event.type === "plan.step.started") return "";
   if (event.type === "tool.dispatched") {
     const toolName = typeof data.toolName === "string" && data.toolName.trim() ? data.toolName.trim() : "工具";
     return `正在调用 ${toolName}`;

@@ -25,6 +25,7 @@ services:
       RUNTIME_CONFIG_PATH: /run/config/legacy-runtimes.json
       AGENT_PLATFORM_CONFIG_PATH: /run/config/platform.json
       CONTROL_PLANE_DATABASE_PATH: /state/control.sqlite
+      PLATFORM_INTEGRATION_KEY_PATH: /state/private/integrations.key
       PLATFORM_ARTIFACT_ARCHIVE_ROOT: /state/archive
       ATTACHMENT_ROOT: /state/attachments
       ATTACHMENT_BASE_URL: http://router:8788

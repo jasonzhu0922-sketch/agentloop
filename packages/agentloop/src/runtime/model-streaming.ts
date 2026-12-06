@@ -1,4 +1,5 @@
 import { promptDiagnosticsFromError } from "./prompt-cache-diagnostics.ts";
+import { publicAssistantContent } from "./internal-runtime-markup.ts";
 import { AppError } from "../shared/errors.ts";
 import type {
   ModelAdapter,
@@ -211,7 +212,7 @@ export async function completeWithStreaming(options: ModelStreamingOptions): Pro
       type: "assistant.streaming",
       data: {
         ...base,
-        content: partialContent,
+        content: publicAssistantContent(partialContent),
         ...(partialReasoningContent.length === 0 ? {} : { reasoningContent: partialReasoningContent }),
         toolCalls: snapshot(),
       },

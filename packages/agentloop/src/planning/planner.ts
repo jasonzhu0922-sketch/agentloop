@@ -230,7 +230,7 @@ const SUBMIT_OUTCOME_PLAN_TOOL = {
   },
 } as const;
 
-type PlannerContractRetryKind = "empty" | "plain_text" | "execution_tool" | "arguments" | "source_constraint_arguments" | "native_skill_binding" | "prior_result_materialization" | "source_namespace" | "source_provider_contract" | "plan_topology" | "admission";
+type PlannerContractRetryKind = "empty" | "plain_text" | "execution_tool" | "arguments" | "source_constraint_arguments" | "native_skill_binding" | "native_transformation_boundary" | "prior_result_materialization" | "source_namespace" | "source_provider_contract" | "plan_topology" | "admission";
 
 interface PlannerContractRetry {
   readonly kind: PlannerContractRetryKind;
@@ -362,6 +362,7 @@ export class ModelPlanner implements Planner {
         "Fill the smallest Outcome Plan using agentloop.outcomePlan/v2 so Runtime can start useful work.",
         "Use the supplied TaskProfile shape as the default. When further planning depends on source facts not yet available, explicitly scope a prerequisite Round with purpose, supported canonical targetIds, completionBoundary and continuation. Plan only assessable source work for this Round; later Rounds will plan from its committed results. Otherwise use roundScope=null or an explicit delivery scope. A required planTopology applies within delivery Rounds.",
         "Use one leaf for ordinary answers/artifacts; split only for reusable source facts.",
+        "One native artifact transformation can produce several files or own several canonical targetIds in one primary-builder leaf. File count is not leaf count: keep source inspection, native transformation, every output target, local checks and the final delivery explanation in that same leaf. multi_deliverable may describe multiple outputs without requiring multiple leaves.",
         "When a conversation TaskProfile has shape single_leaf and no prerequisite Round is necessary, submit exactly one deliver leaf for its owned targets. Gather source evidence inside that leaf; do not split merely to rewrite the same findings.",
         "Plan source work by coverage of each requested fact, not by the first available Tool or Skill. Before selecting capabilities, identify what must be answered and compare it with each source's declared scope and freshness. For multi-fact web research, decompose the goal into claim units such as identity, relationship, date/status, and disputed-claim correction; each unit must have exact entities/aliases and a complete query direction, never a placeholder like 'keywords' or a single token. For lookups, identification, explanations and comparisons alike, bind complementary acquisition when the provider does not establish a requested fact; include that acquisition and the final synthesis in the leaf objective. Do not replace a missing requested fact with a related provider field or a caveat. Keep complementary acquisition in the same conversation deliver leaf, and omit redundant sources when one source covers the request.",
         "In requiredFacts, enumerate the concrete factual answers explicitly required by the user, with their exact concepts, scope and time, before selecting source capabilities. These are answer obligations, not acquisition actions or receipt labels. Use [] when no concrete source-backed facts are requested. Artifact edit instructions and requested output properties are covered by requested_goal acceptance, not new source-backed facts. Every requiredFacts item must include all four fields: id, description, evidenceKinds (a non-empty array of allowed evidence kinds), and basis. A source with narrower scope can provide leads, but cannot redefine a required fact. Choose capabilities that can obtain every required fact; do not plan to satisfy an answer obligation merely by reporting that the first provider lacks its field.",
@@ -381,7 +382,7 @@ export class ModelPlanner implements Planner {
         "Delivery evidence is scoped by each leaf's targetIds. A leaf that owns only conversation targets must not require artifact_path, artifact_non_empty, format_matches_request, artifact_acceptance, artifact_openable, or workspace_artifact_write merely because another leaf owns a workspace target.",
         "Artifact receipts belong only to leaves that own workspace_artifact targets; conversation summary leaves use conversation_delivery unless they are also producing a workspace target.",
         "HIL pauses an outcome; preserve its requested deliverable and continue production after the response.",
-        "For browser/document artifacts, require format/openability; Skill-owned QA covers navigation and polish unless required.",
+        "Preserve requested format and usability as result properties assessed from the current artifact and Skill workflow. evidenceContract.requiredKinds are mandatory Tool-produced receipts: use only kinds that the bound capability catalog can produce. An advisory/nonblocking success criterion does not make a required receipt optional. Do not require format_matches_request or artifact_openable receipts without an available producer; keep those requested properties in requested_goal/resultRequirements and assess the Skill's concrete checks instead.",
         "Do not create Skill-loading-only, polish-only, QA, or repair/verification tail leaves. Skill-required QA is handled inside the Skill-bound leaf after load_skill, not as a Planner template.",
         "Use contracts only for source provenance, artifacts, high-risk facts, or external effects. Runtime audits normal delivery automatically; do not require its receipt.",
         "For factual materials, require available source grounding and explicit caveats for unavailable facts; do not require inaccessible official/full-text sources as a blocking criterion unless the user asked for strict official-source verification.",
@@ -698,6 +699,15 @@ function plannerContractRetryDirective(
   }
   const nativeSkillBinding = nativeTransformationSkillBindingRepair(planningError, task);
   if (nativeSkillBinding !== undefined) return nativeSkillBinding;
+  if (planningError.details?.planningContract === "native_transformation_boundary") {
+    return { kind: "native_transformation_boundary", directive: [
+      "The native artifact transformation must execute inside exactly one primary-builder leaf, even when it produces multiple files.",
+      `Allowed shape values: ${JSON.stringify(nativeTransformationPlanShapes(task))}.`,
+      `Current canonical target IDs: ${JSON.stringify(Object.keys(task.canonicalState.targets))}.`,
+      `Rejected leaf count: ${planningError.details.leafCount}; rejected shape: ${planningError.details.shape}.`,
+      "Submit one corrected OutcomePlan with exactly one produce/deliver leaf (or repair leaf in a recovery_patch) that binds the native Skill and owns all targets in the current delivery scope. Put inspection, transformation, local checks and the final explanation inside it. Do not add a fact-acquisition or delivery-notes tail leaf, and do not drop any requested output to obtain a single leaf.",
+    ].join("\n") };
+  }
   const priorResultMaterialization = priorResultMaterializationRepair(planningError, task);
   if (priorResultMaterialization !== undefined) return priorResultMaterialization;
   const planTopology = planTopologyRepair(planningError, planningTaskProfile(task).planTopology);
@@ -1502,6 +1512,8 @@ function planningRuntimeContext(
 
 function submitOutcomePlanToolForTask(task: TaskSpec): ModelInvocation["tools"][number] {
   const taskProfile = planningTaskProfile(task);
+  const nativeTransformation = isUploadedArtifactTransformationTask(task, planningTaskIntent(task))
+    || conversationArtifactTransformationTarget(task) !== undefined;
   const singleConversationDelivery = taskProfile.planShape === "single_leaf"
     && planningTaskIntent(task).deliverySurface === "conversation" && task.responseOnly === true;
   const allowedCapabilityIds = planningCapabilitiesForTask(task).map((capability) => capability.id).sort();
@@ -1513,6 +1525,12 @@ function submitOutcomePlanToolForTask(task: TaskSpec): ModelInvocation["tools"][
       ...(singleConversationDelivery ? {
         dependsOn: { type: "array", maxItems: 0, items: { type: "string" } },
         role: { type: "string", enum: ["deliver"] },
+      } : {}),
+      ...(nativeTransformation ? {
+        dependsOn: { type: "array", maxItems: 0, items: { type: "string" } },
+        // Shape admission still rejects repair roles outside recovery_patch.
+        // Preserve recovery proposals even when the initial TaskProfile is unchanged.
+        role: { type: "string", enum: ["produce", "deliver", "repair"] },
       } : {}),
       requiredCapabilities: {
         type: "array",
@@ -1557,9 +1575,10 @@ function submitOutcomePlanToolForTask(task: TaskSpec): ModelInvocation["tools"][
         ...(singleConversationDelivery ? {
           shape: { type: "string", enum: ["single_leaf"] },
         } : {}),
+        ...(nativeTransformation ? { shape: { type: "string", enum: nativeTransformationPlanShapes(task) } } : {}),
         leaves: {
           ...SUBMIT_OUTCOME_PLAN_TOOL.inputSchema.properties.leaves,
-          ...(singleConversationDelivery ? { minItems: 1, maxItems: 1 } : {}),
+          ...(singleConversationDelivery || nativeTransformation ? { minItems: 1, maxItems: 1 } : {}),
           items: leafSchema,
         },
       },
@@ -1880,6 +1899,13 @@ function roundScopeProposal(value: unknown): Pick<PlanProposal, "roundScope"> {
   return roundScope === undefined ? {} : { roundScope };
 }
 
+function nativeTransformationPlanShapes(task: TaskSpec): OutcomePlanShape[] {
+  const outputCount = Object.values(task.canonicalState.targets)
+    .filter(target => target.surface === "workspace_artifact" && (task.targetScopeIds === undefined || task.targetScopeIds.includes(target.targetId)))
+    .reduce((total, target) => total + target.expectedCount, 0);
+  return ["single_leaf", ...(outputCount > 1 ? ["multi_deliverable" as const] : []), "recovery_patch"];
+}
+
 function assertInitialOutcomePlanShape(proposal: PlanProposal, task: TaskSpec): void {
   const taskIntent = planningTaskIntent(task);
   const scope = validateRoundScope(proposal, task.canonicalState, task.targetScopeIds);
@@ -1919,8 +1945,8 @@ function assertInitialOutcomePlanShape(proposal: PlanProposal, task: TaskSpec): 
     // A continuation after a failed artifact Run may legitimately be a
     // recovery patch. It still has the same non-splittable ownership boundary:
     // one primary builder leaf owns the original file through acceptance.
-    const hasSingleNativeTransformationBoundary = proposal.shape === "single_leaf"
-      || proposal.shape === "recovery_patch";
+    const hasSingleNativeTransformationBoundary = proposal.shape !== undefined
+      && nativeTransformationPlanShapes(task).includes(proposal.shape);
     const ownsNativeTransformation = primaryBuilderSkillIds.length === 0
       || primaryBuilderSkillIds.some((skillId) =>
         onlyStep?.skillIds.includes(skillId) === true
@@ -1948,7 +1974,8 @@ function assertInitialOutcomePlanShape(proposal: PlanProposal, task: TaskSpec): 
           ? `An uploaded artifact transformation must use one primary-builder leaf that owns original-file materialization, native-format work, and final acceptance; do not create a generic fact-acquisition/source-summary leaf; eligible primary-builder Skills: ${primaryBuilderSkillIds.join(", ")}`
           : "An artifact transformation must use one primary-builder leaf that owns the target file, native-format work, and final acceptance; do not create a generic fact-acquisition/source-summary leaf",
         422,
-        { artifactKind: taskIntent.artifactKind, deliverySurface: taskIntent.deliverySurface },
+        { planningContract: "native_transformation_boundary", shape: proposal.shape, leafCount: proposal.steps.length,
+          artifactKind: taskIntent.artifactKind, deliverySurface: taskIntent.deliverySurface },
       );
     }
   }

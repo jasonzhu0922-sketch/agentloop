@@ -1,5 +1,5 @@
 import { connectorCredentialStatus } from './connector-status.js';
-import { createSteerDrafts, createSteerQueueView } from './reference/ui/steer-queue.js';
+import { createBrowserSteerDrafts, createSteerQueueView } from './reference/ui/steer-queue.js';
 import { createComposerPreferences } from './composer-preferences.js';
 import { createArtifactWorkspace } from './artifact-workspace.js';
 import { installCapabilitySettings } from './capability-settings.js';
@@ -62,11 +62,12 @@ function renderSteerQueue() {
   const scope = [steerAccount, runtimeId || 'desktop-default', conversationId];
   const key = JSON.stringify(scope);
   if (key !== steerScope) {
+    steerQueue?.dispose();
     steerScope = key;
-    steerQueue = createSteerQueueView({ container: element('steer-queue'), drafts: createSteerDrafts(localStorage, scope),
+    steerQueue = createSteerQueueView({ container: element('steer-queue'), drafts: createBrowserSteerDrafts(scope),
       getRunId: () => activeRun,
-      submit: async (id, input) => (await api(`/api/runs/${encodeURIComponent(id)}/messages`, input)).message,
-      read: async id => (await api(`/api/runs/${encodeURIComponent(id)}/messages`)).messages,
+      submit: async (id, input) => (await api(`/api/runs/${encodeURIComponent(id)}/messages?runtimeId=${encodeURIComponent(scope[1])}`, input)).message,
+      read: async id => (await api(`/api/runs/${encodeURIComponent(id)}/messages?runtimeId=${encodeURIComponent(scope[1])}`)).messages,
       onAccepted: messages => { for (const message of messages) { const turn = turns.get(message.runId); if (turn) { turn.inputMessages = [...(turn.inputMessages || []).filter(item => item.id !== message.id), message].sort((a, b) => a.seq - b.seq); turn.revision++; } } renderTurns(true); },
       onMoveToComposer: text => { element('message').value = text; autoResizeComposerInput(element('message')); element('message').focus(); },
       onError: error => status(`Steer 未确认：${error.message}。消息保留在队列中。`, true),
@@ -278,13 +279,23 @@ async function selectConversation(id, conversationScope) {
     }
   } finally { if (!activeRun) busy(false); }
 }
+let addingSteer = false;
 element('composer').onsubmit = async event => {
   event.preventDefault();
   if (operationLocked) return;
   const input = element('message').value;
   if (activeRun) {
-    if (!input.trim()) return;
-    try { renderSteerQueue(); steerQueue.add(input); element('message').value = ''; resetComposerInput(element('message')); status('已加入队列；点击 Steer 后提交给当前任务。'); } catch (error) { status(error.message, true); }
+    if (!input.trim() || addingSteer) return;
+    addingSteer = true;
+    try {
+      renderSteerQueue(); const queue = steerQueue;
+      await queue.add(input);
+      if (queue === steerQueue) {
+        if (element('message').value === input) { element('message').value = ''; resetComposerInput(element('message')); }
+        status('已加入队列；点击 Steer 后提交给当前任务。');
+      }
+    } catch (error) { status(error.message, true); }
+    finally { addingSteer = false; }
     return;
   } const modelKey = element('model').value;
   if (!input.trim() || !modelKey) { status('请输入消息，并显式选择执行模型。', true); return; }

@@ -1,9 +1,22 @@
+import { parseActiveRunSettings } from "../../../shared/run-settings-contracts.ts";
 import type { HostRouterHttpContext } from "../contracts.ts";
 import { json, record, readJson, positiveInteger, nonNegativeInteger, runtimeStatus } from "../shared/http-support.ts";
 import type { RuntimeDispatchEnvelope } from "../../../shared/contracts.ts";
 
 export async function handleHostRoutes(context: HostRouterHttpContext): Promise<void> {
   const { request, response, url, router, options } = context;
+  if (request.method === "POST" && url.pathname === "/v1/internal/agent-skills") {
+    if (!options.registerRuntimeSkills) return json(response, 503, { error: "agent_skill_catalog_unavailable" });
+    return json(response, 200, await options.registerRuntimeSkills(await readJson(request), request.headers.authorization));
+  }
+  if (request.method === "POST" && url.pathname === "/v1/internal/integrations") {
+    if (!options.integrationConfiguration) return json(response, 404, { error: "integrations_not_supported" });
+    return json(response, 200, await options.integrationConfiguration(await readJson(request), request.headers.authorization));
+  }
+  if (request.method === "POST" && url.pathname === "/v1/internal/run-settings") {
+    if (!options.runSettingsConfiguration) return json(response, 404, { error: "run_settings_not_supported" });
+    return json(response, 200, await options.runSettingsConfiguration(await readJson(request), request.headers.authorization));
+  }
   if (request.method === "POST" && url.pathname === "/v1/internal/model-configuration") {
     if (!options.modelConfiguration) return json(response, 503, { error: "model_catalog_not_configured" });
     return json(response, 200, await options.modelConfiguration(await readJson(request), request.headers.authorization));
@@ -46,6 +59,7 @@ export async function handleHostRoutes(context: HostRouterHttpContext): Promise<
       activeRunCount: nonNegativeInteger(body.activeRunCount, "activeRunCount"),
       queuedRunCount: nonNegativeInteger(body.queuedRunCount, "queuedRunCount"),
       ...(body.maxConcurrentRuns === undefined ? {} : { maxConcurrentRuns: positiveInteger(body.maxConcurrentRuns, "maxConcurrentRuns") }),
+      ...(body.runSettings === undefined ? {} : { runSettings: parseActiveRunSettings(body.runSettings) }),
       observedAt: Date.now(),
     });
     return json(response, 204, undefined);

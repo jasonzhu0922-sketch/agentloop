@@ -51,7 +51,7 @@ export interface RouterTaskApi {
   rounds?(id: string): Promise<{ readonly assignment: { readonly tenantId: string; readonly ownerUserId: string }; readonly rounds: readonly RuntimeRoundHistoryEntry[] } | undefined>;
   readArtifact?(id: string, artifactId: string): Promise<{ readonly assignment: { readonly tenantId: string; readonly ownerUserId: string }; readonly artifact: RuntimeArtifact; readonly content: Uint8Array } | undefined>;
   previewArtifact?(id: string, artifactId: string): Promise<{ readonly assignment: { readonly tenantId: string; readonly ownerUserId: string }; readonly preview: RuntimeArtifactPreview } | undefined>;
-  heartbeat?(input: { readonly runtimeId: string; readonly status: "ready" | "draining" | "offline"; readonly activeRunCount: number; readonly queuedRunCount: number; readonly maxConcurrentRuns?: number; readonly observedAt: number }): Promise<void>;
+  heartbeat?(input: { readonly runtimeId: string; readonly status: "ready" | "draining" | "offline"; readonly activeRunCount: number; readonly queuedRunCount: number; readonly maxConcurrentRuns?: number; readonly observedAt: number; readonly runSettings?: import("../../shared/run-settings-contracts.ts").ActiveRunSettings }): Promise<void>;
   cancel?(id: string): Promise<{ readonly assignment: { readonly tenantId: string; readonly ownerUserId: string }; readonly run: RuntimeRunStatus }>;
   events?(id: string, afterSeq: number): Promise<{ readonly assignment: { readonly tenantId: string; readonly ownerUserId: string }; readonly events: readonly RuntimeRunEvent[] } | undefined>;
   latestEvent?(id: string): Promise<{ readonly assignment: { readonly tenantId: string; readonly ownerUserId: string }; readonly event?: RuntimeRunEvent } | undefined>;
@@ -65,14 +65,17 @@ export interface RouterTaskApi {
 }
 
 export type RouterHttpOptions = {
+  readonly integrationConfiguration?: (body: unknown, authorization: string | undefined) => Promise<unknown>;
+  readonly runSettingsConfiguration?: (body: unknown, authorization: string | undefined) => Promise<unknown>;
   readonly modelConfiguration?: (body: unknown, authorization: string | undefined) => Promise<unknown>;
   readonly platformAdmin?: (principal: Principal, method: string | undefined, path: string, body?: unknown, authorization?: string) => Promise<unknown>;
   readonly authorizeConversation?: (tenantId: string, userId: string, conversationId: string, agentId?: string, bind?: boolean) => Promise<unknown>;
+  readonly registerRuntimeSkills?: (body: unknown, authorization: string | undefined) => Promise<unknown>;
   readonly moduleAccess?: (body: unknown, authorization: string | undefined) => Promise<unknown>;
   readonly authorizeRuntime?: (runtimeId: string, authorization: string | undefined, binding: unknown) => void | Promise<void>;
   readonly authorizeRuntimeDispatch?: (envelope: RuntimeDispatchEnvelope, authorization: string | undefined) => Promise<void>;
   readonly authorizeRuntimeAttachment?: (id: string, authorization: string | undefined, binding: string | undefined) => Promise<void>;
-  readonly identity?: Pick<IdentityService, "register" | "login" | "authenticate" | "revoke">;
+  readonly identity?: Pick<IdentityService, "register" | "login" | "authenticate" | "revoke"> & Partial<Pick<IdentityService, "changePassword" | "updateProfile">>;
   readonly attachments?: RouterAttachmentBroker;
   readonly runtimeAttachmentToken?: string;
   readonly runtimeDispatchToken?: string;
@@ -96,5 +99,5 @@ export interface AdminRouterHttpContext extends RouterHttpContext {
 }
 
 export interface HostRouterHttpContext extends RouterHttpContext {
-  options: Pick<RouterHttpOptions, "modelConfiguration" | "attachments" | "moduleAccess" | "authorizeRuntime" | "authorizeRuntimeDispatch" | "authorizeRuntimeAttachment" | "runtimeAttachmentToken" | "runtimeDispatchToken">;
+  options: Pick<RouterHttpOptions, "integrationConfiguration" | "runSettingsConfiguration" | "modelConfiguration" | "attachments" | "registerRuntimeSkills" | "moduleAccess" | "authorizeRuntime" | "authorizeRuntimeDispatch" | "authorizeRuntimeAttachment" | "runtimeAttachmentToken" | "runtimeDispatchToken">;
 }

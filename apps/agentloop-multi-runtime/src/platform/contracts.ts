@@ -18,6 +18,35 @@ export interface AgentRelease {
   readonly modelKeys: readonly string[];
   /** Optional central catalog reference. Existing releases retain deployment-file compatibility. */
   readonly modelCatalogRevision?: number;
+  /** Required only when this release has deployments in more than one storage domain. */
+  readonly defaultStorageDomainId?: string;
+}
+export interface AgentSkillSummary {
+  readonly name: string;
+  readonly displayName?: string;
+  readonly description: string;
+}
+export interface AgentAuthorizationOptions {
+  readonly agentId: string;
+  readonly releaseId?: string;
+  /** Missing means the Agent has not reported its loaded Skills; [] means no Skills. */
+  readonly skills?: readonly AgentSkillSummary[];
+  readonly configurationIssue?: string;
+}
+/** Agent-wide policy; user access is a separate allow/deny decision. */
+export interface AgentSettings {
+  readonly agentId: string;
+  readonly storageDomainId?: string;
+  /** Central MCP selection. Missing preserves deployment-file behavior until the central catalog is saved. */
+  readonly mcpServerKeys?: readonly string[];
+  readonly skillNames: readonly string[];
+  readonly revision: number;
+}
+export interface UserAgentAccess {
+  readonly tenantId: string;
+  readonly userId: string;
+  readonly agentId: string;
+  readonly enabled: boolean;
 }
 export interface AgentExecutionScope {
   readonly agentId: string;
@@ -35,6 +64,7 @@ export interface AgentDeployment extends AgentExecutionBinding {
   readonly modelKeys: readonly string[];
   readonly capabilities: readonly string[];
 }
+/** Legacy fixed-domain / granular grant, retained for existing integrations and persisted history. */
 export interface AgentGrant {
   readonly tenantId: string;
   readonly userId: string;

@@ -1,3 +1,5 @@
+import { canonicalJson } from "../../platform/contracts.ts";
+import { probeHostIntegration } from "../service/integration-probe.ts";
 import { readBoundedJson } from "../../shared/http-json.ts";
 import { createServer, type Server } from "node:http";
 import { assertRuntimeDispatchEnvelope, type RuntimeHostService } from "../service/runtime-host-service.ts";
@@ -10,11 +12,18 @@ interface ModelProviderPort { create(modelKey: string, onRetry?: ModelRetryRepor
 type ProviderSource = ModelProviderPort | (() => ModelProviderPort | Promise<ModelProviderPort>);
 
 /** Private Router-to-Host transport. It is not exposed as a browser API. */
-export function createRuntimeHostHttpServer(host: RuntimeHostService, options: { readonly dispatchToken?: string; readonly models?: ModelCatalogSource; readonly providers?: ProviderSource; readonly refresh?: () => void | Promise<void> } = {}): Server {
+export function createRuntimeHostHttpServer(host: RuntimeHostService, options: { readonly dispatchToken?: string; readonly models?: ModelCatalogSource; readonly providers?: ProviderSource; readonly refresh?: () => void | Promise<void>; readonly integrationProbe?: { runtimeId: string; binding?: unknown } } = {}): Server {
   return createServer(async (request, response) => {
     try {
       if (request.method === "GET" && request.url === "/healthz") return json(response, 200, { status: "ok" });
       if (options.dispatchToken !== undefined && request.headers.authorization !== `Bearer ${options.dispatchToken}`) return json(response, 401, { error: "runtime_dispatch_unauthorized" });
+      if (request.method === "POST" && request.url === "/v1/integration-probes") {
+        if (!options.integrationProbe || !options.dispatchToken) return json(response, 404, { error: "integration_probe_not_supported" });
+        const body = readRecord(await readBoundedJson(request, 256 * 1024));
+        if (Object.keys(body).some(key => !["binding", "probe"].includes(key)) || canonicalJson(body.binding) !== canonicalJson(options.integrationProbe.binding)) return json(response, 403, { error: "integration_probe_binding_denied" });
+        response.setHeader("cache-control", "no-store");
+        return json(response, 200, await probeHostIntegration(options.integrationProbe.runtimeId, body.probe));
+      }
       const protectedRun = request.url?.match(/^\/v1\/runtime-runs\/([^/?]+)/);
       if (protectedRun) await host.assertControlBinding?.(decodeURIComponent(protectedRun[1]), typeof request.headers["x-agentloop-binding"] === "string" ? request.headers["x-agentloop-binding"] : undefined);
       await options.refresh?.();

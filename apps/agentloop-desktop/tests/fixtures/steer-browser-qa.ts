@@ -49,6 +49,17 @@ try {
   try { await page.locator('#cancel:not([hidden])').waitFor({ timeout: 8000 }); }
   catch (error) { console.log(await page.locator('body').innerText()); console.log(errors); throw error; }
   assert.equal(await page.locator('#message').isEnabled(), true);
+  // Exercise the real failure boundary: fill the browser's shared Web Storage
+  // before adding a message to an already running Kernel Run.
+  assert.equal(await page.evaluate(() => {
+    let lower = 0, upper = 6 * 1024 * 1024;
+    while (lower + 1 < upper) {
+      const size = Math.floor((lower + upper) / 2);
+      try { localStorage.setItem('fixture-unrelated-data', 'x'.repeat(size)); lower = size; }
+      catch { upper = size; }
+    }
+    try { localStorage.setItem('fixture-extra', 'full'); return false; } catch { return true; }
+  }), true);
   await page.locator('#message').fill('进展如何？'); await page.locator('#send').click();
   const queue = page.locator('#steer-queue');
   await queue.getByRole('button', { name: '编辑', exact: true }).click();
@@ -58,6 +69,7 @@ try {
   await queue.getByRole('button', { name: '保存', exact: true }).click();
   await page.locator('#message').fill('删除这条草稿'); await page.locator('#send').click();
   await queue.locator('.steer-queue-item').nth(1).getByRole('button', { name: '删除', exact: true }).click();
+  await page.waitForFunction(() => document.querySelectorAll('#steer-queue .steer-queue-item').length === 1);
   assert.equal(await queue.locator('.steer-queue-item').count(), 1);
   await page.reload(); await queue.locator('textarea').waitFor();
   assert.equal(await queue.locator('textarea').inputValue(), '请说明当前进展');
@@ -70,6 +82,7 @@ try {
   assert.ok(gap >= 0 && gap <= 10, 'queue remains directly above composer');
   await queue.getByRole('button', { name: 'Steer', exact: true }).click();
   await page.locator('.steer-message-user', { hasText: '请说明当前进展' }).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('#steer-queue .steer-queue-item').length === 0);
   assert.equal(await queue.locator('.steer-queue-item').count(), 0);
   release();
   await page.getByText('已回答', { exact: true }).waitFor();
@@ -78,7 +91,7 @@ try {
   assert.equal(await page.locator('.steer-message-user').count(), 1);
   await page.screenshot({ path: join(root, 'narrow-answered.png'), fullPage: true });
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ ok: true, model: 'deterministic', origin: app.origin, screenshots: root, checks: ['active composer', 'queue edit/delete', 'reload draft', 'explicit Steer', 'durable answer after reload', '390px no overflow'] }));
+  console.log(JSON.stringify({ ok: true, model: 'deterministic', origin: app.origin, screenshots: root, checks: ['active composer with full localStorage', 'queue edit/delete', 'reload draft', 'explicit Steer', 'durable answer after reload', '390px no overflow'] }));
 } finally {
   release(); await browser.close();
   if (!app.existing) await app.close();

@@ -1,4 +1,5 @@
 export interface AdminRuntimeNode {
+  runSettings?: import("../../../shared/run-settings-contracts.ts").ActiveRunSettings;
   id: string;
   endpoint: string;
   status: "ready" | "draining" | "offline";

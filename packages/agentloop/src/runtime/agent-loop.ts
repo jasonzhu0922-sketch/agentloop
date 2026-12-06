@@ -1,5 +1,7 @@
 import { jsonQueryReadState } from "./json-read-state.ts";
 import { withPromptLayout } from "./prompt-configuration.ts";
+import { withInternalInformationPolicy } from "./internal-information-policy.ts";
+import { isInternalEvidenceMarkupCandidate } from "./internal-runtime-markup.ts";
 import { runtimeEvidenceRecordsFromToolResult } from "./tool-result-evidence.ts";
 import type { CurrentDecisionView } from "./current-decision-view.ts";
 import { freezeStepReview, executionStallBoundary, reviewDeliveryText, type StepReviewSnapshot } from "./step-lifecycle.ts";
@@ -592,6 +594,7 @@ const INTERNAL_EVIDENCE_MARKUP_REPAIR_PROMPT = [
 const DEFAULT_CANDIDATE_REPAIR_ASSESSMENT_LIMIT = 2;
 
 export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoopResult> {
+  options = withInternalInformationPolicy(options);
   options = { ...options, model: withPromptLayout(options.model, options.promptLayout) };
   const model = options.model;
   const workProducts = options.workProductContext === undefined ? undefined : new WorkProductContext(options.runId, options.workProductContext);
@@ -3184,21 +3187,6 @@ function isEmptyStopCompletion(response: ModelResponse): boolean {
   return response.toolCalls.length === 0
     && response.finishReason === "stop"
     && response.content.trim().length === 0;
-}
-
-function isInternalEvidenceMarkupCandidate(value: string): boolean {
-  const trimmed = value.trim();
-  if (trimmed.length === 0) return false;
-  return /<runtime_evidence_record\b/i.test(trimmed)
-    || /"schema"\s*:\s*"agentloop\.(?:runtimeEvidenceRecord|serverEvidence)\/v1"/i.test(trimmed)
-    || /\bSERVER-PROVIDED EVIDENCE\b/i.test(trimmed)
-    // Provider reasoning delimiters and the Runtime's presentation-only tool
-    // placeholders are never user-facing completion content. This is a
-    // protocol boundary, not HTML sanitisation: ordinary requested HTML is
-    // unaffected.
-    || /<work_product_progress\b/i.test(trimmed)
-    || /<\/?think\b[^>]*>/i.test(trimmed)
-    || /\btoolResultsOverride\b/i.test(trimmed);
 }
 
 /**

@@ -1,12 +1,16 @@
+import { userAgentAccess } from "./user-agent-picker.js";
 import { escape as e, icon, badge, statusBadge, dateTime, empty, mono, effectiveRuntimes, actionName, normalizeAudit } from "./console-ui.js";
 export const pages = {
   overview: { title: "平台概览", eyebrow: "OVERVIEW", description: "掌握 Agent 服务、运行容量与平台访问情况。", icon: "grid", url: "/platform-admin" },
   users: { title: "平台用户", eyebrow: "IDENTITY & ACCESS", description: "管理使用 Agent 的业务用户、登录安全与访问授权。", icon: "users", url: "/admin/users" },
   administrators: { title: "管理员账号", eyebrow: "ADMINISTRATORS", description: "独立查看后台管理员身份与登录安全，不与业务用户混列。", icon: "shield", url: "/admin/administrators" },
   models: { title: "模型管理", eyebrow: "MODELS & PROVIDERS", description: "管理平台模型与供应商配置，按版本向 Runtime 提供执行策略。", icon: "grid", url: "/admin/models" },
+  mcp: { title: "MCP 管理", eyebrow: "MCP SERVICES", description: "登记 MCP 服务与认证信息，供 Agent 按需选择。", icon: "server", url: "/admin/mcp" },
+  search: { title: "联网搜索", eyebrow: "WEB SEARCH", description: "统一管理联网搜索端点和 API Key。", icon: "search", url: "/admin/search" },
+  evaluation: { title: "评估管理", eyebrow: "EVALUATION & CACHE", description: "统一管理答案评估方式与模型请求的前缀缓存布局。", icon: "check", url: "/admin/evaluation" },
   agents: { title: "Agent 管理", eyebrow: "AGENT WORKSPACE", description: "查看已注册的业务 Agent 与当前服务版本。", icon: "agent", url: "/admin/agents" },
   runtimes: { title: "Runtime 实例", eyebrow: "INFRASTRUCTURE", description: "观察真实心跳、执行容量与实例调度状态。", icon: "server", url: "/admin/runtimes" },
-  access: { title: "访问授权", eyebrow: "ACCESS CONTROL", description: "按用户管理 Agent、Skill 与存储域的访问边界。", icon: "shield", url: "/admin/access" },
+  access: { title: "访问授权", eyebrow: "ACCESS CONTROL", description: "管理每个用户可使用的 Agent。", icon: "shield", url: "/admin/access" },
   audit: { title: "审计日志", eyebrow: "ACTIVITY & AUDIT", description: "追踪平台配置和账号管理操作，核对变更归属。", icon: "audit", url: "/admin/audit" },
 };
 export function metrics(items) {
@@ -60,6 +64,6 @@ export function releasesTable(snapshot, filter = "all") {
   }).join("") : `<tr><td colspan="6">${empty("尚未部署此 Agent", "目前仅完成目录注册。接入私有业务包和独立执行实例后，可在这里启用服务。", "box")}</td></tr>`);
 }
 export function accessTable(snapshot, query = "") {
-  const rows = snapshot.grants.filter(g => `${g.userId} ${g.tenantId} ${g.agentId} ${g.storageDomainId}`.toLowerCase().includes(query.toLowerCase()));
-  return table(["用户 / 租户", "Agent", "存储域", "Skill 范围", "状态", "操作"], rows.length ? rows.map(g => `<tr><td>${mono(g.userId)}<small>${e(g.tenantId)}</small></td><td>${e(snapshot.agents.find(a => a.agentId === g.agentId)?.displayName || g.agentId)}</td><td>${mono(g.storageDomainId)}</td><td>${g.skillNames?.length ? g.skillNames.map(s => badge(s, "blue")).join(" ") : badge("无业务 Skill")}</td><td>${g.enabled ? badge("允许访问", "green") : badge("已撤销", "neutral")}</td><td><button class="link-button" data-edit-grant="${e(JSON.stringify([g.tenantId, g.userId, g.agentId]))}">编辑授权</button></td></tr>`).join("") : `<tr><td colspan="6">${empty("暂无授权记录", "从用户管理选择账号，再为用户配置 Agent 和存储域权限。", "shield", '<a class="button" href="/admin/users">前往用户管理</a>')}</td></tr>`);
+  const rows = userAgentAccess(snapshot).filter(g => `${g.userId} ${g.tenantId} ${g.agentId} ${snapshot.agents.find(a => a.agentId === g.agentId)?.displayName || ""}`.toLowerCase().includes(query.toLowerCase()));
+  return table(["用户 / 租户", "Agent", "状态", "操作"], rows.length ? rows.map(g => `<tr><td>${mono(g.userId)}<small>${e(g.tenantId)}</small></td><td>${e(snapshot.agents.find(a => a.agentId === g.agentId)?.displayName || g.agentId)}</td><td>${g.enabled ? badge("允许访问", "green") : badge("已撤销", "neutral")}</td><td><button class="link-button" data-edit-grant="${e(JSON.stringify([g.tenantId, g.userId]))}">配置 Agent</button></td></tr>`).join("") : `<tr><td colspan="4">${empty("暂无授权记录", "从用户管理选择账号，再勾选可使用的 Agent。", "shield", '<a class="button" href="/admin/users">前往用户管理</a>')}</td></tr>`);
 }

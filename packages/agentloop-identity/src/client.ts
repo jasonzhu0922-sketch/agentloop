@@ -40,7 +40,7 @@ function principal(value: unknown): CloudPrincipal {
 export class AccountServiceClient implements CloudAuthPort {
   readonly issuer: string;
   constructor(baseUrl: string, options: AccountServiceClientOptions = {}) { this.issuer = authBaseUrl(baseUrl, options); }
-  private async request(path: string, token?: string, credentials?: { email: string; password: string; displayName?: string }): Promise<unknown> {
+  private async request(path: string, token?: string, credentials?: { email: string; password: string; displayName?: string } | { currentPassword: string; newPassword: string } | { displayName: string }): Promise<unknown> {
     let response: Response;
     try {
       response = await fetch(`${this.issuer}/v1/auth/${path}`, {
@@ -62,8 +62,8 @@ export class AccountServiceClient implements CloudAuthPort {
     }
     if (!response.ok) {
       const code = record(body).error;
-      if (["invalid_email", "invalid_password", "invalid_display_name", "invalid_credentials", "email_registered", "authentication_required", "session_invalid", "account_disabled_or_unknown"].includes(String(code))) {
-        const status = code === "email_registered" ? 409 : code === "account_disabled_or_unknown" ? 403 : ["invalid_email", "invalid_password", "invalid_display_name"].includes(String(code)) ? 400 : 401;
+      if (["invalid_email", "invalid_password", "current_password_invalid", "invalid_display_name", "invalid_credentials", "email_registered", "authentication_required", "session_invalid", "account_disabled_or_unknown"].includes(String(code))) {
+        const status = code === "email_registered" ? 409 : code === "account_disabled_or_unknown" ? 403 : ["invalid_email", "invalid_password", "current_password_invalid", "invalid_display_name"].includes(String(code)) ? 400 : 401;
         throw new IdentityError(status, String(code));
       }
       throw new IdentityError(response.status === 429 ? 429 : 503, response.status === 429 ? "cloud_auth_rate_limited" : "cloud_auth_unavailable");
@@ -77,5 +77,9 @@ export class AccountServiceClient implements CloudAuthPort {
     return { token: body.token, expiresAt: body.expiresAt, principal: principal(body) };
   }
   async current(token: string): Promise<CloudPrincipal> { return principal(await this.request("me", token)); }
+  async updateProfile(token: string, displayName: string): Promise<CloudPrincipal> { return principal(await this.request("profile", token, { displayName })); }
   async logout(token: string): Promise<void> { await this.request("logout", token); }
+  async changePassword(token: string, currentPassword: string, newPassword: string): Promise<void> {
+    await this.request("change-password", token, { currentPassword, newPassword });
+  }
 }

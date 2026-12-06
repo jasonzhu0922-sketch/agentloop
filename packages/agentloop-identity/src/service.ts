@@ -165,6 +165,37 @@ export class IdentityService {
     await this.database.prepare("DELETE FROM mr_identity_sessions WHERE token_hash = ?").run(hashToken(match[1]));
   }
 
+  /** Update only the authenticated account's display profile; login identity and grants stay fixed. */
+  async updateProfile(authorization: string | string[] | undefined, displayNameInput: unknown): Promise<Principal> {
+    const principal = await this.authenticate(authorization);
+    const displayName = validateDisplayName(displayNameInput);
+    if (displayName === undefined) throw new IdentityError(400, "invalid_display_name");
+    await this.database.transaction(async () => {
+      if (this.database.dialect !== "sqlite") await this.database.prepare("SELECT id FROM mr_identity_users WHERE id = ? FOR UPDATE").get(principal.userId);
+      await this.authenticate(authorization);
+      const prior = await this.database.prepare("SELECT user_id FROM mr_identity_profiles WHERE user_id = ?").get(principal.userId);
+      if (prior) await this.database.prepare("UPDATE mr_identity_profiles SET display_name = ? WHERE user_id = ?").run(displayName, principal.userId);
+      else await this.database.prepare("INSERT INTO mr_identity_profiles(user_id, display_name) VALUES (?, ?)").run(principal.userId, displayName);
+    });
+    return { ...principal, displayName };
+  }
+
+  /** Authenticated self-service; verifies the current password and revokes all sessions atomically. */
+  async changePassword(authorization: string | string[] | undefined, currentPassword: unknown, newPassword: unknown): Promise<void> {
+    const principal = await this.authenticate(authorization);
+    if (typeof currentPassword !== "string" || currentPassword.length > 256) throw new IdentityError(400, "current_password_invalid");
+    const passwordHash = await hashPassword(validatePassword(newPassword));
+    await this.database.transaction(async () => {
+      const user = await this.database.prepare(`SELECT password_hash FROM mr_identity_users WHERE id = ?${this.database.dialect === "sqlite" ? "" : " FOR UPDATE"}`)
+        .get(principal.userId) as { password_hash: string } | undefined;
+      // Serialize concurrent changes, then recheck session revocation under the lock.
+      await this.authenticate(authorization);
+      if (!user || !await verifyPassword(currentPassword, user.password_hash)) throw new IdentityError(400, "current_password_invalid");
+      await this.database.prepare("UPDATE mr_identity_users SET password_hash = ? WHERE id = ?").run(passwordHash, principal.userId);
+      await this.database.prepare("DELETE FROM mr_identity_sessions WHERE user_id = ?").run(principal.userId);
+    });
+  }
+
   /** Trusted account administration only; revokes every old session in the same transaction. */
   async resetPassword(userId: string, passwordInput: unknown, onReset?: () => Promise<void>): Promise<void> {
     await this.ready();

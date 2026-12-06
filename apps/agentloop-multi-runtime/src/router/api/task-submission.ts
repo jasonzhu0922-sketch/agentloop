@@ -39,7 +39,10 @@ export async function taskFromRequest(
     ...(value.requestedProfile === undefined ? {} : { requestedProfile: value.requestedProfile as SubmitConversationTask["requestedProfile"] }),
     ...(value.requiredCapabilities === undefined ? {} : { requiredCapabilities: stringArray(value.requiredCapabilities, "requiredCapabilities") }),
     ...(value.requestedModelKey === undefined ? {} : { requestedModelKey: stringValue(value.requestedModelKey, "requestedModelKey") }),
-    allowDangerousTools: false, resourceRefs,
+    // Cloud tasks need the normal Agent toolset, including workspace writes
+    // and commands. Host/module policies still authorize each execution;
+    // browser-supplied flags do not define the server's tool policy.
+    allowDangerousTools: true, resourceRefs,
   };
 }
 

@@ -1,14 +1,36 @@
+import type { IntegrationProbeService } from "../../settings/integration-probe-service.ts";
+import type { IntegrationSettingsService } from "../../settings/integration-settings-service.ts";
 import type { AgentRegistry } from "../../../platform/registry.ts";
 import { PlatformError } from "../../../platform/contracts.ts";
 import type { Principal } from "../../identity/service.ts";
 import type { AccountUserAdministrationPort } from "../ports/user-directory.ts";
 import type { PlatformOperationsPort } from "../ports/operations.ts";
 import type { ModelCatalogService } from "../../models/model-catalog-service.ts";
+import type { RunSettingsService } from "../../settings/run-settings-service.ts";
 
 /** Account service establishes identity. Deployment assigns administrators; the request never assigns roles. */
-export async function platformAdminRequest(registry: AgentRegistry, principal: Principal, administrators: readonly { tenantId: string; userId: string }[], method: string | undefined, path: string, body?: unknown, canActivate?: (agentId: string, releaseId: string) => Promise<boolean>, accounts?: { client: AccountUserAdministrationPort; authorization?: string }, operations?: () => Promise<PlatformOperationsPort>, models?: Pick<ModelCatalogService, "adminSnapshot" | "save">): Promise<unknown> {
+export async function platformAdminRequest(registry: AgentRegistry, principal: Principal, administrators: readonly { tenantId: string; userId: string }[], method: string | undefined, path: string, body?: unknown, canActivate?: (agentId: string, releaseId: string) => Promise<boolean>, accounts?: { client: AccountUserAdministrationPort; authorization?: string }, operations?: () => Promise<PlatformOperationsPort>, models?: Pick<ModelCatalogService, "adminSnapshot" | "save">, runSettings?: RunSettingsService, integrations?: IntegrationSettingsService, probes?: IntegrationProbeService): Promise<unknown> {
   if (!administrators.some(actor => actor.tenantId === principal.tenantId && actor.userId === principal.userId)) throw new PlatformError("platform_admin_required", 403);
   const pathname = new URL(path, "http://platform.local").pathname;
+  if (pathname === "/v1/platform/admin/integrations/probe") {
+    if (!probes) throw new PlatformError("integration_probe_not_configured", 503);
+    if (method !== "POST") throw new PlatformError("method_not_allowed", 405);
+    return probes.run(body);
+  }
+  if (pathname === "/v1/platform/admin/integrations") {
+    if (!integrations) throw new PlatformError("integrations_not_configured", 503);
+    if (method === "GET" || method === "POST") return {
+      ...(method === "GET" ? await integrations.adminSnapshot() : await integrations.save(body, `${principal.tenantId}/${principal.userId}`)),
+      probeRuntimes: await probes?.targets() ?? [],
+    };
+    throw new PlatformError("method_not_allowed", 405);
+  }
+  if (pathname === "/v1/platform/admin/run-settings") {
+    if (!runSettings) throw new PlatformError("run_settings_not_configured", 503);
+    if (method === "POST") await runSettings.save(body, `${principal.tenantId}/${principal.userId}`);
+    else if (method !== "GET") throw new PlatformError("method_not_allowed", 405);
+    return { ...await runSettings.snapshot(), ...await operations?.(), appliesTo: "new_runs_after_host_restart" };
+  }
   if (pathname === "/v1/platform/admin/models") {
     if (!models) throw new PlatformError("model_catalog_not_configured", 503);
     if (method === "GET") return models.adminSnapshot();
@@ -21,7 +43,11 @@ export async function platformAdminRequest(registry: AgentRegistry, principal: P
   }
   const actor = `${principal.tenantId}/${principal.userId}`;
   if (method === "GET" && path === "/v1/platform/admin") return {
+    integrations: integrations ? await integrations.adminSnapshot() : undefined,
     agents: await registry.list("manifest"), releases: await registry.list("release"), deployments: await registry.list("deployment"),
+    userAgentAccess: await registry.userAgentAccess(),
+    agentSettings: await Promise.all((await registry.list<import("../../../platform/contracts.ts").AgentManifest>("manifest")).map(agent => registry.agentSettings(agent.agentId))),
+    authorizationOptions: await Promise.all((await registry.list<import("../../../platform/contracts.ts").AgentManifest>("manifest")).map(agent => registry.authorizationOptions(agent.agentId))),
     active: await registry.list("active"), grants: await registry.list("grant"), runtimeStates: await registry.list("runtime-state"),
     audit: (await registry.list<{ at: number }>("audit")).sort((a, b) => b.at - a.at).slice(0, 100),
     ...(operations ? await operations() : { runtimeNodes: [], observedAt: Date.now() }),
@@ -41,10 +67,24 @@ export async function platformAdminRequest(registry: AgentRegistry, principal: P
     await registry.activate(agentId, releaseId, actor); return { activated: true };
   }
   if (method === "POST" && path === "/v1/platform/admin/disable") { only(["agentId"]); await registry.disable(text("agentId"), actor); return { disabled: true }; }
+  if (method === "POST" && path === "/v1/platform/admin/user-agents") {
+    only(["tenantId", "userId", "agentIds", "expectedAgentIds"]);
+    await registry.setUserAgents({ tenantId: text("tenantId"), userId: text("userId"), agentIds: value.agentIds as string[], ...(value.expectedAgentIds === undefined ? {} : { expectedAgentIds: value.expectedAgentIds as string[] }) }, actor);
+    return { updated: true };
+  }
+  if (method === "POST" && path === "/v1/platform/admin/agent-settings") {
+    only(["agentId", "storageDomainId", "skillNames", "mcpServerKeys", "expectedRevision", "catalogReleaseId"]);
+    await registry.saveAgentSettings({ agentId: text("agentId"), skillNames: value.skillNames as string[], ...(value.mcpServerKeys === undefined ? {} : { mcpServerKeys: value.mcpServerKeys as string[] }), expectedRevision: value.expectedRevision as number,
+      ...(value.storageDomainId === undefined ? {} : { storageDomainId: text("storageDomainId") }), ...(value.catalogReleaseId === undefined ? {} : { catalogReleaseId: text("catalogReleaseId") }) }, actor);
+    return { updated: true };
+  }
   if (method === "POST" && path === "/v1/platform/admin/grant") {
-    only(["tenantId", "userId", "agentId", "storageDomainId", "enabled", "skillNames"]);
+    only(["tenantId", "userId", "agentId", "storageDomainId", "enabled", "skillNames", "catalogReleaseId"]);
     if (typeof value.enabled !== "boolean") throw new PlatformError("invalid_enabled", 400);
-    await registry.grant({ tenantId: text("tenantId"), userId: text("userId"), agentId: text("agentId"), storageDomainId: text("storageDomainId"), enabled: value.enabled, ...(value.skillNames === undefined ? {} : { skillNames: value.skillNames as string[] }) }, actor);
+    const grant = { tenantId: text("tenantId"), userId: text("userId"), agentId: text("agentId"), enabled: value.enabled, ...(value.skillNames === undefined ? {} : { skillNames: value.skillNames as string[] }) };
+    // Existing integrations may still supply their explicit domain; new clients leave deployment fields to the Agent.
+    if (Object.hasOwn(value, "storageDomainId")) await registry.grant({ ...grant, storageDomainId: text("storageDomainId") }, actor);
+    else await registry.grantConfigured(grant, actor, value.catalogReleaseId === undefined ? undefined : text("catalogReleaseId"));
     return { updated: true };
   }
   if (method === "POST" && path === "/v1/platform/admin/runtime-state") {

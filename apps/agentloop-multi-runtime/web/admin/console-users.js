@@ -1,8 +1,10 @@
+import { enabledAgentIds, agentPickerMarkup, selectedAgentIds } from "./user-agent-picker.js";
 import { escape as e, icon, badge, dateTime, empty, mono, actionName } from "./console-ui.js";
 import { metrics, search, card, table } from "./console-views.js";
 const $ = id => document.getElementById(id);
 
 export function createUsersController(context) {
+  let originalAgentIds = [];
   let selected, offset = 0, pageSize = 20, sequence = 0, hasMore = false;
   const { api, perform, confirm, notify, getSnapshot } = context;
   const administratorPage = location.pathname === "/admin/administrators";
@@ -57,14 +59,16 @@ export function createUsersController(context) {
     const dialog = $("user-drawer");
     dialog.innerHTML = `<div class="dialog-heading"><div><h2>用户详情</h2><p class="muted small">账号资料与访问控制</p></div><button class="icon-button" data-close-drawer aria-label="关闭用户详情">${icon("close")}</button></div><div class="drawer-body"><div class="drawer-summary"><span class="avatar">${e((user.displayName || user.email).slice(0, 1).toUpperCase())}</span><div><strong>${e(user.displayName || user.email.split("@")[0])}</strong><p id="selected-user">${e(user.email)}</p></div></div><div class="tabs" role="tablist"><button class="tab" data-user-tab="profile" role="tab">基本资料</button><button class="tab" data-user-tab="access" role="tab">Agent 授权</button><button class="tab" data-user-tab="security" role="tab">登录安全</button></div>
       <div data-user-panel="profile"><dl class="details-grid"><dt>账号状态</dt><dd>${user.enabled ? badge("正常", "green") : badge("已停用")}</dd><dt>账号角色</dt><dd>${user.platformAdministrator ? "平台管理员" : "普通用户"}</dd><dt>用户 ID</dt><dd>${mono(user.userId)}</dd><dt>租户 ID</dt><dd>${mono(user.tenantId)}</dd><dt>创建时间</dt><dd>${dateTime(user.createdAt)}</dd></dl><form id="profile" class="form-stack"><label>显示名称 <input id="display-name" minlength="2" maxlength="40" required value="${e(user.displayName)}" placeholder="请输入名称"></label><button class="primary" id="save-profile">保存资料</button></form></div>
-      <div data-user-panel="access"><div class="row-heading"><h3>当前授权</h3><span class="muted small">按 Agent 独立生效</span></div><div id="grants"></div><div class="note">${icon("shield")}授权变更在后续访问与执行检查时生效，已有 Run 的执行归属保持不变。</div><form id="grant-user" class="form-stack"><label>Agent<select id="grant-agent" required></select></label><label>存储域<select id="grant-domain" required></select></label><label>Skill 范围<input id="grant-skills" placeholder="多个 Skill 名称以逗号分隔"><small>留空表示不提供业务 Skill；* 表示管理员显式授予全部 Skill。</small></label><label class="checkbox"><input id="grant-enabled" type="checkbox" checked>允许访问此 Agent</label><button class="primary" id="save-grant">保存 Agent 授权</button></form><p id="no-agent-note" class="muted small" hidden>当前没有可配置的业务 Agent 部署。</p></div>
+      <div data-user-panel="access"><div class="row-heading"><h3>Agent 授权</h3><span class="muted small">勾选此用户可使用的 Agent</span></div><p class="section-intro">Agent 的配置在 Agent 管理中统一维护。</p><form id="grant-user" class="form-stack"><div id="user-agent-list"></div><button class="primary" id="save-grant">保存 Agent 授权</button></form><div class="note">${icon("shield")}取消勾选后，后续访问与执行检查将拒绝该 Agent。尚未发布的 Agent 可预先授权，发布后可用。</div></div>
       <div data-user-panel="security"><div class="form-section"><h3>密码与会话</h3><p class="muted small">重置密码后，旧密码和全部旧登录会话将失效。</p><form id="reset-password" class="form-stack"><label>新密码<input id="new-password" type="password" minlength="12" maxlength="256" required autocomplete="new-password" placeholder="至少 12 位字符"></label><button id="save-password">重置密码并退出全部会话</button></form></div><h3>近期账号操作</h3><div id="audit" class="small muted" style="margin-top:15px">正在读取…</div></div><p class="dialog-error" id="user-error" role="alert"></p></div>`;
     dialog.querySelector("[data-close-drawer]").onclick = () => dialog.close();
     dialog.querySelectorAll("[data-user-tab]").forEach(el => el.onclick = () => tab(el.dataset.userTab)); tab(initialTab);
     renderGrants();
-    $("grant-agent").onchange = domains;
     $("profile").onsubmit = event => { event.preventDefault(); void perform(async () => { const name = $("display-name").value; await api(`/users/${encodeURIComponent(user.userId)}`, { displayName: name }); selected.displayName = name; if ($("users")) await load(); notify("用户资料已保存"); }, event.submitter, "user-error"); };
-    $("grant-user").onsubmit = event => { event.preventDefault(); void perform(async () => { await api("/grant", { tenantId: user.tenantId, userId: user.userId, agentId: $("grant-agent").value, storageDomainId: $("grant-domain").value, skillNames: $("grant-skills").value.split(",").map(s => s.trim()).filter(Boolean), enabled: $("grant-enabled").checked }); await context.reloadSnapshot(); renderGrants(); notify("Agent 授权已更新"); }, event.submitter, "user-error"); };
+    $("grant-user").onsubmit = event => { event.preventDefault(); void perform(async () => {
+      await api("/user-agents", { tenantId: user.tenantId, userId: user.userId, agentIds: selectedAgentIds($("user-agent-list")), expectedAgentIds: originalAgentIds });
+      await context.reloadSnapshot(); renderGrants(); notify("Agent 授权已更新");
+    }, event.submitter, "user-error"); };
     $("reset-password").onsubmit = event => { event.preventDefault();
       void confirm({ title: "重置用户密码", description: `将重置 ${user.email} 的密码并撤销全部登录会话。该操作无法撤回。`, label: "确认重置", danger: true, action: async () => {
         const password = $("new-password").value; $("new-password").value = ""; await api(`/users/${encodeURIComponent(user.userId)}/reset-password`, { password }); await loadUserAudit(); await context.refreshSummary(); if ($("users")) await load(); notify("密码已重置，旧会话已撤销");
@@ -79,23 +83,11 @@ export function createUsersController(context) {
     const rows = result.audit.filter(row => row.target_user_id === selected.userId).slice(0, 8);
     $("audit").innerHTML = rows.length ? rows.map(row => `<p style="margin-bottom:12px">${e(actionName(row.action))}<br><span class="muted small">${dateTime(row.created_at)}</span></p>`).join("") : "暂无账号操作";
   }
-  function fill(id, rows) { $(id).innerHTML = rows.map(([value, label]) => `<option value="${e(value)}">${e(label)}</option>`).join(""); }
-  function domains() {
-    const snapshot = getSnapshot(), agentId = $("grant-agent").value;
-    fill("grant-domain", [...new Set(snapshot.deployments.filter(d => d.agentId === agentId).map(d => d.storageDomainId))].map(id => [id, id]));
-    const grant = snapshot.grants.find(g => g.agentId === agentId && g.userId === selected.userId && g.tenantId === selected.tenantId);
-    if (grant) $("grant-domain").value = grant.storageDomainId;
-    $("grant-skills").value = grant?.skillNames?.join(", ") || ""; $("grant-enabled").checked = grant?.enabled ?? true;
-    $("save-grant").disabled = !$("grant-domain").value;
-    $("no-agent-note").hidden = !!$("grant-domain").value;
-  }
   function renderGrants() {
-    const snapshot = getSnapshot(), previous = $("grant-agent").value;
-    fill("grant-agent", snapshot.agents.map(a => [a.agentId, a.displayName]));
-    if (snapshot.agents.some(a => a.agentId === previous)) $("grant-agent").value = previous;
-    const rows = snapshot.grants.filter(g => g.userId === selected.userId && g.tenantId === selected.tenantId);
-    $("grants").innerHTML = rows.length ? rows.map(g => `<div class="grant-chip"><strong>${e(snapshot.agents.find(a => a.agentId === g.agentId)?.displayName || g.agentId)}</strong> ${g.enabled ? badge("允许", "green") : badge("已撤销")}<small>${e(g.storageDomainId)} · Skill: ${e(g.skillNames?.join(", ") || "无")}</small></div>`).join("") : empty("尚无业务 Agent 授权", "选择已注册的 Agent 和存储域，为此用户配置权限。", "shield");
-    domains();
+    const snapshot = getSnapshot();
+    originalAgentIds = enabledAgentIds(snapshot, selected);
+    $("user-agent-list").innerHTML = agentPickerMarkup(snapshot, originalAgentIds);
+    $("save-grant").disabled = !snapshot.agents.length;
   }
   return { view, bind, load, create, select, updateSummary(value) { if ($("user-metrics")) $("user-metrics").innerHTML = summaryMetrics(value); } };
 }

@@ -1,0 +1,12 @@
+✔ run settings persist, reject stale/invalid writes, preserve legacy defaults and audit only accepted changes (24.195167ms)
+✔ authenticated admin save reaches Host startup and real Runs, while old Hosts and Runs keep their settings (211.94775ms)
+✔ old Router fallback is explicit; auth and invalid settings never silently fall back (0.879375ms)
+✔ saved prefix policy rejects a later incompatible model and v2 Hosts require their exact deployment binding (5.78175ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 603.824625

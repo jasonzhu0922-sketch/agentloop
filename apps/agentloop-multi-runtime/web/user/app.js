@@ -1,7 +1,8 @@
 import { renderProcess } from "../../../../packages/agentloop-conversation-ui/process.js";
 import { renderHumanLoop as renderInlineHumanLoop, bindHumanLoop } from "../../../../packages/agentloop-conversation-ui/human-loop.js";
 import { createAgentPicker } from "./ui/agent-picker.js";
-import { createSteerDrafts, createSteerQueueView, renderSteerMessages } from "./ui/steer-queue.js";
+import { createUserSettings } from "./ui/user-settings.js";
+import { createBrowserSteerDrafts, createSteerQueueView, renderSteerMessages } from "./ui/steer-queue.js";
 import { clearToast, showToast } from "./ui/toast.js";
 import { hasIncompleteCompletedPlan, liveProgressForEvent, mergeRuntimeEvents, projectAssistantEvent, replayAssistantEvents } from "./projections/assistant-event-projection.js";
 import { conversationMessagesFromTurns } from "./projections/conversation-history.js";
@@ -103,7 +104,7 @@ const themes = [{ id: 'light', label: '蓝白' }, { id: 'green', label: '清新�
 let themeIndex = themes.findIndex(theme => theme.id === localStorage.getItem(themeKey));
 if (themeIndex < 0) {
   themeIndex = 0;
-  localStorage.setItem(themeKey, 'light'); // Retire persisted purple themes as well as the old default.
+  persistJsonTheme('light'); // Retire the old theme without interrupting page startup on full storage.
 }
 function applyTheme() {
   const current = themes[themeIndex];
@@ -116,8 +117,18 @@ function applyTheme() {
 applyTheme();
 themeButton.addEventListener('click', () => {
   themeIndex = (themeIndex + 1) % themes.length;
-  localStorage.setItem(themeKey, themes[themeIndex].id);
+  persistJsonTheme(themes[themeIndex].id);
   applyTheme();
+});
+function persistJsonTheme(value) { try { localStorage.setItem(themeKey, value); return true; } catch { return false; } }
+createUserSettings({
+  trigger: $("user-settings-trigger"), mobileTrigger: $("user-settings-mobile-trigger"), getUser: () => sessionState.user, client: routerClient,
+  onUserChange: user => { sessionState.setUser(user); renderIdentity(user); },
+  theme: { current: () => themes[themeIndex].id, choose: id => {
+    const index = themes.findIndex(item => item.id === id); if (index < 0) return false;
+    themeIndex = index; applyTheme(); return persistJsonTheme(id);
+  } },
+  onPasswordChanged: () => { sessionState.clearIdentity(); location.replace('/login?password=changed'); },
 });
 $("new-chat").addEventListener("click", () => { conversationState.activeId = newConversation().id; resetArtifactWorkspace(); updateComposerControls(); render(); $("input").focus(); });
 $("composer").addEventListener("submit", (event) => { event.preventDefault(); void runComposerAction(); });
@@ -252,9 +263,17 @@ function applyAuthenticatedIdentity(value) {
     conversationState.clear();
   }
   sessionState.setUser(user);
-  $("user-id").value = user.id; $("tenant-id").value = tenant.id; $("identity-label").textContent = user.email;
+  $("user-id").value = user.id; $("tenant-id").value = tenant.id; renderIdentity(user);
   sessionStorage.setItem(ACTIVE_USER_KEY, user.id);
   conversationState.recovered = sortSessions(loadSessions(sessionKey(user.id)));
+}
+function renderIdentity(user) {
+  const name = user.displayName || user.email;
+  $("identity-label").textContent = name;
+  $("identity-avatar").textContent = name.slice(0, 1).toUpperCase();
+  $("user-settings-mobile-trigger").textContent = name.slice(0, 1).toUpperCase();
+  $("user-settings-mobile-trigger").title = `${name} · 个人设置`;
+  $("user-settings-trigger").title = `${name} · 个人设置`;
 }
 
 function clearAuthState() {
@@ -804,16 +823,30 @@ function renderSteerQueue(conversation) {
   let container = $("steer-queue");
   if (!container) { container = document.createElement("div"); container.id = "steer-queue"; container.className = "steer-queue"; container.setAttribute("aria-label", "待处理消息"); $("composer").querySelector(".composer-box").before(container); }
   const scope = [$("tenant-id").value, $("user-id").value, conversation.id];
-  if (JSON.stringify(scope) !== steerScope) {
+  if (JSON.stringify(scope) !== steerScope || !steerQueue) {
+    steerQueue?.dispose();
+    let nextQueue;
+    try {
+      nextQueue = createSteerQueueView({ container, drafts: createBrowserSteerDrafts(scope), getRunId: () => steerRunKey(steerTarget(conversation)),
+        submit: (key, input) => steerRequest(key, input), read: key => steerRequest(key),
+        onAccepted: (messages, key) => { const assistant = conversation.messages.find(message => message.role === "assistant" && (message.assignmentId === key || steerRunKey(message) === key));
+          if (assistant) assistant.inputMessages = [...(assistant.inputMessages || []).filter(item => !messages.some(next => next.id === item.id)), ...messages].sort((a, b) => a.seq - b.seq);
+          saveSessions(); render(); },
+        onMoveToComposer: text => { $("input").value = text; autoResizeComposerInput($("input")); $("input").focus(); },
+        onError: error => setStatus(`Steer 未确认：${error.message}。消息保留在队列中。`, "error"),
+      });
+    } catch (error) {
+      // Draft storage is independent of task admission. Keep the scope
+      // uncommitted so the next render can retry instead of dereferencing a
+      // half-created queue. Never discard persisted drafts to make it work.
+      steerQueue = undefined;
+      steerScope = undefined;
+      container.hidden = false;
+      container.textContent = `待处理消息暂不可用：${error.message}。可正常发送新任务；队列草稿未删除。`;
+      return;
+    }
+    steerQueue = nextQueue;
     steerScope = JSON.stringify(scope);
-    steerQueue = createSteerQueueView({ container, drafts: createSteerDrafts(localStorage, scope), getRunId: () => steerRunKey(steerTarget(conversation)),
-      submit: (key, input) => steerRequest(key, input), read: key => steerRequest(key),
-      onAccepted: (messages, key) => { const assistant = conversation.messages.find(message => message.role === "assistant" && (message.assignmentId === key || steerRunKey(message) === key));
-        if (assistant) assistant.inputMessages = [...(assistant.inputMessages || []).filter(item => !messages.some(next => next.id === item.id)), ...messages].sort((a, b) => a.seq - b.seq);
-        saveSessions(); render(); },
-      onMoveToComposer: text => { $("input").value = text; autoResizeComposerInput($("input")); $("input").focus(); },
-      onError: error => setStatus(`Steer 未确认：${error.message}。消息保留在队列中。`, "error"),
-    });
   } else steerQueue.render();
 }
 
@@ -854,9 +887,9 @@ async function submit() {
   saveSessions();
   $("input").value = "";
   resetComposerInput($("input"));
-  render();
-  setStatus("正在分配 Runtime…", "running");
   try {
+    render();
+    setStatus("正在分配 Runtime…", "running");
     if (attachments.some(attachment => attachment.dataPlane === "local_runtime")) throw new Error("旧本机附件不能上传或派发到云端，请重新选择云端附件");
     const payload = {
       conversationId: conversation.id,
@@ -914,15 +947,26 @@ async function submit() {
   }
 }
 
-function runComposerAction() {
+let addingSteer = false;
+async function runComposerAction() {
   const conversation = activeConversation();
   if (!conversation) return;
   const target = cancellationTarget(runState.activeByConversation.get(conversation.id), conversation.messages);
   if (target.canCancel) {
     const text = $("input").value;
-    if (!text.trim()) return;
-    try { renderSteerQueue(conversation); steerQueue.add(text); $("input").value = ""; resetComposerInput($("input")); setStatus("已加入队列；点击 Steer 后提交给当前任务", "ok"); }
+    if (!text.trim() || addingSteer) return;
+    addingSteer = true;
+    try {
+      renderSteerQueue(conversation);
+      const queue = steerQueue;
+      await queue.add(text);
+      if (queue === steerQueue && conversation === activeConversation()) {
+        if ($("input").value === text) { $("input").value = ""; resetComposerInput($("input")); }
+        setStatus("已加入队列；点击 Steer 后提交给当前任务", "ok");
+      }
+    }
     catch (error) { setStatus(error.message, "error"); }
+    finally { addingSteer = false; }
     return;
   }
   void submit();

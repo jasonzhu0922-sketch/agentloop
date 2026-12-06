@@ -15,6 +15,7 @@ export class RouterModelCatalog {
     fetchImpl?: typeof fetch;
   };
   constructor(options: RouterModelCatalog["options"]) { this.options = options; }
+  configurationForValidation() { return this.current?.configuration; }
   defaultModelKey() { return this.current?.configuration.defaultModelKey; }
   async refresh() {
     this.current = await this.fetch(this.options.revision);

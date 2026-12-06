@@ -56,6 +56,7 @@ const suites = Object.freeze({
     "tests/runtime-workspace-service.test.ts",
   ],
   kernel: [
+    "tests/internal-information-policy.test.ts",
     "tests/json-stream-projection.test.ts",
     "tests/json-read-consumption.test.ts",
     "tests/phase-input-budget.test.ts",
