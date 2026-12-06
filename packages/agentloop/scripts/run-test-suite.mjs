@@ -131,6 +131,7 @@ const suites = Object.freeze({
     "tests/runtime-performance-diagnostics.test.ts",
     "tests/run-event-batching.test.ts",
     "tests/redis-run-event-journal.test.ts",
+    "tests/runtime-redis-client.test.ts",
     "tests/runtime-state-connection.test.ts",
     "tests/runtime-state-maintenance.test.ts",
     "tests/runtime-records-contract.test.ts",

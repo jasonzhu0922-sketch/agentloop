@@ -35,6 +35,7 @@ import { openRuntimeRecordBackend } from "../src/storage/runtime-record-backend.
 import { appendRunEvent, appendRunEvents } from "../src/storage/repositories/run-event-sequencer.ts";
 import { RuntimeResultRepository } from "../src/runtime/runtime-result-repository.ts";
 import { createRuntimeResult } from "../src/runtime/runtime-result.ts";
+import { redisResponseProxy } from "./fixtures/redis-response-proxy.ts";
 
 let directory: string, process: ChildProcess, url: string;
 before(async () => {
@@ -584,6 +585,24 @@ test("Redis: lost commit response resolves receipt without reexecuting domain ca
   try { armed = true; await db.transaction(async () => { callbacks++; await run(db); });
     assert.equal(callbacks, 1); assert.equal((await db.records.find("runs", { id: "run" })).length, 1);
   } finally { await db.close(); }
+});
+
+test("Redis: a real commit response timeout reconciles over a new socket without reexecuting the transaction", async () => {
+  const proxy = await redisResponseProxy(url), client = new RuntimeRedisClient(proxy.url, 500);
+  let armed = false, callbacks = 0, commits = 0;
+  const db = await RedisRuntimeRecords.open({
+    async sendCommand(args) {
+      if (armed && args[0] === "EVAL" && args[1].includes("local command=")) { armed = false; commits++; proxy.dropNextReply(); }
+      return await client.sendCommand(args);
+    }, close: () => client.close(),
+  }, { prefix: `contract:{${randomUUID()}}` });
+  try {
+    armed = true;
+    await db.transaction(async () => { callbacks++; await run(db); });
+    assert.equal(callbacks, 1); assert.equal(commits, 1);
+    assert.equal((await db.records.find("runs", { id: "run" })).length, 1);
+    assert.equal(proxy.connections(), 2); assert.ok(proxy.dropped() > 0);
+  } finally { await db.close(); await proxy.close(); }
 });
 
 test("Redis: persistence failure never publishes provisional records and does not invoke SQL", async () => {
