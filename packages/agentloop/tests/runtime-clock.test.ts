@@ -155,6 +155,22 @@ test("calendar-month scopes preserve exact month buckets across year, leap day a
   assert.match(invocation.systemPrompt, /2025-11-30T16:00:00.000Z/);
 });
 
+test("single calendar periods derive one exclusive boundary across years and time zones", () => {
+  const clock = createRuntimeClock(Date.parse("2026-12-09T04:00:00Z"), "Asia/Shanghai");
+  const month = resolveTemporalScope({ expression: "7月份", basis: "runtime_clock", alignment: "calendar_month",
+    periodShape: "single", startMonthOffset: -5 }, clock, ["7月份销量最大的产品"]);
+  assert.equal(month.startInclusive, "2026-06-30T16:00:00.000Z");
+  assert.equal(month.endExclusive, "2026-07-31T16:00:00.000Z");
+  assert.equal(month.provenance?.authority, "derived_interpretation");
+  assert.equal(month.provenance?.specification.periodShape, "single");
+  const previousYear = resolveTemporalScope({ expression: "上季度", basis: "runtime_clock", alignment: "calendar_quarter",
+    periodShape: "single", startPeriodOffset: -1 }, createRuntimeClock(Date.parse("2026-01-01T12:00:00Z"), "America/New_York"), ["上季度"]);
+  assert.equal(previousYear.startInclusive, "2025-10-01T04:00:00.000Z");
+  assert.equal(previousYear.endExclusive, "2026-01-01T05:00:00.000Z");
+  assert.throws(() => resolveTemporalScope({ expression: "7月份", basis: "runtime_clock", alignment: "calendar_month",
+    periodShape: "single", startMonthOffset: -5, endMonthOffset: 0 }, clock, ["7月份"]), /derives its exclusive end/);
+});
+
 test("calendar days preserve DST boundaries and historical references do not mutate the clock", () => {
   const clock = createRuntimeClock(Date.parse("2026-11-01T16:00:00Z"), "America/New_York");
   const scope = resolveTemporalScope({ expression: "today", basis: "runtime_clock", startDayOffset: 0, endDayOffset: 1 }, clock, ["today"]);
@@ -205,7 +221,7 @@ test("all model phases use one persisted clock across midnight; derived bounds r
   const goal = "解释最近 5 天这个时间范围";
   try {
     const service = new RunService({ database, skills: new SkillService(database), workspaceRoot: root,
-      clock: () => now, timeZone: "Asia/Shanghai",
+      clock: () => now, timeZone: "Asia/Shanghai", assessmentMode: "model",
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         calls.push(request);
         if (request.runId.startsWith("conversation-turn:")) {

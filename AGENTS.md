@@ -28,3 +28,7 @@
 
 当前 `stable-prefix-v1` 只保证固定指令前缀，动态 Runtime 状态仍在历史之前。`history-prefix-v1` 使保留且不变的历史具备前缀复用条件，不保证实际历史始终只追加。新增布局或改变消息角色／历史投影协议时，须独立版本化，并验证供应商能力、指令权威、当前状态生效和下游流程。调整默认布局须依据真实供应商和下游验证结果，不得静默切换。实施依据见 [实施方案](docs/context-compression-prefix-cache-implementation-plan-20261204.md)、[首期实现和验证边界](docs/prefix-cache-implementation-results-20261205.md) 与 [长历史布局实现结果](docs/history-prefix-implementation-results-20261205.md)。回归入口另含 `packages/agentloop/tests/history-prefix-contract.test.ts`。
 
+## 长文件与工具输出读取
+
+处理长设计文档、事件流、日志或大批量源码时，必须先用 `rg`、`rg -n` 或等价索引定位相关段落，再按明确的行号范围分批读取。单次读取和一次 `functions.exec` 聚合输出应保持有界；多个独立文件不要无上限并行合并。若输出可能被截断，应缩小范围后重读，并在分析中记录已读取的段落范围；不得把被截断的结果当作完整证据。
+
