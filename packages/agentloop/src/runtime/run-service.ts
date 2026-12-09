@@ -73,6 +73,7 @@ import type {
   StepAssessor,
   StepEvidence,
   SuccessCriterion,
+  StructuredUserRequirement,
   TaskSpec,
   ToolEvidence,
 } from "../planning/contracts.ts";
@@ -4802,6 +4803,9 @@ export class RunService {
             }
             return {
               approved: reusedAssessment.approved,
+              approvalPolicy: reusedAssessment.approvalPolicy ?? "assessed",
+              assessmentMethod: reusedAssessment.assessmentMethod,
+              skillQaPerformed: reusedAssessment.skills.some(skill => skill.status !== "not_assessed"),
               feedback: reusedAssessment.feedback,
               requiresEvidenceProgress: requiresEvidenceProgressAfterAssessment(reusedAssessment),
               ...(reusedAssessment.failedBoundary === undefined ? {} : { failedBoundary: reusedAssessment.failedBoundary }),
@@ -5058,6 +5062,9 @@ export class RunService {
           }
           return {
             approved: assessment.approved,
+            approvalPolicy: assessment.approvalPolicy ?? "assessed",
+            assessmentMethod: assessment.assessmentMethod,
+            skillQaPerformed: assessment.skills.some(skill => skill.status !== "not_assessed"),
             feedback: assessment.feedback,
             requiresEvidenceProgress: requiresEvidenceProgressAfterAssessment(assessment),
             ...(assessment.failedBoundary === undefined ? {} : { failedBoundary: assessment.failedBoundary }),
@@ -6391,6 +6398,8 @@ function terminalEventDetails(type: string, data: Readonly<Record<string, unknow
   addBoolean(details, "isError", data.isError);
   addString(details, "assessmentProfile", data.assessmentProfile);
   addString(details, "assessmentMethod", data.assessmentMethod);
+  addString(details, "approvalPolicy", data.approvalPolicy);
+  addBoolean(details, "skillQaPerformed", data.skillQaPerformed);
   addBoolean(details, "approved", data.approved);
   addString(details, "actionId", data.actionId);
   addString(details, "requestId", data.requestId);
@@ -10234,6 +10243,19 @@ function conversationTurnTool(context: ConversationIntentExternalContext): Model
         },
         ...priorCandidateProperties,
         effectiveGoal: { type: "string", minLength: 1, maxLength: 2_000, description: "Self-contained requested outcome grounded in user messages and accepted choices. Preserve the named subject/scenario. Do not expand complete/full/all into every scenario or output listed by an available Skill or Tool; leave scenario-specific package contents to its workflow. Do not add methodology, source metadata, audit or comparison requirements inferred from professional practice." },
+        requirements: {
+          type: "array", maxItems: 16,
+          description: "Generic structured user requirements beyond the main goal and terminal deliverables. Keep each item short and grounded in the full conversation. Inferred items are advisory and cannot block completion.",
+          items: {
+            type: "object", additionalProperties: false, required: ["id", "kind", "statement", "basis"],
+            properties: {
+              id: { type: "string", minLength: 1, maxLength: 64, pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$" },
+              kind: { type: "string", enum: ["scope", "constraint", "acceptance"] },
+              statement: { type: "string", minLength: 1, maxLength: 500 },
+              basis: { type: "string", enum: ["explicit", "inferred"], description: "Only explicit user messages or accepted choices may create blocking requirements; inferred professional advice is informational." },
+            },
+          },
+        },
         taskIntent: CONVERSATION_TASK_INTENT_SCHEMA,
         evidenceStrategy: {
           type: "string",
@@ -10305,6 +10327,22 @@ function conversationTurnTool(context: ConversationIntentExternalContext): Model
 }
 
 const CONVERSATION_TURN_RESOLUTION_ATTEMPTS = 3;
+
+function parseStructuredUserRequirements(value: unknown): StructuredUserRequirement[] | undefined {
+  if (!Array.isArray(value) || value.length > 16) return undefined;
+  const ids = new Set<string>();
+  const result: StructuredUserRequirement[] = [];
+  for (const item of value) {
+    const row = optionalRecord(item);
+    if (typeof row.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(row.id) || row.id.length > 64 || ids.has(row.id)
+      || typeof row.statement !== "string" || row.statement.trim().length === 0 || row.statement.length > 500
+      || (row.kind !== "scope" && row.kind !== "constraint" && row.kind !== "acceptance")
+      || (row.basis !== "explicit" && row.basis !== "inferred")) return undefined;
+    ids.add(row.id);
+    result.push({ id: row.id, kind: row.kind, statement: row.statement.trim(), basis: row.basis });
+  }
+  return result;
+}
 
 function parseMemoryIntentCandidates(
   value: unknown,
@@ -11084,6 +11122,7 @@ function conversationTurnResolverPrompt(): string {
       "Do not interpret an elliptical follow-up in isolation. Rebind corrections, challenges, refinements, and continuations to the concrete prior goal they modify.",
       "An acknowledgement, thanks, or statement that the user will handle the next action is reply-only: naming prior work does not by itself authorize Runtime to execute that work again.",
       "effectiveGoal must be a self-contained description of the outcome Runtime should now deliver; preserve the latest user constraints without requiring imperative wording.",
+      "Structure the user's substantive requirements separately from the execution Plan. Return requirements as short, generic statements using only scope, constraint, or acceptance. Mark basis=explicit only when grounded in a user message or accepted choice; mark a professional inference as inferred, which informs execution but never creates a blocking user obligation. Do not encode domain-specific fields, tools, workflow steps, or helper artifacts. The requested terminal outputs remain exclusively in taskIntent.deliverables; do not duplicate them as requirements. Use [] when no additional requirement needs separation from effectiveGoal and deliverables.",
       "Keep effectiveGoal and EACH taskIntent.deliverables[].purpose at the granularity the user supplied. For a named package whose contents the user did not enumerate, describe the requested package without inventing a contents list, including in parentheses or examples. Catalog metadata cannot establish that list. Additional explicitly requested outputs remain separate requested scope; they do not authorize unpacking the package from the catalog. Before submitting, compare every output noun in every purpose and userConstraint with the actual user messages, not just with your effectiveGoal.",
       "Preserve the exact requested facts, roles, measures, scope and time in effectiveGoal and every deliverable purpose. Available Skills or source fields describe execution options, not permission to expand the goal to the whole catalog, narrow it to a provider's scope, or replace a requested concept with a related field. Keep a requested scenario package as a scenario package instead of enumerating catalog capabilities as mandatory contents. A source-specific qualification may be added only when the user requested it or established conversation context requires it.",
       "Evidence demand is channel-neutral. Do not add public-web, external-source-only, official-site, or database-only restrictions to effectiveGoal unless the user or established context requires them. A requested output format changes delivery, not the domain analysis or data source; capability and workflow selection belong to Planner.",
@@ -11151,6 +11190,7 @@ function parseConversationTurnResolution(
   const taskIntent = parseConversationTaskIntent(argumentsRecord.taskIntent, (feedback) => {
     taskIntentFeedback = feedback;
   });
+  const requirements = argumentsRecord.requirements === undefined ? [] : parseStructuredUserRequirements(argumentsRecord.requirements);
   const sourceBinding = parseConversationSourceBinding(argumentsRecord.sourceBinding, context.visibleDirectories);
   const requiredCapabilityReferences = parseRequiredCapabilityReferences(argumentsRecord.requiredCapabilityReferences, input);
   const groundingFailures: string[] = [];
@@ -11208,6 +11248,7 @@ function parseConversationTurnResolution(
     requireSourceQuote: true,
   });
   if (mode !== "reply" && mode !== "execute" && mode !== "clarify") return reject("mode must be reply, execute, or clarify.");
+  if (requirements === undefined) return reject("requirements must be an array of at most 16 generic scope, constraint, or acceptance statements with an explicit or inferred basis when present; use [] when none apply.");
   if (!isConversationTurnRelation(normalizedRelation)) return reject("relation must be new_goal, continue_prior, correct_prior, refine_prior, or challenge_prior.");
   if (!isConversationTurnInputMode(normalizedInputMode)) return reject("inputMode must be none, prior_result, prior_artifact, or refresh_sources.");
   if (evidenceStrategy === undefined) return reject("evidenceStrategy must be one of none, lookup_lite, source_grounded, strict_user_source, or bound_visible_sources.");
@@ -11335,6 +11376,7 @@ function parseConversationTurnResolution(
     ...(targetArtifact === undefined ? {} : { targetArtifact }),
     ...(targetResult === undefined ? {} : { targetResult }),
     effectiveGoal,
+    requirements,
     taskIntent,
     evidenceStrategy,
     sourceBinding,

@@ -258,6 +258,15 @@ export interface RequiredCapabilityReference {
   readonly reference: string;
 }
 
+/** A user-requested semantic requirement, kept separate from the execution Plan. */
+export interface StructuredUserRequirement {
+  readonly id: string;
+  readonly kind: "scope" | "constraint" | "acceptance";
+  readonly statement: string;
+  /** Inferred items inform planning but cannot create a blocking user obligation. */
+  readonly basis: "explicit" | "inferred";
+}
+
 export interface ConversationTurnResolution {
   readonly schema: "agentloop.conversationTurnResolution/v1";
   readonly mode: ConversationTurnMode;
@@ -285,6 +294,8 @@ export interface ConversationTurnResolution {
    */
   readonly targetResult?: RuntimeResultRef;
   readonly effectiveGoal: string;
+  /** Optional only for persisted legacy resolutions; new resolver outputs include this field. */
+  readonly requirements?: readonly StructuredUserRequirement[];
   /**
    * The resolver's structured interpretation of the user goal.  This is
    * semantic input to Task Understanding, not a permission grant; Runtime

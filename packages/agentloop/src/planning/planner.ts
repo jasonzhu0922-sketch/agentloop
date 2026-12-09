@@ -381,7 +381,9 @@ export class ModelPlanner implements Planner {
           ? error
           : new AppError("PLANNING_ERROR", error instanceof Error ? error.message : "Invalid OutcomePlan", 422, error instanceof AppError ? error.details : undefined);
         lastPlanningError = planningError;
-        const diagnostics = readPlanDiagnostics(planningError.details) ?? (correctionError ? localCorrection?.diagnostics : undefined) ?? [];
+        const diagnostics = readPlanDiagnostics(planningError.details)
+          ?? sourceGroundingDraftDiagnostics(planningError, candidate)
+          ?? (correctionError ? localCorrection?.diagnostics : undefined) ?? [];
         if (response.finishReason !== "length" && candidate !== undefined) rejectedDraft = { revision: turn, candidate, diagnostics, feedback: planningError.message };
         await emit?.({ type: "planning.draft.rejected", data: { revision: turn, stage: failureStage,
           diagnostics, incomplete: response.finishReason === "length", feedback: planningError.message, basisDigest,
@@ -1235,13 +1237,21 @@ function planningIntentObjective(task: TaskSpec): string {
   // goal to a resolved new_goal would reintroduce exactly the cross-turn
   // semantic contamination the Resolver boundary is meant to remove.
   const inheritsActiveGoal = turnResolution === undefined;
-  return [...new Set([
+  const requirements = turnResolution?.requirements ?? [];
+  const explicitRequirements = requirements.filter(item => item.basis === "explicit");
+  const inferredRequirements = requirements.filter(item => item.basis === "inferred");
+  const base = [...new Set([
     effectiveGoal,
     ...(turnResolution?.userConstraints ?? []),
     userInput,
     inheritsActiveGoal ? task.conversationWorkingSet?.activeGoal?.goal ?? "" : "",
     inheritsActiveGoal ? task.conversationWorkingSet?.resumeSuggestion ?? "" : "",
-  ].map((value) => value.trim()).filter((value) => value.length > 0))].join("\n");
+  ].map((value) => value.trim()).filter((value) => value.length > 0))];
+  return [
+    ...base,
+    ...(explicitRequirements.length === 0 ? [] : [`Explicit user requirements (blocking):\n${explicitRequirements.map(item => `- [${item.kind}] ${item.statement}`).join("\n")}`]),
+    ...(inferredRequirements.length === 0 ? [] : [`Inferred interpretation (advisory only):\n${inferredRequirements.map(item => `- [${item.kind}] ${item.statement}`).join("\n")}`]),
+  ].join("\n");
 }
 
 function selectInitialSkillRoles(
@@ -2548,6 +2558,22 @@ function parseOutcomePlanProposal(call: ModelToolCall, task: TaskSpec): PlanProp
     }
     throw error;
   }
+}
+
+/** Typed Admission failure mapped back to the original draft, never inferred
+ * from error prose. Keep the corrected ownership and unrelated leaves intact. */
+function sourceGroundingDraftDiagnostics(error: AppError, candidate: unknown): readonly PlanDiagnostic[] | undefined {
+  if (!error.details?.sourceGrounding || candidate === null || typeof candidate !== "object") return undefined;
+  const draft = candidate as { schema?: string; leaves?: Record<string, unknown>[] };
+  if (!["agentloop.planDraft/v1", "agentloop.planDraft/v2"].includes(draft.schema ?? "") || !Array.isArray(draft.leaves)) return undefined;
+  return draft.leaves.flatMap((leaf, index) => {
+    const paths = [`leaves[${index}].requiredFacts`, draft.schema === "agentloop.planDraft/v2"
+      ? `leaves[${index}].execution` : `leaves[${index}].requiredCapabilities`,
+      ...(draft.schema === "agentloop.planDraft/v1" ? [`leaves[${index}].skillBindings`] : [])];
+    return paths.map(path => planDiagnostic(path, path.endsWith("requiredFacts") ? leaf.requiredFacts
+      : path.endsWith("execution") ? leaf.execution : path.endsWith("skillBindings") ? leaf.skillBindings : leaf.requiredCapabilities,
+      `bind source facts to a currently authorized producer: ${JSON.stringify(error.details!.sourceGrounding)}. Correct the applicable source leaf; retain target ownership, dependencies and unrelated methods.`));
+  });
 }
 
 function parseOutcomePlanShape(value: unknown): OutcomePlanShape {

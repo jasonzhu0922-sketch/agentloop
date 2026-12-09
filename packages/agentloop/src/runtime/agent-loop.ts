@@ -56,11 +56,12 @@ import {
 } from "./tool-operation-outcome.ts";
 import {
   ExecutionFailureGuard,
+  inputRejectionIdentity,
   type ExecutionFailureGuardState,
   type ExecutionGuardResult,
 } from "./execution-failure-guard.ts";
 import { materialProgressFromToolEvidence } from "./execution-progress.ts";
-import { parseRuntimeObservation, successfulObservation, observationBasis, unknownObservation } from "./observation-identity.ts";
+import { parseRuntimeObservation, successfulObservation, observationBasis, unknownObservation, observationRequestKey, observationProgressIdentity, observationHash, type ObservationRequest } from "./observation-identity.ts";
 import {
   DefaultStepExecutionStrategy,
   projectLoopStepFrameForPrompt,
@@ -714,6 +715,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           || item.repairScopeStepIds?.includes(stepId) === true))));
     return { stepId, ...(gap?.id === undefined ? {} : { gapId: gap.id }) };
   };
+  // Invocation-local binding from the host adapter; persisted guard events own
+  // the failure budget. No producer payload or opaque-argument heuristic.
+  const capturedOperationKeys = new Map<string, string>();
   const executionGuardCall = (call: ModelToolCall, content?: string) => {
     const scope = executionGuardScope();
     const args = call.arguments !== null && typeof call.arguments === "object" && !Array.isArray(call.arguments)
@@ -730,6 +734,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     // Guard decisions are deterministic: an exact quarantined operation is
     // blocked; any other operation is allowed. "Strategy quality" is not
     // assessed from a fingerprint diff.
+    const captured = capturedOperationKeys.get(call.id);
+    if (captured) return { toolCallId: call.id, toolName: call.name, ...scope, args: { observationRequestKey: captured } };
     const diagnostic = content === undefined || call.name !== "read_result" ? undefined : resultReadDiagnosticFromContent(content);
     return diagnostic?.resultId && diagnostic.version ? { ...candidate, args: {
       authorization: { actorUserId: options.grant.actorUserId, runId: options.grant.runId, planId: options.grant.planId,
@@ -738,7 +744,16 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       selection: resultReadFailureSelection(diagnostic),
     }, inputVersion: diagnostic.version } : candidate;
   };
-  const guardBeforeExecute = (call: ModelToolCall): ExecutionGuardResult => executionFailureGuard.beforeExecute(executionGuardCall(call));
+  const guardBeforeExecute = (call: ModelToolCall, request?: ObservationRequest): ExecutionGuardResult => {
+    if (request) {
+      const key = observationRequestKey(request);
+      // Content equivalence omits publication. An operation targeting another
+      // declared output is still a different effect and retains that binding.
+      capturedOperationKeys.set(call.id, request.publication === undefined ? key
+        : observationHash({ requestKey: key, publication: request.publication }));
+    }
+    return executionFailureGuard.beforeExecute(executionGuardCall(call));
+  };
   const artifactDeliveryTargetsEnabled = (options.workProductContext?.deliveryTargets?.length ?? 0) > 0;
   let candidateDeliveryBindings: RuntimeDeliveryCandidate["deliveryBindings"];
   const restoredDeliverySelection = [...(options.initialWorkProductEvents ?? [])].reverse()
@@ -866,7 +881,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   let stalled = false;
   let requestedConvergenceReason: string | undefined;
   let observationSynthesisBasis = [...(options.initialWorkProductEvents ?? [])].reverse()
-    .find(event => event.type === "runtime.observation_synthesis_requested")?.data.observationBasisDigest;
+    .find(event => event.type === "runtime.observation_synthesis_requested")?.data.progressBasisDigest;
   const duplicateAcceptanceSteps = new Map<string, number>();
   const currentLimit = (): number =>
     currentHardLimit(options.maxSteps, graceSteps, grantedCandidateRepairGraceSteps, grantedFinalConvergenceGraceSteps);
@@ -1185,6 +1200,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     await emit({
       type: evaluation.approved ? "candidate.approved" : "candidate.rejected",
       data: { step: input.step, output: input.output, feedback: evaluation.feedback,
+        approvalPolicy: evaluation.approvalPolicy, assessmentMethod: evaluation.assessmentMethod, skillQaPerformed: evaluation.skillQaPerformed,
         ...(rejectedEvidenceBasis === undefined ? {} : { observationBasisDigest: rejectedEvidenceBasis }) },
     });
     if (evaluation.approved) {
@@ -1286,7 +1302,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     const failedBoundary = executionStallBoundary(snapshot, refs, consecutivePrepareRejectedToolCallIds);
     if (reason === "repeated_prepare_rejection") await options.onLocalRepairExhausted?.({
       reason,
-      feedback: "The same Tool operation was rejected before execution with unchanged arguments. Preserve committed Results and request a Skill or action contract repair.",
+      feedback: "The Tool input contract repeatedly failed before execution. Preserve committed Results and repair the reported Skill or action input boundary.",
       failedBoundary,
       toolEvidence,
       modelSteps: step,
@@ -1760,7 +1776,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           }
         }
         const provisionalEvidence = toolEvidenceFromOutcome(outcome, options.progressPolicy, options.tools.operationNameOf(outcome.call.name));
-        const guardResult = outcome.executionGuard ?? (options.signal?.aborted === true || outcome.failurePhase === "prepare" || outcome.failurePhase === "runtime" ? undefined : executionFailureGuard.observe({
+        const guardResult = outcome.executionGuard ?? (options.signal?.aborted === true || outcome.failurePhase === "runtime" ? undefined : executionFailureGuard.observe({
           ...executionGuardCall(outcome.call, outcome.content),
           invocationStatus: outcome.invocationStatus,
           failurePhase: outcome.failurePhase,
@@ -2265,6 +2281,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       await emit({
         type: evaluation.approved ? "candidate.approved" : "candidate.rejected",
         data: { step, output: response.content, feedback: evaluation.feedback,
+          approvalPolicy: evaluation.approvalPolicy, assessmentMethod: evaluation.assessmentMethod, skillQaPerformed: evaluation.skillQaPerformed,
           ...(rejectedEvidenceBasis === undefined ? {} : { observationBasisDigest: rejectedEvidenceBasis }) },
       });
       if (evaluation.approved) {
@@ -2536,7 +2553,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         invocationStatus: outcome.invocationStatus, operation: { status: outcome.operationStatus } }) });
     for (const outcome of outcomes) {
       const provisionalEvidence = toolEvidenceFromOutcome(outcome, options.progressPolicy, options.tools.operationNameOf(outcome.call.name));
-      const guardResult = outcome.executionGuard ?? (options.signal?.aborted === true || outcome.failurePhase === "prepare" || outcome.failurePhase === "runtime" ? undefined : executionFailureGuard.observe({
+      const guardResult = outcome.executionGuard ?? (options.signal?.aborted === true || outcome.failurePhase === "runtime" ? undefined : executionFailureGuard.observe({
         ...executionGuardCall(outcome.call, outcome.content),
         invocationStatus: outcome.invocationStatus,
         failurePhase: outcome.failurePhase,
@@ -2701,16 +2718,18 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         decisionBasisDigest: currentDecisionView.identity.decisionBasisDigest } });
     } else unchangedSkillCompositionBasis = undefined;
     const repeatedObservations = latestToolEvidence.length > 0 && latestToolEvidence.every(item => {
-      const identity = successfulObservation(item);
+      const identity = observationProgressIdentity(item);
       return !item.isError && item.operationStatus === "succeeded" && identity
-        && earlierEvidence.some(prior => successfulObservation(prior)?.signature === identity.signature)
+        && earlierEvidence.some(prior => observationProgressIdentity(prior) === identity)
         && !materialProgressFromToolEvidence(item, earlierEvidence);
     });
     const repeatedRuntimeWindows = repeatedObservations && latestToolEvidence.every(item => item.toolName === "read_result");
     if (repeatedObservations) {
-      const basis = observationBasis(toolEvidence);
+      const basis = observationHash([...new Set(toolEvidence.flatMap(item => {
+        const identity = observationProgressIdentity(item); return identity ? [identity] : [];
+      }))].sort());
       const originals = latestToolEvidence.map(item => earlierEvidence.find(prior =>
-        successfulObservation(prior)?.signature === successfulObservation(item)?.signature)!)
+        observationProgressIdentity(prior) === observationProgressIdentity(item))!)
         .map(item => ({ toolCallId: item.toolCallId, resultRef: item.resultRef }));
       if (observationSynthesisBasis === basis) {
         const completion = await reviewStalledWork(step, "unchanged_observation_after_synthesis_request");
@@ -2723,7 +2742,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       // unchanged repetition still enters the existing review on the next pass.
       requestedConvergenceReason = repeatedRuntimeWindows
         ? undefined : "unchanged_observation_requires_synthesis";
-      await emit({ type: "runtime.observation_synthesis_requested", data: { step, observationBasisDigest: basis, originalObservations: originals } });
+      await emit({ type: "runtime.observation_synthesis_requested", data: { step, observationBasisDigest: observationBasis(toolEvidence), progressBasisDigest: basis, originalObservations: originals } });
       pendingStructuredObservationSynthesisDirective = [
         "The latest calls published the same scoped observations already available from these committed Results:", JSON.stringify(originals),
         "Reuse exact available values. For JSON reads inspect decisionWorkingSet.jsonReadState: values_omitted still needs its nextRead; absent_in_version is an observed missing pointer in that authorized file/SHA, not NULL, an empty value, another page or absence in the external source. Window completeness never proves task readiness. Preserve unmet criteria and the last useful continuation when changing strategy.",
@@ -2838,17 +2857,25 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
             step,
             phase: "execution",
             toolSignature: prepareRejectionSignature,
-            reason: "Tool calls repeatedly failed preparation with unchanged prerequisites before execution",
+            reason: "Tool calls repeatedly failed preparation at the same invalid input boundary before execution",
             stalled,
           },
         });
         if (stalled) {
-          const stepId = options.grant.stepId ?? options.currentDecisionContext?.().stepId;
+          // Canonical callers must persist the diagnostic GoalGap before
+          // RunService enters Recovery, just like other stalled execution.
+          // A locally constructed boundary alone is not canonical authority.
+          if (options.currentDecisionContext !== undefined) {
+            const completion = await reviewStalledWork(step, "repeated_prepare_rejection");
+            if (completion !== undefined) return completion;
+            continue;
+          }
+          const stepId = options.grant.stepId;
           const reusableEvidenceRefs = [...new Set(toolEvidence
             .filter((item) => !item.isError && item.operationStatus === "succeeded")
             .map((item) => item.resultRef?.resultId ?? item.toolCallId))];
           const feedback = [
-            "The same Tool operation and arguments were rejected before execution twice.",
+            "The same Tool input boundary was rejected before execution twice without correcting the reported argument contract.",
             "No Tool effect was executed. Preserve committed Results and request repair of the owning action contract or the specific invalid argument.",
             ...outcomes.map((outcome) => `${outcome.call.name}: ${outcome.content}`),
           ].join(" ");
@@ -2864,7 +2891,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
               status: "unverified" as const,
               rationale: feedback,
               evidenceRefs: [...consecutivePrepareRejectedToolCallIds],
-              contractIssue: "The action input was rejected twice without a substantive correction before its effects began.",
+              contractIssue: "The action input was rejected twice without correcting the reported input contract before its effects began.",
             }],
           };
           if (failedBoundary !== undefined) {
@@ -3759,6 +3786,9 @@ async function emitExecutionGuardObservation(
     step,
     toolCallId: outcome.call.id,
     toolName: outcome.call.name,
+    failurePhase: outcome.failurePhase,
+    invocationStatus: outcome.invocationStatus,
+    operationStatus: outcome.operationStatus,
     ...(summary.stepId === undefined ? {} : { stepId: summary.stepId }),
     ...(summary.gapId === undefined ? {} : { gapId: summary.gapId }),
     state: guardResult.state,
@@ -3889,7 +3919,7 @@ interface StreamingDispatchContext {
   readonly toolCallLimits: ReadonlyMap<string, number>;
   readonly priorToolCallCounts: ReadonlyMap<string, number>;
   readonly allowEarlyDispatch: boolean;
-  readonly beforeExecute?: (call: ModelToolCall) => ExecutionGuardResult;
+  readonly beforeExecute?: (call: ModelToolCall, request?: ObservationRequest) => ExecutionGuardResult;
 }
 
 /**
@@ -4113,7 +4143,7 @@ async function executePreparedSchedule(
   maxCharacters: number,
   concurrency: number,
   actionTracker: AgentLoopOptions["actionTracker"],
-  beforeExecute?: (call: ModelToolCall) => ExecutionGuardResult,
+  beforeExecute?: (call: ModelToolCall, request?: ObservationRequest) => ExecutionGuardResult,
 ): Promise<ToolOutcome[]> {
   const schedule = createPreparedToolScheduler(grant, step, emit, signal, maxCharacters, concurrency, actionTracker, beforeExecute);
   return settleToolDispatches(entries.map(schedule));
@@ -4135,7 +4165,7 @@ function createPreparedToolScheduler(
   maxCharacters: number,
   concurrency: number,
   actionTracker: AgentLoopOptions["actionTracker"],
-  beforeExecute?: (call: ModelToolCall) => ExecutionGuardResult,
+  beforeExecute?: (call: ModelToolCall, request?: ObservationRequest) => ExecutionGuardResult,
 ): (entry: PreparedEntry) => Promise<ToolOutcome> {
   const scheduler = new OrderedExecutionScheduler(Math.max(1, concurrency));
   return (entry) => scheduler.schedule(entry.kind === "ready" ? entry.value.tool.executionMode : "parallel", () =>
@@ -4150,7 +4180,7 @@ async function executePrepared(
   signal: AbortSignal | undefined,
   maxCharacters: number,
   actionTracker: AgentLoopOptions["actionTracker"],
-  beforeExecute?: (call: ModelToolCall) => ExecutionGuardResult,
+  beforeExecute?: (call: ModelToolCall, request?: ObservationRequest) => ExecutionGuardResult,
 ): Promise<ToolOutcome> {
   if (entry.kind === "rejected") {
     return {
@@ -4194,6 +4224,7 @@ async function executePrepared(
     };
   }
   const { call, tool, input } = entry.value;
+  let capturedGuard: ExecutionGuardResult | undefined;
   let operationReturned = false;
   let committedResultRef: RuntimeResultRef | undefined;
   try {
@@ -4213,7 +4244,11 @@ async function executePrepared(
       data: { step, toolCallId: call.id, toolName: call.name, replaySafe: tool.replaySafe },
     });
     const execute = async (execution?: ToolReceipt['execution']): Promise<unknown> => entry.value.execute({ grant, signal,
-      ...(execution ? { execution } : {}) });
+      ...(execution ? { execution } : {}),
+      beforeObservation: request => {
+        capturedGuard = beforeExecute?.(call, request);
+        if (capturedGuard && capturedGuard.decision !== "continue") throw new AppError("TOOL_POLICY_DENIED", capturedGuard.reason, 409);
+      } });
     const tracked = actionTracker === undefined
       ? { value: await execute() }
       : await actionTracker.executeToolCall({
@@ -4329,6 +4364,10 @@ async function executePrepared(
         toolCallId: call.id, toolName: call.name, originalPreserved: true,
       });
     }
+    if (capturedGuard && capturedGuard.decision !== "continue") {
+      return executePrepared({ kind: "blocked", call, message: capturedGuard.reason, guard: capturedGuard },
+        grant, step, emit, signal, maxCharacters, undefined, undefined);
+    }
     const diagnostics = publicErrorDetails(error);
     const errorContent = diagnostics.resultReadDiagnostic === undefined ? publicErrorMessage(error)
       : JSON.stringify({ error: publicErrorMessage(error), resultReadDiagnostic: diagnostics.resultReadDiagnostic });
@@ -4395,7 +4434,8 @@ function allPrepareRejectionSignature(outcomes: readonly ToolOutcome[]): string 
   }
   return outcomes
     .map((outcome) => {
-      const serialized = canonicalToolArguments(outcome.call.arguments);
+      const diagnostic = inputRejectionIdentity(outcome.content);
+      const serialized = canonicalToolArguments(diagnostic ?? outcome.call.arguments);
       return [
         outcome.call.name,
         createHash("sha256").update(serialized).digest("hex"),
@@ -4440,9 +4480,9 @@ function prepareRejectionRepairDirective(input: {
     input.repeated
       ? "The same substantive action inputs failed again. Do not repeat them without a verifiable correction at the reported repair scope."
       : "The previous action inputs were rejected.",
-    "Read the structured actionInputDiagnostic and the current action schema. Repair only the reported JSON pointer.",
+    "Read the structured actionInputDiagnostic or invalid_tool_argument fields and the current tool schema. Repair the reported JSON pointer and any other reported schema issues; changing unrelated script text does not correct an invalid field type.",
     "Preserve all other confirmed inputs, source and directory bindings, context identity, Result references, and authorization scope.",
-    "Retry only when the diagnostic proves the rejection was before effects and safeToRetry is true. If the same substantive inputs fail again without a verifiable change at the reported repair scope, stop this retry path and request the owning Skill/action contract to be corrected.",
+    "A prepare-stage rejection executed no Tool effect. Correct its arguments before retrying; do not treat a rejected file write as an existing script. For handler-stage rejections, retry only when actionInputDiagnostic proves executed=false, sideEffect=none and safeToRetry=true. Reuse confirmed inputs and committed Results. If the same input contract fails again, stop this retry path and request repair of that boundary.",
     "If the same validation failure repeats without a verifiable argument correction, the Runtime stops this retry path as no progress.",
     failures,
     "</runtime_tool_argument_repair>",

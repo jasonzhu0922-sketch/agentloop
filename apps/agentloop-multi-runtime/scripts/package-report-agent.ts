@@ -18,9 +18,8 @@ export async function packageReportAgent(destination: string) {
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
   }
   skills.sort();
-  if (!skills.includes('ledger-directory')) throw new Error('report_directory_required');
   const files = ['src/report-planning-context.ts', 'src/skill-catalog.ts', 'src/report-system-prompt.mjs', 'requirements.txt',
-    ...['__init__.py', 'connectors.py', 'directory.py', 'runner.py', 'mock_data.py'].map(name => 'python/report_agent_runtime/' + name)];
+    ...['__init__.py', 'connectors.py', 'runner.py', 'mock_data.py'].map(name => 'python/report_agent_runtime/' + name)];
   async function collect(relative: string) {
     for (const item of await readdir(join(sourceRoot, relative), { withFileTypes: true })) {
       if (item.name.startsWith('.') || item.name === '__pycache__' || item.name.endsWith('.pyc')) continue;

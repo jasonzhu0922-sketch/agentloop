@@ -53,9 +53,6 @@ export function reportPlanningExtensionContext(
       && workflow.artifactKinds.length > 0
       && workflow.artifactKinds.every(kind => kind === "none"))
     .map(workflow => workflow.skillId);
-  const directorySkillIds = workflows
-    .filter(workflow => workflow.name === "ledger-directory")
-    .map(workflow => workflow.skillId);
 
   return {
     schema: "agentloop.planningExtensionContext/v1",
@@ -68,15 +65,14 @@ export function reportPlanningExtensionContext(
       purpose: "Choose and bind the matching report Skill while preserving the user's requested subject, scope, period, and output format.",
       availableWorkflowSkillIds: workflows.map(workflow => workflow.skillId),
       sourceProviderSkillIds: sourceProviderIds,
-      directorySkillIds,
       ...(seed === undefined ? {} : { planSeed: seed }),
       workflows,
       sharedRules: [
         `The available Skills are listed above. Source-provider Skill IDs are ${sourceProviderIds.length === 0 ? "none" : sourceProviderIds.join(", ")}; those Skills provide bounded source facts while report Skills own their domain workflows. Use the canonical task intent and each Skill declaration for semantic selection; subject examples are recall hints, not a keyword-only router.`,
-        `An unresolved company/ledger name, alias, region, or open scope requires ledger-directory. Its exact available Skill ID(s) are ${directorySkillIds.length === 0 ? "none" : directorySkillIds.join(", ")}. Runtime admission adds the declared companion to report leaves' execution bindings. If you create a separate directory prerequisite leaf, bind the exact directory Skill ID to that leaf too. Runtime's load_skill catalog is scoped to each leaf; catalog visibility alone is not a step grant.`,
+        "An unresolved company/ledger name, alias, region, or open scope requires a Runtime-configured MCP tool whose advertised description and input schema support period-specific company/ledger directory lookup. Select and call the exact tool from the current Runtime tool catalog; use its advertised input fields and never invent a server/tool name or call a report Skill's business-data Connector for identity lookup. If the matching MCP capability is absent, unauthorized, or fails, do not run report generation.",
         "Bind each selected Skill to the concrete leaf that executes it using the PlanDraft version offered by this request; do not invent protocol fields or replace a domain Skill with generic NL2SQL, API lookup, or document generation.",
-        "Use one delivery leaf for a known, self-contained request. A report Skill that both reads its bounded business source and produces the requested artifact keeps both actions in that leaf. When ledger-directory must discover an unresolved company/region scope, create a source-only prerequisite leaf with a dependency edge to the report leaf so its directory Result is passed through Runtime dependency context. This is a prerequisite within one Plan, not a prerequisite Round: leave roundScope unset while the report delivery leaf is included. The report Skill's declared companion separately ensures its leaf is authorized for the support Skill.",
-        "Directory or catalog output is source evidence, not the requested report or a delivery target. A directory query requires a complete YYYYMM period; clarify an unresolved year before querying. Preserve the period, source identity, dataMode, and returned company/ledger code through a Runtime Result to the report leaf.",
+        "Use one delivery leaf for a known, self-contained request. A report Skill that both reads its bounded business source and produces the requested artifact keeps both actions in that leaf. When MCP must resolve an unresolved company/region scope, create a source-only prerequisite step that invokes the selected MCP tool and passes its complete actual Result to the report step. Keep this prerequisite in the same Plan; do not add a prerequisite Round while the report delivery leaf is present. A selected tool, a tool name in the plan, or a model statement is not evidence that the MCP lookup ran.",
+        "MCP directory output is source evidence, not the requested report or a delivery target. A lookup requires a complete YYYYMM period; clarify an unresolved year before querying. Preserve the period, MCP source identity, dataMode when reported, matched company name, exact COMPANY_CODE, and record count through a Runtime Result to the report step. Never substitute SECOND_INNER_CODE_GL/companyInnerCode or another management consolidation code.",
         "Formal output format follows the selected Skill declaration: existing finance Skills use DOCX/JSON, while enterprise-info-query report requests deliver self-contained HTML. Its query JSON is supporting evidence; do not create an additional delivery target merely because the action writes it. Explicit requests for candidate lists or structured JSON remain JSON deliveries. The web application's ZIP download is a post-run bundle, not a kernel delivery target.",
         "For multiple companies, generate and bind one formal report artifact per company. Do not claim a single generator call produced all company documents unless the Skill receipt says so.",
         "Business data retrieval, aggregation, thresholds, and report text are deterministic Skill responsibilities. The model plans and explains them; it must not invent amounts, rewrite calculations, or treat a command's stdout as completion evidence.",
@@ -105,7 +101,7 @@ export interface ReportPlanSeed {
   readonly targets: readonly unknown[];
   readonly workflow: {
     readonly defaultShape: "single_leaf";
-    readonly prerequisite: "catalog_only_when_scope_is_unresolved";
+    readonly prerequisite: "mcp_directory_only_when_scope_is_unresolved";
     readonly requiredBoundary: readonly string[];
   };
   readonly selectionPolicy: readonly string[];
@@ -146,11 +142,11 @@ export function buildReportPlanSeed(
     })),
     workflow: {
       defaultShape: "single_leaf",
-      prerequisite: "catalog_only_when_scope_is_unresolved",
+      prerequisite: "mcp_directory_only_when_scope_is_unresolved",
       requiredBoundary: [
         "select and bind the matching report Skill",
-        "for unresolved company/region scope, bind ledger-directory in a source-only prerequisite leaf and pass its directory Result to the report leaf; the report Skill's required companion declaration binds it to report leaves",
-        "bind every independently planned prerequisite Skill to that leaf using the offered PlanDraft protocol; Runtime binds declared required Skill companions, while catalog visibility alone is not a leaf grant",
+        "for unresolved company/region scope, call a matching Runtime-configured MCP directory capability in a source-only prerequisite step and pass its complete Result to the report step; do not use a Skill or report Connector for identity lookup",
+        "bind each independently planned prerequisite action through the offered PlanDraft protocol; catalog visibility alone is not evidence that a directory lookup occurred",
         "load the Skill body before execution",
         "run only its declared executor action",
         "retain the structured source/delivery receipt",
@@ -159,9 +155,9 @@ export function buildReportPlanSeed(
     },
     selectionPolicy: [
       "Select by the canonical user subject and the Skill-owned planning contract; do not select from a stale candidate role.",
-      "When the user already supplied a confirmed company/ledger code and report period, do not invoke the directory companion. When the scope is a name, alias, region, or otherwise unresolved, use ledger-directory to resolve it; the report Skill declares it as a required companion and Runtime admission binds it to the report leaf.",
-      "When directory facts must be passed as a Runtime Result, create a source-only directory prerequisite leaf with ledger-directory bound through the offered PlanDraft protocol and a dependency edge to the report step. Do not substitute a mention in the objective or selectedSkillRoles for the prerequisite leaf binding; this remains one Plan and does not set a prerequisite roundScope while the delivery leaf is present.",
-      "A month without a resolvable year is not a complete directory period; clarify the year before invoking the period-bound directory action.",
+        "When the user already supplied a confirmed company/ledger code and report period, preserve that code and do not look it up. When the scope is a name, alias, region, or otherwise unresolved, require a matching Runtime-configured MCP company/ledger directory capability and pass its complete period-specific Result to the report step.",
+      "When MCP directory facts must be passed as a Runtime Result, create a source-only prerequisite step that invokes the selected MCP capability and add a dependency edge to the report step. Do not substitute a mention in the objective or selected capability for the actual tool result; keep both steps in one Plan.",
+      "A month without a resolvable year is not a complete directory period; clarify the year before invoking the period-bound MCP lookup.",
       "Required capabilities must be recomputed from the selected Skill and leaf; never copy a capability belonging to another candidate Skill.",
       "The seed is a planning input, not an authorization grant or a completion claim.",
     ],
@@ -175,11 +171,11 @@ export const REPORT_RESOLVER_PLANNING_GUIDANCE = [
   "A YYYYMM or year-month business reporting period is not a continuous timestamp interval. Keep it in effectiveGoal and userConstraints; omit temporalScope unless the user explicitly asks for a continuous date/time interval.",
   "A single requested report artifact is operation=create_artifact. Use composite only when the user explicitly requests multiple independent terminal deliverables.",
   "A report Skill's fixed Connector acquisition is internal source evidence, not an independent deliverable: do not turn one report request into operation=composite or add a source target merely because the report needs data.",
-  "When company/ledger scope is given only as a name, alias, region, or open range, the selected plan must bind ledger-directory as a source-only prerequisite in a Plan step's skillIds, then pass its period-specific Result to the report step. Finance report Skills declare ledger-directory in requiredSkills, so Runtime admission also binds the exact companion Skill ID to report leaves; do not rely on Agent configuration or catalog visibility as a leaf grant. If the exact ledger-directory Skill ID is unavailable, do not attempt to load it or generate with an unresolved name.",
+  "When company/ledger scope is given only as a name, alias, region, or open range, the plan must call the exact currently available Runtime MCP tool whose declared description and input schema support period-specific company/ledger directory lookup, then pass its complete actual Result to the report step. Do not invent an MCP tool name or generate with unresolved scope. If no matching MCP tool is configured and available, stop report generation and surface that blocker.",
   "For hr-report's human-resources analysis domain (employee counts, structure, profiles, ratios, organization comparison, or monthly changes), default to one self-contained HTML workspace artifact even when the user does not repeat HTML/file/report; set operation=create_artifact, artifactKind=html, deliverySurface=workspace_artifact. Only an explicit request limited to raw rows, organization matching, available periods, or the metric catalog may remain conversation-only.",
   "Preserve the physical artifact format declared by the selected Skill (for example DOCX, HTML, or JSON); do not coerce an HTML enterprise report into DOCX or treat its JSON evidence as the report itself.",
-  "Do not infer requiredCapabilityReferences from an output format, an available Skill, or a generic workflow. Return [] unless the user explicitly names an exact Skill, tool source, or tool.",
-  "When the user gives a confirmed company/ledger code and period, use sourceBinding.mode=none and let the selected report Skill acquire its declared business source. A directory prerequisite is required for unresolved company/region scope. Do not query the directory until the complete YYYYMM period is known.",
+  "Do not invent requiredCapabilityReferences or tool names. For unresolved company identity, use only a matching MCP capability exposed in the current Runtime catalog; if it is absent, stop generation. A period-bound MCP directory prerequisite is required for unresolved company/region scope. Do not query until the complete YYYYMM period is known.",
+  "When the user gives a confirmed company/ledger code and period, use sourceBinding.mode=none and let the selected report Skill acquire its declared business source.",
   "</report_agent_resolver_contract>",
 ].join("\n");
 

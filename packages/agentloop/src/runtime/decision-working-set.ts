@@ -178,6 +178,7 @@ export function deriveDecisionWorkingSet(input: {
   let parallelDecisions: DecisionWorkingSet["parallelDecisions"];
   let acceptedUpdateCount = 0;
   const absorbed = new Set<string>();
+  const resolvedEvidence = new Set<string>();
   const rejections: { at: number; index: number; reason: string }[] = [];
   const unresolvedRejections = new Map<string, NonNullable<DecisionWorkingSet["rejectedUpdates"]>[number]>();
   for (const checkpoint of records.checkpoints) {
@@ -362,6 +363,7 @@ export function deriveDecisionWorkingSet(input: {
       // canonical gap closure. Every target was pinned to the request revision
       // and checked above; the complete update is applied atomically.
       for (const target of resolvedItems) {
+        target.evidence.forEach(ref => resolvedEvidence.add(ref.toolCallId));
         // A finding can explicitly resolve its previous unknown incarnation
         // under the same stable id. Keep the new current fact; its supersedes
         // link already identifies the retired item revision.
@@ -418,7 +420,7 @@ export function deriveDecisionWorkingSet(input: {
     ...batches.filter(batch => input.releaseNativeExchanges === false || requiresNativeReasoning(batch))
       .flatMap(batch => batch.results.map(result => result.toolCallId)),
   ]);
-  const exact = deriveCurrentEvidence({ records, currentView: input.currentView, candidates, carried: carriedDetail, required,
+  const exact = deriveCurrentEvidence({ records, currentView: input.currentView, candidates, carried: carriedDetail, resolved: resolvedEvidence, required,
     releaseConsumedReads: input.releaseConsumedReads && input.releaseNativeExchanges,
     nativeToolCallIds: nativeRequired,
     materialize: input.materializeObservations === true,

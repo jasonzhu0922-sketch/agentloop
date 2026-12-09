@@ -71,6 +71,10 @@ test("new Runs auto-approve the pre-terminal assessment without a model call", a
     const assessed = events.find(event => event.type === "skill.compliance.assessed")!;
     assert.equal(assessed.data.approvalPolicy, "auto_approve");
     assert.equal(assessed.data.skillQaPerformed, false);
+    const candidate = events.find(event => event.type === "candidate.approved")!;
+    assert.equal(candidate.data.approvalPolicy, "auto_approve");
+    assert.equal(candidate.data.assessmentMethod, "rule");
+    assert.equal(candidate.data.skillQaPerformed, false);
     assert.equal((await new CanonicalRunStateRepository(database).get(run.id)).assessmentMode, "auto_approve");
   } finally {
     await database.close();

@@ -113,9 +113,8 @@ test('collapsed tool summary follows live lifecycle updates and retains its expa
   assert.match(summary(), /工具调用 · 2 次/);
   assert.match(renderAssistant(turn, { tools: { 1: true } }), /data-tool-group="1" open>/);
   updateTurn(turn, run(), [event(5, 'tool.completed', { toolCallId: 'b', isError: true })]);
-  assert.match(summary(), /process-tool-activity failed/);
-  assert.match(summary(), /失败[\s\S]*read_file/);
-  assert.doesNotMatch(summary(), /process-tool-activity running/);
+  assert.match(summary(), /工具调用 · 2 次 · 1 次未成功/);
+  assert.doesNotMatch(summary(), /process-tool-activity (running|failed)|read_file/);
 });
 
 test('parallel tool summary prioritizes newest running call over newer completions and queued work', () => {
@@ -147,7 +146,9 @@ test('Desktop renders the tool purpose before and after replay without exposing 
     assert.doesNotMatch(live, /private-progress|private-remaining|_agentloopContext/);
     updateTurn(turn, run('failed'), [event(4, 'tool.failed', { toolCallId: 'pdf', error: '无法读取输入' })]);
     const failed = renderAssistant(turn, { process: true });
-    assert.match(failed, /process-tool-activity failed[\s\S]*失败[\s\S]*合并两份 PDF/);
+    assert.match(failed, /工具调用 · 1 次 · 1 次未成功/);
+    assert.match(failed, /process-tool-call failed[\s\S]*合并两份 PDF[\s\S]*调用未成功/);
+    assert.match(failed, /assistant-state failed/);
     assert.match(failed, /无法读取输入/);
     assert.doesNotMatch(failed, /process-tool-activity completed/);
   }
@@ -160,13 +161,78 @@ test('terminal and replayed tool summaries never imply ongoing execution or manu
     const html = renderAssistant(turn, { process: true });
     const summary = html.match(/data-tool-group="1"[^>]*><summary>(.*?)<\/summary>/)![1]!;
     assert.doesNotMatch(summary, /process-tool-activity running|process-tool-activity completed|<route>/);
-    assert.match(summary, /&lt;route&gt;/);
+    assert.match(html, /&lt;route&gt;/);
     assert.match(summary, status === 'cancelled' ? /已取消/ : /未确认完成/);
   }
   const turn = createTurn(run('completed'));
   const events = [event(1, 'tool.completed', { toolCallId: 'a', toolName: 'first' }), event(2, 'tool.completed', { toolCallId: 'b', toolName: 'last' }), event(3, 'tool.completed', { toolCallId: 'a' })];
   updateTurn(turn, turn.run, JSON.parse(JSON.stringify(events)));
-  assert.match(renderAssistant(turn, { process: true }), /process-tool-activity completed[\s\S]*已完成[\s\S]*title="first"/);
+  const html = renderAssistant(turn, { process: true });
+  assert.match(html, /工具调用 · 2 次/);
+  assert.match(html, /process-tool-call completed[\s\S]*title="first"[\s\S]*已完成/);
+  assert.doesNotMatch(html, /未成功|未确认完成|process-tool-activity completed/);
+});
+
+test('completed Run counts its last failed call and retains raw errors, outputs and hydrated evidence on replay', () => {
+  const events = [
+    event(1, 'tool.completed', { toolCallId: 'ok', toolName: 'read', result: 'source evidence' }),
+    event(2, 'tool.planned', { toolCallId: 'bad', toolName: 'verify', arguments: { path: 'input.txt' } }),
+    event(3, 'tool.failed', { toolCallId: 'bad', error: 'network <unavailable>', result: { detail: 'partial verification' } }),
+    event(4, 'run.completed', { output: '最终回答' }),
+  ];
+  for (const replayed of [events, JSON.parse(JSON.stringify(events))]) {
+    const turn = createTurn(run());
+    updateTurn(turn, run('completed', '最终回答'), replayed);
+    const before = structuredClone(turn.events);
+    const html = renderAssistant(turn, { process: true, tools: { 1: true }, toolDetails: { bad: true } });
+    const summary = html.match(/data-tool-group="1"[^>]*><summary>(.*?)<\/summary>/)![1]!;
+    assert.match(summary, /工具调用 · 2 次 · 1 次未成功/);
+    assert.match(summary, /role="status" aria-live="polite" aria-atomic="true"/);
+    assert.doesNotMatch(summary, /process-tool-activity (failed|completed)|network/);
+    assert.match(html, /process-tool-call failed[\s\S]*title="调用未成功">调用未成功/);
+    assert.match(html, /input.txt[\s\S]*partial verification[\s\S]*network &lt;unavailable&gt; · #3/);
+    assert.match(html, /assistant-state completed/);
+    assert.equal(visibleToolCalls(turn.events, turn.status)[1].status, 'failed');
+    turn.toolEvidence = { bad: { arguments: { path: 'durable.txt' }, stdout: 'durable stdout', stderr: '<stderr evidence>' } };
+    const hydrated = renderAssistant(turn, { process: true });
+    assert.match(hydrated, /durable.txt[\s\S]*durable stdout[\s\S]*&lt;stderr evidence&gt;[\s\S]*network &lt;unavailable&gt;/);
+    assert.deepEqual(turn.events, before);
+  }
+});
+
+test('a failed parallel call cannot hide running or queued work', () => {
+  const turn = createTurn(run());
+  updateTurn(turn, turn.run, [
+    event(1, 'tool.dispatched', { toolCallId: 'active', toolName: 'read_source' }),
+    event(2, 'tool.planned', { toolCallId: 'queued', toolName: 'verify_source' }),
+    event(3, 'tool.failed', { toolCallId: 'bad', toolName: 'other', error: 'partial failure' }),
+  ]);
+  const summary = () => renderAssistant(turn).match(/data-tool-group="1"[^>]*><summary>(.*?)<\/summary>/)![1]!;
+  assert.match(summary(), /process-tool-activity running[\s\S]*执行中[\s\S]*read_source/);
+  assert.doesNotMatch(summary(), /未成功|other|verify_source/);
+  updateTurn(turn, turn.run, [event(4, 'tool.completed', { toolCallId: 'active' })]);
+  assert.match(summary(), /process-tool-activity queued[\s\S]*待执行[\s\S]*verify_source/);
+});
+
+test('failed, rejected, unconfirmed and cancelled calls keep separate counts and honest details', () => {
+  const events = [
+    event(1, 'tool.failed', { toolCallId: 'failed', toolName: 'read', error: 'raw error', result: 'failed output' }),
+    event(2, 'tool.rejected', { toolCallId: 'rejected', toolName: 'write', reason: 'permission denied', result: 'rejection evidence' }),
+    event(3, 'tool.dispatched', { toolCallId: 'running', toolName: 'lookup' }),
+    event(4, 'tool.planned', { toolCallId: 'queued', toolName: 'verify' }),
+  ];
+  for (const status of ['completed', 'failed', 'cancelled']) {
+    const turn = createTurn(run(status));
+    updateTurn(turn, turn.run, JSON.parse(JSON.stringify(events)));
+    const html = renderAssistant(turn, { process: true });
+    assert.match(html, status === 'cancelled' ? /工具调用 · 4 次 · 2 次未成功 · 2 次已取消/ : /工具调用 · 4 次 · 2 次未成功 · 2 次未确认完成/);
+    assert.match(html, /process-tool-call failed[\s\S]*调用未成功[\s\S]*failed output[\s\S]*raw error · #1/);
+    assert.match(html, /process-tool-call rejected[\s\S]*调用被拒绝[\s\S]*rejection evidence[\s\S]*permission denied · #2/);
+    assert.match(html, status === 'cancelled' ? /process-tool-call cancelled[\s\S]*已取消/ : /process-tool-call unfinished[\s\S]*未确认完成/);
+    assert.doesNotMatch(html, /process-tool-activity (running|failed|rejected|completed)|process-tool-call running|已恢复|已解决/);
+    assert.equal(turn.status, status);
+    assert.deepEqual(visibleToolCalls(turn.events, status).map((call: { status: string }) => call.status), ['failed', 'rejected', ...(status === 'cancelled' ? ['cancelled', 'cancelled'] : ['running', 'queued'])]);
+  }
 });
 
 test('accepted steer stays at its event position and remains visible when the process is collapsed', () => {

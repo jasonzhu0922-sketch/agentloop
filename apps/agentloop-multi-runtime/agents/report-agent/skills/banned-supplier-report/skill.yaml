@@ -1,7 +1,7 @@
 id: banned-supplier-report
 name: banned-supplier-report
 display_name: 禁入供应商结算管理提示
-version: 1.0.2
+version: 1.0.3
 description: 处理禁入供应商结算固定接口取数、统计洞察与报告交付；覆盖拦截金额、付款、驳回、复核表完整性和Top排名，输出JSON、DOCX或ZIP。
 owner:
   team: 财务智能团队
@@ -61,7 +61,7 @@ routing:
       - 公司差旅费用分析报告
   supersedes: []
   conflicts_with: [api-query, nl2sql, reimbursement-report, reimbursement-query]
-  composes_with: [ledger-directory]
+  composes_with: []
   fallback_to: []
   decision_rules:
     - when: 明确出现禁入供应商结算管理对象
@@ -81,7 +81,7 @@ inputs:
   - name: company_code
     type: string
     required: false
-    description: 报支公司代码 companyCode；唯一代码进入单公司报告，多个代码或空值进入批量。JR_RPT01/JR_RPT02 使用报支公司 COMPANY_CODE；目录返回的 SECOND_INNER_CODE_GL/companyInnerCode 管理合并编码不得替换用户明确代码。
+    description: 报支公司代码 companyCode；只能使用用户明确提供的代码或 Runtime MCP 公司/账套目录 Result 中唯一匹配的 COMPANY_CODE。多个代码或明确批量范围进入批量。JR_RPT01/JR_RPT02 使用报支公司 COMPANY_CODE；SECOND_INNER_CODE_GL/companyInnerCode 管理合并编码不得替代。MCP 不可用或无唯一匹配时不得调用报告生成。
   - name: period_start
     type: string
     required: false

@@ -985,7 +985,9 @@ async function uploadAttachments(fileList) {
   const rejected = selected.filter((file) => file.size > MAX_ATTACHMENT_BYTES);
   const uploadable = selected.filter((file) => file.size <= MAX_ATTACHMENT_BYTES);
   const failures = rejected.map(attachmentSizeError);
+  runState.uploadFailuresByConversation.set(conversation.id, failures);
   if (uploadable.length === 0) {
+    render();
     setStatus(uploadFailureStatus(failures), "error");
     return;
   }
@@ -1776,6 +1778,10 @@ function renderPendingAttachments(conversation) {
   const container = $("pending-attachments");
   const attachments = pendingAttachments(conversation);
   const uploads = uploadCount(conversation.id);
+  const failures = runState.uploadFailuresByConversation.get(conversation.id) || [];
+  const error = $("attachment-error");
+  error.hidden = failures.length === 0;
+  error.textContent = failures.join("\n");
   container.hidden = attachments.length === 0 && uploads === 0;
   container.innerHTML = `${attachments.map((attachment) => renderAttachmentChip(attachment, true)).join("")}${uploads > 0 ? `<span class="source-chip muted"><span class="file-icon" aria-hidden="true"><span></span></span><span>上传中 ${uploads}</span></span>` : ""}`;
   container.querySelectorAll("[data-remove-attachment]").forEach((button) => button.addEventListener("click", () => removePendingAttachment(conversation, button.dataset.removeAttachment)));

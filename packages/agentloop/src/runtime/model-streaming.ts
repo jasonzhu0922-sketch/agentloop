@@ -350,6 +350,13 @@ function decisionContextDiagnostics(invocation: ModelInvocation): Record<string,
     currentStateAndProducts: assessment ? measure({ canonicalRunState: assessment.canonicalRunState, currentDecisionView: assessment.currentDecisionView }) : section("loop_step_frame"),
     currentWorkingSetAndHistoryIndex: assessment ? measure(assessment.decisionWorkingSet ?? {}) : section("decision_working_set"),
     historicalHints: section("execution_history"),
+    structuredSummary: section("structured_summary"),
+    exactNativeBodyOverlap: (() => {
+      const repeated = invocation.messages.filter(message => message.role === 'tool' && message.content.length > 0
+        && (content.includes(message.content) || content.includes(JSON.stringify(message.content).slice(1, -1))));
+      return { accounting: 'exact_string_overlap_only_not_semantic_equivalence; subcomponent_not_additive',
+        toolMessages: repeated.length, characters: repeated.reduce((sum, message) => sum + message.content.length, 0) };
+    })(),
     currentSemanticState: measure(items.filter(item => !["decision", "commitment"].includes(item.category ?? ""))),
     semanticHistoricalHints: measure(items.filter(item => ["decision", "commitment"].includes(item.category ?? ""))),
     exactCurrentEvidence: measure(workingSet?.currentEvidence ?? []),

@@ -3,6 +3,7 @@ export function createRunState() {
   return {
     activeByConversation: new Map(),
     uploadingByConversation: new Map(),
+    uploadFailuresByConversation: new Map(),
     cancellingAssignmentIds: new Set(),
     deletingConversationIds: new Set(),
     hydratedDetailAssignmentIds: new Set(),

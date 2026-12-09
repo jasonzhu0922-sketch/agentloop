@@ -6,6 +6,8 @@ Desktop defines the conversation reading contract. These browser assets let Desk
 
 Tool summaries and rows prefer the call's `_agentloopContext.decision.purpose` when present. This is the model's stated action purpose; lifecycle events still own execution status. The purpose survives later stripped/delegated arguments and is shared by live display and history replay. Expanded details retain the tool name, domain arguments and results without rendering the internal decision envelope. Older and Runtime-owned calls without a purpose keep their existing labels.
 
+While a Run is running, group summaries prefer running calls, then queued calls, including parallel work. Otherwise they show the total call count with separate unsuccessful (failed or rejected), unconfirmed and cancelled counts. Individual failed and rejected calls use neutral labels while expanded details retain the original errors and outputs. Calls without a terminal event display as unconfirmed after execution stops; cancellation retains the existing cancelled projection. This presentation does not change event evidence or the Run's own completion, failure or pause status.
+
 `human-loop.js` renders and validates select, form, and confirm requests without selecting an answer. The same form DOM must survive updates for the same request ID and revision, including an in-flight response.
 
 The hosts serve the assets at `/packages/agentloop-conversation-ui/`. Desktop packaging copies this directory into its bundled web assets. The modules contain no Router, Assignment, Run admission, credentials, or artifact transport logic. Each application adapts those boundaries itself.

@@ -25,6 +25,8 @@ export async function revalidateDelegatedSkillAction(context: ToolExecutionConte
 }
 
 export interface ToolExecutionContext {
+  /** Host guard at the trusted adapter's captured input boundary. No effect or replay permission. */
+  readonly beforeObservation?: (request: import('../runtime/observation-identity.ts').ObservationRequest) => void;
   /** Existing Runtime Action identity, supplied only by the host tracker. */
   readonly execution?: import('../runtime/tool-output-protocol.ts').ToolReceipt['execution'];
   /** Runtime-owned shared batch input capacity; never a model argument/grant. */

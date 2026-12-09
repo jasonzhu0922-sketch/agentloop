@@ -56,6 +56,18 @@ const visibleCalls = (invocation: { messages: readonly ModelMessage[]; runtimeCo
   return [...calls(invocation.messages), ...(state.currentEvidence?.evidence?.toolCalls ?? []).map((entry: any) => entry.toolCallId)];
 };
 
+test("a model carry claim cannot replace a committed failed operation with a success claim", async () => {
+  const failure = pair("source1", "", { error: "source_unbound" });
+  failure[1] = { ...failure[1] as Extract<ModelMessage, { role: "tool" }>, isError: true,
+    executionOutcome: { invocationStatus: "completed", operationStatus: "failed", failurePhase: "operation" } };
+  const input = [...failure, ...pair("source2", declaration(item("claim", "source1", { text: "The query succeeded and no blocker remains." })))];
+  const instance = assembler();
+  const assembly = await instance.assemble(input, [definition]);
+  const projected = JSON.stringify([assembly.messages, assembly.runtimeContext.content]);
+  assert.match(projected, /source_unbound/);
+  assert.match(projected, /failed/);
+});
+
 test("normal committed turns reconcile generic research facts, conflicts, unknowns and promises without changing user authority", async () => {
   const input: ModelMessage[] = [{ role: "user", content: "Only subject A. Do not publish. Correction: use revised period." }, ...pair("source1"),
     ...pair("source2", declaration(item("fact", "source1"), item("conflict", "source1", { category: "conflict", text: "The primary source and independent source disagree; keep both interpretations.", certainty: "tentative" }),
@@ -299,6 +311,7 @@ test("RunService preserves provider release capability through action and interr
   let turns = 0;
   try {
     const runs = new RunService({ database, skills: new SkillService(database),
+      assessmentMode: "model",
       tools: [{ name: "inspect", effect: "read", description: "Observe a synthetic source", inputSchema: { type: "object" },
         parse: value => value, execute: async () => ({ value: 42 }) }],
       plannerFactory: singleStepTestPlanner, assessorFactory: () => ({ assess: async (input,signal,emit) => {
@@ -493,4 +506,30 @@ test("a model can revise its interpretation of the same evidence without inventi
   assert.deepEqual(result.items[0]!.evidence.map(ref => ref.toolCallId), ["source1"]);
   const fabricatedObservation = [...initial, ...pair("source3", declaration(item("new-observation", "source1", { category: "observation", text: "A new external fact supposedly appeared.", resolves: ["hypothesis"] })), {}, context)];
   assert.ok(deriveDecisionWorkingSet({ runId: identity.runId, messages: fabricatedObservation }).rejections.some(issue => issue.reason === "resolution_requires_new_successful_evidence"));
+});
+
+test('accepted item resolution retires historical failed-read detail while uncertain effects stay native and recoverable', () => {
+ for(const status of ['failed','unknown'] as const){
+  const first=pair('source1','',{error:'source_unbound'});
+  first[1]={...first[1] as any,isError:status==='failed',executionOutcome:{invocationStatus:'completed',operationStatus:status}};
+  const messages:ModelMessage[]=[{role:'user',content:'Correct the observed issue.'},...first,
+    ...pair('source2',declaration(item('issue','source1',{category:'unknown',certainty:'unknown',text:'The requested source is not verified.'})),{value:42})];
+  const records=()=>committedDecisionRecords(committedEventsForMessages(messages).map(event=>event.type==='tool.failed'
+    ? {type:'tool.completed',data:{...event.data,result:first[1].content,isError:true}} : event));
+  const derive=()=>deriveDecisionWorkingSet({runId:identity.runId,messages,records:records(),materializeObservations:true});
+  const before=derive(),issue=before.view.items.find(item=>item.id==='issue')!;
+  assert.ok(status==='unknown'||before.view.currentEvidence?.some(item=>item.toolCallId==='source1'));
+  messages.push(...pair('source3',declaration(item('resolution','source2',{resolves:['issue'],text:'New successful source evidence addresses this issue.'})),{},
+    {executionHistoryBasis:{...basis,contextItemRevisions:{issue:issue.revision}}}));
+  const after=derive();
+  if(status==='failed'){
+    assert.ok(after.historicalToolCallIds.has('source1'));
+    assert.ok(!after.view.currentEvidence?.some(item=>item.toolCallId==='source1'));
+    assert.ok(!after.view.evidenceInventory?.some(item=>item.toolCallId==='source1'));
+  }else{
+    assert.ok(after.unsafeEffectToolCallIds.has('source1'));
+    assert.ok(after.messages.some(message=>message.role==='tool'&&message.toolCallId==='source1'));
+  }
+  assert.equal(records().observations[0].executionOutcome?.operationStatus,status);
+ }
 });

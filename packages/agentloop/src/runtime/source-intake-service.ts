@@ -436,9 +436,8 @@ function extractXlsxText(content: Buffer): string {
 }
 
 function workbookSheets(workbookXml: string, relationships: Map<string, string>): Array<{ name: string; path: string }> {
-  return [...workbookXml.matchAll(/<sheet\b([^>]*)\/?>/g)]
-    .map((match) => {
-      const attributes = parseXmlAttributes(match[1] ?? "");
+  return xlsxElements(workbookXml, "sheet")
+    .map(({ attributes }) => {
       const relationshipId = attributes.get("r:id");
       const target = relationshipId === undefined ? undefined : relationships.get(relationshipId);
       if (target === undefined) return undefined;
@@ -452,8 +451,7 @@ function workbookSheets(workbookXml: string, relationships: Map<string, string>)
 
 function workbookRelationships(xml: string): Map<string, string> {
   const relationships = new Map<string, string>();
-  for (const match of xml.matchAll(/<Relationship\b([^>]*)\/?>/g)) {
-    const attributes = parseXmlAttributes(match[1] ?? "");
+  for (const { attributes } of xlsxElements(xml, "Relationship")) {
     const id = attributes.get("Id");
     const target = attributes.get("Target");
     if (id !== undefined && target !== undefined) relationships.set(id, target);
@@ -462,27 +460,26 @@ function workbookRelationships(xml: string): Map<string, string> {
 }
 
 function sharedStringTable(xml: string): string[] {
-  return [...xml.matchAll(/<si\b[\s\S]*?<\/si>/g)].map((match) =>
-    [...match[0].matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)]
-      .map((text) => decodeXmlText(text[1] ?? ""))
+  return xlsxElements(xml, "si").map(({ content }) =>
+    xlsxElements(content, "t")
+      .map((text) => decodeXmlText(text.content))
       .join("")
   );
 }
 
 function worksheetRows(xml: string, sharedStrings: readonly string[]): string[][] {
-  return [...xml.matchAll(/<row\b[\s\S]*?<\/row>/g)].map((rowMatch) => {
+  return xlsxElements(xml, "row").map((row) => {
     const values: string[] = [];
-    for (const [fallbackIndex, cellMatch] of [...rowMatch[0].matchAll(/<c\b([^>]*)>([\s\S]*?)<\/c>/g)].entries()) {
-      const attributes = parseXmlAttributes(cellMatch[1] ?? "");
-      const value = /<v>([\s\S]*?)<\/v>/.exec(cellMatch[2] ?? "")?.[1] ?? "";
+    for (const [fallbackIndex, { attributes, content }] of xlsxElements(row.content, "c").entries()) {
+      const value = xlsxElements(content, "v")[0]?.content ?? "";
       const column = xlsxColumnIndex(attributes.get("r")) ?? fallbackIndex + 1;
       if (attributes.get("t") === "s") {
         values[column - 1] = sharedStrings[Number(value)] ?? "";
         continue;
       }
       if (attributes.get("t") === "inlineStr") {
-        values[column - 1] = [...(cellMatch[2] ?? "").matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)]
-          .map((match) => decodeXmlText(match[1] ?? ""))
+        values[column - 1] = xlsxElements(content, "t")
+          .map((text) => decodeXmlText(text.content))
           .join("");
         continue;
       }
@@ -490,6 +487,19 @@ function worksheetRows(xml: string, sharedStrings: readonly string[]): string[][
     }
     return Array.from({ length: values.length }, (_, index) => values[index] ?? "");
   }).filter((row) => row.some((cell) => cell.trim() !== ""));
+}
+
+/** XLSX producers may use a default namespace or any explicit XML prefix.
+ * Match the complete qualified name (including its closing tag), and consume
+ * self-closing cells separately so they cannot absorb the following cell.
+ * Names are internal OOXML element constants, never uploaded input.
+ */
+function xlsxElements(xml: string, name: string): Array<{ attributes: Map<string, string>; content: string }> {
+  const pattern = new RegExp(`<((?:[A-Za-z_][\\w.-]*:)?${name})(?=[\\s/>])([^>]*?)(?:/\\s*>|>([\\s\\S]*?)</\\1\\s*>)`, "g");
+  return [...xml.matchAll(pattern)].map((match) => ({
+    attributes: parseXmlAttributes(match[2] ?? ""),
+    content: match[3] ?? "",
+  }));
 }
 
 function xlsxColumnIndex(address: string | undefined): number | undefined {

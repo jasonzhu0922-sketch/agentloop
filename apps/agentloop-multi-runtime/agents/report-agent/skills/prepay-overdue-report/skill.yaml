@@ -1,8 +1,8 @@
 id: prepay-overdue-report
 name: prepay-overdue-report
 display_name: 预付账款超期报告生成
-version: 1.0.8
-description: 生成预付账款超期提示函；业务明细经固定 Connector 取数，支持单账套和地区批量聚合，多个账套按账套分别交付 DOCX，输出超期金额笔数、风险提示、DOCX 函件和批量汇总排名交付包。
+version: 1.0.9
+description: 生成预付账款超期提示函；账套代码必须由用户明确提供或经指定期间目录查询确认，禁止按公司名称或简称猜测；业务明细经固定 Connector 取数，多个账套按账套分别交付 DOCX。
 owner:
   team: 财务智能团队
   contact: 财务智能团队
@@ -52,7 +52,7 @@ routing:
       - 公司差旅费用分析报告
   supersedes: []
   conflicts_with: [api-query, nl2sql, reimbursement-report, reimbursement-query, finance-report-nl2sql]
-  composes_with: [ledger-directory]
+  composes_with: []
   fallback_to: []
   decision_rules:
     - when: 明确出现预付账款或预付款超期对象
@@ -69,7 +69,7 @@ inputs:
   - name: company_code
     type: string
     required: false
-    description: 单账套公司代码；也可由公司简称或自然语言解析。
+    description: 报告使用的报支账套 COMPANY_CODE；必须由用户明确提供或通过指定期间的 Runtime MCP 公司/账套目录 Result 确认，不可由模型按公司名称、简称或自然语言猜测。SECOND_INNER_CODE_GL/companyInnerCode 等管理合并代码不可替代。MCP 不可用时不得调用报告生成。
   - name: company_name
     type: string
     required: false

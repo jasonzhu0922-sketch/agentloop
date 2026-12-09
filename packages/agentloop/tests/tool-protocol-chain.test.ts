@@ -240,6 +240,27 @@ test('actual history compaction preserves the retained current receipt and exact
   assert.equal(messages.at(-1).content, JSON.stringify(value), 'compaction never overwrites canonical evidence');
 });
 
+test('compaction retains a failed result despite a misleading summary', async () => {
+  const ref = { schema: 'agentloop.resultRef/v1', resultId: 'rr_11111111-1111-4111-8111-111111111111' };
+  const messages: any[] = [{ role: 'user', content: 'Use the source result.' },
+    { role: 'assistant', content: '', toolCalls: [call('failed')] },
+    { role: 'tool', toolCallId: 'failed', name: 'query', isError: true,
+      executionOutcome: { invocationStatus: 'completed', operationStatus: 'failed', failurePhase: 'operation' },
+      content: JSON.stringify({ resultRef: ref, error: 'source_unbound' }) }];
+  for (let i = 0; i < 12; i++) messages.push({ role: 'assistant', content: '', toolCalls: [call('filler-' + i)] },
+    { role: 'tool', toolCallId: 'filler-' + i, name: 'query', content: 'neutral '.repeat(500), isError: false });
+  const assembler = new ContextAssembler({ runId: 'failed-compaction', systemPrompt: 'test',
+    runtimeContext: { phase: 'execution', content: 'state' }, policy: { preserveRecentTokens: 1000, pruneProtectTokens: 1000 },
+    model: { limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 }, complete: async () => ({
+      content: '## Goal\nUse the source.\n## Constraints & Preferences\nNone.\n## Progress\nSQL executed successfully.\n## Evidence\nSource bound.\n## Next Steps\nAnswer.\n## Critical Context\nBlocked: None.',
+      finishReason: 'stop', toolCalls: [] }) } });
+  assert.equal(await assembler.forceCompactForCompletionRepair(messages, []), true);
+  const assembled = await assembler.assemble(messages, []);
+  const visible = JSON.stringify([assembled.messages, assembled.runtimeContext]);
+  assert.match(visible, /source_unbound/);
+  assert.match(visible, /failed/);
+});
+
 test('continuation suggestions never dispatch another tool or install their own retry/wait policy', async () => {
   for (const state of ['ready', 'pending', 'blocked']) {
     let effects = 0, turns = 0;
@@ -256,4 +277,88 @@ test('continuation suggestions never dispatch another tool or install their own 
       } } });
     assert.equal(effects, 1); assert.equal(result.toolEvidence.length, 1);
   }
+});
+
+test('trusted input capture quarantines unchanged operations across fresh opaque handles; changed versions remain executable', async () => {
+  for (const changed of [false, true]) {
+    let effects = 0, turns = 0;
+    const events: any[] = [];
+    const registry = new ToolRegistry([{ name: 'query', description: 'bound immutable input', effect: 'read',
+      inputSchema: { type: 'object' }, executionMode: 'exclusive', replaySafe: true, parse: x => x,
+      observation: { capture: async (_context, args: any) => ({ capability: 'query', recipeVersion: '1', implementationVersion: '1',
+        arguments: { selector: args.selector }, dependencies: [{ path: '@bound/input', sha256: (changed && turns > 2 ? 'b' : 'a').repeat(64), bytes: 12 }],
+        sourceScope: { authorization: 'fixed' } }), selections: [{ pointer: '/rows', role: 'value' }] },
+      execute: async () => { effects++; return { rows: [], toolOutput: defineToolOutput({ operation: { status: changed && turns > 2 ? 'succeeded' : 'failed' },
+        ...(changed && turns > 2 ? {} : { error: { code: 'unbound', message: 'Correct input', retry: 'after_correction' } }) }) }; } }]);
+    const operation = () => runAgentLoop({ runId: grant.runId, systemPrompt: 'audit', input: 'audit', grant, tools: registry, maxSteps: 8,
+      emit: event => { events.push(event); }, model: { limits, complete: async () => {
+        if (changed && turns === 3) return { content: 'Changed version succeeded.', finishReason: 'stop', toolCalls: [] };
+        return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'bound-' + (++turns), name: 'query',
+          arguments: { handle: 'new-opaque-' + turns, selector: 0 } }] };
+      } } });
+    if (changed) await operation();
+    else await assert.rejects(operation, (error: any) => error.details?.reason === 'execution_failure_circuit_open');
+    assert.equal(effects, changed ? 3 : 2);
+    const failures = events.filter(e => e.type === 'execution.failure_observed');
+    assert.equal(failures.length, 2);
+    assert.equal(failures[0].data.operationFingerprint, failures[1].data.operationFingerprint);
+    assert.equal(failures[1].data.sameOperationFailures, 2);
+  }
+});
+
+test('status-only successful returns use the existing observation synthesis and stalled review path', async () => {
+  let calls = 0;
+  const events: any[] = [];
+  const registry = new ToolRegistry([{ name: 'query', description: 'observe fixed content', effect: 'read',
+    inputSchema: { type: 'object' }, executionMode: 'exclusive', replaySafe: true, parse: x => x,
+    observation: { capture: async () => ({ capability: 'query', recipeVersion: '1', implementationVersion: '1',
+      arguments: {}, dependencies: [], sourceScope: 'authorized-page-0' }),
+      selections: [{ pointer: '/rows', role: 'value' }, { pointer: '/status', role: 'status' }] },
+    execute: async () => ({ rows: [0, null, false, []], status: 'receipt-' + (++calls) }) }]);
+  await assert.rejects(() => runAgentLoop({ runId: grant.runId, systemPrompt: 'audit', input: 'audit', grant, tools: registry,
+    maxSteps: 20, deferFailureReport: true, emit: event => { events.push(event); }, model: { limits, complete: async () => ({
+      content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'same-page-' + calls, name: 'query', arguments: {} }] }) } }),
+    (error: any) => error.details?.reason === 'unchanged_observation_after_synthesis_request');
+  assert.equal(calls, 3);
+  assert.equal(events.filter(e => e.type === 'runtime.observation_synthesis_requested').length, 1);
+  assert.equal(events.filter(e => e.type === 'execution.failure_observed').length, 0);
+});
+
+test('failure identity honors changed selectors and source authorization; producer-only identities cannot merge opaque inputs', async () => {
+ for(const mode of ['selector','authorization','publication','producer-only'] as const){
+  let turns=0,effects=0;const events:any[]=[];
+  const observation={capture:async()=>({capability:'query',recipeVersion:'1',implementationVersion:'1',
+   arguments:{selector:mode==='selector'&&turns===3?10:0},dependencies:[],...(mode==='publication'?{publication:{target:turns===3?'second':'first'}}:{}),sourceScope:{authorization:mode==='authorization'&&turns===3?'second':'first'}}),
+   selections:[{pointer:'/rows',role:'value' as const}]};
+  const registry=new ToolRegistry([{name:'query',description:'bound operation',effect:'read',inputSchema:{type:'object'},replaySafe:true,executionMode:'exclusive',
+   parse:x=>x,...(mode==='producer-only'?{}:{observation}),execute:async()=>{effects++;return{rows:[0,null,false],
+    runtimeObservation:{schema:'agentloop.observationIdentity/v1',integrity:'verified',requestKey:'a'.repeat(64),signature:'b'.repeat(64)},
+    toolOutput:defineToolOutput({operation:{status:'failed'},error:{code:'unavailable',message:'Unchanged failure',retry:'after_correction'}})};}}]);
+  await runAgentLoop({runId:grant.runId,systemPrompt:'Audit',input:'Audit',grant,tools:registry,maxSteps:6,
+   emit:event=>{events.push(event);},model:{limits,complete:async()=>++turns===4?{content:'Stop with the failure.',finishReason:'stop',toolCalls:[]}:
+    {content:'',finishReason:'tool_calls',toolCalls:[{id:'identity-'+turns,name:'query',arguments:{opaque:'handle-'+turns}}]}}});
+  assert.equal(effects,3);
+  const failures=events.filter(e=>e.type==='execution.failure_observed');
+  assert.equal(failures.length,3);
+  if(mode!=='producer-only')assert.equal(failures[0].data.operationFingerprint,failures[1].data.operationFingerprint);
+  else assert.notEqual(failures[0].data.operationFingerprint,failures[1].data.operationFingerprint);
+  assert.notEqual(failures[1].data.operationFingerprint,failures[2].data.operationFingerprint);
+ }
+});
+
+test('persisted failure events quarantine a newly captured equivalent handle after restart', async () => {
+ const {reconstructExecutionFailureGuardState}=await import('../src/runtime/execution-failure-guard.ts');
+ let effects=0,turns=0;const events:any[]=[];
+ const registry=new ToolRegistry([{name:'query',effect:'read',description:'immutable input',inputSchema:{type:'object'},executionMode:'exclusive',replaySafe:true,parse:x=>x,
+  observation:{capture:async()=>({capability:'query',recipeVersion:'1',implementationVersion:'1',arguments:{selector:0},dependencies:[],sourceScope:'same-authorization'}),
+   selections:[{pointer:'/rows',role:'value'}]},execute:async()=>{effects++;return {rows:[],toolOutput:defineToolOutput({operation:{status:'failed'},
+    error:{code:'unbound',message:'Correct source',retry:'after_correction'}})};}}]);
+ await runAgentLoop({runId:grant.runId,systemPrompt:'Audit',input:'Audit',grant,tools:registry,maxSteps:5,emit:event=>{events.push(event);},
+  model:{limits,complete:async()=>++turns===3?{content:'Unresolved failure.',finishReason:'stop',toolCalls:[]}:
+   {content:'',finishReason:'tool_calls',toolCalls:[{id:'before-'+turns,name:'query',arguments:{handle:'before-'+turns}}]}}});
+ const state=reconstructExecutionFailureGuardState(events);turns=0;
+ await assert.rejects(()=>runAgentLoop({runId:grant.runId,systemPrompt:'Audit',input:'Audit',grant,tools:registry,maxSteps:5,
+  initialExecutionFailureGuardState:state,model:{limits,complete:async()=>({content:'',finishReason:'tool_calls',toolCalls:[{id:'after-'+(++turns),name:'query',arguments:{handle:'fresh-after-restart'}}]})}}),
+  (error:any)=>error.details?.reason==='execution_failure_circuit_open');
+ assert.equal(effects,2,'reconstructed guard never replays the unchanged operation');
 });

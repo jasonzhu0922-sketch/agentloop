@@ -138,7 +138,7 @@ export function reconstructRecoveryTranscript(input: {
       && typeof event.data.toolCallId === "string"
       && typeof event.data.operationFingerprint === "string"
       && typeof event.data.failureFamilyFingerprint === "string"
-      && (event.data.failureClass === "nonzero_exit" || event.data.failureClass === "timeout" || event.data.failureClass === "terminated" || event.data.failureClass === "spawn_error" || event.data.failureClass === "execution_error" || event.data.failureClass === "unknown")
+      && (event.data.failureClass === "input_rejected" || event.data.failureClass === "nonzero_exit" || event.data.failureClass === "timeout" || event.data.failureClass === "terminated" || event.data.failureClass === "spawn_error" || event.data.failureClass === "execution_error" || event.data.failureClass === "unknown")
       && (event.data.state === "closed" || event.data.state === "suspect" || event.data.state === "open" || event.data.state === "half_open")
       && (event.data.decision === "continue" || event.data.decision === "require_strategy_change" || event.data.decision === "block_repeated_operation" || event.data.decision === "review_stalled_work" || event.data.decision === "recover" || event.data.decision === "stop")) {
       executionFailures.set(event.data.toolCallId, {

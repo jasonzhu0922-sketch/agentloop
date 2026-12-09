@@ -83,9 +83,31 @@ test("local latest Report Agent refreshes the configured release snapshot on res
     await registry.registerAgent({ schema: "agentloop.agentManifest/v1", agentId: "report-agent", displayName: "Report Agent", description: "Local", capabilities: ["document"] });
     const release = { schema: "agentloop.agentRelease/v1" as const, agentId: "report-agent", releaseId: "report-headless-local", module: { specifier: "workspace:agents/report-agent", sha256: "1".repeat(64) }, kernel: "local", skills: "1".repeat(64), python: "local", executionConfig: "local", modelKeys: ["fixture"] };
     await registry.registerRelease(release);
-    await registry.registerLocalLatestRelease({ ...release, module: { ...release.module, sha256: "2".repeat(64) }, skills: "2".repeat(64) }, "local-test");
+    const binding = { agentId: release.agentId, releaseId: release.releaseId, runtimeId: "report-local", storageDomainId: "report-data", protocolVersion: 2 as const };
+    await registry.registerDeployment({ ...binding, endpoint: "http://fixture", serviceTokenEnv: "HOST_TOKEN", modelKeys: ["fixture"], capabilities: [] });
+    await registry.activate(release.agentId, release.releaseId, "local-test");
+    const oldSkills = [{ name: "report", description: "Old description" }];
+    const newSkills = [{ name: "report", description: "Current description" }];
+    await registry.registerRuntimeSkills(binding, oldSkills);
+    await registry.setUserAgents({ tenantId: "tenant", userId: "user", agentIds: [release.agentId] }, "local-test");
+    await registry.saveAgentSettings({ agentId: release.agentId, storageDomainId: binding.storageDomainId, skillNames: ["report"], expectedRevision: 0 }, "local-test");
+    const nextRelease = { ...release, module: { ...release.module, sha256: "2".repeat(64) }, skills: "2".repeat(64) };
+    await registry.registerLocalLatestRelease(nextRelease, "local-test");
     assert.equal((await registry.release("report-agent", release.releaseId)).module.sha256, "2".repeat(64));
+    assert.equal((await registry.authorizationOptions(release.agentId)).skills, undefined, "old catalog must not describe the refreshed package");
+    await registry.registerRuntimeSkills(binding, newSkills);
+    assert.deepEqual((await registry.authorizationOptions(release.agentId)).skills, newSkills);
+    assert.deepEqual(await registry.resolve("tenant", "user", release.agentId), { agentId: release.agentId, releaseId: release.releaseId, storageDomainId: binding.storageDomainId });
+    assert.deepEqual((await registry.moduleAccess("tenant", "user", binding)).skillNames, ["report"], "refresh preserves current Skill policy and existing session authorization");
+    await assert.rejects(registry.registerRuntimeSkills(binding, oldSkills), /skill-catalog_immutable/, "replicas cannot disagree within a launch");
+    // Recover databases already affected by the bug: release was updated, catalog was not.
+    await registry.registerLocalLatestRelease(nextRelease, "local-test");
+    assert.equal((await registry.authorizationOptions(release.agentId)).skills, undefined, "same-hash restart also reloads the Host Skill projection");
+    await registry.registerRuntimeSkills(binding, newSkills);
+    await registry.registerRelease(nextRelease);
+    assert.deepEqual((await registry.authorizationOptions(release.agentId)).skills, newSkills, "ordinary release registration cannot reset catalogs");
     assert.equal((await registry.list<any>("audit")).some(row => row.action === "release.local_latest_refresh"), true);
+    assert.equal((await registry.list<any>("audit")).filter(row => row.action === "release.local_skill_catalog_reset").length, 2);
     await assert.rejects(registry.registerLocalLatestRelease({ ...release, releaseId: "other-agent-r1" }, "local-test"), /invalid_local_latest_report_release/);
   } finally { await database.close(); }
 });

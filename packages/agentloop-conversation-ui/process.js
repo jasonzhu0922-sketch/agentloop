@@ -48,13 +48,17 @@ export function visibleToolCalls(events, runStatus) {
   return [...calls.values()].map(call => ({ ...call, status: runStatus === 'cancelled' && ['queued', 'running'].includes(call.status) ? 'cancelled' : call.status }));
 }
 
-function toolRow(call, open = false, evidence = {}) {
+function toolRow(call, open = false, evidence = {}, runStatus) {
   if (evidence.arguments) call = { ...call, arguments: evidence.arguments };
   call = { ...call, arguments: domainArguments(call.arguments) };
+  // Preserve the event status; only the presentation of an unconfirmed call
+  // changes once the Run is no longer executing.
+  const status = runStatus !== 'running' && ['queued', 'running'].includes(call.status) ? 'unfinished' : call.status;
   const parameters = Object.entries(call.arguments).filter(([key]) => !['input', 'content', 'body'].includes(key)).map(([key, value]) => `${key}=${typeof value === 'string' ? value : JSON.stringify(value)}`).join(' · ');
   const command = typeof call.arguments.command === 'string' ? [call.arguments.command, ...(Array.isArray(call.arguments.args) ? call.arguments.args : [])].join(' ') : undefined;
   const title = call.purpose || command || [call.name, parameters].filter(Boolean).join(' · ');
-  const result = call.error || (call.status === 'completed' && call.exitCode !== undefined ? `已完成 · 退出码 ${call.exitCode}` : stepLabel(call.status));
+  const result = call.error || (status === 'completed' && call.exitCode !== undefined ? `已完成 · 退出码 ${call.exitCode}` : stepLabel(status));
+  const summaryResult = status === 'failed' ? '调用未成功' : status === 'rejected' ? '调用被拒绝' : result;
   const format = value => typeof value === 'string' ? value : JSON.stringify(value, null, 2);
   let output = call.result;
   if (typeof output === 'string') { try { output = JSON.parse(output); } catch { /* Plain text results stay verbatim. */ } }
@@ -66,18 +70,23 @@ function toolRow(call, open = false, evidence = {}) {
   const streams = output && typeof output === 'object' && (typeof output.stdout === 'string' || typeof output.stderr === 'string');
   const section = (label, text) => `<section><div class="process-tool-detail-label">${label}</div><pre>${escape(text)}</pre></section>`;
   const outputDetail = streams ? ['stdout', 'stderr'].filter(key => output[key]).map(key => section(key, output[key])).join('') : output !== undefined ? section('输出', format(output)) : '';
-  return `<details class="process-tool-call ${escape(call.status)}" data-tool-call="${escape(call.id)}"${open ? ' open' : ''}><summary><span class="process-tool-icon" aria-hidden="true">${command ? '›_' : '↗'}</span><span class="process-tool-title" title="${escape(title)}">${escape(title)}</span><small class="process-tool-status" title="${escape(result)}">${escape(clip(result, 80))}</small></summary><div class="process-tool-detail">${call.purpose ? section('调用目的', call.purpose) : ''}${section('工具', call.name)}${command ? section('Shell', `$ ${command}`) : ''}${section('参数', format(call.arguments))}${outputDetail}${section('结果', `${result} · #${call.seq}`)}</div></details>`;
+  return `<details class="process-tool-call ${escape(status)}" data-tool-call="${escape(call.id)}"${open ? ' open' : ''}><summary><span class="process-tool-icon" aria-hidden="true">${command ? '›_' : '↗'}</span><span class="process-tool-title" title="${escape(title)}">${escape(title)}</span><small class="process-tool-status" title="${escape(summaryResult)}">${escape(clip(summaryResult, 80))}</small></summary><div class="process-tool-detail">${call.purpose ? section('调用目的', call.purpose) : ''}${section('工具', call.name)}${command ? section('Shell', `$ ${command}`) : ''}${section('参数', format(call.arguments))}${outputDetail}${section('结果', `${result} · #${call.seq}`)}</div></details>`;
 }
 
 function toolGroupSummary(calls, runStatus) {
   // A later completion from a parallel call must not hide work still running.
   const running = runStatus === 'running' ? calls.filter(call => call.status === 'running') : [];
   const queued = runStatus === 'running' ? calls.filter(call => call.status === 'queued') : [];
-  const candidates = running.length ? running : queued.length ? queued : calls;
+  if (!running.length && !queued.length) {
+    const unsuccessful = calls.filter(call => ['failed', 'rejected'].includes(call.status)).length;
+    const unfinished = calls.filter(call => ['queued', 'running'].includes(call.status)).length;
+    const cancelled = calls.filter(call => call.status === 'cancelled').length;
+    const counts = [`工具调用 · ${calls.length} 次`, ...(unsuccessful ? [`${unsuccessful} 次未成功`] : []), ...(unfinished ? [`${unfinished} 次未确认完成`] : []), ...(cancelled ? [`${cancelled} 次已取消`] : [])].join(' · ');
+    return `<span class="process-tool-activity"><span class="process-tool-activity-dot" aria-hidden="true"></span><span class="process-tool-activity-label">执行过程</span></span><span class="process-tool-count" role="status" aria-live="polite" aria-atomic="true">${escape(counts)}</span>`;
+  }
+  const candidates = running.length ? running : queued;
   const latest = candidates.reduce((current, call) => call.seq > current.seq ? call : current);
-  const status = runStatus !== 'running' && ['queued', 'running'].includes(latest.status)
-    ? runStatus === 'cancelled' ? 'cancelled' : 'unfinished'
-    : latest.status;
+  const status = latest.status;
   const label = `${stepLabel(status)}${running.length > 1 ? `（${running.length} 项）` : ''}`;
   return `<span class="process-tool-activity ${escape(status)}" role="status" aria-live="polite" aria-atomic="true"><span class="process-tool-activity-dot" aria-hidden="true"></span><span class="process-tool-activity-label">${escape(label)}</span><span class="process-tool-activity-name" title="${escape(latest.purpose ? `${latest.purpose} · ${latest.name}` : latest.name)}">${escape(latest.purpose || latest.name)}</span></span><span class="process-tool-count">工具调用 · ${calls.length} 次</span>`;
 }
@@ -168,6 +177,6 @@ export function renderProcess(turn, openTools = {}, openProtocol = {}, processOp
       return protocol ? `<details class="process-protocol" data-protocol-seq="${escape(item.seq)}"${openProtocol[item.seq] ? ' open' : ''}${hidden}><summary>模型输出包含工具协议文本</summary><div class="process-protocol-text">${lines(item.text)}</div></details>` : `<div class="process-text"${hidden}>${lines(item.text.trim())}</div>`;
     }
     if (item.kind === 'progress') return `<div class="process-progress"${hidden}>${escape(item.text)}</div>`;
-    return `<details class="process-tool-group" data-tool-group="${escape(item.seq)}"${openTools[item.seq] ? ' open' : ''}${hidden}><summary>${toolGroupSummary(item.calls, turn.status)}</summary><div class="process-tool-list">${item.entries.map(entry => entry.kind === 'tool' ? toolRow(entry.call, openToolDetails[entry.call.id], turn.toolEvidence?.[entry.call.id]) : `<div class="process-progress">${escape(entry.text)}</div>`).join('')}</div></details>`;
+    return `<details class="process-tool-group" data-tool-group="${escape(item.seq)}"${openTools[item.seq] ? ' open' : ''}${hidden}><summary>${toolGroupSummary(item.calls, turn.status)}</summary><div class="process-tool-list">${item.entries.map(entry => entry.kind === 'tool' ? toolRow(entry.call, openToolDetails[entry.call.id], turn.toolEvidence?.[entry.call.id], turn.status) : `<div class="process-progress">${escape(entry.text)}</div>`).join('')}</div></details>`;
   }).join('');
 }

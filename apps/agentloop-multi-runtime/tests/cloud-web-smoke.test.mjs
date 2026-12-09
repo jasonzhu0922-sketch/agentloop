@@ -6,6 +6,43 @@ import { chromium } from 'playwright-core';
 import { createWebServer } from '../web/server.mjs';
 
 const chrome = process.env.CHROME_EXECUTABLE ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+test('upload rejection stays visible beside the composer after model status changes', { skip: !existsSync(chrome) }, async () => {
+  const server = createWebServer(); server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    await page.addInitScript(() => sessionStorage.setItem('agentloop.multi-runtime.auth-token.v1', 'fixture'));
+    let rejectUpload = true;
+    await page.route(url => url.pathname.startsWith('/api/'), async route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/api/v1/auth/me') return route.fulfill({ json: { user: { id: 'owner', email: 'owner@example.test' }, tenant: { id: 'tenant' } } });
+      if (path === '/api/v1/agents') return route.fulfill({ json: { agents: [{ agentId: 'general-agent', displayName: 'General' }] } });
+      if (path === '/api/v1/models') return route.fulfill({ json: { models: [{ key: 'model', displayName: 'Fixture model' }] } });
+      if (path === '/api/v1/conversations') return route.fulfill({ json: { conversations: [], hasMore: false } });
+      if (path === '/api/v1/attachments') return rejectUpload
+        ? route.fulfill({ status: 400, json: { error: '未检测到可用内容。' } })
+        : route.fulfill({ status: 201, json: { attachment: { id: 'accepted', originalName: '绩效汇总.xlsx', byteSize: 5 } } });
+      return route.fulfill({ json: {} });
+    });
+    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    await page.waitForLoadState('networkidle');
+    await page.locator('#attachment').setInputFiles({ name: '绩效汇总.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('fixture') });
+    await page.locator('#attachment-error').waitFor({ state: 'visible' });
+    assert.match(await page.locator('#attachment-error').textContent(), /绩效汇总.xlsx.*未检测到可用内容/);
+    await page.locator('#model-select').selectOption('model');
+    assert.match(await page.locator('#runtime-status').textContent(), /模型/);
+    assert.equal(await page.locator('#attachment-error').isVisible(), true);
+    assert.equal(await page.locator('#upload-file').isEnabled(), true);
+    await page.screenshot({ path: '/tmp/agentloop-upload-error.png', fullPage: true });
+    rejectUpload = false;
+    await page.locator('#attachment').setInputFiles({ name: '绩效汇总.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('hello') });
+    await page.locator('#pending-attachments [data-remove-attachment="accepted"]').waitFor();
+    assert.equal(await page.locator('#attachment-error').isVisible(), false);
+  } finally {
+    await browser.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
+  }
+});
+
 for (const unavailableDraftStorage of [false, true]) test(`cloud Web boots and dispatches to terminal reply${unavailableDraftStorage ? ' when draft storage is full' : ''}`, { skip: !existsSync(chrome) }, async () => {
   const server = createWebServer(); server.listen(0, '127.0.0.1'); await once(server, 'listening');
   const browser = await chromium.launch({ executablePath: chrome, headless: true });

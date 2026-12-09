@@ -690,7 +690,13 @@ function assertRequiredSourceGrounding(
     return requiredKinds.some((kind) => producedKinds.has(kind));
   });
   if (!grounded) {
-    reject(`Plan for ${taskIntent.evidenceDemand} work must bind a capability that produces required source-grounding evidence`);
+    throw new AppError("PLAN_NOT_ADMITTED", `Plan for ${taskIntent.evidenceDemand} work must bind a capability that produces required source-grounding evidence`, 422, {
+      sourceGrounding: { evidenceDemand: taskIntent.evidenceDemand,
+        requiredEvidenceKinds: [...SOURCE_GROUNDING_EVIDENCE_KINDS],
+        availableProducers: availableCapabilities.filter(capability => capability.produces.some(kind => SOURCE_GROUNDING_EVIDENCE_KINDS.has(kind)))
+          .map(capability => ({ id: capability.id, produces: capability.produces })),
+      },
+    });
   }
 }
 

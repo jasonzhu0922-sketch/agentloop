@@ -362,3 +362,78 @@ test("recovery never ignores malformed change declarations or unsupported source
   }
   assert.throws(() => parseRecoveryDecision(f.call({ ...f.proposal, steps: [{ ...f.proposal.steps[0]!, sourceConstraint: { unauthorized: true } }] }), f.state, f.plan), /unsupported fields/);
 });
+
+test("a wrong canonical range is corrected through Recovery while already correct source coverage is preserved", async t => {
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const { AppDatabase } = await import("../src/storage/database.ts");
+  const { SkillService } = await import("../src/skills/skill-service.ts");
+  const { RunService } = await import("../src/runtime/run-service.ts");
+  const { CanonicalRunStateRepository } = await import("../src/runtime/canonical-run-state-repository.ts");
+  const { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } = await import("./runtime-test-helpers.ts");
+  const database = new AppDatabase(":memory:");
+  const root = await mkdtemp(join(tmpdir(), "continuity-time-"));
+  t.after(async () => { database.close(); await rm(root, { recursive: true, force: true }); });
+  const goal = "Explain the single calendar month beginning five months before the reference instant.";
+  let revisionAssessments = 0, correctedExecutions = 0, sourceReads = 0;
+  const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: root, assessmentMode: "model", maxSteps: 4,
+    clock: () => Date.parse(clock.anchorDateTimeIso), timeZone: clock.timeZone,
+    tools: [{ name: "inspect_period", description: "Return the immutable observed coverage", effect: "read", inputSchema: { type: "object" },
+      parse: value => value, execute: async () => { sourceReads++; return { temporalCoverage: {
+        startInclusive: "2026-06-30T16:00:00.000Z", endExclusive: "2026-07-31T16:00:00.000Z", complete: true, timeZone: clock.timeZone } }; } }],
+    plannerFactory: singleStepTestPlanner,
+    assessorFactory: () => ({ assess: async input => {
+      const result = await approvingTestAssessor().assess(input);
+      if (input.step.id === "correct-period") return result;
+      return { ...result, approved: false, criteria: result.criteria.map(c => ({ ...c, satisfied: false })), feedback: "The source already covers the requested single month. Correct the derived range; do not expand the source filters.",
+        failedBoundary: { stepId: input.step.id, suggestedRepairShape: "revise_plan" as const, repairPrerequisite: "existing_evidence" as const, missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: [] } };
+    } }),
+    planRevisionAssessorFactory: () => ({ assess: async input => {
+      revisionAssessments++;
+      assert.equal(input.canonicalState?.intent.turnResolution?.temporalScope?.interpretationVersion, 2);
+      assert.equal(input.canonicalState?.intent.turnResolution?.temporalScope?.startInclusive, "2026-06-30T16:00:00.000Z");
+      const persisted = await new CanonicalRunStateRepository(database).get(input.runId);
+      assert.equal(persisted.intent.turnResolution?.temporalScope?.interpretationVersion, 1, "proposed corrections are not effective before admission");
+      return { approved: true, feedback: "The quoted period supports the corrected interval.", evidenceRefs: [] };
+    } }),
+    modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+      const name = request.tools[0]?.name;
+      if (name === "resolve_conversation_turn") return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name, arguments: {
+        mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal, evidenceStrategy: "none",
+        taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "answer", requiresExecution: true, deliverables: [{ targetId: "period", purpose: goal, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
+        sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+        temporalScope: { expression: "single calendar month", basis: "runtime_clock", alignment: "calendar_month", periodShape: "range", startMonthOffset: -5, endMonthOffset: 0 },
+      } }] };
+      if (name === "submit_recovery_decision") {
+        const schema = request.tools[0]!.inputSchema as any;
+        assert.ok(schema.properties.planRevision.properties.temporalScopeRevision.properties.scope.properties.alignment.enum.includes("calendar_year"), "recovery exposes the same typed temporal units as the resolver");
+        const context = JSON.parse(request.runtimeContext!.content);
+        const step = context.currentPlan.steps.find((value: any) => value.id === "test-step");
+        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "correct", name, arguments: { actionId: context.recoveryAction.id, expectedActionRevision: context.recoveryAction.revision, decision: "revise_plan", rationale: "Correct the derived calendar interpretation", evidenceRefs: [],
+          planRevision: { goal, selectedSkillIds: [], retainedStepIds: [], basePlanVersion: context.currentPlan.version,
+            temporalScopeRevision: { expectedVersion: 1, scope: { expression: "single calendar month", basis: "runtime_clock", alignment: "calendar_month", periodShape: "single", startMonthOffset: -5 }, reason: "The quoted single calendar month fixes the derived range", evidenceRefs: [] },
+            stepReplacements: [{ stepId: step.id, replacementStepId: "correct-period" }], steps: [{ id: "correct-period", objective: goal, dependencies: [], skillIds: [], requiredCapabilities: ["conversation_delivery"], targetIds: step.executionBinding.targetIds, successCriteria: [], retainedCriterionRefs: step.successCriteria.map((c: any) => ({ stepId: step.id, criterionId: c.id })) }] },
+        } }] };
+      }
+      if (!sourceReads) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "period-read", name: "inspect_period", arguments: {} }] };
+      if (request.systemPrompt.includes('"interpretationVersion":2')) {
+        correctedExecutions++; assert.match(request.systemPrompt, /2026-06-30T16:00:00.000Z/);
+        return { content: "The review period begins on January 1 in the configured time zone and ends at the fixed reference instant.", finishReason: "stop", toolCalls: [] };
+      }
+      return { content: "The observed interval is July 1 through August 1, exclusive, in the configured time zone.", finishReason: "stop", toolCalls: [] };
+    } }),
+  });
+  const run = await runs.executeConversation("owner", goal);
+  assert.equal(run.status, "completed", JSON.stringify((await runs.events("owner", run.id)).filter(event => /rejected|failed/.test(event.type))));
+  const final = await new CanonicalRunStateRepository(database).get(run.id);
+  assert.equal(final.intent.runtimeClock?.anchorDateTimeIso, clock.anchorDateTimeIso);
+  assert.equal(final.intent.turnResolution?.temporalScope?.interpretationVersion, 2);
+  assert.equal(revisionAssessments, 1); assert.ok(correctedExecutions > 0);
+  assert.equal(sourceReads, 1, "correct source evidence is not reacquired to fit an incorrect interpretation");
+  assert.equal(final.intent.turnResolution?.temporalScope?.endExclusive, "2026-07-31T16:00:00.000Z");
+  const events = await runs.events("owner", run.id);
+  assert.ok(events.some(event => event.type === "candidate.temporal_scope_gap_observed"));
+  const applied = (await runs.events("owner", run.id)).find(event => event.type === "recovery.plan_revision_applied");
+  assert.equal((applied?.data.temporalScope as any)?.interpretationVersion, 2);
+});

@@ -13,30 +13,27 @@ import { OpenAICompatibleModel, ResponsesModel } from '../../../packages/agentlo
 import { renderPromptBlocks } from '../../../packages/agentloop/dist/runtime/prompt-sections.js';
 import { createAgentRuntime } from '../src/platform/runtime-factory.ts';
 import { buildReportPlanSeed, preservePlanningCandidateScope, reportPlanningExtensionContext } from '../agents/report-agent/src/report-planning-context.ts';
-import { bindRequiredSkillCompanions } from '../../../packages/agentloop/src/planning/admission.ts';
 const exec = promisify(execFile);
 const source = reportAgentSourceRoot;
 
-test('Report planning contract binds unresolved directory prerequisites to a leaf grant', () => {
+test('Report planning requires Runtime MCP directory evidence for unresolved company scope', () => {
   const context: any = reportPlanningExtensionContext([
-    { id: 'discovered:ledger-directory', name: 'ledger-directory', description: 'Period-bound company catalog.', instructions: '',
-      agentLoop: { roles: ['source_provider'], sourceKinds: ['api'], artifactKinds: ['none'] } },
     { id: 'discovered:prepay-overdue-report', name: 'prepay-overdue-report', description: 'Build prepay reports.', instructions: '',
       agentLoop: { roles: ['primary_builder'], sourceKinds: ['api'], artifactKinds: ['document'] } },
   ] as any);
-  assert.deepEqual(context.content.directorySkillIds, ['discovered:ledger-directory']);
-  assert.ok(context.content.sharedRules.some((rule: string) => rule.includes('load_skill catalog')));
-  assert.ok(context.content.sharedRules.some((rule: string) => rule.includes("report leaves' execution bindings")));
-  assert.ok(context.content.sharedRules.some((rule: string) => rule.includes('not a prerequisite Round')));
+  assert.equal(context.content.directorySkillIds, undefined);
+  assert.ok(context.content.sharedRules.some((rule: string) => rule.includes('Runtime-configured MCP tool')));
+  assert.ok(context.content.sharedRules.some((rule: string) => rule.includes('call the exact tool')));
+  assert.ok(context.content.sharedRules.some((rule: string) => rule.includes('source-only prerequisite step')));
+  assert.ok(context.content.sharedRules.some((rule: string) => rule.includes('complete actual Result to the report step')));
   assert.ok(context.content.sharedRules.every((rule: string) => !rule.includes('skillIds')));
 
   const current = [
     { id: 'discovered:prepay-overdue-report', name: 'prepay-overdue-report', version: '2' },
-    { id: 'discovered:ledger-directory', name: 'ledger-directory', version: '2' },
     { id: 'discovered:hr-report', name: 'hr-report', version: '2' },
   ] as any;
-  const selected = [current[0], current[1]];
-  assert.deepEqual(preservePlanningCandidateScope(current, selected).map(skill => skill.name), ['prepay-overdue-report', 'ledger-directory']);
+  const selected = [current[0]];
+  assert.deepEqual(preservePlanningCandidateScope(current, selected).map(skill => skill.name), ['prepay-overdue-report']);
   assert.throws(() => preservePlanningCandidateScope(current.slice(1), selected), /report_planning_skill_scope_changed/u);
 
   const seed: any = buildReportPlanSeed({ runId: 'report-plan-test', canonicalState: {
@@ -45,24 +42,32 @@ test('Report planning contract binds unresolved directory prerequisites to a lea
       operation: 'create_artifact', constraints: [], evidence: { need: 'source_grounded' }, deliverables: [],
     } },
   } } as any);
-  assert.ok(seed.workflow.requiredBoundary.some((rule: string) => rule.includes('source-only prerequisite leaf')));
+  assert.ok(seed.workflow.requiredBoundary.some((rule: string) => rule.includes('MCP directory capability')));
   assert.ok(seed.selectionPolicy.some((rule: string) => rule.includes('not a complete directory period')));
 });
 
-test('finance report Skill declarations bind ledger-directory as a required companion', async () => {
+test('finance report Skill declarations use MCP for unresolved company identity', async () => {
   for (const reportName of ['prepay-overdue-report', 'banned-supplier-report']) {
     const declaration = JSON.parse(await readFile(join(source, 'skills', reportName, 'agentloop.skill.json'), 'utf8'));
-    assert.deepEqual(declaration.workflow.requiredSkills, ['ledger-directory'], reportName);
-    const report = { id: `discovered:${reportName}`, name: reportName, agentLoop: { requiredSkillNames: declaration.workflow.requiredSkills } };
-    const directory = { id: 'discovered:ledger-directory', name: 'ledger-directory', agentLoop: { roles: ['source_provider'], sourceKinds: ['api'] } };
-    const proposal: any = {
-      selectedSkillIds: [report.id],
-      selectedSkillRoles: [{ skillId: report.id, role: 'primary_builder', reason: 'Report workflow.' }],
-      steps: [{ id: 'report', objective: 'Generate the requested report.', dependencies: [], skillIds: [report.id], requiredCapabilities: [] }],
-    };
-    const bound = bindRequiredSkillCompanions(proposal, [report, directory] as any);
-    assert.deepEqual([...bound.selectedSkillIds].sort(), [directory.id, report.id].sort(), reportName);
-    assert.deepEqual([...bound.steps[0].skillIds].sort(), [directory.id, report.id].sort(), reportName);
+    assert.deepEqual(declaration.workflow.requiredSkills, [], reportName);
+    const skill = await readFile(join(source, 'skills', reportName, 'SKILL.md'), 'utf8');
+    assert.match(skill, /Runtime MCP 公司\/账套目录/u, reportName);
+    assert.match(skill, /MCP.{0,20}(?:未配置|不可用|调用失败)/u, reportName);
+  }
+});
+
+test('report-agent package no longer includes the legacy ledger-directory Skill or executor', async t => {
+  const root = await mkdtemp(resolve('.private-agent-modules/report-mcp-directory-test-'));
+  t.after(async () => { await exec('/bin/chmod', ['-R', 'u+w', root]); await rm(root, { recursive: true, force: true }); });
+  const packaged = await packageReportAgent(join(root, 'package'));
+  const inventory = JSON.parse(await readFile(packaged.inventoryPath, 'utf8'));
+  const files = inventory.files.map((file: any) => file.path as string);
+  assert.equal(packaged.skills.includes('ledger-directory'), false);
+  assert.equal(files.some((file: string) => file.startsWith('skills/ledger-directory/')), false);
+  assert.equal(files.includes('python/report_agent_runtime/directory.py'), false);
+  for (const file of files) {
+    const contents = await readFile(join(root, 'package', file), 'utf8').catch(() => '');
+    assert.doesNotMatch(contents, /ledger-directory|directory\/catalog|company-catalog/u, file);
   }
 });
 
@@ -106,9 +111,9 @@ test('real Report domain package uses platform Runtime, current grants and paire
     module: module.default, deployment, release, moduleConfig: { python, connectorConfig: join(root, 'connectors.json') }, moduleAccess: async () => ({ skillNames }), authorize: async () => {} });
   await domain.startup!({ skills: runtime.skills, runs: runtime.runs });
   const visible = await domain.selectSkills!({ tenantId: 't', userId: 'u' }, runtime.skills.discovered().map((skill: any) => ({ ...skill, id: 'discovered:' + skill.name, sourceKind: 'package' })), 'actor');
-  assert.deepEqual(visible.map((s: any) => s.name).sort(), ['ledger-directory', 'prepay-overdue-report']);
+  assert.deepEqual(visible.map((s: any) => s.name).sort(), ['prepay-overdue-report']);
   const planningContext: any = reportPlanningExtensionContext(visible.map((skill: any) => ({ ...skill, instructions: '' })) as any);
-  assert.deepEqual(planningContext.content.directorySkillIds, ['discovered:ledger-directory']);
+  assert.equal(planningContext.content.directorySkillIds, undefined);
   assert.ok(planningContext.content.sharedRules.some((rule: string) => rule.includes('concrete leaf')));
   assert.ok(planningContext.content.sharedRules.some((rule: string) => rule.includes('PlanDraft version offered')));
   const deniedLoad = await domain.authorizeTool!({ tool: { name: 'load_skill' }, input: { name: 'enterprise-info-query' }, context: { grant: { actorUserId: 'actor', skillExecutionRoots: [] } } } as any);

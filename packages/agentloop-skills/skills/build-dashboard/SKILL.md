@@ -8,7 +8,7 @@ argument-hint: "<description> [data source]"
 
 > If you see unfamiliar placeholders or need to check which tools are connected, see [CONNECTORS.md](../../CONNECTORS.md).
 
-Build a self-contained interactive HTML dashboard with charts, filters, tables, and professional styling. Opens directly in a browser -- no server or dependencies required.
+Build a self-contained interactive HTML dashboard with charts, filters, tables, and professional styling. The delivered file opens directly in a browser with networking disabled: all data, styles, scripts, fonts, and visual assets must be inline or embedded data URLs. A single HTML file that loads libraries from a CDN is not self-contained.
 
 ## Usage
 
@@ -36,7 +36,8 @@ Determine:
 
 **If data is pasted or uploaded:**
 1. Parse and clean the data
-2. Embed as JSON in the dashboard
+2. Check that the actual contents support the requested subject and metrics; a filename is not evidence. If the contents are unrelated or insufficient, report the mismatch and obtain the correct source rather than inventing facts.
+3. Embed supported data as JSON in the dashboard
 
 **If working from a description without data:**
 1. Create a realistic sample dataset matching the described schema
@@ -90,7 +91,7 @@ Generate a single self-contained HTML file using the base template below. The fi
 - Print-friendly styles
 
 **Interactivity (JavaScript):**
-- Chart.js for interactive charts (included via CDN)
+- Inline SVG/Canvas for simple charts, or the bundled Chart.js library embedded by the offline assembly script below
 - Filter dropdowns that update all charts and tables simultaneously
 - Sortable table columns
 - Hover tooltips on charts
@@ -103,7 +104,7 @@ Generate a single self-contained HTML file using the base template below. The fi
 
 ### 5. Implement Chart Types
 
-Use Chart.js for all charts. Common dashboard chart patterns:
+Choose the simplest chart implementation that fits the data. Inline SVG/Canvas needs no library. For Chart.js charts, use the bundled offline library; do not fetch a CDN script at page load. Common dashboard chart patterns:
 
 - **Line chart**: Time series trends
 - **Bar chart**: Category comparisons
@@ -111,18 +112,18 @@ Use Chart.js for all charts. Common dashboard chart patterns:
 - **Stacked bar**: Composition over time
 - **Mixed (bar + line)**: Volume with rate overlay
 
-Use the Chart.js integration patterns below for each chart type.
+The Chart.js patterns below apply only when using the bundled library. Date labels can be preformatted strings on a category axis; no external date adapter is needed.
 
 ### 6. Add Interactivity
 
 Use the filter and interactivity implementation patterns below for dropdown filters, date range filters, combined filter logic, sortable tables, and chart updates.
 
-### 7. Save and Open
+### 7. Assemble and Verify Offline
 
-1. Save the dashboard as an HTML file with a descriptive name (e.g., `sales_dashboard.html`)
-2. Open it in the user's default browser
-3. Confirm it renders correctly
-4. Provide instructions for updating data or customizing
+1. For Chart.js, save a draft containing exactly one empty `<script data-inline-library="chart.js"></script>` before chart initialization. Run the packaged `scripts/build_offline.py` with `--input <draft-path> --output <final-html-path>`. Resolve those paths through the Runtime-provided workspace binding. The script embeds the pinned library bytes from `assets/chart-4.5.1.umd.min.js`; do not transcribe the library into model-generated tool arguments. The draft is an intermediate file, not a deliverable. For a native SVG/Canvas page, omit the library marker; the same assembler validates and copies it.
+2. Deliver only the assembled HTML with all assets embedded. Do not include CDN scripts, external stylesheets, imports, relative asset dependencies, network data fetches, or a load-on-failure CDN fallback. If the local library is unavailable, use inline SVG/Canvas or report the missing capability; do not label a network-dependent page self-contained.
+3. Open the final file with network requests blocked and a fresh browser context. Check charts, filters, tables, resize behavior, and console errors. File existence or a generic byte-readability verdict does not establish these checks.
+4. Confirm that displayed facts come from the supplied source, then provide the final file and concise usage instructions.
 
 ---
 
@@ -137,8 +138,8 @@ Every dashboard follows this structure:
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Dashboard Title</title>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1" integrity="sha384-jb8JQMbMoBUzgWatfe6COACi2ljcDdZQ2OxczGA3bGNeWe+6DChMTBJemed7ZnvJ" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0" integrity="sha384-cVMg8E3QFwTvGCDuK+ET4PD341jF3W8nO1auiXfuZNQkzbUUiBGLsIQUE+b1mxws" crossorigin="anonymous"></script>
+    <!-- Draft only: the offline assembler replaces this marker with bundled library bytes. -->
+    <script data-inline-library="chart.js"></script>
     <style>
         /* Dashboard styles go here */
     </style>

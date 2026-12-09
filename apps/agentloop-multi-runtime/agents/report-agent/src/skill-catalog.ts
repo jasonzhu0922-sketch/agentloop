@@ -19,9 +19,6 @@ export async function discoverReportSkillNames(skillRoot: string): Promise<reado
       // the declaration once the package is selected below.
     }
   }
-  if (!names.includes("ledger-directory")) {
-    throw new Error("报告 Agent 缺少必需的 ledger-directory Skill");
-  }
   return names;
 }
 

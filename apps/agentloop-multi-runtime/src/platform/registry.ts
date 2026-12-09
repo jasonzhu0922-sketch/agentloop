@@ -52,6 +52,17 @@ export class AgentRegistry {
           releaseId: release.releaseId, priorSha256: prior.module.sha256, nextSha256: release.module.sha256,
         });
       } else if (!prior) await this.registerRelease(release);
+      // Local latest reloads both the module and Host/kernel Skills on each launch.
+      // Their creation-time projection must be registered by the new Hosts, even
+      // if a previous launch already refreshed the release but kept a stale catalog.
+      // Router bootstrap finishes before start-local launches these Hosts.
+      const catalog = await this.get<{ skills: AgentSkillSummary[] }>("skill-catalog", key);
+      if (catalog) {
+        await this.db.prepare("DELETE FROM mr_platform_records WHERE kind = ? AND id = ?").run("skill-catalog", key);
+        await this.audit(actor, "release.local_skill_catalog_reset", release.agentId, {
+          releaseId: release.releaseId, priorSkillCount: catalog.skills.length,
+        });
+      }
     });
   }
   /** Register the real legacy pool without changing actors, workspaces or old Run receipts. */

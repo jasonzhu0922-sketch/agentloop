@@ -3783,18 +3783,19 @@ test("repeated prepare-stage argument rejection produces a recoverable Step boun
     (error: unknown) => error instanceof AppError
       && error.code === "STEP_NOT_COMPLETED"
       && error.details?.reason === "repeated_prepare_rejection"
+      && error.details?.origin === "execution_diagnostic"
       && error.details?.repairExhausted === true
       && (error.details?.failedBoundary as any)?.suggestedRepairShape === "repair_leaf"
-      && (error.details?.failedBoundary as any)?.unmetCriteria?.[0]?.contractIssue.includes("rejected twice"),
+      && (error.details?.failedBoundary as any)?.unmetCriteria?.[0]?.criterionId === "valid_tool_invocation",
   );
 
-  assert.equal(calls, 3); // Two identical attempts stop before another action call; the last turn reports the boundary.
+  assert.equal(calls, 3); // Two invalid attempts, followed by the bounded failure-report turn.
   assert.equal(executions, 0);
   const noProgress = events.filter((event) => event.type === "loop.no_progress");
   assert.equal(noProgress.length, 1);
   assert.equal(noProgress.at(-1)?.data.stalled, true);
   assert.equal(persistedBoundary.stepId, "write-report");
-  assert.equal(persistedBoundary.repairPrerequisite, "new_observation");
+  assert.equal(persistedBoundary.repairPrerequisite, "existing_evidence");
 });
 
 test("a structured no-effect Skill handler rejection stops identical retries after one correction turn", async () => {

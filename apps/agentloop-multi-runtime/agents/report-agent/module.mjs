@@ -40,9 +40,7 @@ export default {
       const access = await context.accessForActor(actor);
       const local = localSkills(candidates);
       const allowed = name => access.skillNames.includes('*') || access.skillNames.includes(name);
-      // The directory is a source-only prerequisite, available only with a report grant.
-      return local.some(skill => skill.name !== 'ledger-directory' && allowed(skill.name))
-        ? local.filter(skill => skill.name === 'ledger-directory' || allowed(skill.name)) : [];
+      return local.filter(skill => allowed(skill.name));
     };
     const pythonRoot = resolve(dirname(config.python), '..');
     // Kernel aliases canonicalize executables. Preserve this venv's libraries explicitly.
@@ -75,7 +73,6 @@ export default {
         skillsService = skills;
         const installed = skills.discovered().filter(skill => skillNames.includes(skill.name));
         installedSkills = installed.map(skill => ({ ...skill, id: 'discovered:' + skill.name, sourceKind: 'package', package: { packageHash: skill.packageHash } }));
-        if (!installed.some(skill => skill.name === 'ledger-directory')) throw new Error('report_directory_not_loaded');
         for (const skill of installedSkills) for (const executor of await readSkillExecutionManifest(skill.sourceDirectory)) {
           for (const action of executor.actions) actions.set(skillActionToolName(skill, executor.id, action.id), { skill, executorId: executor.id, actionId: action.id });
         }

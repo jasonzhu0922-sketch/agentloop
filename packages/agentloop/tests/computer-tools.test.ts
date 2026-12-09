@@ -111,6 +111,20 @@ test("computer_read_file resolves a missing bare filename from a nested evidence
   }
 });
 
+test("computer_read_file resolves the explicit @workspace alias", async () => {
+  const root = await fs.mkdtemp(join(tmpdir(), "agentloop-workspace-alias-"));
+  try {
+    await fs.mkdir(join(root, "semantic-mcp"), { recursive: true });
+    await fs.writeFile(join(root, "semantic-mcp", "context.json"), "{\"ok\":true}");
+    const executor = new ComputerExecutor(root);
+    const result = await executor.readFile("@workspace/semantic-mcp/context.json");
+    assert.equal(result.content, "{\"ok\":true}");
+    await assert.rejects(() => executor.readFile("@workspace/../outside.json"), (error: unknown) => hasCode(error, "FORBIDDEN"));
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
 test("computer_read_file returns structured pointer windows for durable artifacts", async () => {
   const root = await fs.mkdtemp(join(tmpdir(), "agentloop-json-read-"));
   try {

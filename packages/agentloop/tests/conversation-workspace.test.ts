@@ -258,7 +258,7 @@ test("Conversation entry classifies with Runtime-owned external context handles"
       assessorFactory: () => approvingTestAssessor(),
     });
 
-    const executionRun = await runs.executeConversation(owner.user.id, "帮我分析一下这个绩效评价情况", {
+    const executionRun = await runs.executeConversation(owner.user.id, "帮我分析一下这个绩效评价情况，注意分组打分差异", {
       allowDangerousTools: true,
       visibleDirectories: [visible],
     });
@@ -273,6 +273,8 @@ test("Conversation entry classifies with Runtime-owned external context handles"
     assert.match(model.intentContexts[0] ?? "", /agentloop\.conversationTurnContext\/v1/);
     assert.match(model.intentContexts[0] ?? "", /"visibleDirectories":\[/);
     assert.deepEqual(planner.visibleDirectoryCounts, [1, 1]);
+    assert.deepEqual(planner.structuredRequirements[0], [{ id: "group-score-difference", kind: "acceptance",
+      statement: "分析时突出各组打分差异", basis: "explicit" }]);
     assert.deepEqual(planner.responseOnlyFlags, [false, true]);
     assert.equal(planner.availableToolNameSnapshots[0]?.includes("visible_find_files"), true);
     assert.equal(planner.availableToolNameSnapshots[0]?.includes("visible_read_files"), true);
@@ -1715,6 +1717,7 @@ class VisibleDirectoryPlanner implements Planner {
 
 class RecordingVisibleDirectoryPlanner implements Planner {
   readonly visibleDirectoryCounts: number[] = [];
+  readonly structuredRequirements: NonNullable<TaskSpec["canonicalState"]["intent"]["turnResolution"]>["requirements"][] = [];
   readonly availableToolNameSnapshots: string[][] = [];
   readonly responseOnlyFlags: boolean[] = [];
   lastAvailableToolNames: readonly string[] = [];
@@ -1723,6 +1726,7 @@ class RecordingVisibleDirectoryPlanner implements Planner {
     const hasVisibleTools = task.availableToolNames.includes("visible_find_files")
       && task.availableToolNames.includes("visible_read_file");
     const taskUnderstanding = task.canonicalState.intent.understanding;
+    this.structuredRequirements.push(task.canonicalState.intent.turnResolution?.requirements ?? []);
     const sourceGrounded = taskUnderstanding.evidence.need !== "none";
     this.visibleDirectoryCounts.push(task.visibleDirectories?.length ?? 0);
     this.availableToolNameSnapshots.push([...task.availableToolNames]);
@@ -1908,7 +1912,8 @@ class ContextAwareConversationIntentModel implements ModelAdapter {
             mode,
             relation: "new_goal",
             inputMode: "none",
-            effectiveGoal: latest,
+            requirements: latest.includes("分组") ? [{ id: "group-score-difference", kind: "acceptance",
+              statement: "分析时突出各组打分差异", basis: "explicit" }] : [], effectiveGoal: latest,
             taskIntent: {
               schema: "agentloop.conversationTaskIntent/v1",
               operation: latest.includes("生成") ? "create_artifact" : mode === "execute" ? "analysis" : "answer",

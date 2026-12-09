@@ -107,6 +107,16 @@ export function expandPlanDraft(value: unknown, goal: string, options: {
   }
   const inputDiagnostics: PlanDiagnostic[] = [];
   const relationshipDiagnostics: PlanDiagnostic[] = [];
+  // Diagnose ownership on the submitted fields before generated Step ids and
+  // delivery checks obscure the repair location. Admission remains authority;
+  // these diagnostics only enable the existing exact field-correction turn.
+  const owners = new Map<string, number[]>();
+  draft.leaves.forEach((leaf, index) => leaf.targetIds.forEach(id => owners.set(id, [...(owners.get(id) ?? []), index])));
+  const duplicates = [...owners].filter(([, indexes]) => indexes.length > 1);
+  for (const index of new Set(duplicates.flatMap(([, indexes]) => indexes))) {
+    relationshipDiagnostics.push(planDiagnostic(`leaves[${index}].targetIds`, draft.leaves[index].targetIds,
+      `exactly one producer per delivery target; duplicated: ${duplicates.map(([id]) => id).join(", ")}. Prerequisite leaves use [] and dependsOn; requiredFacts.basis.targetIds carry support without ownership`));
+  }
   const receiptKinds = options.availableReceiptKinds === undefined ? undefined : new Set(options.availableReceiptKinds);
   const effectiveRole = (leaf: PlanDraft["leaves"][number]) => leaf.role ?? (leaf.targetIds.length ? "deliver" : "fact_acquisition");
   if (draft.roundScope?.kind === "prerequisite" && draft.leaves.some(leaf =>

@@ -521,6 +521,10 @@ export interface CandidateCompletionContext {
 export interface CandidateCompletionEvaluation {
   readonly approved: boolean;
   readonly feedback: string;
+  /** Approval permits workflow progression; only the declared method describes the checks. */
+  readonly approvalPolicy?: "auto_approve" | "assessed";
+  readonly assessmentMethod?: "rule" | "model";
+  readonly skillQaPerformed?: boolean;
   /** A holistic assessor rejected the candidate for a substantive gap. */
   readonly requiresEvidenceProgress?: boolean;
   /** Runtime blocked this candidate because that substantive gap has no new evidence. */

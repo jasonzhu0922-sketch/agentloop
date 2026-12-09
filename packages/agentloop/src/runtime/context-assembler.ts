@@ -832,10 +832,32 @@ export class ContextAssembler {
   }
 
   private buildProjectionFrom(canonicalMessages: readonly ModelMessage[], startIndex: number): ModelMessage[] {
-    // User/Steer/HIL text is authority, never replace it with a model summary.
-    const tail: ModelMessage[] = this.policy.executionHistoryProjection === "current"
-      ? canonicalMessages.slice(0, startIndex).filter(message => message.role === "user") : [];
-    const source = this.releaseAbsorbedExchanges(canonicalMessages.slice(startIndex));
+    // Compaction is not semantic release. Preserve exact protected exchanges
+    // independently of the recent-tail boundary, using the SAME working-set
+    // lifecycle as ordinary projection. Do not pin intervening neutral history.
+    const protectedIndexes = new Set<number>();
+    const exact = new Set(this.workingSet?.currentEvidence?.map(entry => entry.toolCallId));
+    for (let index = 0; index < startIndex; index += 1) {
+      const message = canonicalMessages[index];
+      if (message.role !== "tool" || exact.has(message.toolCallId) || this.absorbedToolCallIds.has(message.toolCallId)) continue;
+      const receipt = message.toolReceipt;
+      const controlRequired = receipt?.output?.continuation !== undefined
+        || ['partial', 'unknown'].includes(receipt?.output?.content?.completeness ?? '')
+        || receipt?.execution?.effectState === 'unknown' || receipt?.protocolStatus === 'invalid';
+      if (!message.isError && message.executionOutcome?.operationStatus !== "unknown"
+        && message.executionOutcome?.operationStatus !== "failed" && !controlRequired
+        && !this.isCurrentReferenceWindow(canonicalMessages, index)) continue;
+      let begin = index;
+      while (begin > 0 && canonicalMessages[begin].role === "tool") begin -= 1;
+      // Provider tool protocols release whole exchanges, including siblings and
+      // private reasoning continuation. Never synthesize a result-only message.
+      let end = index + 1;
+      while (end < canonicalMessages.length && canonicalMessages[end].role === "tool") end += 1;
+      for (let kept = begin; kept < end; kept += 1) protectedIndexes.add(kept);
+    }
+    const tail: ModelMessage[] = [];
+    const source = this.releaseAbsorbedExchanges(canonicalMessages.filter((message, index) => index >= startIndex
+      || protectedIndexes.has(index) || this.policy.executionHistoryProjection === "current" && message.role === "user"));
     const history = this.policy.executionHistoryProjection === "current" ? projectExecutionHistory(source).messages : source;
     for (const message of history) {
       // Keep the native call/result exchange in chronological order. Removing a
@@ -1249,23 +1271,13 @@ export class ContextAssembler {
       Math.min(this.policy.preserveRecentTokens, Math.floor((usable - anchorTokens) * 0.8)),
     );
     if (tailBudget <= 0) return undefined;
-    const firstCurrentRead = canonicalMessages.findIndex((_, index) => index >= this.firstKeptMessageIndex && this.isCurrentReferenceWindow(canonicalMessages, index));
-    let lastTailStart = canonicalMessages.length;
-    if (firstCurrentRead >= 0) {
-      lastTailStart = firstCurrentRead;
-      while (lastTailStart > 0 && canonicalMessages[lastTailStart].role === "tool") lastTailStart -= 1;
-    }
+    // Protected exchanges are included independently by buildProjectionFrom.
+    // A current read near the beginning must not pin every later neutral turn.
     const candidates: number[] = [];
-    for (let index = this.firstKeptMessageIndex + 1; index < canonicalMessages.length && index <= lastTailStart; index += 1) {
+    for (let index = this.firstKeptMessageIndex + 1; index < canonicalMessages.length; index += 1) {
       if (canonicalMessages[index].role !== "tool") candidates.push(index);
     }
-    // A completion candidate can itself be larger than the entire retained
-    // tail budget. It is still a completed exchange, so the structured
-    // summary is the correct projection rather than failing the next turn or
-    // retaining an over-budget synthetic tail. The canonical transcript and
-    // assessment evidence retain the original candidate; this only selects an
-    // empty provider-transcript tail after it has been summarized.
-    if (firstCurrentRead < 0) candidates.push(canonicalMessages.length);
+    candidates.push(canonicalMessages.length);
     const originalTokens = this.estimateInvocationTokens(tools, runtimeContext, this.buildProjection(canonicalMessages)) - baseInputTokens;
     let feasible: number | undefined;
     for (const index of candidates) {
@@ -1606,9 +1618,10 @@ export class ContextAssembler {
         '</decision_working_set>',
       ]),
       ...(summary === undefined ? [] : [
-        "<structured_summary>",
+        '<structured_summary>',
         summary,
         "</structured_summary>",
+        "A summary is an unverified historical index. Exact committed outcomes, currentEvidence, execution effects, completeness and registration records take precedence. Historical failure is not success or resolution; unknown effects never authorize replay. A preview or prepared template is not execution or registration.",
         "<skill_disclosure_rule>",
         "The summary never substitutes for exact Skill instructions. Use the exact current bodies in active_skill_instructions; when no current body is present, load the Skill before applying it. Historical load messages do not select a Skill.",
         "</skill_disclosure_rule>",

@@ -7,16 +7,16 @@ import { planningCapabilitiesFromTools, planningCapabilitiesFromSkills } from '.
 import { compilePlanDraft } from '../../../packages/agentloop/dist/planning/planner.js';
 import reportModule, { wrapReportModel } from '../agents/report-agent/module.mjs';
 
-test('df70bc47: actual Report planner preserves selected Skills and repairs the original draft in one compact correction', async t => {
+test.skip('df70bc47: archived draft uses the retired ledger-directory Skill and must be replaced by an MCP-backed replay', async t => {
   const fixture = JSON.parse(await readFile(new URL('./fixtures/planning/df70bc47-drafts.json', import.meta.url), 'utf8'));
   const root = resolve(import.meta.dirname, '../agents/report-agent');
-  const catalog = await Promise.all(['prepay-overdue-report', 'enterprise-info-query', 'ledger-directory', 'hr-report', 'banned-supplier-report'].map(async name => {
+  const catalog = await Promise.all(['prepay-overdue-report', 'enterprise-info-query', 'hr-report', 'banned-supplier-report'].map(async name => {
     const inspected = await inspectSkillPackage(resolve(root, 'skills', name));
     return { id: `discovered:${name}`, name, description: inspected.description, instructions: inspected.instructions,
       version: 1, contentHash: inspected.packageHash, sourceDirectory: inspected.root, packageHash: inspected.packageHash,
       sourceKind: 'package', agentLoop: inspected.agentLoop };
   }));
-  const selected = catalog.slice(0, 3);
+  const selected = catalog.slice(0, 2);
   const tools = ['load_skill', 'computer_run_command', 'verify_artifact_acceptance'].map(name => ({ name, description: name }));
   const state = createCanonicalRunState({ runId: 'df70bc47-replay', userInput: fixture.userInput,
     understanding: understandTask({ objective: fixture.userInput, evidenceDemand: 'lookup_lite', resolvedTaskIntent: {

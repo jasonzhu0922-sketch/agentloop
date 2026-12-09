@@ -1,17 +1,17 @@
 ---
 name: banned-supplier-report
-description: 生成禁入供应商结算管理提示报告或统计洞察，核对流程和附件；单公司正式报告默认包含主报告、附件1和附件2三个独立 DOCX 终端产物，业务明细取数经本 Skill 声明的固定 Connector 接口完成。用户明确的报支公司代码必须原样用于 JR_RPT01/JR_RPT02；目录中的 SECOND_INNER_CODE_GL/companyInnerCode 仅是管理合并维度，不得替换该代码。
+description: 生成禁入供应商结算管理提示报告或统计洞察；公司代码必须由用户明确提供或经指定期间的 Runtime MCP 公司/账套目录 Result 确认，禁止按名称猜测；业务明细由本 Skill 声明的固定 Connector 接口获取。
 ---
 
 本 Skill 由 report-agent 宿主运行。原始业务文档保存在 references/upstream-skill.md，原始计算脚本保留。
 
 <!-- report-agent:planning-contract:start -->
-规划契约：本 Skill 处理禁入供应商结算管理，可生成正式 DOCX 交付包或统计洞察 JSON。请求需要起止 YYYYMM 期间，可指定一个公司代码，也可按期间通过 ledger-directory 发现批量范围；必须保留用户的期间范围和目录返回代码。结算取数、汇总、完整性核对、排名和附件打包由本 Skill 的确定性入口完成，模型不得自行计算、改写数值或把统计 JSON 说成正式报告。目录是前置事实，不是正式交付物。目录返回的管理合并编码不得覆盖用户明确给出的报支公司代码。已给出公司代码和期间时，取数与报告生成属于同一个交付叶；不要先生成候选文件再在另一个叶重复核验。
+规划契约：本 Skill 处理禁入供应商结算管理，可生成正式 DOCX 交付包或统计洞察 JSON。请求需要起止 YYYYMM 期间，可指定一个已确认的报支公司代码，也可按期间通过 Runtime MCP 公司/账套目录服务发现范围；必须保留用户期间以及 MCP Result 中匹配的 `COMPANY_CODE`。只给公司名称、简称或地区时，先调用当前已配置且能力说明明确支持公司/账套目录查询的 MCP 服务，并把完整来源 Result 传给报告步骤。MCP 未配置、未授权、调用失败或不能唯一匹配 `COMPANY_CODE` 时停止生成，不得退回旧目录 Skill、固定 Connector、示例值或模型猜测。结算取数、汇总、完整性核对、排名和附件打包由本 Skill 的确定性入口完成，模型不得自行计算、改写数值或把统计 JSON 说成正式报告。目录是前置事实，不是正式交付物。`SECOND_INNER_CODE_GL`/`companyInnerCode` 等管理合并编码不得覆盖报告接口要求的 `COMPANY_CODE`。已给出明确公司代码和期间时，取数与报告生成属于同一个交付叶；不要先生成候选文件再在另一个叶重复核验。
 
 本 Skill 的单公司 `kind=report` 默认交付三个彼此独立的最终 DOCX：主报告、附件 1“相关规定”和附件 2“禁入供应商报支拦截情况”。主报告内嵌附件只证明内容关系，不能替代附件文件的独立交付目标；除非用户明确要求“只要主报告”，规划必须为三个文件分别建立稳定的 `targetId`/`artifactTarget`。`kind=insights` 只交付统计 JSON，不生成或声明这三个 DOCX 为最终产物。批量请求沿用批量交付契约，不能把批量中间文件、状态汇总或临时 ZIP 自动提升为单公司最终目标。
 <!-- report-agent:planning-contract:end -->
 
-1. 已给出账套代码和期间可直接生成；只给名称或地区时先选择 ledger-directory 获取期间目录，不按名称相似性猜测编码。`SECOND_INNER_CODE_GL`/`companyInnerCode` 是目录中的管理合并维度时，不得替换用户明确的 `COMPANY_CODE`/`companyCode`。仅对影响结果且目录不能解决的歧义请求 human loop。
+1. 已给出明确报支账套代码和期间时可直接生成；只给名称或地区时先调用 Runtime MCP 公司/账套目录服务获取期间目录，并使用其唯一匹配的 `COMPANY_CODE`，不得按名称相似性猜测编码。`SECOND_INNER_CODE_GL`/`companyInnerCode` 是管理合并维度时，不得替换报告接口要求的 `COMPANY_CODE`/`companyCode`。MCP 服务不可用或结果不能唯一匹配时停止生成并澄清。
 2. 使用本 Skill 声明的报告生成动作，提交业务请求对象与新的报告输出路径，关联本次报告目标。
 3. `generate` 参数为 `{"request":{"companies":["DEMO001"],"periodStart":"202610","periodEnd":"202610","kind":"report"},"output":"@workspace/reports/唯一文件名.docx"}`。
    请求结构 {"companies":["DEMO001"],"periodStart":"202610","periodEnd":"202610","kind":"report"}。DOCX 每次一个账套；多个账套分别执行并绑定各自目标，当前内核单次最多交付8个正式文件。统计 JSON 可包含最多20个账套。kind=insights 输出使用 .json，kind=code format=json，只交付统计 JSON 文件，不可声称已生成正式报告。预付报告每次限一个月份。

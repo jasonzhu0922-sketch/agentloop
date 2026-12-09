@@ -582,3 +582,54 @@ test("requirement scope compiles from its explicit basis without a duplicate tar
   assert.throws(() => compilePlanDraft({ ...draft, leaves: [{ ...draft.leaves[0], resultRequirements: [{ ...requirement,
     basis: { ...requirement.basis, targetIds: [] } }] }] }, input), /target|scope|empty|at least/i);
 });
+
+test('duplicate delivery ownership repairs original draft target fields once without rebuilding siblings', async () => {
+ const base=task(),availableToolNames=['computer_read_file'];
+ const input:TaskSpec={...base,availableToolNames,availableCapabilities:planningCapabilitiesFromToolNames(availableToolNames)};
+ const candidate={schema:'agentloop.planDraft/v2',shape:'fact_then_produce',leaves:[
+  {key:'source',objective:'Read supplied total',role:'fact_acquisition',targetIds:['answer'],
+   execution:{kind:'capabilities',capabilityIds:['workspace_file_read']},requiredFacts:[{id:'total',description:'Observed source total',evidenceKinds:['source_summary'],
+    basis:{kind:'necessary_condition',targetIds:['answer'],rationale:'Source supports the answer'}}]},
+  {key:'answer',objective:'Explain supplied total',role:'deliver',targetIds:['answer'],dependsOn:['source'],execution:{kind:'conversation'}}]};
+ const requests:ModelInvocation[]=[],events:any[]=[];
+ const plan=await new ModelPlanner({limits:TEST_MODEL_LIMITS,complete:async request=>{
+  requests.push(request);
+  if(requests.length===1)return{content:'',finishReason:'tool_calls',toolCalls:[{id:'duplicate',name:'submit_outcome_plan',arguments:candidate}]};
+  assert.equal(request.tools[0].name,'submit_plan_field_correction');
+  assert.match(request.runtimeContext!.content,/exactly one producer/);
+  return{content:'',finishReason:'tool_calls',toolCalls:[{id:'correct-owner',name:'submit_plan_field_correction',arguments:{expectedRevision:1,
+   edits:[{pointer:'/leaves/0/targetIds',value:[]}]}}]};
+ }},{draftProtocol:'v2',maxPlanningTurns:2}).plan(input,undefined,event=>{events.push(event);});
+ assert.equal(requests.length,2);
+ assert.deepEqual(plan.steps[0].targetIds,undefined);
+ assert.deepEqual(plan.steps[1].targetIds,['answer']);
+ assert.deepEqual(plan.steps[1].dependencies,[plan.steps[0].id]);
+ assert.deepEqual(plan.steps[0].requiredFacts?.[0].basis?.targetIds,['answer']);
+ assert.equal(events.filter(e=>e.type==='planning.draft.rejected').length,1);
+ assert.deepEqual(requests[0].systemPromptSections,requests[1].systemPromptSections);
+});
+
+test('source-grounding Admission diagnostic corrects only method and facts after target ownership repair', async()=>{
+ const base=task(),availableToolNames=['computer_read_file'];
+ const understanding=understandTask({objective:base.canonicalState.intent.userInput,evidenceDemand:'source_grounded',resolvedTaskIntent:{schema:'agentloop.conversationTaskIntent/v1',
+  operation:'analysis',requiresExecution:true,deliverables:[{targetId:'answer',purpose:base.canonicalState.intent.userInput,expectedArtifactCount:1,action:'none',kind:'none',surface:'conversation'}]}});
+ const input:TaskSpec={...base,canonicalState:{...base.canonicalState,intent:{...base.canonicalState.intent,understanding}},availableToolNames,
+  availableCapabilities:planningCapabilitiesFromToolNames(availableToolNames)};
+ const candidate={schema:'agentloop.planDraft/v2',shape:'fact_then_produce',leaves:[
+  {key:'source',objective:'Read the source',role:'fact_acquisition',targetIds:['answer'],execution:{kind:'conversation'}},
+  {key:'answer',objective:'Explain the total',role:'deliver',targetIds:['answer'],dependsOn:['source'],execution:{kind:'conversation'}}]};
+ const requests:ModelInvocation[]=[];
+ const result=await new ModelPlanner({limits:TEST_MODEL_LIMITS,complete:async request=>{
+  requests.push(request);const turn=requests.length;
+  if(turn===1)return{content:'',finishReason:'tool_calls',toolCalls:[{id:'draft',name:'submit_outcome_plan',arguments:candidate}]};
+  assert.equal(request.tools[0].name,'submit_plan_field_correction');
+  const context=JSON.parse(request.runtimeContext!.promptSections!.sections.find(s=>s.key==='runtime.correction')!.content);
+  if(turn===3){assert.deepEqual(context.candidate.leaves[0].targetIds,[]);assert.match(JSON.stringify(context.currentChoices),/workspace_file_read/);}
+  return{content:'',finishReason:'tool_calls',toolCalls:[{id:'repair-'+turn,name:'submit_plan_field_correction',arguments:{expectedRevision:turn-1,
+   edits:turn===2?[{pointer:'/leaves/0/targetIds',value:[]}]:[
+    {pointer:'/leaves/0/execution',value:{kind:'capabilities',capabilityIds:['workspace_file_read']}},
+    {pointer:'/leaves/0/requiredFacts',value:[{id:'source',description:'Observed total',evidenceKinds:['source_summary'],basis:{kind:'necessary_condition',targetIds:['answer'],rationale:'The answer needs the source total'}}]}]}}]};
+ }},{draftProtocol:'v2',maxPlanningTurns:3}).plan(input);
+ assert.equal(requests.length,3);assert.deepEqual(result.steps[0].targetIds,undefined);
+ assert.ok(result.steps[0].requiredCapabilities.includes('workspace_file_read'));assert.deepEqual(result.steps[1].targetIds,['answer']);
+});

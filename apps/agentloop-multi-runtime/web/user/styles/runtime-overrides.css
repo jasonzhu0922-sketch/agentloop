@@ -1328,3 +1328,4 @@ body.workspace-resizing * {
 .steer-message-user, .steer-message-decision { white-space: pre-wrap; }
 .steer-message small { display: block; color: var(--text-3); font-size: 11px; margin-top: 3px; }
 .steer-message-decision { margin-top: 5px; }
+.attachment-error { color: var(--bad); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 12px; }

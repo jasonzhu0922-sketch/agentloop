@@ -120,8 +120,54 @@ test('Multi Runtime collapsed tool summary refreshes from replayed live events a
   assert.match(summary(), /执行中[\s\S]*search_routes[\s\S]*工具调用 · 2 次/);
   assert.doesNotMatch(summary(), /amap_route/);
   replayAssistantEvents(turn, [event(4, 'run.failed', { message: '服务中断' })]);
-  assert.match(summary(), /process-tool-activity unfinished[\s\S]*未确认完成/);
+  assert.match(summary(), /工具调用 · 2 次 · 1 次未确认完成/);
   assert.doesNotMatch(summary(), /process-tool-activity running/);
+});
+
+test('Multi Runtime completed history counts unsuccessful calls and keeps errors and outputs in details', () => {
+  const events = [
+    event(1, 'tool.completed', { toolCallId: 'ok', toolName: 'read', result: 'source evidence' }),
+    event(2, 'tool.rejected', { toolCallId: 'rejected', toolName: 'write', reason: 'permission <denied>', result: 'rejection evidence' }),
+    event(3, 'tool.failed', { toolCallId: 'failed', toolName: 'verify', error: 'network unavailable', result: 'partial output' }),
+    event(4, 'run.completed', { output: '持久化回答' }),
+  ];
+  for (const replayed of [events, JSON.parse(JSON.stringify(events))]) {
+    const before = structuredClone(replayed);
+    const turn = message({ processOpen: true });
+    replayAssistantEvents(turn, replayed);
+    const html = view(turn);
+    const summary = html.match(/data-tool-group="1"[^>]*><summary>(.*?)<\/summary>/)[1];
+    assert.match(summary, /工具调用 · 3 次 · 2 次未成功/);
+    assert.match(summary, /role="status" aria-live="polite" aria-atomic="true"/);
+    assert.doesNotMatch(summary, /process-tool-activity (failed|rejected|completed)|network/);
+    assert.match(html, /process-tool-call rejected[\s\S]*调用被拒绝[\s\S]*rejection evidence[\s\S]*permission &lt;denied&gt; · #2/);
+    assert.match(html, /process-tool-call failed[\s\S]*调用未成功[\s\S]*partial output[\s\S]*network unavailable · #3/);
+    assert.match(html, /assistant-state completed/);
+    assert.equal(turn.status, 'completed');
+    assert.deepEqual(visibleToolCalls(replayed, turn.status).map(call => call.status), ['completed', 'rejected', 'failed']);
+    assert.deepEqual(replayed, before);
+  }
+});
+
+test('Multi Runtime replay keeps parallel work active and distinguishes interrupted from cancelled calls', () => {
+  const turn = message({ processOpen: true });
+  replayAssistantEvents(turn, [
+    event(1, 'tool.dispatched', { toolCallId: 'active', toolName: 'read_source' }),
+    event(2, 'tool.planned', { toolCallId: 'queued', toolName: 'verify_source' }),
+    event(3, 'tool.failed', { toolCallId: 'bad', error: 'raw failure' }),
+  ]);
+  const summary = html => html.match(/data-tool-group="1"[^>]*><summary>(.*?)<\/summary>/)[1];
+  assert.match(summary(view(turn)), /process-tool-activity running[\s\S]*执行中[\s\S]*read_source/);
+  for (const status of ['failed', 'cancelled']) {
+    const restored = message({ processOpen: true });
+    replayAssistantEvents(restored, JSON.parse(JSON.stringify([...turn.events, event(4, `run.${status}`)])));
+    const html = view(restored);
+    assert.match(summary(html), status === 'cancelled' ? /工具调用 · 3 次 · 1 次未成功 · 2 次已取消/ : /工具调用 · 3 次 · 1 次未成功 · 2 次未确认完成/);
+    assert.match(html, status === 'cancelled' ? /process-tool-call cancelled[\s\S]*已取消/ : /process-tool-call unfinished[\s\S]*未确认完成/);
+    assert.match(html, new RegExp(`assistant-state ${status}`));
+    assert.doesNotMatch(html, /process-tool-activity (running|failed)|已恢复|已解决/);
+    assert.equal(restored.status, status);
+  }
 });
 
 test('tool purposes survive stripped execution arguments, parallel completion and history replay', () => {

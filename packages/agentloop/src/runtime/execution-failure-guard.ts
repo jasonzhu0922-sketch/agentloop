@@ -3,6 +3,7 @@ import { classifyToolOperationOutcome } from "./tool-operation-outcome.ts";
 
 export type ExecutionCircuitState = "closed" | "suspect" | "open" | "half_open";
 export type ExecutionFailureClass =
+  | "input_rejected"
   | "nonzero_exit"
   | "timeout"
   | "terminated"
@@ -126,8 +127,8 @@ export function reconstructExecutionFailureGuardState(
       toolCallId,
       toolName: typeof event.data.toolName === "string" ? event.data.toolName : "unknown",
       isError: event.type === "execution.failure_observed",
-      failurePhase: "operation",
-      operationStatus: event.type === "execution.failure_observed" ? "failed" : "succeeded",
+      failurePhase: event.data.failurePhase === "prepare" ? "prepare" : "operation",
+      operationStatus: failureClass === "input_rejected" ? "unknown" : event.type === "execution.failure_observed" ? "failed" : "succeeded",
       ...(typeof event.data.exitCode === "number" || event.data.exitCode === null ? { exitCode: event.data.exitCode } : {}),
       executionFailure: {
         operationFingerprint: fingerprint,
@@ -143,7 +144,7 @@ export function reconstructExecutionFailureGuardState(
 }
 
 function isFailureClass(value: unknown): value is ExecutionFailureClass {
-  return value === "nonzero_exit" || value === "timeout" || value === "terminated"
+  return value === "input_rejected" || value === "nonzero_exit" || value === "timeout" || value === "terminated"
     || value === "spawn_error" || value === "execution_error" || value === "unknown";
 }
 
@@ -212,12 +213,33 @@ export function operationFingerprint(input: Omit<ExecutionGuardCall, "strategyCh
   });
 }
 
-export function failureFamilyFingerprint(failureClass: ExecutionFailureClass, input: Pick<ExecutionGuardObservation, "exitCode" | "signal">): string {
+export function failureFamilyFingerprint(failureClass: ExecutionFailureClass, input: Pick<ExecutionGuardObservation, "exitCode" | "signal" | "result">): string {
   return digest({
     failureClass,
+    ...(failureClass === "input_rejected" ? { diagnostic: inputRejectionIdentity(input.result) } : {}),
     exitCode: typeof input.exitCode === "number" ? input.exitCode : input.exitCode === null ? null : undefined,
     signal: typeof input.signal === "string" ? input.signal : undefined,
   });
+}
+
+/** A changing script body is not a correction of the same invalid JSON field.
+ * Keep schema diagnostics, never arbitrary argument values, in the identity.
+ */
+export function inputRejectionIdentity(result: unknown): unknown {
+  let value = result;
+  if (typeof value === "string") {
+    try { value = JSON.parse(value); } catch { return undefined; }
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const action = record.actionInputDiagnostic;
+  if (action !== null && typeof action === "object" && !Array.isArray(action)) {
+    const diagnostic = action as Record<string, unknown>;
+    return { code: diagnostic.code, path: diagnostic.jsonPointer, category: diagnostic.category, allowedStructure: diagnostic.allowedStructure };
+  }
+  if (typeof record.code !== "string" || typeof record.path !== "string" || typeof record.keyword !== "string") return undefined;
+  return { code: record.code, path: record.path, keyword: record.keyword, expectedType: record.expectedType,
+    actualType: record.actualType, allowed_fields: record.allowed_fields, required_fields: record.required_fields };
 }
 
 export class ExecutionFailureGuard {
@@ -253,9 +275,9 @@ export class ExecutionFailureGuard {
     };
   }>, stepId?: string): void {
     const identity = evidence.executionFailure;
-    // Prepare rejections never executed, and runtime-blocked calls are an
-    // already-recorded circuit event rather than another command failure.
-    if (identity === undefined || evidence.failurePhase === "prepare" || evidence.failurePhase === "runtime") return;
+    // Input rejections consume repair attempts without claiming execution.
+    // Old evidence without the new class keeps its historical semantics.
+    if (identity === undefined || evidence.failurePhase === "prepare" && identity.failureClass !== "input_rejected" || evidence.failurePhase === "runtime") return;
     if (this.countedToolCallIds.has(evidence.toolCallId)) return;
     const baseKey = scopeKeyFor({ gapId: identity.gapId, stepId });
     const key = evidence.toolName === "read_result" && evidence.isError ? `${baseKey}/read:${identity.operationFingerprint}` : baseKey;
@@ -301,7 +323,8 @@ export class ExecutionFailureGuard {
   }
 
   observe(observation: ExecutionGuardObservation): ExecutionGuardResult {
-    const failureClass = classifyExecutionFailure(observation);
+    const failureClass = classifyExecutionFailure(observation)
+      ?? (!observation.userCancelled && observation.failurePhase === "prepare" && observation.invocationStatus === "rejected" ? "input_rejected" : undefined);
     const fingerprint = operationFingerprint(observation);
     const baseKey = scopeKeyFor(observation);
     const scopeKey = observation.toolName === "read_result" && failureClass !== undefined ? `${baseKey}/read:${fingerprint}` : baseKey;

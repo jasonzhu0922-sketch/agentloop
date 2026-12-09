@@ -2,7 +2,7 @@
   "schema": "agentloop.skillDeclaration/v1",
   "identity": {
     "name": "prepay-overdue-report",
-    "description": "生成预付账款超期提示报告，按月和账套计算超期明细；多个账套按账套分别交付 DOCX；业务明细取数经本 Skill 声明的固定 Connector 接口完成。"
+    "description": "生成预付账款超期提示报告；账套代码必须由用户明确提供或经指定期间的 Runtime MCP 公司/账套目录 Result 确认，禁止按名称猜测；业务明细经本 Skill 声明的固定 Connector 接口取数。"
   },
   "activation": {
     "semanticTags": [
@@ -26,7 +26,7 @@
       "none"
     ],
     "qaKinds": [],
-    "requiredSkills": ["ledger-directory"]
+    "requiredSkills": []
   },
   "execution": {
     "manifest": "agentloop.executors.json"

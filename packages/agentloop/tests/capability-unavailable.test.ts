@@ -47,6 +47,18 @@ test("only the authorized catalog resolves required Skill names, source aliases 
   ]).missing.length, 1);
 });
 
+test("required MCP source resolves by its host-approved display name and rejects ambiguous labels", () => {
+  const tool = { name: "mcp_baowu_main_data_mcp_baowu_search_company_accounts", description: "",
+    source: { id: "baowu-main-data-mcp", displayName: "宝武帐套数据查询mcp", toolName: "baowu_search_company_accounts", transport: "mcp", capabilities: [] } };
+  assert.deepEqual(resolveCapabilityRequirements([
+    { kind: "tool_source", reference: "宝武帐套数据查询mcp" },
+  ], [], [tool]), { missing: [], skillIds: [], toolSourceIds: ["baowu-main-data-mcp"] });
+  assert.deepEqual(resolveCapabilityRequirements([
+    { kind: "tool_source", reference: "宝武帐套数据查询mcp" },
+  ], [], [tool, { ...tool, name: "mcp_other_baowu_search_company_accounts", source: { ...tool.source, id: "other-mcp" } }]).missing,
+  [{ kind: "tool_source", reference: "宝武帐套数据查询mcp" }]);
+});
+
 test("an explicitly required Skill without optional role metadata reaches planning", async () => {
   const workspace = await mkdtemp(join(tmpdir(), "agentloop-explicit-skill-"));
   const database = new AppDatabase(":memory:");

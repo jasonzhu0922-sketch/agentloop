@@ -13,6 +13,7 @@ import { localServiceEnvironment } from "./local-service-environment.mjs";
 import { loadLocalLaunchEnvironment } from "./local-launch-environment.mjs";
 import { loadAgentHostConfig } from "../src/platform/deployment-config.ts";
 import { packageReportAgent } from "./package-report-agent.ts";
+import { prepareLocalReportHosts } from "./local-report-hosts.mjs";
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 loadLocalLaunchEnvironment(appRoot);
@@ -25,41 +26,14 @@ const runtimeHost = process.env.RUNTIME_HOST ?? "127.0.0.1";
 // Trusted deployment paths only; each business module runs in its own ordinary Host.
 let extraHostPaths = JSON.parse(process.env.AGENT_HOST_CONFIG_PATHS ?? "[]");
 if (!Array.isArray(extraHostPaths) || extraHostPaths.some(path => typeof path !== "string")) throw new Error("AGENT_HOST_CONFIG_PATHS must be a JSON path array");
-let localPlatformConfigPath = process.env.AGENT_PLATFORM_CONFIG_PATH;
-let refreshLocalLatestReportAgent = false;
-const reportHostRows = extraHostPaths.map(path => ({ sourcePath: resolve(appRoot, path), raw: JSON.parse(readFileSync(resolve(appRoot, path), "utf8")) }))
-  .filter(item => item.raw?.deployment?.agentId === "report-agent");
-if (reportHostRows.length) {
-  const platformSource = resolve(appRoot, localPlatformConfigPath ?? "");
-  if (!localPlatformConfigPath || !existsSync(platformSource)) throw new Error("Local latest Report Agent requires AGENT_PLATFORM_CONFIG_PATH");
-  const platform = JSON.parse(readFileSync(platformSource, "utf8"));
-  // Keep the immutable snapshot under the workspace so its module.mjs can
-  // resolve this installation's node_modules through normal Node lookup.
-  const packageRoot = join(appRoot, "data/report-agent/releases", `local-latest-${new Date().toISOString().replace(/[-:.TZ]/g, "")}-${process.pid}`);
-  await mkdir(dirname(packageRoot), { recursive: true });
-  const packaged = await packageReportAgent(packageRoot);
-  const nextHosts = [];
-  for (const [index, item] of reportHostRows.entries()) {
-    const config = item.raw;
-    const release = platform.releases.find(value => value.agentId === "report-agent" && value.releaseId === config.release?.releaseId);
-    const deployment = platform.deployments.find(value => value.agentId === "report-agent" && value.runtimeId === config.deployment?.runtimeId);
-    if (!release || !deployment || deployment.releaseId !== release.releaseId || config.deployment.releaseId !== release.releaseId) {
-      throw new Error("Local latest Report Agent host, deployment, and release must share an existing releaseId");
-    }
-    const refreshedRelease = { ...release, module: { ...release.module, sha256: packaged.inventorySha256 }, skills: packaged.inventorySha256 };
-    Object.assign(config, { release: refreshedRelease, modulePath: join(packageRoot, "module-inventory.json") });
-    platform.releases = platform.releases.map(value => value.agentId === "report-agent" && value.releaseId === release.releaseId ? refreshedRelease : value);
-    const configPath = join(tempRoot, `report-host-${index}.json`);
-    await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
-    nextHosts.push(configPath);
-  }
-  const platformConfigPath = join(tempRoot, "platform-latest-report-agent.json");
-  await writeFile(platformConfigPath, `${JSON.stringify(platform, null, 2)}\n`, { mode: 0o600 });
-  localPlatformConfigPath = platformConfigPath;
-  extraHostPaths = nextHosts;
-  refreshLocalLatestReportAgent = true;
-  process.stdout.write(`Packaged latest Report Agent source for this launch (${packaged.inventorySha256}).\n`);
-}
+const preparedReportHosts = await prepareLocalReportHosts({
+  appRoot, tempRoot, hostPaths: extraHostPaths,
+  platformConfigPath: process.env.AGENT_PLATFORM_CONFIG_PATH, packageReportAgent,
+});
+extraHostPaths = preparedReportHosts.hostPaths;
+const localPlatformConfigPath = preparedReportHosts.platformConfigPath;
+const refreshLocalLatestReportAgent = !!preparedReportHosts.inventorySha256;
+if (refreshLocalLatestReportAgent) process.stdout.write(`Packaged latest Report Agent source for this launch (${preparedReportHosts.inventorySha256}).\n`);
 const extraHosts = await Promise.all(extraHostPaths.map(async path => {
   const configPath = path.startsWith(tempRoot) ? path : resolve(appRoot, path);
   const raw = JSON.parse(readFileSync(configPath, "utf8"));
@@ -244,6 +218,7 @@ for (const item of extraHosts) {
   await mkdir(dirname(hostPaths.RUNTIME_CATALOGUE_FILE), { recursive: true });
   await mkdir(hostPaths.SKILL_PACKAGE_STORE_ROOT, { recursive: true });
   await mkdir(hostPaths.RUNTIME_ARCHIVE_ROOT, { recursive: true });
+  await mkdir(resolve(appRoot, `data/${runtimeId}/workspace`), { recursive: true });
   const token = process.env[item.deployment.serviceTokenEnv] ?? providerEnvironment[item.deployment.serviceTokenEnv];
   if (!token || token.length < 16) throw new Error(`Missing service identity for ${runtimeId}`);
   children.push(start(`runtime-${runtimeId}`, "src/runtime-host/main.ts", {

@@ -1,6 +1,7 @@
 export interface RunState {
   activeByConversation: Map<string, unknown>;
   uploadingByConversation: Map<string, number>;
+  uploadFailuresByConversation: Map<string, string[]>;
   cancellingAssignmentIds: Set<string>;
   deletingConversationIds: Set<string>;
   hydratedDetailAssignmentIds: Set<string>;

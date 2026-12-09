@@ -1,14 +1,14 @@
 import type { AgentLoopToolEvidence } from "./contracts.ts";
 import { parseJsonRecord } from "./tool-result-evidence.ts";
-import { observationHash, successfulObservation } from "./observation-identity.ts";
+import { observationHash, observationProgressIdentity } from "./observation-identity.ts";
 
 /** Independent dimensions: a source observation or an authenticated product
  * content/target change. Invocation success, receipt presence and support-file
  * activity prove neither. The execution failure/replay guard stays separate. */
 export function materialProgressFromToolEvidence(evidence: AgentLoopToolEvidence, previous: readonly AgentLoopToolEvidence[] = []): boolean {
   if (evidence.isError || evidence.operationStatus !== "succeeded") return false;
-  const observation = successfulObservation(evidence);
-  if (observation && !previous.some(item => successfulObservation(item)?.signature === observation.signature)) return true;
+  const observation = observationProgressIdentity(evidence);
+  if (observation && !previous.some(item => observationProgressIdentity(item) === observation)) return true;
   const products = productIdentities(evidence);
   if (!products.length) return false;
   const known = new Set(previous.flatMap(productIdentities));

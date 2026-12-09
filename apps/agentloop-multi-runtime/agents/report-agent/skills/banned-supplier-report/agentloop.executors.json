@@ -22,10 +22,12 @@
                 "properties": {
                   "companies": {
                     "type": "array",
+                    "description": "仅填用户明确提供的报支账套代码，或当前期间 Runtime MCP 公司/账套目录查询 Result 中唯一匹配的 COMPANY_CODE。公司名称、简称、地区、管理合并代码、示例值和推测值均不得传入。MCP 不可用或无唯一匹配时不得调用报告生成。",
                     "items": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 40
+                      "maxLength": 40,
+                      "description": "已确认的报告接口 COMPANY_CODE；不是公司名称，也不是 SECOND_INNER_CODE_GL/companyInnerCode。"
                     },
                     "minItems": 1,
                     "maxItems": 20

@@ -120,7 +120,9 @@ export function liveProgressForEvent(event) {
   }
   if (event.type === "loop.convergence_reopened") return "检测到仍需工具处理，已继续执行";
   if (event.type === "candidate.rejected") return "当前结果尚未通过核验，正在修正";
-  if (event.type === "candidate.approved") return "当前结果已通过核验，正在提交";
+  if (event.type === "candidate.approved") return data.approvalPolicy === "auto_approve"
+    ? "已按自动批准策略允许提交，未做业务核验"
+    : data.assessmentMethod === "model" ? "当前结果已通过模型评估，正在提交" : "当前结果已获准提交";
   if (event.type === "run.waiting_user") return "等待你的确认或补充信息";
   if (event.type === "run.recovery_required") return "模型流中断，当前步骤已保留，等待恢复决策";
   return undefined;

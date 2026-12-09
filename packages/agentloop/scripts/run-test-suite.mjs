@@ -69,6 +69,8 @@ const suites = Object.freeze({
     "tests/runtime-prompt-configuration.test.ts",
     "tests/contract-continuity.test.ts",
     "tests/execution-failure-command.test.ts",
+    "tests/tool-repair-contract.test.ts",
+    "tests/dashboard-skill-contract.test.ts",
     "tests/result-read-recovery.test.ts",
     "tests/recovery-read-navigation.test.ts",
     "tests/skill-instruction-lifecycle.test.ts",

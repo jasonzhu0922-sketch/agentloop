@@ -29,6 +29,8 @@ interface ObservationLineage {
 /** Provider-independent identity of an observation in the current semantic
  * basis. Exact bodies remain in CurrentEvidence or native transport. */
 export interface CurrentEvidenceInventoryEntry {
+  /** Control facts survive retirement of carried prose/data; never a model summary. */
+  readonly toolReceipt?: import('./tool-output-protocol.ts').ToolReceipt;
   /** Bodies retired from the input remain exact in the authorized Result. */
   readonly transportResidency?: "durable_history";
   readonly identityIntegrity?: "verified" | "unknown";
@@ -50,6 +52,8 @@ export function deriveCurrentEvidence(input: {
   readonly currentView?: CurrentDecisionView;
   readonly candidates: ReadonlySet<string>;
   readonly carried: ReadonlySet<string>;
+  /** Existing accepted item-resolution lifecycle, reconstructed from commits. */
+  readonly resolved?: ReadonlySet<string>;
   readonly required: ReadonlySet<string>;
   /** Transport may retain exact bodies natively while semantic membership is
    * still derived. This flag never changes inventory or historical status. */
@@ -78,7 +82,14 @@ export function deriveCurrentEvidence(input: {
     if (ref) identities.set(ref.resultId, (identities.get(ref.resultId) ?? 0) + 1);
   }
   for (const observation of input.records.observations) {
-    if (!input.candidates.has(observation.toolCallId) || input.carried.has(observation.toolCallId)) continue;
+    if (!input.candidates.has(observation.toolCallId)) continue;
+    // Carried successful detail keeps its existing retirement behavior. Only
+    // unresolved control boundaries need an exact historical inventory entry.
+    if (input.carried.has(observation.toolCallId) && !observation.isError
+      && observation.executionOutcome?.operationStatus === 'succeeded'
+      && !observation.toolReceipt?.output?.continuation
+      && !['partial', 'unknown'].includes(observation.toolReceipt?.output?.content?.completeness ?? '')
+      && observation.toolReceipt?.execution?.effectState !== 'unknown') continue;
     const checkpoint = owners.get(observation.toolCallId)!;
     if (!checkpoint.toolCalls.every(call => {
       const result = observations.get(call.id);
@@ -91,6 +102,10 @@ export function deriveCurrentEvidence(input: {
     // Ambiguous/missing identities never authorize removal of native content.
     if (!ref || identities.get(ref.resultId) !== 1) continue;
     materialized.add(observation.toolCallId);
+    if (input.resolved?.has(observation.toolCallId) && !input.required.has(observation.toolCallId)) {
+      historical.add(observation.toolCallId);
+      continue;
+    }
     const observationIdentity = successfulObservation({ ...observation, ...observation.executionOutcome });
     const source = observationIdentity?.request?.dependencies.length === 1 ? observationIdentity.request.dependencies[0] : undefined;
     const current = source && input.currentView?.workProducts.objects.find(object => object.path === source.path);
@@ -129,9 +144,14 @@ export function deriveCurrentEvidence(input: {
       result: projected ? JSON.stringify(projected) : observation.content, executionOutcome: observation.executionOutcome,
       occurrences: (previous?.occurrences ?? 0) + 1,
     });
+    if (input.carried.has(observation.toolCallId) && !input.required.has(observation.toolCallId)) {
+      retired.add(observation.toolCallId);
+      historical.add(observation.toolCallId);
+    }
     if (retireBody) retired.add(observation.toolCallId);
   }
   const inventory: CurrentEvidenceInventoryEntry[] = [...entries.values()].map((entry) => ({
+    ...(retired.has(entry.toolCallId) && entry.toolReceipt ? { toolReceipt: entry.toolReceipt } : {}),
     toolCallId: entry.toolCallId,
     identityIntegrity: entry.identityIntegrity,
     toolName: entry.toolName,

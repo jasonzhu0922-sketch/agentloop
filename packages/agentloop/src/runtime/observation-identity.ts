@@ -88,7 +88,7 @@ export function verifiedObservation(value: unknown): RuntimeObservation | undefi
     if (item.selections.some(entry => !record(entry) || !hex(entry.sha256) || !Number.isSafeInteger(entry.characters) || entry.characters < 0
       || !roles.includes(String(entry.role)) || !validSelector(entry))) return undefined;
     assertSelections(item.selections);
-    if (item.requestKey !== observationHash(requestIdentity(item.request as unknown as ObservationRequest))) return undefined;
+    if (item.requestKey !== observationRequestKey(item.request as unknown as ObservationRequest)) return undefined;
     if (item.signature !== observationHash([item.requestKey, item.selections])) return undefined;
     return value as RuntimeObservation;
   } catch { return undefined; }
@@ -135,7 +135,11 @@ export async function executeWithObservation<T>(input: {
   const adapter = input.adapter;
   let before: ObservationRequest | undefined;
   if (adapter) {
-    try { before = await adapter.capture(input.context, input.input); }
+    try {
+      before = await adapter.capture(input.context, input.input);
+      input.context.beforeObservation?.({ ...before, sourceScope: { declared: before.sourceScope,
+        actorUserId: input.context.grant.actorUserId, runId: input.context.grant.runId } });
+    }
     catch (error) { throw markActionFailedBeforeEffect(error); }
   }
   let context = input.context;
@@ -200,7 +204,7 @@ export function createRuntimeObservation(request: ObservationRequest, result: un
     acquisition = { kind: kind as typeof acquisition.kind, origin: scalar(acquisitionRecipe.origin),
       ...(acquisitionRecipe.collectedAt ? { collectedAt: scalar(acquisitionRecipe.collectedAt) } : {}) };
   }
-  const requestKey = observationHash(requestIdentity(request));
+  const requestKey = observationRequestKey(request);
   return { schema: "agentloop.observationIdentity/v1", integrity: "verified", requestKey,
     signature: observationHash([requestKey, selections]), request, selections, acquisition,
     ...(request.publication === undefined ? {} : { publication: { signature: observationHash(request.publication), target: request.publication } }) };
@@ -209,6 +213,20 @@ export function createRuntimeObservation(request: ObservationRequest, result: un
 function requestIdentity(request: ObservationRequest) {
   const { publication: _, ...identity } = request;
   return { ...identity, dependencies: request.dependencies.map(({ captureFence: _fence, ...dependency }) => dependency) };
+}
+
+/** Same trusted source/authorization/version and semantic input, independent of
+ * invocation handles, publication targets and capture fences. */
+export function observationRequestKey(request: ObservationRequest): string {
+  return observationHash(requestIdentity(request));
+}
+
+/** A status transition alone is not newly acquired content. The complete
+ * observation still participates in facts/assessment; only progress ignores it. */
+export function observationProgressIdentity(input: Parameters<typeof successfulObservation>[0]): string | undefined {
+  const observation = successfulObservation(input);
+  const selections = observation?.selections?.filter(selection => selection.role !== 'status');
+  return observation && selections?.length ? observationHash([observation.requestKey, selections]) : undefined;
 }
 
 /** Shared execution/compaction/assessment/recovery view of selected Result

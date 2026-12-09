@@ -7,6 +7,7 @@ import { createReadStream, promises as fs, realpathSync, statSync } from "node:f
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
+import { tokenizer } from "acorn";
 import { AppError, badRequest, conflict, forbidden } from "../shared/errors.ts";
 import {
   createHumanLoopControlSignal,
@@ -1656,11 +1657,12 @@ export class ComputerExecutor {
       throw badRequest(commandMismatch);
     }
     const cwdResolution = await this.resolveCommandCwd(input.cwd);
-    await this.assertCommandInvocationRoots(args, cwdResolution);
-    await this.assertCommandArgumentsDoNotEscape(args, cwdResolution);
+    const executable = basename(this.executableAliases.get(input.command) ?? input.command).replace(/\.exe$/iu, "");
+    const pathInputs = commandArgumentPathInputs(executable, args);
+    await this.assertCommandInvocationRoots(pathInputs, cwdResolution);
+    await this.assertCommandArgumentsDoNotEscape(pathInputs, cwdResolution);
     const cwd = cwdResolution.path;
     if (!(await fs.stat(cwd)).isDirectory()) throw badRequest("cwd must be a directory");
-    const executable = basename(this.executableAliases.get(input.command) ?? input.command).replace(/\.exe$/iu, "");
     if (isSourceFileInterpreter(executable) && !args.some(arg => ["-e", "--eval", "-c", "-m", "-"].includes(arg))) {
       const entrypoint = args.find(arg => !arg.startsWith("-") && isPotentialEntrypointPath(arg));
       if (entrypoint !== undefined) {
@@ -2209,7 +2211,15 @@ export class ComputerExecutor {
 
   private lexicalPath(path: string): string {
     if (isAbsolute(path)) throw forbidden("Computer paths must be relative to the configured workspace root");
-    const target = resolve(this.workspaceRoot, path || ".");
+    const normalized = path.replace(/\\/g, "/");
+    // Tool receipts use the explicit Runtime alias. Resolve it at the same
+    // filesystem boundary as command arguments rather than as a literal name.
+    const relativePath = normalized === WORKSPACE_ARGUMENT_ALIAS
+      ? "."
+      : normalized.startsWith(`${WORKSPACE_ARGUMENT_ALIAS}/`)
+        ? normalized.slice(WORKSPACE_ARGUMENT_ALIAS.length + 1)
+        : normalized;
+    const target = resolve(this.workspaceRoot, relativePath || ".");
     this.assertContained(target);
     return target;
   }
@@ -2969,6 +2979,52 @@ function isInsideRoot(candidate: string, root: string): boolean {
   return offset === "" || (!offset.startsWith(`..${sep}`) && offset !== ".." && !isAbsolute(offset));
 }
 
+/** Inspect Node inline source as source, not as a shell argv/path string.
+ * Acorn discards comments and identifies regex literals, while decoded strings
+ * and template quasis (including interpolated expressions) remain checked.
+ * Other interpreters and ordinary argv keep the existing conservative scan.
+ */
+function commandArgumentPathInputs(executable: string, args: readonly string[]): string[] {
+  if (executable !== "node" && executable !== "nodejs") return [...args];
+  const result: string[] = [];
+  let optionsEnded = false;
+  for (let index = 0; index < args.length; index += 1) {
+    const argument = args[index]!;
+    if (optionsEnded || argument === "--") {
+      optionsEnded = true;
+      result.push(argument);
+      continue;
+    }
+    const separate = ["-e", "--eval", "-p", "--print"].includes(argument);
+    const attached = /^(?:--eval|--print)=(.*)$/su.exec(argument);
+    if (!separate && !attached) {
+      if (!argument.startsWith("-")) optionsEnded = true;
+      result.push(argument);
+      continue;
+    }
+    const source = attached?.[1] ?? args[++index];
+    if (source === undefined) { result.push(argument); continue; }
+    optionsEnded = true;
+    try {
+      const literals: string[] = [];
+      for (const token of tokenizer(source, { ecmaVersion: "latest", allowHashBang: true })) {
+        const value: unknown = (token as { readonly value?: unknown }).value;
+        if ((token.type.label === "string" || token.type.label === "template") && typeof value === "string") {
+          // Preserve literal contents for path checks. A leading blank marks
+          // embedded text rather than a complete absolute-path argv element.
+          literals.push(` ${value}`);
+        }
+      }
+      result.push(...literals);
+    } catch {
+      // Unknown or invalid source must not silently lose path checks. Node
+      // still owns syntax validation and its original diagnostic/exit status.
+      result.push(source);
+    }
+  }
+  return result;
+}
+
 function absolutePathCandidates(value: string): string[] {
   // A complete argv element is one path even when it contains spaces. Scan
   // embedded paths only for arguments that are not themselves absolute paths.
@@ -2979,7 +3035,7 @@ function absolutePathCandidates(value: string): string[] {
   const pattern = /(?:^|[\s"'=([{,])((?:\/[^\s"'`<>|;&),\]}]+)+)/gu;
   for (const match of value.matchAll(pattern)) {
     const candidate = match[1]?.replace(/[.:]+$/u, "");
-    if (candidate === undefined || candidate === "/" || candidate.startsWith("//")) continue;
+    if (candidate === undefined || candidate === "/" || candidate === "/*" || candidate.startsWith("//")) continue;
     candidates.push(candidate);
   }
   return candidates;
