@@ -1,0 +1,28 @@
+{
+  "runId": "7500c7a5-81de-48b2-8385-024e9686e4eb",
+  "status": "completed",
+  "output": "样本值为 42：data-analysis 具名查询动作读取的测试夹具返回单行结果 `{\"value\": 42}`（1 行，数据完整）。",
+  "elapsedMs": 12477,
+  "modelRequests": 5,
+  "inputTokens": 115055,
+  "loads": 1,
+  "repairs": 0,
+  "toolCalls": [
+    {
+      "toolName": "load_skill",
+      "isError": false
+    },
+    {
+      "toolName": "computer_run_command",
+      "invokedToolName": "skill_4a05e943feda17cd889fecc360ea08d670f30ab7",
+      "isError": false
+    }
+  ],
+  "failures": [
+    {
+      "type": "tool.failed",
+      "error": "{\"error\":\"TOOL_POLICY_DENIED: /output（CLI --output）：必须显式为 @workspace/<relative-file>，例如 @workspace/query-result.json，且不得指向受保护目录。此项路径拒绝未启动 Skill；保留已有上下文与业务绑定，只修 output，不重新检索。\",\"policyCode\":\"WORKSPACE_EVIDENCE_OUTPUT_REQUIRED\",\"invocationDiagnostic\":{\"code\":\"WORKSPACE_EVIDENCE_OUTPUT_REQUIRED\",\"phase\":\"policy\",\"toolName\":\"skill_4a05e943feda17cd889fecc360ea08d670f30ab7\",\"operationToolName\":\"computer_run_command\",\"binding\":{\"state\":\"active\",\"skillId\":\"discovered:data-analysis\",\"executorId\":\"probe\",\"actionId\":\"query\",\"activationId\":\"call_51d931e129fe436c98d3b954\",\"contentHash\":\"0b00ccd77724c2bb46a4bfbf656fb96fb28cdcc7fbae880571a1a9ef401b7bd6\",\"packageHash\":\"0b00ccd77724c2bb46a4bfbf656fb96fb28cdcc7fbae880571a1a9ef401b7bd6\"}},\"code\":\"WORKSPACE_EVIDENCE_OUTPUT_REQUIRED\",\"phase\":\"policy\",\"executionReceipt\":{\"schema\":\"agentloop.commandExecutionReceipt/v1\",\"startState\":\"not_started\",\"completionState\":\"not_started\",\"effectScope\":\"none\"}}"
+    }
+  ],
+  "boundary": "Real DataAgent and provider; synthetic package query writes only marker/value fixture. No production source or semantic database queried. Application auto approval is not independent business assessment."
+}

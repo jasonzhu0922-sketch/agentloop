@@ -180,14 +180,20 @@ test("repair selects a committed tool Result without granting sibling leaves or 
   } finally { database.close(); }
 });
 
-for (const recoveryMode of ["direct", "planned"] as const) {
+for (const recoveryMode of ["direct", "planned", "inherited-input", "inherited-remove", "local-criteria", "complete-differences"] as const) {
   test(`${recoveryMode} recovery reads the original query Result and delivers without querying again`, async () => {
     const database = new AppDatabase(":memory:");
     let queries = 0;
     let resultId = "";
     let reads = 0;
+    let corrections = 0;
     try {
-      const runs = new RunService({ database, skills: new SkillService(database), maxSteps: 5, assessmentMode: "model", plannerFactory: singleStepTestPlanner,
+      const runs = new RunService({ database, skills: new SkillService(database), maxSteps: 5, assessmentMode: "model", plannerFactory: () => ({ plan: async task => {
+        const proposal = await singleStepTestPlanner().plan(task);
+        return recoveryMode !== "complete-differences" ? proposal : { ...proposal, steps: proposal.steps.map(step => ({ ...step,
+          successCriteria: [...step.successCriteria, { id: "requested_goal", description: "Preserve the requested explanation.", source: "task" as const },
+            { id: "provenance", description: "Use the same observed input.", source: "task" as const }] })) };
+      } }),
         tools: [{ name: "observe_total", description: "Observe a total", inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true,
           parse: value => value, execute: async () => ({ total: 42, queries: ++queries }) }],
         assessorFactory: () => ({ assess: async input => {
@@ -203,6 +209,45 @@ for (const recoveryMode of ["direct", "planned"] as const) {
           return { approved: true, feedback: "", evidenceRefs: [resultId] };
         } }),
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+          if (request.tools[0]?.name === "submit_recovery_field_correction") {
+            corrections++;
+            const context = JSON.parse(request.runtimeContext!.content);
+            const rejection = context.contractCorrection.latestRejection;
+            if (recoveryMode === "inherited-remove") {
+              assert.equal(rejection.proposal.planRevision.steps[0].contractMode, "inherit_replacement");
+              assert.deepEqual(rejection.proposal.planRevision.steps[0].successCriteria, []);
+              assert.equal(rejection.correction.diagnostics[0].pointer, "/planRevision/steps/0/successCriteria");
+              const edit = context.contractCorrection.allowedEdits.find((edit: any) => edit.path.endsWith(".successCriteria"));
+              assert.deepEqual(edit.operations, ["replace", "remove"]);
+              return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "remove-override", name: "submit_recovery_field_correction", arguments: {
+                expectedProposalAttempt: rejection.attempt, edits: [{ path: edit.path, remove: true }],
+              } }] };
+            }
+            if (recoveryMode === "complete-differences") {
+              assert.deepEqual(rejection.proposal.planRevision.steps[0].inputResultRefs, [{ schema: "agentloop.resultRef/v1", resultId }]);
+              if (corrections === 1) {
+                assert.equal(rejection.proposal.planRevision.steps[0].criterionChanges, null);
+                return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "omit-null", name: "submit_recovery_field_correction", arguments: {
+                  expectedProposalAttempt: rejection.attempt, edits: [{ path: "planRevision.steps[0].criterionChanges", value: null }],
+                } }] };
+              }
+              assert.equal(rejection.proposal.planRevision.steps[0].criterionChanges, undefined);
+              assert.deepEqual(rejection.definitionChanges.differences.map((d: any) => d.original.id), ["test-output", "requested_goal", "provenance"]);
+              const refs = rejection.correction.criterionSources.find((s: any) => s.stepId === "test-step").refs;
+              assert.deepEqual(refs.map((r: any) => r.criterionId), ["test-output", "requested_goal", "provenance"]);
+              return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "retain-all", name: "submit_recovery_field_correction", arguments: {
+                expectedProposalAttempt: rejection.attempt, edits: [{ path: "planRevision.steps[0].successCriteria", value: [] },
+                  { path: "planRevision.steps[0].retainedCriterionRefs", value: refs }, { path: "planRevision.steps[0].criterionChanges", value: [] }],
+              } }] };
+            }
+            assert.equal(rejection.correction.diagnostics[0].pointer, "/planRevision/steps/0/successCriteria");
+            assert.deepEqual(rejection.proposal.planRevision.steps[0].inputResultRefs, [{ schema: "agentloop.resultRef/v1", resultId }]);
+            assert.ok(context.contractCorrection.allowedEdits.every((edit: any) => /successCriteria|retainedCriterionRefs|criterionChanges/u.test(edit.path)));
+            return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "correct-conditions", name: "submit_recovery_field_correction", arguments: { expectedProposalAttempt: context.contractCorrection.latestRejection.attempt, edits: [
+              { path: "planRevision.steps[0].successCriteria", value: [] },
+              { path: "planRevision.steps[0].retainedCriterionRefs", value: [{ stepId: "test-step", criterionId: "test-output" }] },
+            ] } }] };
+          }
           if (request.tools[0]?.name === "submit_recovery_decision") {
             const context = JSON.parse(request.runtimeContext!.content);
             const result = context.availableResults.find((result: any) => result.producer.toolCallId === "original-query");
@@ -210,9 +255,15 @@ for (const recoveryMode of ["direct", "planned"] as const) {
             const failed = context.currentPlan.steps.find((step: any) => step.id === "test-step");
             return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "plan-repair", name: "submit_recovery_decision", arguments: {
               actionId: context.recoveryAction.id, expectedActionRevision: context.recoveryAction.revision, decision: "revise_plan", rationale: "Correct the answer using the existing observation.", evidenceRefs: [resultId],
-              planRevision: { goal: context.currentPlan.goal, selectedSkillIds: [], retainedStepIds: [], steps: [{ id: "answer-repair", objective: failed.objective,
+              planRevision: ["inherited-input", "inherited-remove"].includes(recoveryMode) ? { basePlanVersion: context.currentPlan.version, retainedStepIds: [],
+                stepReplacements: [{ stepId: "test-step", replacementStepId: "answer-repair" }], steps: [{ id: "answer-repair", objective: failed.objective,
+                  contractMode: "inherit_replacement", ...(recoveryMode === "inherited-remove" ? { successCriteria: [] } : {}), additionalInputResultRefs: [result.result], dependencies: [], requiredCapabilities: ["conversation_delivery"], skillIds: [] }] }
+                : { basePlanVersion: context.currentPlan.version, goal: context.currentPlan.goal, selectedSkillIds: [], retainedStepIds: [],
+                  ...(recoveryMode === "complete-differences" ? { stepReplacements: [{ stepId: "test-step", replacementStepId: "answer-repair" }] } : {}), steps: [{ id: "answer-repair", objective: failed.objective,
                 dependencies: [], inputResultRefs: [result.result], requiredCapabilities: ["conversation_delivery"], skillIds: [], targetIds: failed.executionBinding.targetIds,
-                successCriteria: [{ id: "answer", description: "State the observed total.", source: "task" }] }] },
+                ...(recoveryMode === "complete-differences" ? { criterionChanges: null,
+                  contractChanges: [{ field: "inputResultRefs", rationale: "Consume the already observed Result instead of querying again." }] } : {}),
+                successCriteria: recoveryMode === "local-criteria" ? [] : [{ id: "answer", description: "State the observed total.", source: "task" }] }] },
             } }] };
           }
           const context = request.runtimeContext!.content;
@@ -237,6 +288,8 @@ for (const recoveryMode of ["direct", "planned"] as const) {
       assert.equal(run.status, "completed", JSON.stringify(events.filter(event => /failed|rejected/.test(event.type))));
       assert.equal(queries, 1);
       assert.equal(reads, 1);
+      if (recoveryMode === "inherited-remove") assert.equal(corrections, 1);
+      if (recoveryMode === "complete-differences") assert.equal(corrections, 2, JSON.stringify({ output: run.output, events: events.filter(e => /recovery|failed/.test(e.type)) }));
       const applied = events.find(event => event.type === "recovery.plan_revision_applied")!;
       assert.deepEqual((applied.data.inputResultBindings as any[])[0].resultRefs, [{ schema: "agentloop.resultRef/v1", resultId }]);
       const plan = await new PlanRepository(database).getByRun(run.id);
@@ -270,6 +323,48 @@ test("recovery retains the exact persisted definition, criteria, provenance and 
     assert.ok(revised.steps.find(step => step.id === "answer")!.retiredAt);
     assert.equal(revised.steps.find(step => step.id === "answer.repair.2")!.status, "pending");
   } finally { database.close(); }
+});
+
+test("Skill revoked during independent recovery review prevents revision commit and replacement execution", async () => {
+  const database = new AppDatabase(":memory:");
+  const skills = new SkillService(database);
+  let reviewed = false;
+  try {
+    const skill = await skills.create("owner", { name: "neutral-workflow", description: "Explain supplied facts.", instructions:
+      "---\nname: neutral-workflow\ndescription: Explain supplied facts.\n---\nUse supplied facts only." });
+    const runs = new RunService({ database, skills, maxSteps: 3, assessmentMode: "model", plannerFactory: singleStepTestPlanner,
+      assessorFactory: () => ({ assess: async input => {
+        const result = await approvingTestAssessor().assess(input);
+        return { ...result, approved: false, criteria: result.criteria.map(item => ({ ...item, satisfied: false })), feedback: "Use a changed strategy.",
+          failedBoundary: { stepId: input.step.id, missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: [], suggestedRepairShape: "revise_plan" as const } };
+      } }),
+      recoveryPlannerFactory: () => ({ decide: async input => ({ actionId: input.action.id, expectedActionRevision: input.action.revision,
+        decision: "revise_plan", rationale: "Replace strategy while preserving the contract.", evidenceRefs: [], planRevision: {
+          basePlanVersion: input.plan!.version, goal: input.plan!.goal, selectedSkillIds: [skill.id], retainedStepIds: [],
+          stepReplacements: [{ stepId: "test-step", replacementStepId: "repair" }], steps: [{ id: "repair", objective: "Explain from the supplied fact.",
+            contractMode: "inherit_replacement", dependencies: [], skillIds: [skill.id], requiredCapabilities: ["conversation_delivery"], successCriteria: undefined as any }],
+        } }) }),
+      planRevisionAssessorFactory: () => ({ assess: async () => {
+        reviewed = true;
+        await database.prepare("DELETE FROM skills WHERE id = ? AND owner_user_id = ?").run(skill.id, "owner");
+        return { approved: true, feedback: "The strategy is reasonable.", evidenceRefs: [] };
+      } }),
+      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+        assert.equal(reviewed, false, "a revoked Skill cannot execute in a replacement scope");
+        if (!request.messages.some(message => message.role === "tool" && message.name === "load_skill")) return { content: "", finishReason: "tool_calls",
+          toolCalls: [{ id: "load-original", name: "load_skill", arguments: { name: skill.id } }] };
+        return { content: "Incomplete answer.", finishReason: "stop", toolCalls: [] };
+      } }),
+    });
+    let run;
+    try { run = await runs.execute("owner", "Explain the supplied fact."); }
+    catch (error: any) { assert.ok(error.details?.runId); run = await runs.get("owner", error.details.runId); }
+    const events = await runs.events("owner", run.id);
+    assert.equal(reviewed, true);
+    assert.equal(events.some(event => event.type === "recovery.plan_revision_applied"), false);
+    assert.equal((await new PlanRepository(database).getByRun(run.id)).version, 1);
+    assert.ok(events.some(event => event.type === "recovery.continuation_failed" && event.data.code === "CONFLICT"));
+  } finally { await database.close(); }
 });
 
 test("a preservation claim cannot rewrite or omit completed Steps, reference foreign Steps, or bypass Admission", () => {
@@ -442,4 +537,59 @@ test("repair provenance never becomes parentId while an active milestone ancesto
     { ...base, steps: [{ ...base.steps[0]!, parentId: "facts" }] },
   ]) assert.throws(() => admitPlan({ runId: state.runId, canonicalState: state, currentPlan: current,
     proposal: buildRecoveryRevision(invalid, current), availableSkills: [], availableToolNames: new Set() }), /unknown parent|must be a milestone/);
+});
+
+test("prerequisite conditions support downstream targets across two technical replacements and cannot migrate to an unrelated leaf", () => {
+  const { state, plan } = fixture();
+  let current = { ...plan, steps: plan.steps.map(step => ({ ...step, status: "pending" as const })) };
+  for (let version = 1; version <= 2; version++) {
+    const facts = current.steps.find(step => step.role === "fact_acquisition")!;
+    const answer = current.steps.find(step => step.executionBinding.targetIds.includes("answer"))!;
+    const proposal = { goal: plan.goal, selectedSkillIds: [], basePlanVersion: current.version,
+      shape: "recovery_patch" as const, retainedStepIds: [answer.id],
+      stepReplacements: [{ stepId: facts.id, replacementStepId: `facts-repair-${version}` }],
+      steps: [{ contractMode: "inherit_replacement" as const, id: `facts-repair-${version}`, objective: facts.objective,
+        dependencies: [], role: "fact_acquisition", skillIds: [], requiredCapabilities: [] }] as any };
+    const parsed = parseRecoveryDecision(call(proposal), state, current).planRevision!;
+    const compiled = buildRecoveryRevision(parsed, current);
+    const admitted = admitPlan({ runId: state.runId, canonicalState: state, currentPlan: current, proposal: compiled,
+      availableSkills: [], availableToolNames: new Set() });
+    const repaired = admitted.steps.find(step => step.role === "fact_acquisition")!;
+    assert.deepEqual(repaired.requiredFacts, facts.requiredFacts);
+    assert.deepEqual(repaired.successCriteria, facts.successCriteria, "all original condition definitions, bases, blocking and verification survive");
+    assert.deepEqual(repaired.executionBinding.targetIds, []);
+    const consumer = admitted.steps.find(step => step.executionBinding.targetIds.includes("answer"))!;
+    assert.deepEqual(consumer.dependencies, [repaired.id]);
+    const disconnected = { ...proposal, retainedStepIds: [], steps: [{ ...proposal.steps[0], contractMode: "define",
+      targetIds: [], successCriteria: [], retainedCriterionRefs: facts.successCriteria.map(c => ({ stepId: facts.id, criterionId: c.id })) }] };
+    assert.throws(() => buildRecoveryRevision(disconnected, current), /preserve target ownership/);
+    current = { ...admitted, version: current.version + 1 } as any;
+  }
+});
+
+test("inherited override correction rejects null, stale attempts, conflicting edits and unauthorized deletion", async () => {
+  const { state, plan } = fixture();
+  const proposal = { actionId: "repair", expectedActionRevision: 1, decision: "revise_plan", rationale: "Preserve the exact contract.", evidenceRefs: [],
+    planRevision: { basePlanVersion: plan.version, retainedStepIds: ["facts"], stepReplacements: [{ stepId: "answer", replacementStepId: "answer-new" }],
+      steps: [{ contractMode: "inherit_replacement", id: "answer-new", objective: "Reuse original facts.", dependencies: ["facts"], skillIds: [], requiredCapabilities: ["conversation_delivery"], successCriteria: [] }] } };
+  let details: any;
+  try { parseRecoveryDecision({ id: "proposal", name: "submit_recovery_decision", arguments: proposal }, state, plan); }
+  catch (error: any) { details = error.details; }
+  assert.equal(details.planDiagnostics[0].pointer, "/planRevision/steps/0/successCriteria");
+  assert.equal(details.planDiagnostics[0].removable, true);
+  const path = "planRevision.steps[0].successCriteria";
+  const input: any = { runId: state.runId, userInput: state.intent.userInput, canonicalState: state, plan, events: [], userResponses: [],
+    action: { id: "repair", revision: 1, metadata: {} }, revisionFeedback: [{ attempt: 1, stage: "parse", code: "PLANNING_ERROR", feedback: "Remove prohibited override", evidenceRefs: [], proposal,
+      correction: recoveryRevisionCorrection(plan, undefined, "", state, details.planDiagnostics) }] };
+  for (const arguments_ of [
+    { expectedProposalAttempt: 0, edits: [{ path, remove: true }] },
+    { expectedProposalAttempt: 1, edits: [{ path, remove: true, value: [] }] },
+    { expectedProposalAttempt: 1, edits: [{ path: "planRevision.steps[0].objective", remove: true }] },
+    { expectedProposalAttempt: 1, edits: [{ path, value: null }] },
+  ]) await assert.rejects(() => new ModelRecoveryPlanner({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "", finishReason: "tool_calls",
+    toolCalls: [{ id: "bad-edit", name: "submit_recovery_field_correction", arguments: arguments_ }] }) }).decide(input), /stale|cannot change|cannot redefine/);
+  const corrected = await new ModelRecoveryPlanner({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "", finishReason: "tool_calls", toolCalls: [{
+    id: "good-edit", name: "submit_recovery_field_correction", arguments: { expectedProposalAttempt: 1, edits: [{ path, remove: true }] },
+  }] }) }).decide(input);
+  assert.deepEqual(corrected.planRevision!.steps[0]!.successCriteria, plan.steps.find(step => step.id === "answer")!.successCriteria.filter(c => !c.id.startsWith("delivery_target:")));
 });

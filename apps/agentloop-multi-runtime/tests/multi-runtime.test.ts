@@ -38,7 +38,7 @@ import { assignmentIdFromPath, bindRouterEvents, streamEvents, taskFromRequest, 
 import { HttpRuntimeControl } from "../src/router/runtime-control/http-runtime-control.ts";
 import { cancellationTarget, persistedCancellableAssistant } from "../web/user/state/cancellation-target.js";
 import { EventEmitter } from "node:events";
-import { AppDatabase, CanonicalRunStateRepository, createCanonicalRunState, understandTask, type SqlConnection } from "@zhujun/agentloop";
+import { AppDatabase, CanonicalRunStateRepository, createCanonicalRunState, resolvePracticeProfiles, understandTask, type SqlConnection } from "@zhujun/agentloop";
 import { ControlPlaneStore, ConversationDeleteConflictError } from "../src/router/persistence/control-plane-store.ts";
 import { ConversationDispatchInProgressError, ConversationRuntimeBindingError, RuntimeCapacityError as PersistentRuntimeCapacityError, RuntimeDispatchOutcomeUnknownError } from "../src/router/ports/control-plane-contracts.ts";
 import { RouterService } from "../src/router/service/router-service.ts";
@@ -1167,6 +1167,22 @@ test("Runtime Hosts load strict deployment-owned practice profile catalogs", asy
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("Runtime Hosts preserve executionScope from the shipped practice catalog through kernel selection", async () => {
+  const catalog = await loadPracticeProfileConfig(fileURLToPath(new URL("../config/practice-profiles.json", import.meta.url)));
+  const presentation = catalog.profiles.find(profile => profile.id === "presentation-production");
+  assert.deepEqual(presentation?.executionScope, { leafRoles: ["produce", "deliver", "repair"], artifactKinds: ["presentation"] });
+  const selected = resolvePracticeProfiles(catalog, understandTask({ objective: "制作一份产品介绍 PPTX", toolNames: ["computer_write_file"] }));
+  assert.deepEqual(selected.find(profile => profile.id === "presentation-production")?.executionScope, presentation.executionScope);
+  const withScope = (executionScope: unknown) => JSON.stringify({ ...catalog, profiles: [{ ...presentation, executionScope }] });
+  for (const invalid of [null, [], "produce", 1]) {
+    assert.throws(() => parsePracticeProfileConfig(withScope(invalid)), /executionScope must be an object/);
+  }
+  assert.throws(() => parsePracticeProfileConfig(withScope({ leafRole: "produce" })), /unsupported field: leafRole/);
+  assert.throws(() => parsePracticeProfileConfig(withScope({ leafRoles: ["planner"] })), /leafRoles must be a non-empty unique array of supported values/);
+  assert.throws(() => parsePracticeProfileConfig(withScope({ artifactKinds: ["pptx"] })), /artifactKinds must be a non-empty unique array of supported values/);
+  assert.equal(parsePracticeProfileConfig(withScope(undefined)).profiles[0]?.executionScope, undefined);
 });
 
 test("execution details reserve the side panel for observable execution evidence", async () => {

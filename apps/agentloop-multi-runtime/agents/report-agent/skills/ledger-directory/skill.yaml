@@ -1,0 +1,36 @@
+id: ledger-directory
+name: ledger-directory
+display_name: 账套目录查询
+version: 1.0.0
+description: 查询当前指定期间可用账套和公司目录，必须读取固定接口，返回编码、名称、币种、共享中心及来源标记；不生成报告。
+owner:
+  team: 财务智能团队
+  contact: 财务智能团队
+status: approved
+category: infrastructure
+source: internal
+risk: medium
+data_classification: internal
+domain: report-directory
+
+tags:
+  - finance
+  - ledger-directory
+  - source-provider
+
+runtime:
+  expected_profile: adapter-managed
+  required_capabilities: []
+  optional_capabilities: []
+
+tools:
+  - skill.execute
+
+connectors:
+  - connector_id: report-eplat-connector
+    ctools:
+      - YFZK_RPT02
+      - JR_RPT03
+
+scripts:
+  - scripts/run_directory.py

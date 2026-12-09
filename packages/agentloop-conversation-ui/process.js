@@ -7,6 +7,15 @@ function renderSteerMessage(message) {
   return `<div class="steer-message" data-steer-message="${escape(message.id)}"><div class="steer-message-bubble"><div class="steer-message-user">${escape(message.text)}</div><small>${escape(steerStatus(message.status))}</small></div></div>`;
 }
 const stepLabel = status => ({ completed: '已完成', running: '执行中', failed: '失败', cancelled: '已取消', pending: '待执行', queued: '待执行', rejected: '已拒绝', unfinished: '未确认完成', selected: '已选择', bound: '已绑定' }[status] || '待执行');
+const record = value => value !== null && typeof value === 'object' && !Array.isArray(value) ? value : undefined;
+function toolPurpose(args) {
+  const purpose = record(record(record(args)?._agentloopContext)?.decision)?.purpose;
+  return typeof purpose === 'string' && purpose.trim() ? purpose.trim() : undefined;
+}
+function domainArguments(args) {
+  const { _agentloopContext: _context, ...parameters } = record(args) || {};
+  return parameters;
+}
 
 export function visibleToolCalls(events, runStatus) {
   const calls = new Map();
@@ -16,6 +25,10 @@ export function visibleToolCalls(events, runStatus) {
     const call = calls.get(id) || { id, name: data.toolName || data.name || '工具', status: 'queued', arguments: {} };
     call.seq = event.seq;
     if (data.toolName || data.name) call.name = data.toolName || data.name;
+    // Committed native arguments carry the purpose; planned/delegated arguments
+    // may already have the Runtime envelope stripped. Keep it on this call only.
+    const purpose = toolPurpose(data.invocationArguments) || toolPurpose(data.arguments);
+    if (purpose) call.purpose = purpose;
     if (data.arguments && typeof data.arguments === 'object') call.arguments = data.arguments;
     if (event.type === 'tool.completed') call.status = 'completed';
     else if (event.type === 'tool.failed') call.status = 'failed';
@@ -37,9 +50,10 @@ export function visibleToolCalls(events, runStatus) {
 
 function toolRow(call, open = false, evidence = {}) {
   if (evidence.arguments) call = { ...call, arguments: evidence.arguments };
+  call = { ...call, arguments: domainArguments(call.arguments) };
   const parameters = Object.entries(call.arguments).filter(([key]) => !['input', 'content', 'body'].includes(key)).map(([key, value]) => `${key}=${typeof value === 'string' ? value : JSON.stringify(value)}`).join(' · ');
   const command = typeof call.arguments.command === 'string' ? [call.arguments.command, ...(Array.isArray(call.arguments.args) ? call.arguments.args : [])].join(' ') : undefined;
-  const title = command || [call.name, parameters].filter(Boolean).join(' · ');
+  const title = call.purpose || command || [call.name, parameters].filter(Boolean).join(' · ');
   const result = call.error || (call.status === 'completed' && call.exitCode !== undefined ? `已完成 · 退出码 ${call.exitCode}` : stepLabel(call.status));
   const format = value => typeof value === 'string' ? value : JSON.stringify(value, null, 2);
   let output = call.result;
@@ -52,12 +66,27 @@ function toolRow(call, open = false, evidence = {}) {
   const streams = output && typeof output === 'object' && (typeof output.stdout === 'string' || typeof output.stderr === 'string');
   const section = (label, text) => `<section><div class="process-tool-detail-label">${label}</div><pre>${escape(text)}</pre></section>`;
   const outputDetail = streams ? ['stdout', 'stderr'].filter(key => output[key]).map(key => section(key, output[key])).join('') : output !== undefined ? section('输出', format(output)) : '';
-  return `<details class="process-tool-call ${escape(call.status)}" data-tool-call="${escape(call.id)}"${open ? ' open' : ''}><summary><span class="process-tool-icon" aria-hidden="true">${command ? '›_' : '↗'}</span><span class="process-tool-title" title="${escape(title)}">${escape(title)}</span><small class="process-tool-status" title="${escape(result)}">${escape(clip(result, 80))}</small></summary><div class="process-tool-detail">${command ? section('Shell', `$ ${command}`) : ''}${section('参数', format(call.arguments))}${outputDetail}${section('结果', `${result} · #${call.seq}`)}</div></details>`;
+  return `<details class="process-tool-call ${escape(call.status)}" data-tool-call="${escape(call.id)}"${open ? ' open' : ''}><summary><span class="process-tool-icon" aria-hidden="true">${command ? '›_' : '↗'}</span><span class="process-tool-title" title="${escape(title)}">${escape(title)}</span><small class="process-tool-status" title="${escape(result)}">${escape(clip(result, 80))}</small></summary><div class="process-tool-detail">${call.purpose ? section('调用目的', call.purpose) : ''}${section('工具', call.name)}${command ? section('Shell', `$ ${command}`) : ''}${section('参数', format(call.arguments))}${outputDetail}${section('结果', `${result} · #${call.seq}`)}</div></details>`;
+}
+
+function toolGroupSummary(calls, runStatus) {
+  // A later completion from a parallel call must not hide work still running.
+  const running = runStatus === 'running' ? calls.filter(call => call.status === 'running') : [];
+  const queued = runStatus === 'running' ? calls.filter(call => call.status === 'queued') : [];
+  const candidates = running.length ? running : queued.length ? queued : calls;
+  const latest = candidates.reduce((current, call) => call.seq > current.seq ? call : current);
+  const status = runStatus !== 'running' && ['queued', 'running'].includes(latest.status)
+    ? runStatus === 'cancelled' ? 'cancelled' : 'unfinished'
+    : latest.status;
+  const label = `${stepLabel(status)}${running.length > 1 ? `（${running.length} 项）` : ''}`;
+  return `<span class="process-tool-activity ${escape(status)}" role="status" aria-live="polite" aria-atomic="true"><span class="process-tool-activity-dot" aria-hidden="true"></span><span class="process-tool-activity-label">${escape(label)}</span><span class="process-tool-activity-name" title="${escape(latest.purpose ? `${latest.purpose} · ${latest.name}` : latest.name)}">${escape(latest.purpose || latest.name)}</span></span><span class="process-tool-count">工具调用 · ${calls.length} 次</span>`;
 }
 // Streaming content is a cumulative snapshot until it is committed. Keep each
 // committed segment in event order instead of replacing it with the next one.
 export function renderProcess(turn, openTools = {}, openProtocol = {}, processOpen = true, openToolDetails = {}, liveProgressForEvent = () => undefined) {
-  const items = []; const tools = new Map(visibleToolCalls(turn.events, turn.status).map(call => [call.id, call]));
+  const items = []; const tools = new Map(visibleToolCalls(turn.events, turn.status).map(call => [call.id, {
+    ...call, purpose: call.purpose || toolPurpose(turn.toolEvidence?.[call.id]?.arguments),
+  }]));
   const shownTools = new Set(); let segment; let previousContent = ''; let segmentPrefix = '';
   const messages = new Map((turn.inputMessages || []).map(message => [message.id, message]));
   const shownMessages = new Set();
@@ -133,9 +162,12 @@ export function renderProcess(turn, openTools = {}, openProtocol = {}, processOp
       // as either user-facing prose or an actual structured tool invocation.
       const normalized = item.text.replaceAll('＜', '<').replaceAll('＞', '>').replaceAll('｜', '|');
       const protocol = /<\s*\|+\s*[\w-]+\s*\|+\s*(?:parameter|invoke|calls)\b|<\/?(?:tool_response|tool_calls?)\b/i.test(normalized);
-      return protocol ? `<details class="process-protocol" data-protocol-seq="${escape(item.seq)}"${openProtocol[item.seq] ? ' open' : ''}${hidden}><summary>模型输出包含工具协议文本</summary><div class="process-protocol-text">${lines(item.text)}</div></details>` : `<div class="process-text"${hidden}>${lines(item.text)}</div>`;
+      // Segment spacing belongs to the transcript layout. Model boundary
+      // newlines must not add empty rows before the next tool or message.
+      // Trim only the prose projection; keep snapshots and protocol evidence.
+      return protocol ? `<details class="process-protocol" data-protocol-seq="${escape(item.seq)}"${openProtocol[item.seq] ? ' open' : ''}${hidden}><summary>模型输出包含工具协议文本</summary><div class="process-protocol-text">${lines(item.text)}</div></details>` : `<div class="process-text"${hidden}>${lines(item.text.trim())}</div>`;
     }
     if (item.kind === 'progress') return `<div class="process-progress"${hidden}>${escape(item.text)}</div>`;
-    return `<details class="process-tool-group" data-tool-group="${escape(item.seq)}"${openTools[item.seq] ? ' open' : ''}${hidden}><summary><span class="process-tool-icon" aria-hidden="true">↗</span><span>工具调用 · ${item.calls.length} 次</span></summary><div class="process-tool-list">${item.entries.map(entry => entry.kind === 'tool' ? toolRow(entry.call, openToolDetails[entry.call.id], turn.toolEvidence?.[entry.call.id]) : `<div class="process-progress">${escape(entry.text)}</div>`).join('')}</div></details>`;
+    return `<details class="process-tool-group" data-tool-group="${escape(item.seq)}"${openTools[item.seq] ? ' open' : ''}${hidden}><summary>${toolGroupSummary(item.calls, turn.status)}</summary><div class="process-tool-list">${item.entries.map(entry => entry.kind === 'tool' ? toolRow(entry.call, openToolDetails[entry.call.id], turn.toolEvidence?.[entry.call.id]) : `<div class="process-progress">${escape(entry.text)}</div>`).join('')}</div></details>`;
   }).join('');
 }

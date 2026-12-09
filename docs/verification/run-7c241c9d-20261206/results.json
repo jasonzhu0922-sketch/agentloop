@@ -1,0 +1,22 @@
+{
+  "status": "diagnosis_only_no_kernel_fix",
+  "causalProbe": { "command": "node --test docs/verification/run-7c241c9d-20261206/causal-probe.mts", "passed": 6, "failed": 0 },
+  "existingTests": {
+    "passed": [
+      "HumanLoopRepository persists a typed request and accepts exactly one schema-valid response",
+      "an executor ID fails explicitly and offers only current-step Skill identities for correction",
+      "request_human_loop exposes its typed response and resume contracts to the model"
+    ],
+    "failed": [{
+      "name": "accepted selection, form and confirmation survive resume, independent assessment and replacement repair steps",
+      "file": "packages/agentloop/tests/human-loop.test.ts:368",
+      "reason": "assessments: expected 2, actual 0",
+      "baselineAttribution": "not performed; no kernel implementation or existing test was edited in this study"
+    }]
+  },
+  "kernelModified": false,
+  "runDataModified": false,
+  "servicesRestarted": false,
+  "newProviderRequests": false,
+  "downstreamBusinessValidation": false
+}

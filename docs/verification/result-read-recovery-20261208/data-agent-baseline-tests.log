@@ -1,0 +1,185 @@
+✔ installed JSON reader preserves profile, root, escaped keys and raw scalar values (21.230042ms)
+✔ copy nextRead unchanged: source continuation is version pinned and Result offsets are local (14.128916ms)
+✔ JSON selectors reject old units and oversized batches; children retain exact large definitions (7.114917ms)
+✔ generated receipt calls execute without command path aliases and retain every batch (74.555ms)
+✔ generated long-string route reads exact original file through pinned character continuation (153.458792ms)
+✖ fixed and optional planners share scoped host context; only optional planning calls the model (9.310375ms)
+✔ tool policy rejects absent, advisory, foreign-owner and stale bindings before launching a query (32.001583ms)
+✖ two technical replacements and repository reloads preserve application criteria, owner context and Result identity (2.436292ms)
+✖ source-grounded analysis compiles and persists acquisition before delivery with scoped host authority (0.962833ms)
+✔ real DataAgent analysis acquires once and delivers from prerequisite evidence (857.158625ms)
+✔ declared SQL producer preserves observations through named Skill, Python, Results and event rebuild (1958.669375ms)
+✔ query producer next_read consumes immutable rows through the installed reader without acquiring data again (142.497375ms)
+✔ trusted prior Result is required without forcing a fresh database receipt (16.164041ms)
+✔ canonical prior_artifact with a bound Result reuses the same formal input (2.989833ms)
+✖ fresh or unbound inputs retain strict sources: {"inputMode":"prior_artifact"} (0.45675ms)
+✖ fresh or unbound inputs retain strict sources: {"inputMode":"prior_artifact","evidenceStrategy":"refresh_sources"} (0.439917ms)
+✖ fresh or unbound inputs retain strict sources: {"inputMode":"none"} (0.525041ms)
+✖ fresh or unbound inputs retain strict sources: {} (0.345917ms)
+✖ fresh or unbound inputs retain strict sources: {"evidenceDemand":"source_grounded"} (0.168875ms)
+✖ fresh or unbound inputs retain strict sources: {"evidenceStrategy":"refresh_sources"} (0.149666ms)
+✖ fresh or unbound inputs retain strict sources: {"evidenceStrategy":"source_grounded"} (0.171833ms)
+✔ optional plan adapter preserves source contracts and unrelated or accepted steps (0.366083ms)
+✔ legacy layout migrates once from the default model, global choice wins, and model fields are removed with backup (22.462583ms)
+Data Agent HTTP failure: 前缀缓存布局无效
+✔ HTTP runtime settings drive every model in real Runs and survive reopening (1340.538083ms)
+ℹ tests 24
+ℹ suites 0
+ℹ pass 14
+ℹ fail 10
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2432.515083
+
+✖ failing tests:
+
+test at tests/planning-recovery-adaptation.test.ts:37:1
+✖ fixed and optional planners share scoped host context; only optional planning calls the model (9.310375ms)
+  Error [AppError]: a mandatory receipt with an available producer; current kinds: ["artifact_path","artifact_non_empty","explicit_caveats"]. Requested format and content remain canonical target properties
+      at compilePlanDraft (file:///Users/zhujun/coding/data-agent/node_modules/@zhujun/agentloop/dist/planning/planner.js:2506:19)
+      at Object.plan (file:///Users/zhujun/coding/data-agent/src/fixed-planner.ts:135:24)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/data-agent/tests/planning-recovery-adaptation.test.ts:54:17)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    code: 'PLANNING_ERROR',
+    status: 422,
+    details: { planDiagnostics: [ [Object] ], initialPlanningCompiler: 'planDraft/v1' },
+    draft: { schema: 'agentloop.planDraft/v1', leaves: [ [Object] ] },
+    executionContexts: [ { schema: 'agentloop.hostExecutionContext/v1', namespace: 'data-agent', key: 'scenario-binding', revision: 'edc98d3e9625ab8bd5155d1fd677a5d2327df578d28b15a0219f4c923cddcac2', kind: 'execution_constraint', targetIds: [Array], content: [Object] }, { schema: 'agentloop.hostExecutionContext/v1', namespace: 'data-agent.query-memory', key: 'query-examples', revision: 'c0078cccb3c57a42617c092dfbc9da0d26c7ea080dd7b68bec942db391c9f5d6', kind: 'advisory_reference', targetIds: [Array], content: [Object] } ]
+  }
+
+test at tests/planning-recovery-adaptation.test.ts:104:1
+✖ two technical replacements and repository reloads preserve application criteria, owner context and Result identity (2.436292ms)
+  Error [AppError]: a mandatory receipt with an available producer; current kinds: ["artifact_path","artifact_non_empty","explicit_caveats"]. Requested format and content remain canonical target properties
+      at compilePlanDraft (file:///Users/zhujun/coding/data-agent/node_modules/@zhujun/agentloop/dist/planning/planner.js:2506:19)
+      at Object.plan (file:///Users/zhujun/coding/data-agent/src/fixed-planner.ts:135:24)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/data-agent/tests/planning-recovery-adaptation.test.ts:106:20)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    code: 'PLANNING_ERROR',
+    status: 422,
+    details: { planDiagnostics: [ [Object] ], initialPlanningCompiler: 'planDraft/v1' },
+    draft: { schema: 'agentloop.planDraft/v1', leaves: [ [Object] ] },
+    executionContexts: [ { schema: 'agentloop.hostExecutionContext/v1', namespace: 'data-agent', key: 'scenario-binding', revision: 'edc98d3e9625ab8bd5155d1fd677a5d2327df578d28b15a0219f4c923cddcac2', kind: 'execution_constraint', targetIds: [Array], content: [Object] }, { schema: 'agentloop.hostExecutionContext/v1', namespace: 'data-agent.query-memory', key: 'query-examples', revision: 'c0078cccb3c57a42617c092dfbc9da0d26c7ea080dd7b68bec942db391c9f5d6', kind: 'advisory_reference', targetIds: [Array], content: [Object] } ]
+  }
+
+test at tests/planning-recovery-adaptation.test.ts:145:1
+✖ source-grounded analysis compiles and persists acquisition before delivery with scoped host authority (0.962833ms)
+  Error [AppError]: a mandatory receipt with an available producer; current kinds: ["artifact_path","artifact_non_empty","explicit_caveats"]. Requested format and content remain canonical target properties
+      at compilePlanDraft (file:///Users/zhujun/coding/data-agent/node_modules/@zhujun/agentloop/dist/planning/planner.js:2506:19)
+      at Object.plan (file:///Users/zhujun/coding/data-agent/src/fixed-planner.ts:135:24)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/data-agent/tests/planning-recovery-adaptation.test.ts:157:20)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    code: 'PLANNING_ERROR',
+    status: 422,
+    details: { planDiagnostics: [ [Object] ], initialPlanningCompiler: 'planDraft/v1' },
+    draft: { schema: 'agentloop.planDraft/v1', leaves: [ [Object], [Object] ] },
+    executionContexts: [ { schema: 'agentloop.hostExecutionContext/v1', namespace: 'data-agent', key: 'scenario-binding', revision: 'edc98d3e9625ab8bd5155d1fd677a5d2327df578d28b15a0219f4c923cddcac2', kind: 'execution_constraint', targetIds: [Array], content: [Object] }, { schema: 'agentloop.hostExecutionContext/v1', namespace: 'data-agent.query-memory', key: 'query-examples', revision: 'c0078cccb3c57a42617c092dfbc9da0d26c7ea080dd7b68bec942db391c9f5d6', kind: 'advisory_reference', targetIds: [Array], content: [Object] } ]
+  }
+
+test at tests/result-reuse.test.ts:36:1
+✖ fresh or unbound inputs retain strict sources: {"inputMode":"prior_artifact"} (0.45675ms)
+  Error [AppError]: a mandatory receipt with an available producer; current kinds: ["explicit_caveats"]. Requested format and content remain canonical target properties
+      at compilePlanDraft (file:///Users/zhujun/coding/data-agent/node_modules/@zhujun/agentloop/dist/planning/planner.js:2506:19)
+      at Object.plan (file:///Users/zhujun/coding/data-agent/src/fixed-planner.ts:135:24)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/data-agent/tests/result-reuse.test.ts:37:39)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    code: 'PLANNING_ERROR',
+    status: 422,
+    details: { planDiagnostics: [ [Object] ], initialPlanningCompiler: 'planDraft/v1' },
+    draft: { schema: 'agentloop.planDraft/v1', leaves: [ [Object] ] },
+    executionContexts: undefined
+  }
+
+test at tests/result-reuse.test.ts:36:1
+✖ fresh or unbound inputs retain strict sources: {"inputMode":"prior_artifact","evidenceStrategy":"refresh_sources"} (0.439917ms)
+  Error [AppError]: a mandatory receipt with an available producer; current kinds: ["explicit_caveats"]. Requested format and content remain canonical target properties
+      at compilePlanDraft (file:///Users/zhujun/coding/data-agent/node_modules/@zhujun/agentloop/dist/planning/planner.js:2506:19)
+      at Object.plan (file:///Users/zhujun/coding/data-agent/src/fixed-planner.ts:135:24)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/data-agent/tests/result-reuse.test.ts:37:39)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    code: 'PLANNING_ERROR',
+    status: 422,
+    details: { planDiagnostics: [ [Object] ], initialPlanningCompiler: 'planDraft/v1' },
+    draft: { schema: 'agentloop.planDraft/v1', leaves: [ [Object] ] },
+    executionContexts: undefined
+  }
+
+test at tests/result-reuse.test.ts:36:1
+✖ fresh or unbound inputs retain strict sources: {"inputMode":"none"} (0.525041ms)
+  Error [AppError]: a mandatory receipt with an available producer; current kinds: ["explicit_caveats"]. Requested format and content remain canonical target properties
+      at compilePlanDraft (file:///Users/zhujun/coding/data-agent/node_modules/@zhujun/agentloop/dist/planning/planner.js:2506:19)
+      at Object.plan (file:///Users/zhujun/coding/data-agent/src/fixed-planner.ts:135:24)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/data-agent/tests/result-reuse.test.ts:37:39)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    code: 'PLANNING_ERROR',
+    status: 422,
+    details: { planDiagnostics: [ [Object] ], initialPlanningCompiler: 'planDraft/v1' },
+    draft: { schema: 'agentloop.planDraft/v1', leaves: [ [Object] ] },
+    executionContexts: undefined
+  }
+
+test at tests/result-reuse.test.ts:36:1
+✖ fresh or unbound inputs retain strict sources: {} (0.345917ms)
+  Error [AppError]: a mandatory receipt with an available producer; current kinds: ["explicit_caveats"]. Requested format and content remain canonical target properties
+      at compilePlanDraft (file:///Users/zhujun/coding/data-agent/node_modules/@zhujun/agentloop/dist/planning/planner.js:2506:19)
+      at Object.plan (file:///Users/zhujun/coding/data-agent/src/fixed-planner.ts:135:24)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/data-agent/tests/result-reuse.test.ts:37:39)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    code: 'PLANNING_ERROR',
+    status: 422,
+    details: { planDiagnostics: [ [Object] ], initialPlanningCompiler: 'planDraft/v1' },
+    draft: { schema: 'agentloop.planDraft/v1', leaves: [ [Object] ] },
+    executionContexts: undefined
+  }
+
+test at tests/result-reuse.test.ts:36:1
+✖ fresh or unbound inputs retain strict sources: {"evidenceDemand":"source_grounded"} (0.168875ms)
+  Error [AppError]: a mandatory receipt with an available producer; current kinds: ["explicit_caveats"]. Requested format and content remain canonical target properties
+      at compilePlanDraft (file:///Users/zhujun/coding/data-agent/node_modules/@zhujun/agentloop/dist/planning/planner.js:2506:19)
+      at Object.plan (file:///Users/zhujun/coding/data-agent/src/fixed-planner.ts:135:24)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/data-agent/tests/result-reuse.test.ts:37:39)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    code: 'PLANNING_ERROR',
+    status: 422,
+    details: { planDiagnostics: [ [Object] ], initialPlanningCompiler: 'planDraft/v1' },
+    draft: { schema: 'agentloop.planDraft/v1', leaves: [ [Object] ] },
+    executionContexts: undefined
+  }
+
+test at tests/result-reuse.test.ts:36:1
+✖ fresh or unbound inputs retain strict sources: {"evidenceStrategy":"refresh_sources"} (0.149666ms)
+  Error [AppError]: a mandatory receipt with an available producer; current kinds: ["explicit_caveats"]. Requested format and content remain canonical target properties
+      at compilePlanDraft (file:///Users/zhujun/coding/data-agent/node_modules/@zhujun/agentloop/dist/planning/planner.js:2506:19)
+      at Object.plan (file:///Users/zhujun/coding/data-agent/src/fixed-planner.ts:135:24)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/data-agent/tests/result-reuse.test.ts:37:39)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    code: 'PLANNING_ERROR',
+    status: 422,
+    details: { planDiagnostics: [ [Object] ], initialPlanningCompiler: 'planDraft/v1' },
+    draft: { schema: 'agentloop.planDraft/v1', leaves: [ [Object] ] },
+    executionContexts: undefined
+  }
+
+test at tests/result-reuse.test.ts:36:1
+✖ fresh or unbound inputs retain strict sources: {"evidenceStrategy":"source_grounded"} (0.171833ms)
+  Error [AppError]: a mandatory receipt with an available producer; current kinds: ["explicit_caveats"]. Requested format and content remain canonical target properties
+      at compilePlanDraft (file:///Users/zhujun/coding/data-agent/node_modules/@zhujun/agentloop/dist/planning/planner.js:2506:19)
+      at Object.plan (file:///Users/zhujun/coding/data-agent/src/fixed-planner.ts:135:24)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/data-agent/tests/result-reuse.test.ts:37:39)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    code: 'PLANNING_ERROR',
+    status: 422,
+    details: { planDiagnostics: [ [Object] ], initialPlanningCompiler: 'planDraft/v1' },
+    draft: { schema: 'agentloop.planDraft/v1', leaves: [ [Object] ] },
+    executionContexts: undefined
+  }

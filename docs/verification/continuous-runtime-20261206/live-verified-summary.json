@@ -1,0 +1,70 @@
+[
+  {
+    "sample": "read-success-1",
+    "mode": "selective",
+    "runId": "7fa6f156-84ca-4a98-8493-043334c0b178",
+    "status": "completed",
+    "output": "observations.json 中 /records/1/reading 的值为 **271828**。",
+    "elapsedMs": 4567,
+    "modelRequests": 3,
+    "inputTokens": 55922,
+    "outputTokens": 554,
+    "readCalls": 1,
+    "failures": [],
+    "correct": true
+  },
+  {
+    "sample": "read-success-1",
+    "mode": "oversized",
+    "runId": "cd5007c7-5e08-4f05-a2ad-531b15638ff1",
+    "status": "completed",
+    "output": "已从 `observations.json` 用精确指针读取完毕（先按 `/records` itemCount=2 取页，再用 continuation 与精确指针补全被省略的值）：\n\n- **instrument-A**：`/records/0/id` = `instrument-A`，通道读数为 `/records/0/details/channel~134~`（即 `channel/34~`，`~1` 转义 `/`），其 `reading` = **314159**\n- **instrument-B**：`/records/1/id` = `instrument-B`，`/records/1/reading` = **271828**\n\n`description` 字段按要求忽略。",
+    "elapsedMs": 9074,
+    "modelRequests": 5,
+    "inputTokens": 117333,
+    "outputTokens": 1305,
+    "readCalls": 3,
+    "failures": [],
+    "correct": true
+  },
+  {
+    "sample": "read-success-2",
+    "mode": "selective",
+    "runId": "fedffd53-cf53-4078-8e9d-0ae8877f0b1b",
+    "status": "completed",
+    "output": "/records/1/reading 的值是 **271828**。",
+    "elapsedMs": 4979,
+    "modelRequests": 3,
+    "inputTokens": 55947,
+    "outputTokens": 550,
+    "readCalls": 1,
+    "failures": [],
+    "correct": true
+  },
+  {
+    "sample": "read-success-2",
+    "mode": "oversized",
+    "runId": "137ab8ab-ed38-41f0-bfb6-52e709cf4535",
+    "status": "completed",
+    "output": "我按你的要求，先对 `/records` 做 itemCount=2 的选择读取；返回的分页只覆盖第 1 条记录，于是我用返回的 continuation 指针补齐了缺失值。\n\n由于 `/records` 仅返回 1 of 2 项，我通过 `/records/0` 与 `/records/1` 的精确指针读取：\n\n- **instrument-A**：`/records/0/details/channel~134~/reading` = **314159**\n- **instrument-B**：`/records/1/reading` = **271828**\n\n注：`channel/34~` 里的 `~` 在 JSON Pointer 中需转义为 `~0`，实际正确指针是 `/records/0/details/channel~134~/reading`（此前误写的 `/records/0/details/channel~134~1` 返回 not found）。`/records/1/details` 下没有 `reading` 字段，instrument-B 的读数直接位于记录顶层的 `reading`。",
+    "elapsedMs": 12512,
+    "modelRequests": 6,
+    "inputTokens": 154272,
+    "outputTokens": 1592,
+    "readCalls": 4,
+    "failures": [],
+    "correct": true
+  },
+  {
+    "sample": "correction-success",
+    "mode": "temporal-correction",
+    "fixtureBoundary": "One invalid initial resolver submission is synthetic; all correction and execution requests use the real model.",
+    "runId": "e8aff7f0-d904-4a13-b8a6-753414fb0a72",
+    "status": "completed",
+    "output": "所报数值为 **value=42**（instrument=A；source=S）。\n\n完整观测：**instrument=A; source=S; value=42**\n\n“Last month”按日历区间解释：依据运行时钟（时区 Asia/Shanghai，当天为 2026-12-06）向前推一个自然月，即 **2026 年 11 月 1 日 00:00（含）至 2026 年 12 月 1 日 00:00（不含）**，共 30 个完整日历日。上述观测为直接给出的合成观测，未做文件读取或外部采集，也不代表该区间内的实际测量覆盖。",
+    "elapsedMs": 2865,
+    "corrections": 1,
+    "hil": 0,
+    "correct": true
+  }
+]

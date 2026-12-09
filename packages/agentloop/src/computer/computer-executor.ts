@@ -1,3 +1,5 @@
+import { markActionFailedBeforeEffect } from "../runtime/action-effect.ts";
+import { invocationDenied } from "../tools/tool-invocation-diagnostic.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { sandboxCommand, type CommandSandboxPolicy } from "./command-sandbox.ts";
@@ -292,6 +294,9 @@ interface SearchPathProjection {
 export interface CommandRootMount {
   readonly id: string;
   readonly path: string;
+  readonly executionAccess?: "references-only";
+  readonly skillId?: string;
+  readonly packageHash?: string;
 }
 
 export interface HostCommandRequest {
@@ -302,6 +307,8 @@ export interface HostCommandRequest {
   readonly environment: Readonly<Record<string, string>>;
   readonly timeoutMs: number;
   readonly signal?: AbortSignal;
+  /** Trusted Runtime restriction; supporting transports must enforce it for descendants too. */
+  readonly deniedReadRoots?: readonly string[];
 }
 export interface HostCommandResult {
   readonly stdout: string;
@@ -311,7 +318,10 @@ export interface HostCommandResult {
   readonly timedOut?: boolean;
 }
 /** Undefined selects native spawn. Accepted requests must honor cancellation/deadline and must never be replayed. */
-export type HostCommandRunner = (request: HostCommandRequest) => Promise<HostCommandResult> | undefined;
+export type HostCommandRunner = ((request: HostCommandRequest) => Promise<HostCommandResult> | undefined) & {
+  /** Explicit host attestation. Old transports remain supported without protected sibling roots. */
+  readonly supportsInvocationIsolation?: true;
+};
 
 export interface ComputerExecutorOptions {
   readonly commandSandbox?: CommandSandboxPolicy;
@@ -383,7 +393,7 @@ export class ComputerExecutor {
       if (!statSync(canonical).isDirectory()) {
         throw new TypeError(`Command root ${root.id} must identify a directory`);
       }
-      return { id: root.id, path: canonical };
+      return { ...root, id: root.id, path: canonical };
     }));
     if (options.fileRevisionScope !== undefined && (options.fileRevisionScope.length === 0 || options.fileRevisionScope.length > 4_000)) {
       throw new TypeError("File revision scope must be a non-empty string of at most 4000 characters");
@@ -1588,6 +1598,8 @@ export class ComputerExecutor {
     outputBindings?: readonly { readonly targetId: string; readonly path: string }[];
     workflowEvidenceBinding?: SkillWorkflowEvidenceBinding;
     signal?: AbortSignal;
+    /** Trusted executor callback; never a model argument. */
+    beforeLaunch?: () => Promise<void>;
   }): Promise<{
     exitCode: number | null;
     signal: string | null;
@@ -1644,6 +1656,7 @@ export class ComputerExecutor {
       throw badRequest(commandMismatch);
     }
     const cwdResolution = await this.resolveCommandCwd(input.cwd);
+    await this.assertCommandInvocationRoots(args, cwdResolution);
     await this.assertCommandArgumentsDoNotEscape(args, cwdResolution);
     const cwd = cwdResolution.path;
     if (!(await fs.stat(cwd)).isDirectory()) throw badRequest("cwd must be a directory");
@@ -1674,6 +1687,8 @@ export class ComputerExecutor {
     outputBindings?: readonly { readonly targetId: string; readonly path: string }[];
     workflowEvidenceBinding?: SkillWorkflowEvidenceBinding;
     signal?: AbortSignal;
+    /** Trusted executor callback; never a model argument. */
+    beforeLaunch?: () => Promise<void>;
   }): Promise<{
     exitCode: number | null;
     signal: string | null;
@@ -1708,12 +1723,23 @@ export class ComputerExecutor {
     const computationInputs = await this.captureCommandInputs(input.computationInputs ?? []);
     const workflowEvidenceInputs = await this.captureCommandInputs(input.workflowEvidenceInputs ?? []);
     const cwd = cwdResolution.path;
-    const launch = this.commandSandbox === undefined ? undefined : await sandboxCommand({
+    const deniedReadRoots = this.commandRoots.filter(root => root.executionAccess === "references-only").map(root => root.path);
+    if (deniedReadRoots.length && this.commandRunner && this.commandRunner.supportsInvocationIsolation !== true && this.commandSandbox === undefined) {
+      // The host transport may own credential isolation or effect controls.
+      // An automatic local spawn must never bypass it to enforce a new policy.
+      throw invocationDenied("The configured Host command transport cannot enforce this package invocation boundary. Use a named action or configure a compatible isolated command transport.", {
+        code: "host_command_isolation_required", phase: "preflight", toolName: "computer_run_command", operationToolName: "computer_run_command",
+      });
+    }
+    // Interpreters can import or spawn a protected script indirectly. Enforce
+    // this in the inherited OS sandbox without inspecting generated code.
+    const sandboxPolicy = this.commandSandbox ?? (deniedReadRoots.length && !this.commandRunner ? { mode: "required" as const } : undefined);
+    const launch = sandboxPolicy === undefined ? undefined : await sandboxCommand({
       command: this.executableAliases.get(input.command) ?? input.command, args,
       workspaceRoot: this.workspaceRoot,
       readOnlyRoots: [...this.readOnlyRoots, ...this.commandRoots.map(root => root.path)],
-      policy: this.commandSandbox,
-    });
+      policy: sandboxPolicy, deniedReadRoots,
+    }).catch(error => { throw markActionFailedBeforeEffect(error); });
     const beforeFiles = await this.snapshotWorkspaceFiles();
     const complete = async ({ stdout, stderr, exitCode, signal, timedOut = false }: HostCommandResult & { timedOut?: boolean }) => {
       const cancelled = input.signal?.aborted === true;
@@ -1797,16 +1823,21 @@ export class ComputerExecutor {
     };
     // A host transport cannot bypass an explicitly configured OS sandbox.
     // Preflight, snapshots and evidence normalization remain executor-owned.
+    await input.beforeLaunch?.();
     assertCommandNotAborted(input.signal);
-    const hosted = this.commandSandbox === undefined ? this.commandRunner?.({
+    const hosted = launch === undefined ? this.commandRunner?.({
       command: input.command, executable: this.executableAliases.get(input.command) ?? input.command,
       args, cwd, environment: Object.fromEntries(Object.entries(buildCommandEnvironment({
         ...commandRootEnvironment(this.commandRoots), ...this.commandEnvironment,
         AGENTLOOP_WORKSPACE_ROOT: this.workspaceRoot,
         ...(this.fileRevisionScope === undefined ? {} : { AGENTLOOP_RUN_ID: this.fileRevisionScope }),
       })).filter((entry): entry is [string, string] => typeof entry[1] === "string")), timeoutMs: input.timeoutMs, signal: input.signal,
+      ...(deniedReadRoots.length ? { deniedReadRoots: Object.freeze([...deniedReadRoots]) } : {}),
     }) : undefined;
     if (hosted !== undefined) return complete(await hosted);
+    if (deniedReadRoots.length && launch === undefined) throw invocationDenied("The Host transport did not accept this isolated command; execution was not started.", {
+      code: "host_command_isolation_required", phase: "preflight", toolName: "computer_run_command", operationToolName: "computer_run_command",
+    });
     return new Promise((resolvePromise, rejectPromise) => {
       const stdoutChunks: Buffer[] = [];
       const stderrChunks: Buffer[] = [];
@@ -2298,6 +2329,11 @@ export class ComputerExecutor {
   }
 
   private async resolveCommandCwd(path: string): Promise<CommandRootResolution> {
+    // Use the same Run-bound alias as command arguments. Resolve through the
+    // ordinary workspace path checks; no extra command root is authorized.
+    if (path === WORKSPACE_ARGUMENT_ALIAS || path.startsWith(`${WORKSPACE_ARGUMENT_ALIAS}/`)) {
+      return { path: await this.resolveExisting(path === WORKSPACE_ARGUMENT_ALIAS ? "." : path.slice(WORKSPACE_ARGUMENT_ALIAS.length + 1)), authorizationRoot: this.workspaceRoot };
+    }
     const mounted = await this.resolveCommandRootPath(path);
     if (mounted !== undefined) return mounted;
     return { path: await this.resolveExisting(path), authorizationRoot: this.workspaceRoot };
@@ -2340,6 +2376,26 @@ export class ComputerExecutor {
       return { path: canonical, authorizationRoot: root.path, readOnlyRoot: root };
     }
     return undefined;
+  }
+
+  private async assertCommandInvocationRoots(args: readonly string[], cwd: CommandRootResolution): Promise<void> {
+    const protectedRoots = this.commandRoots.filter(root => root.executionAccess === "references-only");
+    if (!protectedRoots.length) return;
+    const reject = (root: CommandRootMount): never => {
+      throw invocationDenied("This package permits execution only through its currently authorized named actions. Keep the task and existing inputs; select an action's native schema.", {
+        code: "direct_invocation_not_allowed", phase: "preflight", toolName: "computer_run_command", operationToolName: "computer_run_command",
+        binding: { state: "active", skillId: root.skillId, packageHash: root.packageHash },
+      });
+    };
+    for (const root of protectedRoots) if (isInsideRoot(cwd.path, root.path)) reject(root);
+    for (const argument of args) {
+      const candidates = [argument, ...absolutePathCandidates(argument), ...relativePathEscapeCandidates(argument)];
+      for (const candidate of candidates) {
+        const normalized = resolve(cwd.path, candidate);
+        const canonical = await fs.realpath(normalized).catch(() => normalized);
+        for (const root of protectedRoots) if (isInsideRoot(normalized, root.path) || isInsideRoot(canonical, root.path)) reject(root);
+      }
+    }
   }
 
   private async assertCommandArgumentsDoNotEscape(
@@ -2890,7 +2946,7 @@ async function summarizeFileChanges(
 }
 
 function commandRootEnvironment(roots: readonly CommandRootMount[]): Record<string, string> {
-  return Object.fromEntries(roots
+  return Object.fromEntries(roots.filter(root => root.executionAccess !== "references-only")
     .filter((root) => root.id.startsWith("@skills/"))
     .map((root) => [commandRootEnvironmentName(root.id), root.path]));
 }
@@ -2918,7 +2974,9 @@ function absolutePathCandidates(value: string): string[] {
   // embedded paths only for arguments that are not themselves absolute paths.
   if (isAbsolute(value)) return [value];
   const candidates: string[] = [];
-  const pattern = /(?:^|[\s"'=([<{,])((?:\/[^\s"'`<>|;&),\]}]+)+)/gu;
+  // '<' introduces markup, not a filesystem argument (e.g. </h1>).
+  // Quoted paths inside source remain checked, including '/etc/passwd'.
+  const pattern = /(?:^|[\s"'=([{,])((?:\/[^\s"'`<>|;&),\]}]+)+)/gu;
   for (const match of value.matchAll(pattern)) {
     const candidate = match[1]?.replace(/[.:]+$/u, "");
     if (candidate === undefined || candidate === "/" || candidate.startsWith("//")) continue;

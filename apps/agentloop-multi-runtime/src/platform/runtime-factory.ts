@@ -1,4 +1,8 @@
 import { mkdir } from "node:fs/promises";
+import { realpathSync } from "node:fs";
+import { relative, resolve, isAbsolute } from "node:path";
+import { bundledSkillDirectories } from "@zhujun/agentloop-skills";
+import type { AgentCapabilityCatalog, AgentCapabilityEntry } from "../shared/agent-capability-contracts.ts";
 import { ModelPlanner, RunService, SkillService, FileRuntimeArchiveStore, RuntimeHistoryView, RuntimeRecordMaintenance, createRuntimeHistory, type SqlConnection, type RuntimePersistence, type RuntimeHistoryConfig } from "@zhujun/agentloop";
 import { HostDispatchStore } from "../runtime-host/persistence/host-dispatch-store.ts";
 import { AgentLoopRuntimeRunPort } from "../runtime-host/infrastructure/agentloop-runtime-run-port.ts";
@@ -19,6 +23,7 @@ export async function createAgentRuntime(input: {
   maxConcurrentRuns: number; attachmentToken: string; attachmentBaseUrl?: string;
   historyConfig?: RuntimeHistoryConfig; module?: AgentModule; deployment?: AgentDeployment; release?: AgentRelease;
   moduleConfig?: Readonly<Record<string, unknown>>;
+  modelKeys?(): readonly string[];
   moduleAccess?(subject: RuntimeDispatchEnvelope["subject"]): Promise<{ skillNames: readonly string[] }>;
   authorize?(envelope: RuntimeDispatchEnvelope): Promise<void>;
   resourceImporter?(runs: RunService): ResourceImporter;
@@ -49,8 +54,8 @@ export async function createAgentRuntime(input: {
     workspaceRoot: input.workspaceRoot, executionRuntimeId: input.runtimeId, artifactArchiveStore: archive,
     ...(input.deployment ? { ownerScopedWorkspace: true, computerCommandSandbox: domainOptions.computerCommandSandbox ?? { mode: "required" as const },
       plannerFactory: model => {
-        const planner = originalPlanner?.(model) ?? new ModelPlanner(model);
         return { plan: async (task, signal, emit) => {
+          const planner = originalPlanner?.(model) ?? new ModelPlanner(model, { draftProtocol: task.canonicalState.executionProtocol?.planningDraft ?? "v1" });
           const row = (await input.state.records.find("runs", { id: task.runId }))[0];
           if (!row) throw new PlatformError("run_identity_unavailable", 403);
           // Resolve live policy before planning, rather than reusing a startup catalog snapshot.
@@ -77,10 +82,31 @@ export async function createAgentRuntime(input: {
     artifactContent: async artifact => { const row = (await input.state.records.find("runs", { id: artifact.runId }))[0]; if (!row) throw new Error("Run unavailable"); return (await runs.readProcessArtifact(row.owner_user_id, artifact.runId, artifact.id)).content; },
   });
   await contributions.startup?.({ skills, runs });
+  const canonical = (path: string) => { try { return realpathSync(path); } catch { return resolve(path); } };
+  const roots = (options: SkillOptions = {}) => [...(options.skillDirectories ?? []), ...(options.skillDirectory ? [options.skillDirectory] : []),
+    ...(options.skillPackageRoots ?? []), ...(options.skillPackageDeclarations ?? []).map(item => item.packageRoot)].map(canonical);
+  const agentRoots = roots(contributions.skillOptions), kernelRoots = bundledSkillDirectories().map(canonical);
+  const inside = (path: string, candidates: string[]) => candidates.some(root => { const part = relative(root, canonical(path)); return !isAbsolute(part) && part !== ".." && !part.startsWith("../"); });
+  const agentTools = new Set((domainOptions.tools ?? []).map(tool => tool.name));
+  const hostTools = new Set((input.runOptions.tools ?? []).map(tool => tool.name));
+  const integrationTools = new Set((input.platformTools ?? []).map(tool => tool.name));
+  const capabilityCatalog = async (): Promise<AgentCapabilityCatalog> => {
+    const discovered = skills.discovered();
+    const skillOrigin = (sourceDirectory: string): AgentCapabilityEntry["origin"] => inside(sourceDirectory, agentRoots) ? "agent" : inside(sourceDirectory, kernelRoots) ? "kernel" : "host";
+    return {
+      observedAt: Date.now(),
+      skills: discovered.map(({ name, description, sourceDirectory }) => ({ name, description, origin: skillOrigin(sourceDirectory) })),
+      tools: [...runs.configuredToolCatalog().map((tool): AgentCapabilityEntry => ({ ...tool,
+        origin: integrationTools.has(tool.name) ? "integration" : agentTools.has(tool.name) ? "agent" : hostTools.has(tool.name) ? "host" : "kernel" })),
+        ...(await skills.discoveredActions()).map((action): AgentCapabilityEntry => ({ name: `${action.skillName}/${action.executorId}/${action.actionId}`,
+          skillName: action.skillName, description: action.description, availability: "skill",
+          origin: skillOrigin(discovered.find(skill => skill.name === action.skillName)!.sourceDirectory) }))],
+    };
+  };
   await runs.reconcileInterruptedRuns(await ledger.ownedRunIds());
   const host = new RuntimeHostService(new AgentLoopRuntimeRunPort(runs, historyView), input.resourceImporter?.(runs) ?? new HttpResourceImporter(runs, input.attachmentToken, input.attachmentBaseUrl),
     { maxConcurrentRuns: input.maxConcurrentRuns, activeRunCount: () => ledger.activeRunCount() }, ledger,
-    input.deployment ? { deployment: input.deployment, modelKeys: input.deployment.modelKeys, allowCommands: contributions.authorizeTool !== undefined, authorize: input.authorize! } : undefined);
+    input.deployment ? { deployment: input.deployment, modelKeys: input.modelKeys ?? (() => input.deployment!.modelKeys), allowCommands: contributions.authorizeTool !== undefined, authorize: input.authorize! } : undefined);
   history.worker?.start(); maintenance.start();
   const canRetire = async (): Promise<boolean> => {
     for (const id of await ledger.ownedRunIds()) {
@@ -91,7 +117,7 @@ export async function createAgentRuntime(input: {
     }
     return true;
   };
-  return { runs, skills, ledger, archive, history, historyView, maintenance, host, skillSync, canRetire,
+  return { runs, skills, ledger, archive, history, historyView, maintenance, host, skillSync, canRetire, capabilityCatalog,
     skillCatalog: agentSkillCatalog(skills.discovered()),
     /** Stop admissions first while retaining the original control endpoint until all recovery/HIL is settled. */
     drain: () => host.drain(),

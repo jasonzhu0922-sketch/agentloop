@@ -1,0 +1,92 @@
+{
+  "date": "2026-12-08",
+  "head": "272e610141fd58f7bd00b16df3d445e2ac3bc75b",
+  "scope": "Final workspace snapshots; pre-existing uncommitted changes are included in some files. This is not a task-only diff.",
+  "files": [
+    {
+      "path": "packages/agentloop/src/runtime/tool-output-protocol.ts",
+      "sha256": "b9485ad9ed829acf432fe18e3e85767c863d0f6036596886161b5524c6a5689e",
+      "bytes": 8239
+    },
+    {
+      "path": "packages/agentloop/src/runtime/tool-operation-outcome.ts",
+      "sha256": "93a5321cf1155217e1fcb9fb21e0a9731d7e95a55862318912948e8244b40241",
+      "bytes": 3957
+    },
+    {
+      "path": "packages/agentloop/src/runtime/contracts.ts",
+      "sha256": "dfdf8c80cf61cdef68ad8d08140bae842554b44b58b9f8df5d64c2462a934636",
+      "bytes": 22428
+    },
+    {
+      "path": "packages/agentloop/src/runtime/agent-loop.ts",
+      "sha256": "b15956203bbf6ade6f0b658f2b2f79dd29da6b5159f50b221e709615ac8296d1",
+      "bytes": 272379
+    },
+    {
+      "path": "packages/agentloop/src/runtime/context-assembler.ts",
+      "sha256": "6e02b2f8fb4d8dc684b1d772c2a9a22ee06a68baec0d315af343f633b0ea11fb",
+      "bytes": 164207
+    },
+    {
+      "path": "packages/agentloop/src/runtime/committed-decision-records.ts",
+      "sha256": "3a3493571dabcdead9acf2b66a122ad39fdeff994e30bd151b5dafa11168006c",
+      "bytes": 6525
+    },
+    {
+      "path": "packages/agentloop/src/runtime/current-evidence.ts",
+      "sha256": "19f0df9c2f546002df231c8c5ab075d2e397ba57e9a096b63d501fb2c3eb747a",
+      "bytes": 11213
+    },
+    {
+      "path": "packages/agentloop/src/runtime/recovery-transcript.ts",
+      "sha256": "525672629e785307458c36a51e603d3eb8eda09008d136469789a83a6eccd8e4",
+      "bytes": 30662
+    },
+    {
+      "path": "packages/agentloop/src/runtime/runtime-result.ts",
+      "sha256": "a8871cb04546712704ceefa3062064c7992b7b9ae33cb7f77d02c1c71baccaf5",
+      "bytes": 17566
+    },
+    {
+      "path": "packages/agentloop/src/tools/result-tool.ts",
+      "sha256": "01c5cb98f21fd43ed93405048e6fcf2c6fbcfd45958ac7000266293e28685d45",
+      "bytes": 28341
+    },
+    {
+      "path": "packages/agentloop/src/mcp/mcp-loader.ts",
+      "sha256": "2abd58772afb91341dced08d63d9678c720bb1826377fecebe66c15b6124d2fb",
+      "bytes": 40386
+    },
+    {
+      "path": "packages/agentloop/src/index.ts",
+      "sha256": "ba2a30e36b04c986a02af4e3cde33fb06fb75e9f99225e8987c73dbce7e78699",
+      "bytes": 23286
+    },
+    {
+      "path": "packages/agentloop/tests/tool-output-protocol.test.ts",
+      "sha256": "879df538f3a5047ce41b142195750dc3b7c763635a1333c06733c016a7ed4186",
+      "bytes": 17966
+    },
+    {
+      "path": "packages/agentloop/scripts/run-test-suite.mjs",
+      "sha256": "3801f2fc9d9cbd79d2128356848ffde8eff11a180df52ba94239b24b15c46935",
+      "bytes": 7116
+    },
+    {
+      "path": "packages/agentloop/README.md",
+      "sha256": "699f7dc14422bbc4b75f16a39c5d20ff53b3ebb52ab3996fa75e8ab0d9e8c819",
+      "bytes": 29899
+    },
+    {
+      "path": "docs/tool-output-protocol-design-20261208.md",
+      "sha256": "a4a72f5923c9a767c1ef2ee7b0918197ae8b30c1e0f122f32cc6f09b19a05753",
+      "bytes": 13031
+    },
+    {
+      "path": "docs/tool-output-protocol-results-20261208.md",
+      "sha256": "7759dbd2ddb567f0b81c9532aa97dea5d0c6076607f95708f50961cfa750e6a1",
+      "bytes": 7837
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+✔ v2 method choice is explicit; omission is a correctable decision, while v1 hosts remain readable (3.545917ms)
+✔ invalid parent correction retains latest candidate, revision and exact allowed member for the next turn (14.331875ms)
+✔ same-composition ensure keeps activation identity; legacy switches and unavailable bodies still require fresh instances (2.976ms)
+✔ repair checkpoint gives current committed version one validation turn without resetting progress or accepting the file (0.344875ms)
+✔ preflight no-effect receipt does not claim an artifact execution failed (0.063958ms)
+✔ replacement responsibility carries unbound intermediate mutations and checks, excluding sibling steps (0.620333ms)
+✔ candidate control and effects cannot execute in the same batch; candidate uses ordinary assessment (7.312ms)
+✔ HTML close tags are data while quoted absolute filesystem references remain denied (2.046792ms)
+✔ a failed check becomes historical after its observed input changes; new bytes remain unvalidated (1.266042ms)
+✔ new duplicate Skill load exchanges release only with exact current instructions and provider reasoning permission (1.114416ms)
+✔ a replacement continuation stream failure preserves the new Plan and pauses at the same safe boundary as ordinary execution (248.86325ms)
+✔ semantic revision feedback corrects strategy while retaining accepted input and criterion decisions (3.7995ms)
+✔ Run-pinned draft protocol survives a new ModelPlanner configuration and persistence projection (0.819625ms)
+✔ persisted canonical protocol cannot be changed or silently adopted by an existing Run (3.110042ms)
+✔ conversation method cannot stand in for an owned file-production method (0.2665ms)
+✔ recovery revision parse: preserves the goal, diagnoses candidates and commits consistently (85.737583ms)
+✔ recovery revision admission: preserves the goal, diagnoses candidates and commits consistently (35.769208ms)
+✔ recovery revision assessment: preserves the goal, diagnoses candidates and commits consistently (31.612625ms)
+✔ recovery revision assessment-format: preserves the goal, diagnoses candidates and commits consistently (33.247292ms)
+✔ recovery revision exhaustion: preserves the goal, diagnoses candidates and commits consistently (21.125291ms)
+✔ recovery revision commit: preserves the goal, diagnoses candidates and commits consistently (21.946791ms)
+✔ recovery revision stale: preserves the goal, diagnoses candidates and commits consistently (19.3385ms)
+✔ recovery revision cancel: preserves the goal, diagnoses candidates and commits consistently (17.13625ms)
+✔ candidate reservations are serialized and survive reopening the database (12.240917ms)
+✔ recovery feedback names criterion ownership and the canonical target allocation (0.1785ms)
+✔ a second failed repair corrects illegal parent and rewritten Step drafts before completing from the original Result (78.661042ms)
+✔ interrupted recovery exposes authorized unselected Skills and resumes after reopening; pending=false (52.403167ms)
+✔ interrupted recovery exposes authorized unselected Skills and resumes after reopening; pending=true (47.347583ms)
+✔ duplicate ids report all exact paths without mutating distinct work (7.260416ms)
+✔ duplicate Step ids corrected: bounded automatic correction preserves the original Result (101.402458ms)
+✔ duplicate Step ids exhausted: bounded automatic correction preserves the original Result (34.290084ms)
+✔ only structural rejections omit historical payloads; assessment keeps its evidence context (5.656042ms)
+✔ identity edits preserve distinct work and reject business-field edits; tamper=false (1.515125ms)
+✔ identity edits preserve distinct work and reject business-field edits; tamper=true (0.693125ms)
+ℹ tests 34
+ℹ suites 0
+ℹ pass 34
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 893.213792

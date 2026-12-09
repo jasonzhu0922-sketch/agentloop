@@ -1,0 +1,340 @@
+✔ authoring a helper does not declare a computation or discharge missing source facts (3.597167ms)
+✔ execution failure guard stops repeated command failures before a third side effect (28.735458ms)
+✖ strategy-change advice lets a repaired operation complete after four same-family failures (12.795542ms)
+✔ cancelling during failure repair stops model and Tool dispatch without a failure report (4.793208ms)
+✔ a successful unrelated command does not reset the Gap failure budget (6.870334ms)
+✔ source-only step still needs source evidence after writing a helper (5.889541ms)
+✔ repeated helper rewrites do not invent a computation execution obligation (0.200792ms)
+✔ a failed computation is executed after its repair instead of converging on the write receipt (5.299708ms)
+✔ chunked repair authoring retains the pending computation without spending the rewrite budget (8.694333ms)
+✔ repeated computation rewrites stop without consuming the entire execution budget (3.524ms)
+✔ plural delivery claim requires every bound instance to have matching acceptance (0.447084ms)
+✔ parallel tools settle into model source order while completion events stay truthful (22.945333ms)
+✖ ModelPlanner emits a strict Responses schema with every leaf property required (11.407584ms)
+✔ execution turns use the model-declared output budget (0.560917ms)
+✔ single leaf execution carries loop step handoff across model steps (1.39075ms)
+✔ model-authored task intent remains authoritative over lexical task classification (1.863542ms)
+✔ a resolved conversational document remains conversational despite report wording (2.181833ms)
+✔ evidence demand does not imply web research when the source channel is domain-bound (0.989833ms)
+✔ standard context enrichment activates tabular guidance from committed visible-file facts before the next model request (1.911292ms)
+✔ initial Runtime prompt augmentations reach the first model request (1.389167ms)
+✔ custom step execution strategy keeps deprioritized Run-authorized tools callable (2.484833ms)
+✔ batch source reads are observed as one tool action with many source receipts (2.14475ms)
+✔ tool calls from a length-truncated model response are never dispatched (1.489125ms)
+✔ the runtime, not model prose, enforces the step budget (1.724875ms)
+✔ the final budgeted turn retains tools and submits existing evidence for assessment (0.847666ms)
+✔ receipt readiness leaves complementary acquisition to the Agent before candidate submission (1.781208ms)
+✔ completion preparation retains the Run catalog and assesses after the exact observation (1.834792ms)
+✔ completion preparation executes an exposed Run-authorized call without reopening (2.168459ms)
+✔ completion-preparation metadata cannot authorize an effectful or result-publishing Tool (0.079ms)
+✔ Assessment rejection retains the full Run-authorized catalog for repair (2.933416ms)
+✔ the final budgeted turn can execute missing required evidence before convergence (1.87225ms)
+✔ accepted artifact receipts allow a final semantic completion candidate (2.654209ms)
+✔ repeating the same accepted artifact check after candidate rejection stops with a bounded reason (6.661417ms)
+✔ automatic artifact acceptance derives a Word profile from the final path instead of forwarding document semantics (1.917667ms)
+✔ post-commit explicit delivery selection registers the receipt before candidate acceptance (4.818542ms)
+✔ automatic artifact acceptance skips command stdout when the admitted target is PDF (2.413917ms)
+✔ automatic artifact acceptance visits every distinct path required by a target family (6.03425ms)
+✔ delivery candidates publish only the latest receipt matching the admitted artifact target (0.093459ms)
+✔ Runtime returns control for a concrete acceptance diagnostic so the model can repair (4.24125ms)
+✔ source-only evidence receipts do not replace a produce step delivery candidate (1.499375ms)
+✔ a caveat completion requirement does not fabricate limitations or evidence (0.415125ms)
+✔ conversation delivery does not turn a helper script into an artifact-acceptance loop (1.522ms)
+✖ structured tool candidates go directly to assessment without a final model rewrite (1.450042ms)
+✔ source-backed conversation delivery synthesizes a structured source candidate (0.931625ms)
+✔ rejected source rendering returns to model synthesis after a source read (recovered=false) (1.996333ms)
+✔ rejected source rendering returns to model synthesis after a source read (recovered=true) (0.99075ms)
+✔ structured source candidates wait for required artifact acceptance evidence (3.06825ms)
+✔ a declared Skill workflow fact must precede the accepted artifact that consumes it (6.6015ms)
+✔ structured stdout candidates from command-style tools go directly to assessment (0.742458ms)
+✔ conflicting structured tool observations require one synthesis turn instead of last-result delivery (1.2275ms)
+✔ declared appendable structured candidate partitions merge without a synthesis turn (1.015833ms)
+✖ oversized structured stdout candidates from command projections go directly to assessment (1.295208ms)
+✔ an empty completion candidate is repaired within the same budgeted step (1.630209ms)
+✔ two empty completion candidates compact context before one bounded delivery retry (4.422041ms)
+✔ empty completion fails explicitly when only protected user input remains (2.367917ms)
+✔ an empty candidate during artifact execution keeps the delivery tools available (2.765ms)
+✔ a length-truncated completion candidate receives bounded repair grace (4.741ms)
+✔ a length-truncated execution turn with tools receives a forward-action repair directive (4.27125ms)
+✔ a truncated unexecuted Tool call receives the same bounded-action repair instead of generic failure feedback (3.044333ms)
+✔ repeated output-truncated Tool calls stop instead of consuming the whole Run budget (1.736208ms)
+✔ modify-artifact writes overwrite a same-Run read target without another model turn (1.5205ms)
+✔ computer_search_text prepare rejection preserves structured argument diagnostics in tool.rejected (3.012541ms)
+✔ prepare-stage argument rejection receives a schema repair directive (2.198291ms)
+✔ missing command is rejected before execution and the corrected structured call runs once (3.157042ms)
+✖ repeated prepare-stage argument rejection produces a recoverable Step boundary (9.420666ms)
+✔ a rejected assessed candidate grants bounded tool repair grace (2.438625ms)
+✖ paraphrasing an evidence-dependent gap reaches Recovery without another assessment (1.034208ms)
+✔ rejected completion candidates are not projected as prior assistant answers during repair (0.669833ms)
+✔ rejected prose candidate cannot complete through deferredValidation (0.715083ms)
+✔ rejected tool candidate cannot complete through deferredValidation (0.82425ms)
+✔ rejected prose candidate cannot complete through evidenceBoundary (1.371666ms)
+✔ rejected tool candidate cannot complete through evidenceBoundary (0.815958ms)
+✔ rejected prose candidate cannot complete through allowRepairLimitCompletion (0.589333ms)
+✔ rejected tool candidate cannot complete through allowRepairLimitCompletion (0.666834ms)
+✔ candidate repair assessment limit does not turn a rejected completion into a caveated success by default (2.588375ms)
+✔ candidate repair assessment limit can be blocked for unmet prerequisite criteria (2.169041ms)
+✔ a mid-work model is granted convergence grace steps to reach real completion (1.656083ms)
+✔ distinct tool calls keep extending grace while the model makes progress (3.452625ms)
+✔ artifact grace records excessive read-only exploration as advice without vetoing tools (21.1425ms)
+✔ artifact progress policy advises after excessive read-only exploration before grace (7.887916ms)
+✔ artifact progress policy advises verification after artifact evidence without vetoing a read (1.598458ms)
+✔ artifact execution keeps multi-tool provider choice auto while Runtime evidence is missing (1.25975ms)
+✔ artifact progress policy treats generated build scripts as source until a deliverable exists (6.643417ms)
+✔ artifact progress policy treats mismatched typed intermediates as source until the requested artifact kind exists (7.081625ms)
+✔ artifact progress policy treats DOC and DOCX receipts as the same Word deliverable family (0.672208ms)
+✔ artifact progress policy keeps a converted mismatched format out of automatic acceptance (0.116208ms)
+✔ artifact progress policy treats requested source code as the deliverable instead of an intermediate (0.085458ms)
+✔ artifact progress policy never accepts a generator script for a requested audio deliverable (0.061125ms)
+✔ artifact progress policy does not bind a mismatched acceptance receipt to requested code (0.09575ms)
+✔ failed setup does not divert requested code from automatic acceptance (2.574417ms)
+✔ artifact progress policy treats a successful PPTX acceptance receipt as the presentation deliverable (0.11ms)
+✔ a later hashless artifact write invalidates an earlier acceptance receipt (0.178208ms)
+✔ agent loop rejects an HTML acceptance profile before it can self-validate a presentation target (1.407334ms)
+✔ agent loop permits Markdown verification for its structured target alongside an XLSX target (1.190625ms)
+✔ artifact progress policy allows diagnostic-driven intermediate source repair before rerender (5.80325ms)
+✔ artifact progress policy does not require a semantic source receipt after process artifacts exist (5.974917ms)
+✔ artifact progress policy allows a targeted rebase read after patch precondition failure (8.207375ms)
+✔ artifact diagnostics advise source repair without vetoing a targeted reread (5.568375ms)
+✔ artifact diagnostics retain a read-only grace turn as advice after a concrete diagnostic (2.756959ms)
+✔ tool evidence can queue an early convergence turn before the hard limit (0.999542ms)
+✔ next model turn receives explicit execution feedback for failures and file changes (1.345084ms)
+✔ repeated execution failures surface failure phases and a strategy switch directive (1.697209ms)
+✔ a looping model reaches the real hard limit when it repeats authorized tool calls (6.707292ms)
+✔ a converged turn that emits an unexecuted tool invocation gets one candidate repair before assessment (1.998084ms)
+✔ a converged Kimi-style text tool invocation gets one candidate repair before assessment (1.722041ms)
+✔ a no-tool candidate with embedded provider tool protocol is rejected before assessment (0.776708ms)
+✔ a no-tool candidate with embedded provider tool protocol is rejected before assessment (0.607708ms)
+✔ a no-tool candidate with internal Runtime evidence markup is repaired before assessment (0.555916ms)
+✔ a no-tool candidate that echoes server evidence is rejected before assessment (0.641625ms)
+✔ a no-tool candidate with provider reasoning or presentation markup is rejected before assessment (2.613917ms)
+✔ current-turn state echo is rewritten before an automatic approver can commit it (0.619917ms)
+✔ an invalid final convergence candidate receives bounded repair grace before the Run limit (1.422625ms)
+✔ convergence keeps tools available until every receipt-backed evidence obligation is satisfied (2.278833ms)
+✔ repeated internal evidence markup stops at the candidate repair boundary instead of consuming the Run (2.92675ms)
+✔ a reused rejected assessment stops instead of resubmitting the same candidate (1.09525ms)
+✔ per-tool search quota rejects excess searches and converges from the bounded evidence (1.237917ms)
+✔ streaming turns emit live deltas before the durable assistant checkpoint (1.406875ms)
+✔ streamed current-turn state is withheld while the raw candidate remains available for repair (0.982917ms)
+✔ assistant checkpoints persist provider reasoning continuation (0.32975ms)
+✔ tool_call_ready dispatches the tool before the full assistant checkpoint (1.050917ms)
+✔ a ready tool call survives an idle stream timeout under a per-Tool ceiling (0.916917ms)
+✔ model request failures are emitted before the run fails (0.72425ms)
+✔ progress policy advises after an intermediate artifact read without vetoing the authorized call (4.726417ms)
+✔ capability grants are immutable at runtime, not only in TypeScript (0.238708ms)
+✔ a bounded probe permits reassessment only when observations change: recovered=false (3.092958ms)
+✖ a bounded probe permits reassessment only when observations change: recovered=true (2.044917ms)
+✔ a changed-condition prerequisite hands off to the existing Recovery boundary immediately (0.816541ms)
+✔ an evidence-independent interpretation can be corrected without another source action (0.619917ms)
+✔ bundled research guidance is discoverable without binding a source or executor (233.380583ms)
+✔ a source-grounded Chinese investigation exposes research to the planner (48.268291ms)
+✖ news research and impact analysis exposes the research workflow alongside unrelated providers (4.017042ms)
+✔ structured data lookup retains its source provider without nominating general research (11.911667ms)
+✔ research for a presentation exposes both research and presentation workflow candidates (17.687459ms)
+✖ domain data analysis retains its workflow and database companion alongside general research (1.652542ms)
+✔ research and presentation can be bound to separate admitted plan steps (12.823041ms)
+✔ enterprise DCMM training request exposes research as an upstream stage and PPTX as the artifact stage (8.92025ms)
+✔ the full DCMM wording keeps PPTX as a presentation producer candidate after format normalization (13.897125ms)
+✔ research handoff requires structured decisions and does not ask for prose approval (30.217083ms)
+✔ Evidence strength, output format and available web tools do not select the source channel (3.962833ms)
+✔ Run resolves a structured preference before committing Local Memory (28.2705ms)
+✖ a response cannot pass assessment with a false Memory receipt when the commit was not saved (46.621458ms)
+✔ response assessment receives confirmed local Memory facts used by the reply (33.459167ms)
+✔ Memory settlement uses the committed Runtime result reference (0.098625ms)
+✔ explicit Skill selection survives support, QA, source and absent role metadata (2.580667ms)
+✔ source-grounded lookup does not nominate every no-artifact primary builder (3.695875ms)
+✔ planning Memory suggestions are applied before Skill selection but only for eligible catalog Skills (0.553708ms)
+✔ recovery plan projection retains canonical delivery target ownership (0.073583ms)
+✔ failed-boundary repair leaf preserves the original artifact and source contract (0.241792ms)
+✔ RunService makes Simplified Chinese the default user-facing execution language (22.894083ms)
+✔ RunService enforces the configured model-turn budget for each Plan step (24.505458ms)
+✔ RunService rejects unsafe configured per-Step turn budgets (1.13ms)
+✔ hidden reasoning is absent from public Run events but retained for recovery (15.26025ms)
+ℹ tests 152
+ℹ suites 0
+ℹ pass 142
+ℹ fail 10
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1125.410625
+
+✖ failing tests:
+
+test at packages/agentloop/tests/agent-loop.test.ts:101:1
+✖ strategy-change advice lets a repaired operation complete after four same-family failures (12.795542ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  false !== true
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/agent-loop.test.ts:133:10)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/agent-loop.test.ts:425:1
+✖ ModelPlanner emits a strict Responses schema with every leaf property required (11.407584ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    [
+      'id',
+      'objective',
+  -   'resultRequirements',
+      'requiredFacts',
+      'dependsOn',
+      'role',
+      'requiredCapabilities',
+      'sourceConstraint',
+      'evidenceContract',
+      'targetIds',
+  +   'resultRequirements',
+      'skillBindings'
+    ]
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/agent-loop.test.ts:475:10)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ 'id', 'objective', 'requiredFacts', 'dependsOn', 'role', 'requiredCapabilities', 'sourceConstraint', 'evidenceContract', 'targetIds', 'resultRequirements', 'skillBindings' ],
+    expected: [ 'id', 'objective', 'resultRequirements', 'requiredFacts', 'dependsOn', 'role', 'requiredCapabilities', 'sourceConstraint', 'evidenceContract', 'targetIds', 'skillBindings' ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/agent-loop.test.ts:2376:1
+✖ structured tool candidates go directly to assessment without a final model rewrite (1.450042ms)
+  AssertionError [ERR_ASSERTION]: The input was expected to not match the regular expression /xxxxxxxxxxxxxxxxxxxxxxxx/. Input:
+  
+  '{"schema":"api_catalog_result/v1","deliveryCandidate":{"output":"合同备案记录查询 API has sysId input and verified output fields.\\n\\n## 限制说明\\n\\n- 目录结果需要以精确 API_ID 再确认。"},"assessmentProjection":{"match_count":1,"primary_api_id":"M_DWD_CONTRACT_RECORD_PLATFORM.D_A_BSTACW00_HTBA_001","output_field_counts":{"M_DWD_CONTRACT_RECORD_PLATFORM.D_A_BSTACW00_HTBA_001":32}},"evidenceReceipt":{"schema":"agentloop.toolEvidenceReceipt/v1","sourceType":"api_catalog","receiptId":"api-receipt-with-visible-caveat","facts":[{"kind":"source_summary","primary_api_id":"M_DWD_CONTRACT_RECORD_PLATFORM.D_A_BSTACW00_HTBA_001"}],"caveats":["目录结果需要以精确 API_ID 再确认。"],"evidenceKinds":{"satisfied":["source_summary"],"caveated":["explicit_caveats"],"failed":[]}},"rawRows":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'... 10744 more characters
+  
+      at Object.evaluateCandidate (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/agent-loop.test.ts:2437:14)
+      at evaluateCandidate (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/agent-loop.ts:952:36)
+      at async evaluateToolBackedCandidate (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/agent-loop.ts:1113:24)
+      at async runAgentLoop (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/agent-loop.ts:2868:26)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/agent-loop.test.ts:2421:18)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '{"schema":"api_catalog_result/v1","deliveryCandidate":{"output":"合同备案记录查询 API has sysId input and verified output fields.\\n\\n## 限制说明\\n\\n- 目录结果需要以精确 API_ID 再确认。"},"assessmentProjection":{"match_count":1,"primary_api_id":"M_DWD_CONTRACT_RECORD_PLATFORM.D_A_BSTACW00_HTBA_001","output_field_counts":{"M_DWD_CONTRACT_RECORD_PLATFORM.D_A_BSTACW00_HTBA_001":32}},"evidenceReceipt":{"schema":"agentloop.toolEvidenceReceipt/v1","sourceType":"api_catalog","receiptId":"api-receipt-with-visible-caveat","facts":[{"kind":"source_summary","primary_api_id":"M_DWD_CONTRACT_RECORD_PLATFORM.D_A_BSTACW00_HTBA_001"}],"caveats":["目录结果需要以精确 API_ID 再确认。"],"evidenceKinds":{"satisfied":["source_summary"],"caveated":["explicit_caveats"],"failed":[]}},"rawRows":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'... 10744 more characters,
+    expected: /xxxxxxxxxxxxxxxxxxxxxxxx/,
+    operator: 'doesNotMatch',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/agent-loop.test.ts:3001:1
+✖ oversized structured stdout candidates from command projections go directly to assessment (1.295208ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /"deliveryCandidate"/. Input:
+  
+  '{"exitCode":0,"signal":null,"stdout":"{\\"schema\\":\\"agentloop.commandOutputProjection/v1\\",\\"stream\\":\\"stdout\\",\\"sourceSchema\\":\\"api_catalog_result/v1\\",\\"deliveryCandidate\\":{\\"output\\":\\"合同备案记录查询 API has sysId input.\\\\n出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 \\",\\"format\\":\\"markdown\\"},\\"assessmentProjection\\":{\\"match_count\\":1,\\"primary_api_id\\":\\"M_DWD_CONTRACT_RECORD_PLATFORM.D_A_BSTACW00_HTBA_001\\"},\\"evidenceReceipt\\":{\\"schema\\":\\"agentloop.toolEvidenceReceipt/v1\\",\\"sourceType\\":\\"api_catalog\\",\\"receiptId\\":\\"api-receipt-large-candidate\\",\\"sourceRefs\\":[{\\"url\\":\\"https://eplat.baocloud.cn/service/D_A_BSTABD00_SHUTU_AGENT\\"}],\\"facts\\":[{\\"kind\\":\\"source_summary\\",\\"primary_api_id\\":\\"M_DWD_CONTRACT_RECORD_PLATFORM.D_A_BSTACW00_HTBA_001\\"}],\\"caveats\\":[\\"Candidate ranking requires exact API_ID confirmation.\\"],\\"evidenceKinds\\":{\\"satisfied\\":[\\"source_summary\\",\\"source_urls\\"],\\"caveated\\":[\\"explicit_caveats\\"],\\"failed\\":[]}},\\"contentLocation\\":{\\"kind\\":\\"content_addressed\\",\\"stream\\":\\"stdout\\",\\"path\\":\\".agentloop/tool-results/aa/example.stdout.txt\\",\\"sha256\\":\\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\",\\"characters\\":30000,\\"bytes\\":30000,\\"previewCharacters\\":2000}}","stderr":""}'
+  
+      at Object.evaluateCandidate (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/agent-loop.test.ts:3070:14)
+      at evaluateCandidate (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/agent-loop.ts:952:36)
+      at async evaluateToolBackedCandidate (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/agent-loop.ts:1113:24)
+      at async runAgentLoop (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/agent-loop.ts:2868:26)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/agent-loop.test.ts:3053:18)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '{"exitCode":0,"signal":null,"stdout":"{\\"schema\\":\\"agentloop.commandOutputProjection/v1\\",\\"stream\\":\\"stdout\\",\\"sourceSchema\\":\\"api_catalog_result/v1\\",\\"deliveryCandidate\\":{\\"output\\":\\"合同备案记录查询 API has sysId input.\\\\n出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 \\",\\"format\\":\\"markdown\\"},\\"assessmentProjection\\":{\\"match_count\\":1,\\"primary_api_id\\":\\"M_DWD_CONTRACT_RECORD_PLATFORM.D_A_BSTACW00_HTBA_001\\"},\\"evidenceReceipt\\":{\\"schema\\":\\"agentloop.toolEvidenceReceipt/v1\\",\\"sourceType\\":\\"api_catalog\\",\\"receiptId\\":\\"api-receipt-large-candidate\\",\\"sourceRefs\\":[{\\"url\\":\\"https://eplat.baocloud.cn/service/D_A_BSTABD00_SHUTU_AGENT\\"}],\\"facts\\":[{\\"kind\\":\\"source_summary\\",\\"primary_api_id\\":\\"M_DWD_CONTRACT_RECORD_PLATFORM.D_A_BSTACW00_HTBA_001\\"}],\\"caveats\\":[\\"Candidate ranking requires exact API_ID confirmation.\\"],\\"evidenceKinds\\":{\\"satisfied\\":[\\"source_summary\\",\\"source_urls\\"],\\"caveated\\":[\\"explicit_caveats\\"],\\"failed\\":[]}},\\"contentLocation\\":{\\"kind\\":\\"content_addressed\\",\\"stream\\":\\"stdout\\",\\"path\\":\\".agentloop/tool-results/aa/example.stdout.txt\\",\\"sha256\\":\\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\",\\"characters\\":30000,\\"bytes\\":30000,\\"previewCharacters\\":2000}}","stderr":""}',
+    expected: /"deliveryCandidate"/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/agent-loop.test.ts:3723:1
+✖ repeated prepare-stage argument rejection produces a recoverable Step boundary (9.420666ms)
+  TypeError: Cannot read properties of undefined (reading 'stepId')
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/agent-loop.test.ts:3796:34)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7)
+
+test at packages/agentloop/tests/agent-loop.test.ts:3846:1
+✖ paraphrasing an evidence-dependent gap reaches Recovery without another assessment (1.034208ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /^[a-f0-9]{64}$/u. Input:
+  
+  'undefined'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/agent-loop.test.ts:3906:10)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'undefined',
+    expected: /^[a-f0-9]{64}$/u,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/agent-loop.test.ts:7941:3
+✖ a bounded probe permits reassessment only when observations change: recovered=true (2.044917ms)
+  Error [AppError]: Assessment identified a substantive gap, but no Runtime decision-basis transition repaired it.
+      at completionFailure (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/agent-loop.ts:1065:44)
+      at stopRepeatedAssessmentWithoutNewEvidence (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/agent-loop.ts:1090:17)
+      at async runAgentLoop (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/agent-loop.ts:2115:7)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/agent-loop.test.ts:7971:34)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    code: 'STEP_NOT_COMPLETED',
+    status: 422,
+    details: { feedback: 'A source observation is still required.', repairExhausted: true, decisionBasisUnchanged: true, failedBoundary: { stepId: 'read', missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: [], suggestedRepairShape: 'repair_leaf', repairPrerequisite: 'new_observation' } },
+    reportPromise: undefined
+  }
+
+test at packages/agentloop/tests/research-skill.test.ts:40:1
+✖ news research and impact analysis exposes the research workflow alongside unrelated providers (4.017042ms)
+  Error [AppError]: Skill package directory does not exist
+      at badRequest (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/shared/errors.ts:46:10)
+      at file:///Users/zhujun/coding/agentloop/packages/agentloop/src/skills/skill-package.ts:88:11
+      at async inspectSkillPackage (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/skills/skill-package.ts:87:16)
+      at async packageSkill (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/research-skill.test.ts:16:22)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/research-skill.test.ts:42:20)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    code: 'BAD_REQUEST',
+    status: 400,
+    details: undefined
+  }
+
+test at packages/agentloop/tests/research-skill.test.ts:70:1
+✖ domain data analysis retains its workflow and database companion alongside general research (1.652542ms)
+  Error [AppError]: Skill package directory does not exist
+      at badRequest (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/shared/errors.ts:46:10)
+      at file:///Users/zhujun/coding/agentloop/packages/agentloop/src/skills/skill-package.ts:88:11
+      at async inspectSkillPackage (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/skills/skill-package.ts:87:16)
+      at async packageSkill (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/research-skill.test.ts:16:22)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/research-skill.test.ts:72:20)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    code: 'BAD_REQUEST',
+    status: 400,
+    details: undefined
+  }
+
+test at packages/agentloop/tests/run-service-language.test.ts:104:1
+✖ a response cannot pass assessment with a false Memory receipt when the commit was not saved (46.621458ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + '好的，我已经记住了，我叫玄武。'
+  - '我理解你希望称呼我为玄武，但这次没有保存成功。'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/run-service-language.test.ts:169:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '好的，我已经记住了，我叫玄武。',
+    expected: '我理解你希望称呼我为玄武，但这次没有保存成功。',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

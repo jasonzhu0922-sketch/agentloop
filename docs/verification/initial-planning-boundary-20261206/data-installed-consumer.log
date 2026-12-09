@@ -1,0 +1,80 @@
+✔ optional plans receive the same host answer acceptance on current delivery targets only (1.384333ms)
+✔ delivery policy follows canonical surfaces, including new file targets, without filename inference (0.198917ms)
+✔ fixed application workflow binds its main Skill even outside lexical recommendations (10.524709ms)
+✔ fixed planner uses the kernel response-only plan contract for conversational follow-ups (5.241666ms)
+✔ fixed planner scopes the SQL method criterion to fresh-source plans (6.9225ms)
+✔ fixed planner refuses an unavailable or wrong application capability (0.439083ms)
+✔ application rejects unsupported state dialects and the old changeset API before initialization (2.090375ms)
+✔ host scenario is scoped before compilation and ignores namesake extensions (2.843792ms)
+✔ prior_result: real DataAgent query Result records missing artifacts/distribution.png until delivery succeeds (1301.316625ms)
+✔ prior_artifact: real DataAgent query Result records missing artifacts/distribution.png until delivery succeeds (1008.883917ms)
+✔ prior_result: real DataAgent query Result records missing artifacts/distribution.png until delivery succeeds with binding excluded (910.848833ms)
+✔ resolver policy reaches transport, estimates and telemetry with valid sections; other phases remain exact (25.786ms)
+✔ real application: concise Skill metadata, resolver time interpretation and fixed Plan remain connected (685.418083ms)
+✔ fixed and optional planners share scoped host context; only optional planning calls the model (19.496542ms)
+✔ tool policy rejects absent, advisory, foreign-owner and stale bindings before launching a query (23.707958ms)
+✔ two technical replacements and repository reloads preserve application criteria, owner context and Result identity (11.046667ms)
+✔ source-grounded analysis compiles and persists acquisition before delivery with scoped host authority (9.145875ms)
+✖ real DataAgent analysis acquires once and delivers from prerequisite evidence (660.83175ms)
+✔ complete executions are recorded before semantic pairing; bad receipts and results never promote (16.889625ms)
+✔ shared context does not merge two query intentions or discard successful executions (2.766458ms)
+✔ advisory cases and visible failures reach planner; response-only skips recall (2.528583ms)
+✔ disabled plugin needs no environment and visible/symlink directories are rejected (1.322875ms)
+✔ checksums do not authorize files outside the workspace (1.521125ms)
+✔ records observations without promoting discovery, reused or unverified joins; duplicate review is idempotent (2.5955ms)
+✔ delivered examples expose rebind hints and audit actual successful SQL reuse without claiming adoption (1.191125ms)
+✔ failed query parameters produce repair evidence on the corresponding successful case only (0.926208ms)
+✔ usage policy independently gates capture=false, recall=false (0.691334ms)
+✔ usage policy independently gates capture=false, recall=true (0.774ms)
+✔ usage policy independently gates capture=true, recall=false (0.617791ms)
+✔ usage policy independently gates capture=true, recall=true (0.762208ms)
+✔ disabled provider needs neither interpreter nor storage even when the legacy environment was enabled (0.041666ms)
+✔ recall-only mode supplies existing knowledge without recording or reviewing the new execution (1.309458ms)
+✔ trusted prior Result is required without forcing a fresh database receipt (15.443417ms)
+✔ canonical prior_artifact with a bound Result reuses the same formal input (2.987959ms)
+✔ fresh or unbound inputs retain strict sources: {"inputMode":"prior_artifact"} (0.592125ms)
+✔ fresh or unbound inputs retain strict sources: {"inputMode":"prior_artifact","evidenceStrategy":"refresh_sources"} (0.280125ms)
+✔ fresh or unbound inputs retain strict sources: {"inputMode":"none"} (0.269833ms)
+✔ fresh or unbound inputs retain strict sources: {} (0.244292ms)
+✔ fresh or unbound inputs retain strict sources: {"evidenceDemand":"source_grounded"} (0.215584ms)
+✔ fresh or unbound inputs retain strict sources: {"evidenceStrategy":"refresh_sources"} (0.195667ms)
+✔ fresh or unbound inputs retain strict sources: {"evidenceStrategy":"source_grounded"} (0.241375ms)
+✔ optional plan adapter preserves source contracts and unrelated or accepted steps (0.347916ms)
+✔ old tool allowlists migrate without inventing exclusions, preserving Skill choices and backups (20.20075ms)
+✔ corrupt old configuration remains an explicit error while unknown valid tool names do not block startup (2.614959ms)
+✔ installed actions use exact tool exclusions while Skill restrictions remain independent (26.660333ms)
+✔ explicit exclusions persist, reject stale or malformed settings, and detect corrupt configuration (4.493209ms)
+✔ kernel registry blocks disabled writes before effects, and re-enabling preserves fixed Skill protections (6.382583ms)
+✔ Skill exclusions come only from configuration and can be added, persisted, and removed (2.794833ms)
+✔ Skill selector is sourced from bundled packages and retains removed catalog selections (51.958833ms)
+✔ positive available-Skill settings preserve old restrictions and required application capability (3.408208ms)
+ℹ tests 50
+ℹ suites 0
+ℹ pass 49
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 7807.119167
+
+✖ failing tests:
+
+test at tests/planning-recovery-adaptation.test.ts:195:1
+✖ real DataAgent analysis acquires once and delivers from prerequisite evidence (660.83175ms)
+  AssertionError [ERR_ASSERTION]: [{"seq":83,"type":"action.failed","data":{"actionId":"cfeb46fd-0df9-45ea-a627-df1fd1d48f00","fence":1,"code":"TOOL_EXECUTION_ERROR","effectState":"unknown"},"createdAt":1796567945849},{"seq":84,"type":"tool.failed","data":{"step":2,"toolCallId":"747ecae6-b383-40a9-8568-29a5f7a45294","toolName":"computer_run_command","error":"TOOL_EXECUTION_ERROR: Python worker stopped; execution was not replayed","invocationStatus":"failed","operationStatus":"unknown","isError":true,"failurePhase":"execute","invokedToolName":"skill_30f40f24100be0005ab665f586fd6b555f679bc3","workProductSequence":{"seq":2,"sequenceKind":"loop_observation","sequenceScope":"b7c4d9f6-a7e6-4688-b83a-dd6eac187dac:v1:outcome.1"}},"createdAt":1796567945850},{"seq":94,"type":"action.failed","data":{"actionId":"919a6071-375c-4a96-b297-173159ba20ea","fence":1,"code":"INTERNAL_ERROR","effectState":"unknown"},"createdAt":1796567945863},{"seq":95,"type":"model.request.failed","data":{"phase":"execution","step":3,"contextRevision":16,"contextEpoch":0,"runtimePromptAugmentationIds":[],"request":{"protocol":"chat-completions","model":"unknown","phase":"execution","stream":true,"canonicalMessageCount":5,"toolCount":17,"toolChoice":"auto","runtimeContextPlacement":"unknown"},"durationMs":2,"code":"ERR_ASSERTION","message":"The input did not match the regular expression /topology-fixture-42/. Input: '<execution_context source=\"server\">\\n' + `{\"userAuthority\":{\"schema\":\"agentloop.userAuthority/v1\",\"instruction\":\"The or..."},"createdAt":1796567945864},{"seq":96,"type":"run.failed","data":{"runId":"f05e9408-dd04-44ca-a000-e5d86d1e8ee2","planId":"b7c4d9f6-a7e6-4688-b83a-dd6eac187dac","code":"INTERNAL_ERROR","message":"Run failed"},"createdAt":1796567945865}]
+  + actual - expected
+  
+  + 'failed'
+  - 'completed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/data-agent/tests/planning-recovery-adaptation.test.ts:273:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'failed',
+    expected: 'completed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

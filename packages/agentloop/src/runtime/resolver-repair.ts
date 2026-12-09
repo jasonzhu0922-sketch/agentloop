@@ -1,6 +1,29 @@
 import { createHash } from "node:crypto";
 import type { ModelMessage, ModelResponse } from "./contracts.ts";
 import { parseToolArguments } from "./model-provider-policy.ts";
+import { PLAN_FIELD_CORRECTION_TOOL, readPlanDiagnostics, type PlanDiagnostic } from "../planning/plan-diagnostics.ts";
+
+export const RESOLVER_CORRECTION_TOOL = { ...PLAN_FIELD_CORRECTION_TOOL, name: "submit_conversation_turn_correction",
+  description: "Correct only the diagnosed fields of the exact unexecuted resolver candidate using expectedRevision and edits. All confirmed goal, entity, source, user constraints, time quote and history bindings remain unchanged. Runtime merges and revalidates the entire intent before planning or execution." } as const;
+
+export interface ResolverCheckpoint {
+  readonly revision: number;
+  readonly basis: string;
+  readonly candidate: unknown;
+  readonly diagnostics: readonly PlanDiagnostic[];
+}
+
+export function resolverCheckpointFromEvents(events: readonly { type: string; data: Readonly<Record<string, unknown>> }[], basis: string): ResolverCheckpoint | undefined {
+  for (const event of [...events].reverse()) {
+    if (event.type === "conversation.turn.resolved") return undefined;
+    if (event.type !== "conversation.turn.resolution_rejected") continue;
+    if (event.data.privateResolverDraft === undefined) return undefined;
+    const diagnostics = readPlanDiagnostics({ planDiagnostics: event.data.fieldDiagnostics });
+    if (event.data.resolverBasis !== basis || !Number.isSafeInteger(event.data.candidateRevision) || !diagnostics?.length) return undefined;
+    return { revision: Number(event.data.candidateRevision), basis, candidate: event.data.privateResolverDraft, diagnostics };
+  }
+  return undefined;
+}
 
 /** Resolver submissions never execute operations. Invalid values are evidence
  * for correction, not legal function.arguments to replay to a provider. */

@@ -105,9 +105,9 @@ const runtimeState = await openRuntimeState(stateConfig);
 
 const centralModels = process.env.PLATFORM_MODEL_CATALOG_ENABLED === "1" ? new RouterModelCatalog({
   routerUrl, runtimeId, token: runtimeDispatchToken, state: runtimeState,
-  ...(agentHostConfig ? { binding: { ...executionScope(agentHostConfig.deployment), runtimeId, protocolVersion: 2 }, revision: agentHostConfig.release.modelCatalogRevision } : {}),
+  ...(agentHostConfig ? { binding: { ...executionScope(agentHostConfig.deployment), runtimeId, protocolVersion: 2 } } : {}),
 }) : undefined;
-if (centralModels && agentHostConfig && !agentHostConfig.release.modelCatalogRevision) throw new Error("release_model_catalog_revision_required");
+
 const initialCentralProviders = await centralModels?.refresh();
 const policyFingerprint = centralModels ? undefined : modelPolicyFingerprint(JSON.parse(await readFile(providerConfigPath, "utf8")));
 if (agentHostConfig && !centralModels) {
@@ -140,7 +140,7 @@ const runtime = await createAgentRuntime({ runtimeId, state: runtimeState, catal
   archiveRoot: resolve(appRoot, process.env.RUNTIME_ARCHIVE_ROOT ?? "./data/runtime-archives"),
   skillOptions: { packageStoreRoot: skillPackageStoreRoot, skillDirectories },
   runOptions: {
-    enableGoalEvaluationContract: process.env.AGENTLOOP_GOAL_EVALUATION_CONTRACT_ENABLED === "true",
+    planningDraftProtocol: "v2", stepCandidateControl: true,
     ...(assessmentMode === undefined ? {} : { assessmentMode }),
     ...(promptLayout === undefined ? {} : { promptLayout: promptLayout as "legacy" | "stable-prefix-v1" | "history-prefix-v1" }),
     requireExplicitModel: true,
@@ -157,7 +157,7 @@ const runtime = await createAgentRuntime({ runtimeId, state: runtimeState, catal
     timeoutMs: positiveInteger(process.env.RUNTIME_HISTORY_TIMEOUT_MS, 3000), connectionLimit: positiveInteger(process.env.RUNTIME_HISTORY_CONNECTION_LIMIT, 2),
     batchSize: positiveInteger(process.env.RUNTIME_HISTORY_BATCH_SIZE, 100), intervalMs: positiveInteger(process.env.RUNTIME_HISTORY_INTERVAL_MS, 1000),
     retryBaseMs: positiveInteger(process.env.RUNTIME_HISTORY_RETRY_BASE_MS, 1000), retryMaxMs: positiveInteger(process.env.RUNTIME_HISTORY_RETRY_MAX_MS, 60000) } } : {}),
-  ...(agentHostConfig ? { ...agentHostConfig, moduleAccess: async subject => {
+  ...(agentHostConfig ? { ...agentHostConfig, modelKeys: () => centralModels?.retainedModelKeys() ?? providers.modelKeys(), moduleAccess: async subject => {
     const response = await fetch(new URL("/v1/internal/module-access", routerUrl), { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${runtimeDispatchToken}` },
       body: JSON.stringify({ runtimeId, subject }), signal: AbortSignal.timeout(5000) });
     if (!response.ok) throw new Error("module_access_denied"); return await response.json();
@@ -191,6 +191,7 @@ const reconcileOwnedRuns = async (): Promise<void> => {
 await reconcileOwnedRuns();
 const server = createRuntimeHostHttpServer(runtimeHost, {
   dispatchToken: runtimeDispatchToken,
+  capabilityCatalog: runtime.capabilityCatalog,
   integrationProbe: { runtimeId, ...(agentHostConfig ? { binding: { ...executionScope(agentHostConfig.deployment), runtimeId, protocolVersion: 2 } } : {}) },
   refresh: async () => { await refreshProviderConfiguration(); },
   providers: async () => { await refreshProviderConfiguration(); return centralModels ?? providers; },

@@ -1,0 +1,12 @@
+{
+  "baseCommit": "272e610141fd58f7bd00b16df3d445e2ac3bc75b",
+  "sourceStatus": "main plus preserved pre-existing uncommitted work and task delta; not committed",
+  "packageFile": "docs/verification/read-state-continuity-20261207/zhujun-agentloop-0.1.0-read-state-f058597e91f4.tgz",
+  "sha256": "f058597e91f4f328754f3f665f249542bfd49302449c2c356a32c148d207a861",
+  "sha1": "e78a3b37bc0779e0bd211ad3ed67792662846e1a",
+  "integrity": "sha512-C7TU3B1/zqCRKqQRROga9Ot+BehU37sLqHzBGTpzJNEK51225fdbbOLiQZmpmAPLrSq2OwNb5QCWEJ689/1etw==",
+  "installedInConsumer": false,
+  "restarted": false,
+  "published": false,
+  "taskPatchSha256": "48e4bb72fc339d1beac083c7ecad1976eb5ed98edfb33f36713ef3e4e59389f3"
+}

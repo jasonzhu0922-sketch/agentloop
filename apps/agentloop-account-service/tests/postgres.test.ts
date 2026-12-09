@@ -11,6 +11,7 @@ import { accountDatabaseConfiguration, openAccountDatabase } from "../src/databa
 import { migrateAccountSqliteToPostgres } from "../src/migrate-sqlite-postgres.ts";
 import { createAccountServer } from "../src/server.ts";
 import { AccountUserManagement } from "../src/user-management.ts";
+import { ClientPresence } from "../src/client-presence.ts";
 
 test("account database selection never falls back from a configured PostgreSQL authority", () => {
   assert.equal(accountDatabaseConfiguration({}).driver, "sqlite");
@@ -30,7 +31,7 @@ for (const sourceVersion of ["v1", "v2", "v3"]) test(`real PostgreSQL cutover fr
   const pg = await openAccountDatabase({ driver: "postgres", url: url!, poolSize: 3 });
   let ownsTables = false;
   t.after(async () => {
-    if (ownsTables) await pg.exec("DROP TABLE IF EXISTS ac_user_states, ac_user_audit, mr_identity_sessions, mr_identity_memberships, mr_identity_profiles, mr_identity_tenants, mr_identity_users");
+    if (ownsTables) await pg.exec("DROP TABLE IF EXISTS ac_client_presence, ac_user_states, ac_user_audit, mr_identity_sessions, mr_identity_memberships, mr_identity_profiles, mr_identity_tenants, mr_identity_users");
     await pg.close();
   });
   const existing = await pg.prepare("SELECT tablename FROM pg_tables WHERE schemaname='public'").all();
@@ -47,6 +48,7 @@ for (const sourceVersion of ["v1", "v2", "v3"]) test(`real PostgreSQL cutover fr
   if (sourceVersion === "v3") {
     const management = new AccountUserManagement(sqlite); await management.ready();
     await management.update(oldSession.principal, second.principal.userId, { enabled: false }, []);
+    await new ClientPresence(sqlite).report(`Bearer ${oldSession.token}`, { clientId: "migration-page-0001", clientType: "web", online: true });
   }
   if (sourceVersion === "v1") await sqlite.exec("DROP TABLE mr_identity_profiles");
   await sqlite.close();
@@ -58,6 +60,7 @@ for (const sourceVersion of ["v1", "v2", "v3"]) test(`real PostgreSQL cutover fr
   assert.equal((await pg.prepare("SELECT count(*) AS count FROM mr_identity_users").get<{count:number}>())!.count, 0, "failed import rolls back earlier inserts");
   await pg.exec("ALTER TABLE mr_identity_users DROP CONSTRAINT migration_failure_fixture");
   const result = await migrateAccountSqliteToPostgres(path, pg);
+  assert.equal(result.counts.ac_client_presence, sourceVersion === "v3" ? 1 : 0);
   assert.equal(result.counts.mr_identity_users, 2);
   if (sourceVersion === "v3") {
     const management = new AccountUserManagement(pg); await management.ready();

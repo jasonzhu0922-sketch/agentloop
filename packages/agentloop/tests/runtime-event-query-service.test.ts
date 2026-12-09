@@ -25,6 +25,18 @@ test("public event reads authorize first and remove provider-private reasoning",
   assert.equal(storedEvents[0]?.data.privateReasoningContent, "provider-state");
 });
 
+test("new planning drafts remain private in event reads and cannot become delivery content", () => {
+  const candidate = { schema: "agentloop.planDraft/v1", leaves: [{ key: "private", objective: "INTERNAL-ONLY", targetIds: [] }] };
+  const event = { seq: 1, type: "planning.draft.received", createdAt: 1, data: { revision: 1, privatePlanDraft: candidate } };
+  assert.deepEqual(publicRunEvent(event).data, { revision: 1 });
+  assert.deepEqual(event.data.privatePlanDraft, candidate);
+  for (const schema of ["planDraft", "planDraftCorrection", "planningCheckpoint", "planningDecisionView"]) {
+    const text = JSON.stringify({ schema: `agentloop.${schema}/v1`, instructions: "INTERNAL-ONLY" });
+    assert.equal(publicRunEvent({ ...event, type: "assistant.committed", data: { content: text } }).data.content, "");
+    assert.equal(publicRunEvent({ ...event, type: "run.completed", data: { output: text } }).data.output, INTERNAL_OUTPUT_WITHHELD);
+  }
+});
+
 test("public snapshots omit echoed runtime evidence and provider delimiters while preserving the durable event", () => {
   const record = '<runtime_evidence_record source="server" kind="committed_tool_history" encoding="json">\n{"secret":"internal"}\n</runtime_evidence_record>';
   for (const type of ["assistant.streaming", "assistant.committed"]) {
@@ -96,4 +108,21 @@ test("incremental event reads push the cursor into the repository", async () => 
   }]);
   assert.deepEqual(cursors, [8]);
   assert.equal(fullReads, 0);
+});
+
+test("plan-revision prose stays private during partial streams and old intermediate-result replay", async () => {
+  const content = '<plan_revision_decision>\n{"decision":"replace","addedSteps":[{"id":"leaf-pptx-delivery"}]}\n</plan_revision_decision>';
+  for (let length = 1; length <= content.length; length++) {
+    assert.equal(publicRunEvent({ seq: length, type: "assistant.streaming", data: { content: content.slice(0, length) }, createdAt: 1 }).data.content, "");
+  }
+  for (const type of ["assistant.committed", "candidate.approved", "loop.completed", "plan.step.completed"]) {
+    const row = { seq: 132, type, payload_json: JSON.stringify({ content, output: content, partialOutput: content, candidateOutput: content }), created_at: 1 };
+    const query = new RuntimeEventQueryService({ runs: { eventsByRun: async () => [row] }, authorizeRun: async () => {} });
+    const [visible] = await query.list("owner", "af08db9f");
+    for (const key of ["output", "partialOutput", "candidateOutput"]) assert.equal(visible.data[key], INTERNAL_OUTPUT_WITHHELD);
+    if (type === "assistant.committed") assert.equal(visible.data.content, "");
+    assert.equal((await query.storedForRun("af08db9f"))[0].data.output, content);
+  }
+  assert.equal(publicRunEvent({ seq: 1, type: "assistant.committed", data: { content: "已读取资料。" + content + "继续生成演示文稿。" }, createdAt: 1 }).data.content,
+    "已读取资料。继续生成演示文稿。");
 });

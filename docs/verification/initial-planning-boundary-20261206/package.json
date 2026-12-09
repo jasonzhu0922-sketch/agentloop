@@ -1,0 +1,2506 @@
+[
+  {
+    "id": "@zhujun/agentloop@0.1.0",
+    "name": "@zhujun/agentloop",
+    "version": "0.1.0",
+    "size": 12368783,
+    "unpackedSize": 22595419,
+    "shasum": "255bc0e9ca8ab013ebad5e5c1702de3401e708a4",
+    "integrity": "sha512-vz9zY2PJOkXM3w0Q48CZ3hzY/JMN842JIew3xWLMwJ/9t88fB3daQS23dv4XAOTWT6M3xXmRVG9aBbEgm6Fr/w==",
+    "filename": "zhujun-agentloop-0.1.0.tgz",
+    "files": [
+      {
+        "path": "README.md",
+        "size": 29113,
+        "mode": 420
+      },
+      {
+        "path": "THIRD_PARTY_NOTICES.md",
+        "size": 14270,
+        "mode": 420
+      },
+      {
+        "path": "dist/acceptance/artifact-acceptance-provider.d.ts",
+        "size": 1295,
+        "mode": 420
+      },
+      {
+        "path": "dist/acceptance/artifact-acceptance-provider.js",
+        "size": 11,
+        "mode": 420
+      },
+      {
+        "path": "dist/acceptance/artifact-acceptance.d.ts",
+        "size": 3721,
+        "mode": 420
+      },
+      {
+        "path": "dist/acceptance/artifact-acceptance.js",
+        "size": 13863,
+        "mode": 420
+      },
+      {
+        "path": "dist/acceptance/render-environment.d.ts",
+        "size": 2353,
+        "mode": 420
+      },
+      {
+        "path": "dist/acceptance/render-environment.js",
+        "size": 7833,
+        "mode": 420
+      },
+      {
+        "path": "dist/acceptance/verification-capabilities.d.ts",
+        "size": 1186,
+        "mode": 420
+      },
+      {
+        "path": "dist/acceptance/verification-capabilities.js",
+        "size": 1557,
+        "mode": 420
+      },
+      {
+        "path": "dist/assets/fonts/NotoSansSC.ttf",
+        "size": 17772300,
+        "mode": 420
+      },
+      {
+        "path": "dist/assets/fonts/OFL.txt",
+        "size": 4387,
+        "mode": 420
+      },
+      {
+        "path": "dist/batch/batch-service.d.ts",
+        "size": 1614,
+        "mode": 420
+      },
+      {
+        "path": "dist/batch/batch-service.js",
+        "size": 8157,
+        "mode": 420
+      },
+      {
+        "path": "dist/computer/command-sandbox.d.ts",
+        "size": 956,
+        "mode": 420
+      },
+      {
+        "path": "dist/computer/command-sandbox.js",
+        "size": 6664,
+        "mode": 420
+      },
+      {
+        "path": "dist/computer/computer-driver.d.ts",
+        "size": 860,
+        "mode": 420
+      },
+      {
+        "path": "dist/computer/computer-driver.js",
+        "size": 11,
+        "mode": 420
+      },
+      {
+        "path": "dist/computer/computer-executor.d.ts",
+        "size": 21424,
+        "mode": 420
+      },
+      {
+        "path": "dist/computer/computer-executor.js",
+        "size": 132724,
+        "mode": 420
+      },
+      {
+        "path": "dist/computer/spreadsheet-inspector.d.ts",
+        "size": 4982,
+        "mode": 420
+      },
+      {
+        "path": "dist/computer/spreadsheet-inspector.js",
+        "size": 27339,
+        "mode": 420
+      },
+      {
+        "path": "dist/diagnostics/runtime-performance.d.ts",
+        "size": 3212,
+        "mode": 420
+      },
+      {
+        "path": "dist/diagnostics/runtime-performance.js",
+        "size": 13137,
+        "mode": 420
+      },
+      {
+        "path": "dist/index.d.ts",
+        "size": 21538,
+        "mode": 420
+      },
+      {
+        "path": "dist/index.js",
+        "size": 11689,
+        "mode": 420
+      },
+      {
+        "path": "dist/mcp/mcp-loader.d.ts",
+        "size": 4713,
+        "mode": 420
+      },
+      {
+        "path": "dist/mcp/mcp-loader.js",
+        "size": 34696,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/admission.d.ts",
+        "size": 2527,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/admission.js",
+        "size": 65349,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/artifact-delivery-contract.d.ts",
+        "size": 496,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/artifact-delivery-contract.js",
+        "size": 618,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/assessment-artifact-references.d.ts",
+        "size": 1004,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/assessment-artifact-references.js",
+        "size": 7074,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/assessment-context-projection.d.ts",
+        "size": 732,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/assessment-context-projection.js",
+        "size": 1599,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/assessment-evidence-references.d.ts",
+        "size": 4511,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/assessment-evidence-references.js",
+        "size": 22732,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/assessment-repair.d.ts",
+        "size": 1937,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/assessment-repair.js",
+        "size": 8065,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/assessor.d.ts",
+        "size": 2048,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/assessor.js",
+        "size": 107673,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/capability-requirements.d.ts",
+        "size": 896,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/capability-requirements.js",
+        "size": 4512,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/capability-resolution.d.ts",
+        "size": 1864,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/capability-resolution.js",
+        "size": 9395,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/contracts.d.ts",
+        "size": 43918,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/contracts.js",
+        "size": 336,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/criterion-basis.d.ts",
+        "size": 2791,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/criterion-basis.js",
+        "size": 4204,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/decision-view.d.ts",
+        "size": 5672,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/decision-view.js",
+        "size": 2349,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/evaluation-contract.d.ts",
+        "size": 2704,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/evaluation-contract.js",
+        "size": 15092,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/execution-context.d.ts",
+        "size": 811,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/execution-context.js",
+        "size": 1260,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/extensions.d.ts",
+        "size": 2551,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/extensions.js",
+        "size": 11,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/initial-planning.d.ts",
+        "size": 1673,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/initial-planning.js",
+        "size": 5331,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/plan-diagnostics.d.ts",
+        "size": 3275,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/plan-diagnostics.js",
+        "size": 6235,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/plan-draft.d.ts",
+        "size": 10918,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/plan-draft.js",
+        "size": 9071,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/plan-repository.d.ts",
+        "size": 1892,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/plan-repository.js",
+        "size": 28816,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/plan-utils.d.ts",
+        "size": 272,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/plan-utils.js",
+        "size": 326,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/planner.d.ts",
+        "size": 1264,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/planner.js",
+        "size": 150340,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/planning-checkpoint.d.ts",
+        "size": 859,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/planning-checkpoint.js",
+        "size": 2592,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/recovery-revision.d.ts",
+        "size": 1060,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/recovery-revision.js",
+        "size": 18573,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/round-scope.d.ts",
+        "size": 1505,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/round-scope.js",
+        "size": 3108,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/runtime-evidence-bundle.d.ts",
+        "size": 1607,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/runtime-evidence-bundle.js",
+        "size": 5525,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/scheduler.d.ts",
+        "size": 221,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/scheduler.js",
+        "size": 2048,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/step-execution-binding.d.ts",
+        "size": 5869,
+        "mode": 420
+      },
+      {
+        "path": "dist/planning/step-execution-binding.js",
+        "size": 35068,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/action-effect.d.ts",
+        "size": 825,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/action-effect.js",
+        "size": 1978,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/agent-loop.d.ts",
+        "size": 8875,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/agent-loop.js",
+        "size": 262398,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/artifact-acceptance-progress.d.ts",
+        "size": 1350,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/artifact-acceptance-progress.js",
+        "size": 6285,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/artifact-receipt.d.ts",
+        "size": 3062,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/artifact-receipt.js",
+        "size": 4686,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/artifact-reference.d.ts",
+        "size": 1878,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/artifact-reference.js",
+        "size": 1663,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/artifact-registration.d.ts",
+        "size": 2157,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/artifact-registration.js",
+        "size": 10354,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/artifact-repair-progress.d.ts",
+        "size": 1761,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/artifact-repair-progress.js",
+        "size": 10402,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/assessment-checkpoint.d.ts",
+        "size": 2096,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/assessment-checkpoint.js",
+        "size": 5933,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/bound-result-preparation.d.ts",
+        "size": 2787,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/bound-result-preparation.js",
+        "size": 7276,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/canonical-decision-basis.d.ts",
+        "size": 3528,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/canonical-decision-basis.js",
+        "size": 1498,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/canonical-run-state-repository.d.ts",
+        "size": 678,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/canonical-run-state-repository.js",
+        "size": 3767,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/canonical-run-state.d.ts",
+        "size": 11832,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/canonical-run-state.js",
+        "size": 36170,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/capability-grant.d.ts",
+        "size": 942,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/capability-grant.js",
+        "size": 2592,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/capability-snapshot.d.ts",
+        "size": 3736,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/capability-snapshot.js",
+        "size": 7253,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/command-result-projection.d.ts",
+        "size": 419,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/command-result-projection.js",
+        "size": 10180,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/committed-decision-records.d.ts",
+        "size": 1472,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/committed-decision-records.js",
+        "size": 4482,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/completion-failure.d.ts",
+        "size": 527,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/completion-failure.js",
+        "size": 769,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/content-reference.d.ts",
+        "size": 918,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/content-reference.js",
+        "size": 1517,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/context-assembler.d.ts",
+        "size": 7762,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/context-assembler.js",
+        "size": 145912,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/context-compaction-store.d.ts",
+        "size": 327,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/context-compaction-store.js",
+        "size": 1900,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/contracts.d.ts",
+        "size": 22675,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/contracts.js",
+        "size": 11,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/conversation-intent-reconstruction.d.ts",
+        "size": 1581,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/conversation-intent-reconstruction.js",
+        "size": 5271,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/conversation-task-intent.d.ts",
+        "size": 3694,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/conversation-task-intent.js",
+        "size": 7767,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/conversation-tool-policy.d.ts",
+        "size": 294,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/conversation-tool-policy.js",
+        "size": 215,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/current-decision-view.d.ts",
+        "size": 9549,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/current-decision-view.js",
+        "size": 18851,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/current-evidence.d.ts",
+        "size": 3204,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/current-evidence.js",
+        "size": 7754,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/decision-binding.d.ts",
+        "size": 3422,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/decision-binding.js",
+        "size": 6864,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/decision-context-transport.d.ts",
+        "size": 4771,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/decision-context-transport.js",
+        "size": 7912,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/decision-evidence-projection.d.ts",
+        "size": 913,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/decision-evidence-projection.js",
+        "size": 4403,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/decision-ledger.d.ts",
+        "size": 2414,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/decision-ledger.js",
+        "size": 6371,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/decision-working-set.d.ts",
+        "size": 17912,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/decision-working-set.js",
+        "size": 42776,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/delivery-candidate.d.ts",
+        "size": 3514,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/delivery-candidate.js",
+        "size": 15440,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/delivery-target-selection.d.ts",
+        "size": 632,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/delivery-target-selection.js",
+        "size": 1112,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/durable-run-event-subscription.d.ts",
+        "size": 551,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/durable-run-event-subscription.js",
+        "size": 1802,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/dynamic-prompt.d.ts",
+        "size": 6510,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/dynamic-prompt.js",
+        "size": 6637,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/evidence-context-projection.d.ts",
+        "size": 1255,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/evidence-context-projection.js",
+        "size": 5296,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/evidence-decision-projection.d.ts",
+        "size": 1243,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/evidence-decision-projection.js",
+        "size": 666,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/execution-context-policy.d.ts",
+        "size": 2215,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/execution-context-policy.js",
+        "size": 44120,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/execution-failure-guard.d.ts",
+        "size": 7059,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/execution-failure-guard.js",
+        "size": 17320,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/execution-history-projection.d.ts",
+        "size": 2742,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/execution-history-projection.js",
+        "size": 6717,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/execution-progress.d.ts",
+        "size": 444,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/execution-progress.js",
+        "size": 2701,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/human-loop.d.ts",
+        "size": 3626,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/human-loop.js",
+        "size": 13944,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/inline-chart-contract.d.ts",
+        "size": 836,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/inline-chart-contract.js",
+        "size": 3930,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/internal-information-policy.d.ts",
+        "size": 1099,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/internal-information-policy.js",
+        "size": 1913,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/internal-runtime-markup.d.ts",
+        "size": 543,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/internal-runtime-markup.js",
+        "size": 2967,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/json-read-continuation.d.ts",
+        "size": 2085,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/json-read-continuation.js",
+        "size": 3228,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/json-read-state.d.ts",
+        "size": 1775,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/json-read-state.js",
+        "size": 5307,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/json-stream-projection.d.ts",
+        "size": 304,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/json-stream-projection.js",
+        "size": 5762,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/memory-guidance.d.ts",
+        "size": 424,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/memory-guidance.js",
+        "size": 2134,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/memory-plugin.d.ts",
+        "size": 13136,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/memory-plugin.js",
+        "size": 2962,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/model-configuration-schema.d.ts",
+        "size": 13874,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/model-configuration-schema.js",
+        "size": 7394,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/model-input-budget.d.ts",
+        "size": 1690,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/model-input-budget.js",
+        "size": 3748,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/model-provider-options.d.ts",
+        "size": 4382,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/model-provider-options.js",
+        "size": 1056,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/model-provider-policy.d.ts",
+        "size": 7574,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/model-provider-policy.js",
+        "size": 26349,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/model-provider-transport.d.ts",
+        "size": 2317,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/model-provider-transport.js",
+        "size": 21898,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/model-streaming.d.ts",
+        "size": 2852,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/model-streaming.js",
+        "size": 22237,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/models.d.ts",
+        "size": 3152,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/models.js",
+        "size": 44241,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/observation-identity.d.ts",
+        "size": 5902,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/observation-identity.js",
+        "size": 14326,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/operation-profiles.d.ts",
+        "size": 1848,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/operation-profiles.js",
+        "size": 19250,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/owner-workspace.d.ts",
+        "size": 307,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/owner-workspace.js",
+        "size": 497,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/planning-budget-repository.d.ts",
+        "size": 572,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/planning-budget-repository.js",
+        "size": 2318,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/planning-recovery-repository.d.ts",
+        "size": 1939,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/planning-recovery-repository.js",
+        "size": 4801,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/practice-profiles.d.ts",
+        "size": 4490,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/practice-profiles.js",
+        "size": 12509,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/process-artifacts.d.ts",
+        "size": 6783,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/process-artifacts.js",
+        "size": 46281,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/prompt-cache-diagnostics.d.ts",
+        "size": 893,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/prompt-cache-diagnostics.js",
+        "size": 8865,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/prompt-configuration.d.ts",
+        "size": 352,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/prompt-configuration.js",
+        "size": 1432,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/prompt-protocol.d.ts",
+        "size": 683,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/prompt-protocol.js",
+        "size": 7561,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/prompt-sections.d.ts",
+        "size": 1848,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/prompt-sections.js",
+        "size": 3819,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/provider-registry.d.ts",
+        "size": 2828,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/provider-registry.js",
+        "size": 35835,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/recovery-context.d.ts",
+        "size": 1463,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/recovery-context.js",
+        "size": 13462,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/recovery-planning.d.ts",
+        "size": 6027,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/recovery-planning.js",
+        "size": 90299,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/recovery-repository.d.ts",
+        "size": 2999,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/recovery-repository.js",
+        "size": 13762,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/recovery-result-selection.d.ts",
+        "size": 499,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/recovery-result-selection.js",
+        "size": 2308,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/recovery-transcript.d.ts",
+        "size": 1878,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/recovery-transcript.js",
+        "size": 27119,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/recovery-work-products.d.ts",
+        "size": 1019,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/recovery-work-products.js",
+        "size": 5422,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/redis-run-event-journal.d.ts",
+        "size": 1701,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/redis-run-event-journal.js",
+        "size": 16371,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/resolver-repair.d.ts",
+        "size": 2311,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/resolver-repair.js",
+        "size": 2985,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/result-evidence-bundle.d.ts",
+        "size": 1184,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/result-evidence-bundle.js",
+        "size": 1412,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/result-value-projection.d.ts",
+        "size": 396,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/result-value-projection.js",
+        "size": 1728,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/round-evidence.d.ts",
+        "size": 238,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/round-evidence.js",
+        "size": 1390,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/round-progress.d.ts",
+        "size": 622,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/round-progress.js",
+        "size": 1801,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/run-checkpoint-repository.d.ts",
+        "size": 1144,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/run-checkpoint-repository.js",
+        "size": 2955,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/run-event-batch-queue.d.ts",
+        "size": 1323,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/run-event-batch-queue.js",
+        "size": 6935,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/run-event-hub.d.ts",
+        "size": 700,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/run-event-hub.js",
+        "size": 956,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/run-event-outbox.d.ts",
+        "size": 1299,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/run-event-outbox.js",
+        "size": 11,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/run-input-decision.d.ts",
+        "size": 829,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/run-input-decision.js",
+        "size": 5322,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/run-input-repository.d.ts",
+        "size": 2017,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/run-input-repository.js",
+        "size": 8534,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/run-round-repository.d.ts",
+        "size": 2512,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/run-round-repository.js",
+        "size": 7132,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/run-service.d.ts",
+        "size": 30706,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/run-service.js",
+        "size": 652139,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-action-query-service.d.ts",
+        "size": 584,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-action-query-service.js",
+        "size": 440,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-action-repository.d.ts",
+        "size": 5272,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-action-repository.js",
+        "size": 21371,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-artifact-query-service.d.ts",
+        "size": 1051,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-artifact-query-service.js",
+        "size": 3229,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-clock.d.ts",
+        "size": 8176,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-clock.js",
+        "size": 23980,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-command-output-query-service.d.ts",
+        "size": 859,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-command-output-query-service.js",
+        "size": 3216,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-control-signal.d.ts",
+        "size": 698,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-control-signal.js",
+        "size": 1040,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-conversation-working-set-query-service.d.ts",
+        "size": 1240,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-conversation-working-set-query-service.js",
+        "size": 10415,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-event-persistence.d.ts",
+        "size": 766,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-event-persistence.js",
+        "size": 2437,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-event-query-service.d.ts",
+        "size": 1270,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-event-query-service.js",
+        "size": 2932,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-host-run-projection-query-service.d.ts",
+        "size": 1356,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-host-run-projection-query-service.js",
+        "size": 1577,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-outcome-query-service.d.ts",
+        "size": 951,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-outcome-query-service.js",
+        "size": 1226,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-plan-query-service.d.ts",
+        "size": 2252,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-plan-query-service.js",
+        "size": 3530,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-result-repository.d.ts",
+        "size": 4186,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-result-repository.js",
+        "size": 32055,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-result.d.ts",
+        "size": 5540,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-result.js",
+        "size": 13778,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-run-stream.d.ts",
+        "size": 435,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-run-stream.js",
+        "size": 4998,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-tool-arguments-query-service.d.ts",
+        "size": 643,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-tool-arguments-query-service.js",
+        "size": 2108,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-workspace-service.d.ts",
+        "size": 843,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/runtime-workspace-service.js",
+        "size": 3391,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/skill-activation.d.ts",
+        "size": 2832,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/skill-activation.js",
+        "size": 8813,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/skill-invocation-policy.d.ts",
+        "size": 1154,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/skill-invocation-policy.js",
+        "size": 2508,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/source-evidence.d.ts",
+        "size": 540,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/source-evidence.js",
+        "size": 3436,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/source-family-observation.d.ts",
+        "size": 1375,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/source-family-observation.js",
+        "size": 3890,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/source-intake-service.d.ts",
+        "size": 1094,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/source-intake-service.js",
+        "size": 37028,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/step-execution-strategy.d.ts",
+        "size": 11215,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/step-execution-strategy.js",
+        "size": 24350,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/step-lifecycle.d.ts",
+        "size": 1216,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/step-lifecycle.js",
+        "size": 2452,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/step-result-committer.d.ts",
+        "size": 1105,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/step-result-committer.js",
+        "size": 10555,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/step-semantic-frame.d.ts",
+        "size": 3151,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/step-semantic-frame.js",
+        "size": 15070,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/task-intent.d.ts",
+        "size": 9628,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/task-intent.js",
+        "size": 47566,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/temporal-evidence.d.ts",
+        "size": 353,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/temporal-evidence.js",
+        "size": 2848,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/terminal-committer.d.ts",
+        "size": 2257,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/terminal-committer.js",
+        "size": 16713,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/terminal-log.d.ts",
+        "size": 882,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/terminal-log.js",
+        "size": 3844,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/text-tool-invocation.d.ts",
+        "size": 311,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/text-tool-invocation.js",
+        "size": 654,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/tool-arguments-reference-store.d.ts",
+        "size": 1443,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/tool-arguments-reference-store.js",
+        "size": 9521,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/tool-content-budget.d.ts",
+        "size": 1479,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/tool-content-budget.js",
+        "size": 5092,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/tool-operation-outcome.d.ts",
+        "size": 937,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/tool-operation-outcome.js",
+        "size": 2390,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/tool-progress-policy.d.ts",
+        "size": 10777,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/tool-progress-policy.js",
+        "size": 86655,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/tool-rejection-evidence.d.ts",
+        "size": 325,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/tool-rejection-evidence.js",
+        "size": 605,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/tool-result-evidence.d.ts",
+        "size": 628,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/tool-result-evidence.js",
+        "size": 5257,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/user-authority.d.ts",
+        "size": 2234,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/user-authority.js",
+        "size": 5266,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/work-product-context.d.ts",
+        "size": 1912,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/work-product-context.js",
+        "size": 13822,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/work-product-observations.d.ts",
+        "size": 5266,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/work-product-observations.js",
+        "size": 18336,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/work-product-semantics.d.ts",
+        "size": 4943,
+        "mode": 420
+      },
+      {
+        "path": "dist/runtime/work-product-semantics.js",
+        "size": 22254,
+        "mode": 420
+      },
+      {
+        "path": "dist/shared/artifact-format.d.ts",
+        "size": 890,
+        "mode": 420
+      },
+      {
+        "path": "dist/shared/artifact-format.js",
+        "size": 2117,
+        "mode": 420
+      },
+      {
+        "path": "dist/shared/concurrency.d.ts",
+        "size": 697,
+        "mode": 420
+      },
+      {
+        "path": "dist/shared/concurrency.js",
+        "size": 2512,
+        "mode": 420
+      },
+      {
+        "path": "dist/shared/errors.d.ts",
+        "size": 1245,
+        "mode": 420
+      },
+      {
+        "path": "dist/shared/errors.js",
+        "size": 1020,
+        "mode": 420
+      },
+      {
+        "path": "dist/shared/json-schema.d.ts",
+        "size": 514,
+        "mode": 420
+      },
+      {
+        "path": "dist/shared/json-schema.js",
+        "size": 411,
+        "mode": 420
+      },
+      {
+        "path": "dist/shared/validation.d.ts",
+        "size": 633,
+        "mode": 420
+      },
+      {
+        "path": "dist/shared/validation.js",
+        "size": 1893,
+        "mode": 420
+      },
+      {
+        "path": "dist/skills/agentloop-metadata.d.ts",
+        "size": 4470,
+        "mode": 420
+      },
+      {
+        "path": "dist/skills/agentloop-metadata.js",
+        "size": 2419,
+        "mode": 420
+      },
+      {
+        "path": "dist/skills/skill-context.d.ts",
+        "size": 1188,
+        "mode": 420
+      },
+      {
+        "path": "dist/skills/skill-context.js",
+        "size": 11333,
+        "mode": 420
+      },
+      {
+        "path": "dist/skills/skill-declaration.d.ts",
+        "size": 7304,
+        "mode": 420
+      },
+      {
+        "path": "dist/skills/skill-declaration.js",
+        "size": 13324,
+        "mode": 420
+      },
+      {
+        "path": "dist/skills/skill-directory.d.ts",
+        "size": 2367,
+        "mode": 420
+      },
+      {
+        "path": "dist/skills/skill-directory.js",
+        "size": 8785,
+        "mode": 420
+      },
+      {
+        "path": "dist/skills/skill-execution-manifest.d.ts",
+        "size": 2722,
+        "mode": 420
+      },
+      {
+        "path": "dist/skills/skill-execution-manifest.js",
+        "size": 20222,
+        "mode": 420
+      },
+      {
+        "path": "dist/skills/skill-identity.d.ts",
+        "size": 549,
+        "mode": 420
+      },
+      {
+        "path": "dist/skills/skill-identity.js",
+        "size": 1066,
+        "mode": 420
+      },
+      {
+        "path": "dist/skills/skill-input-schema.d.ts",
+        "size": 526,
+        "mode": 420
+      },
+      {
+        "path": "dist/skills/skill-input-schema.js",
+        "size": 10711,
+        "mode": 420
+      },
+      {
+        "path": "dist/skills/skill-package.d.ts",
+        "size": 1866,
+        "mode": 420
+      },
+      {
+        "path": "dist/skills/skill-package.js",
+        "size": 24040,
+        "mode": 420
+      },
+      {
+        "path": "dist/skills/skill-service.d.ts",
+        "size": 8383,
+        "mode": 420
+      },
+      {
+        "path": "dist/skills/skill-service.js",
+        "size": 28721,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/assessment-profile-schema.d.ts",
+        "size": 231,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/assessment-profile-schema.js",
+        "size": 4674,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/connection.d.ts",
+        "size": 1705,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/connection.js",
+        "size": 11,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/database.d.ts",
+        "size": 3050,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/database.js",
+        "size": 50549,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/dialect-sql.d.ts",
+        "size": 1760,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/dialect-sql.js",
+        "size": 1291,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/history-artifacts.d.ts",
+        "size": 720,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/history-artifacts.js",
+        "size": 5362,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/multi-plan-schema.d.ts",
+        "size": 229,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/multi-plan-schema.js",
+        "size": 6358,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/pg-connection.d.ts",
+        "size": 3013,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/pg-connection.js",
+        "size": 6123,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/planning-budget-schema.d.ts",
+        "size": 238,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/planning-budget-schema.js",
+        "size": 835,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/planning-recovery-schema.d.ts",
+        "size": 149,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/planning-recovery-schema.js",
+        "size": 803,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/redis-runtime-history.d.ts",
+        "size": 941,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/redis-runtime-history.js",
+        "size": 5015,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/redis-runtime-records.d.ts",
+        "size": 3019,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/redis-runtime-records.js",
+        "size": 32188,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/redis-runtime-state-store.d.ts",
+        "size": 868,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/redis-runtime-state-store.js",
+        "size": 4040,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/repositories/batch-repository.d.ts",
+        "size": 2344,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/repositories/batch-repository.js",
+        "size": 3100,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/repositories/outcome-repository.d.ts",
+        "size": 1473,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/repositories/outcome-repository.js",
+        "size": 3777,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/repositories/run-event-sequencer.d.ts",
+        "size": 1198,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/repositories/run-event-sequencer.js",
+        "size": 11287,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/repositories/run-repository.d.ts",
+        "size": 3391,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/repositories/run-repository.js",
+        "size": 8163,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/repositories/runtime-host-state-repository.d.ts",
+        "size": 967,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/repositories/runtime-host-state-repository.js",
+        "size": 2917,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/repositories/skill-repository.d.ts",
+        "size": 1905,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/repositories/skill-repository.js",
+        "size": 3605,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/repositories/source-repository.d.ts",
+        "size": 2512,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/repositories/source-repository.js",
+        "size": 4834,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/round-result-schema.d.ts",
+        "size": 144,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/round-result-schema.js",
+        "size": 745,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/round-scope-schema.d.ts",
+        "size": 143,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/round-scope-schema.js",
+        "size": 450,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/run-event-store.d.ts",
+        "size": 921,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/run-event-store.js",
+        "size": 876,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/run-input-schema.d.ts",
+        "size": 135,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/run-input-schema.js",
+        "size": 969,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/run-round-schema.d.ts",
+        "size": 225,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/run-round-schema.js",
+        "size": 824,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/runtime-history-factory.d.ts",
+        "size": 1836,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/runtime-history-factory.js",
+        "size": 7698,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/runtime-history-view.d.ts",
+        "size": 2419,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/runtime-history-view.js",
+        "size": 9008,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/runtime-history.d.ts",
+        "size": 10402,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/runtime-history.js",
+        "size": 21825,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/runtime-record-backend.d.ts",
+        "size": 990,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/runtime-record-backend.js",
+        "size": 1555,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/runtime-record-maintenance.d.ts",
+        "size": 3507,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/runtime-record-maintenance.js",
+        "size": 18817,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/runtime-record-schema.d.ts",
+        "size": 63047,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/runtime-record-schema.js",
+        "size": 26435,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/runtime-record-transfer.d.ts",
+        "size": 1266,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/runtime-record-transfer.js",
+        "size": 6038,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/runtime-records.d.ts",
+        "size": 2613,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/runtime-records.js",
+        "size": 6117,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/runtime-redis-client.d.ts",
+        "size": 555,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/runtime-redis-client.js",
+        "size": 7318,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/runtime-state-connection.d.ts",
+        "size": 1275,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/runtime-state-connection.js",
+        "size": 10629,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/runtime-state-maintenance.d.ts",
+        "size": 775,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/runtime-state-maintenance.js",
+        "size": 12638,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/runtime-state-store.d.ts",
+        "size": 990,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/runtime-state-store.js",
+        "size": 11,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/sqlite-connection.d.ts",
+        "size": 591,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/sqlite-connection.js",
+        "size": 1997,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/stores/skill-store.d.ts",
+        "size": 4047,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/stores/skill-store.js",
+        "size": 11,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/stores/sqlite-skill-store.d.ts",
+        "size": 1394,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/stores/sqlite-skill-store.js",
+        "size": 8506,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/tidb-connection.d.ts",
+        "size": 1574,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/tidb-connection.js",
+        "size": 8010,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/tidb-schema-definitions.d.ts",
+        "size": 207,
+        "mode": 420
+      },
+      {
+        "path": "dist/storage/tidb-schema-definitions.js",
+        "size": 19984,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/artifact-converter.d.ts",
+        "size": 983,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/artifact-converter.js",
+        "size": 28552,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/artifact-registration-tool.d.ts",
+        "size": 420,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/artifact-registration-tool.js",
+        "size": 2321,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/compose.d.ts",
+        "size": 1917,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/compose.js",
+        "size": 2547,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/computer-tools.d.ts",
+        "size": 653,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/computer-tools.js",
+        "size": 72782,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/delivery-binding-tool.d.ts",
+        "size": 971,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/delivery-binding-tool.js",
+        "size": 5941,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/execution-insight-tool.d.ts",
+        "size": 794,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/execution-insight-tool.js",
+        "size": 7789,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/human-loop-tool.d.ts",
+        "size": 273,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/human-loop-tool.js",
+        "size": 5597,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/index.d.ts",
+        "size": 1616,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/index.js",
+        "size": 1038,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/memory-recall-tool.d.ts",
+        "size": 685,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/memory-recall-tool.js",
+        "size": 4940,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/result-materializer.d.ts",
+        "size": 658,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/result-materializer.js",
+        "size": 6124,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/result-tool.d.ts",
+        "size": 958,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/result-tool.js",
+        "size": 20438,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/simple-command-safety-plugin.d.ts",
+        "size": 433,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/simple-command-safety-plugin.js",
+        "size": 1875,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/skill-action-tools.d.ts",
+        "size": 1107,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/skill-action-tools.js",
+        "size": 19817,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/skill-loader.d.ts",
+        "size": 443,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/skill-loader.js",
+        "size": 5952,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/source-tools.d.ts",
+        "size": 233,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/source-tools.js",
+        "size": 21597,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/table-tools.d.ts",
+        "size": 1075,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/table-tools.js",
+        "size": 26793,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/tool-execution-plugin.d.ts",
+        "size": 1083,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/tool-execution-plugin.js",
+        "size": 11,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/tool-invocation-diagnostic.d.ts",
+        "size": 1635,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/tool-invocation-diagnostic.js",
+        "size": 3001,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/tool-registry.d.ts",
+        "size": 8462,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/tool-registry.js",
+        "size": 25936,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/visible-directory-tools.d.ts",
+        "size": 3610,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/visible-directory-tools.js",
+        "size": 47730,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/web-render.d.ts",
+        "size": 197,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/web-render.js",
+        "size": 5377,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/web-tools.d.ts",
+        "size": 2388,
+        "mode": 420
+      },
+      {
+        "path": "dist/tools/web-tools.js",
+        "size": 40294,
+        "mode": 420
+      },
+      {
+        "path": "package.json",
+        "size": 2066,
+        "mode": 420
+      },
+      {
+        "path": "scripts/transfer-runtime-state.mjs",
+        "size": 10471,
+        "mode": 420
+      }
+    ],
+    "entryCount": 498,
+    "bundled": []
+  }
+]

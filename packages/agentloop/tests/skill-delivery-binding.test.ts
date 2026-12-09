@@ -86,16 +86,12 @@ test("real e21a8445: one broad document target retains 3 DOCX + PDF + XLSX throu
       successCriteria: [{ id: "artifact_acceptance", description: "Files accepted", source: "task", blocking: true }],
     }, skills: [], evidence: stepEvidence,
   };
-  // Exercise Assessment's receipt-kind filtering independently for every member.
-  for (const event of fixture.acceptances) {
-    const assessment = enforceAdmittedAssessment({ ...assessmentInput, evidence: { ...stepEvidence,
-      toolCalls: [{ ...event.data, admittedEvidenceKinds: ["artifact_acceptance", "artifact_path", "artifact_non_empty"] }] } }, {
-      id: "physical-assessment", planId: "plan", stepId: "produce", attempt: 1, approved: true, feedback: "Physical receipt reviewed", skills: [],
-      evidenceDigest: "fixture", createdAt: 2,
-      criteria: [{ criterionId: "artifact_acceptance", satisfied: true, rationale: "Accepted receipt", evidenceRefs: [event.data.toolCallId] }],
-    });
-    assert.equal(assessment.criteria[0]?.satisfied, true, event.data.toolCallId);
-  }
+  // Historical shape-only fixtures remain auditable, but cannot enter an older evaluator.
+  assert.throws(() => enforceAdmittedAssessment(assessmentInput, {
+    id: "historical-assessment", planId: "plan", stepId: "produce", attempt: 1, approved: true, feedback: "", skills: [],
+    evidenceDigest: "fixture", createdAt: 2,
+    criteria: [{ criterionId: "artifact_acceptance", satisfied: true, rationale: "Historical uncontracted receipt", evidenceRefs: [last.data.toolCallId] }],
+  }), (error: any) => error.details?.reason === "evaluation_contract_required");
   assert.equal(acceptedCanonicalDelivery(state.targets[fixture.target.targetId]), undefined, "matching and acceptance do not finish the task");
   const assessed = recordCanonicalAssessment(state, { id: "semantic-assessment", stepId: "produce", approved: true,
     criteria: [{ criterionId: `delivery_target:${fixture.target.targetId}`, targetId: fixture.target.targetId, satisfied: true,

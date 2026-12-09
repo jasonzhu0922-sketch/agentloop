@@ -1,8 +1,9 @@
 import type { AgentLoopToolEvidence, ModelToolCall, RuntimeEvent } from "./contracts.ts";
 import type { ExecutionHistoryBasis } from "./execution-history-projection.ts";
 import { parseRuntimeResultRef, type RuntimeResultRef } from "./runtime-result.ts";
-import { classifyToolOperationOutcome } from "./tool-operation-outcome.ts";
 import { parseRuntimeObservation, type RuntimeObservation } from "./observation-identity.ts";
+import { toolEventOutcome, toolEventReceipt } from './tool-event-outcome.ts';
+import type { ToolReceipt } from "./tool-output-protocol.ts";
 
 /** Disposable projection of the existing leaf event ledger. Not Provider messages. */
 export interface CommittedDecisionRecords {
@@ -14,6 +15,7 @@ export interface CommittedDecisionRecords {
     readonly basis?: ExecutionHistoryBasis;
   }[];
   readonly observations: readonly {
+    readonly toolReceipt?: ToolReceipt;
     readonly runtimeObservation?: RuntimeObservation;
     readonly position: number;
     readonly toolCallId: string;
@@ -55,19 +57,19 @@ export function committedDecisionRecords(events: readonly RuntimeEvent[]): Commi
     if (!["tool.completed", "tool.failed", "tool.rejected"].includes(type)
       || typeof data.toolCallId !== "string" || typeof data.toolName !== "string") return;
     const content = typeof data.result === "string" ? data.result : String(data.error ?? data.reason ?? "");
-    const classified = classifyToolOperationOutcome(content);
+    const facts = toolEventOutcome(type, data);
     const completed = type === "tool.completed";
-    const operationStatus = ["succeeded", "failed", "unknown"].includes(String(data.operationStatus))
-      ? data.operationStatus as "succeeded" | "failed" | "unknown"
-      : completed && classified.exitCode !== undefined ? classified.status : "unknown";
+    const operationStatus = facts.operation.status;
     const resultRef = resultRefs.get(data.toolCallId) ?? parseRuntimeResultRef(data.resultRef);
+    const receipt = toolEventReceipt(type, data, resultRef, facts);
     const observation: CommittedDecisionRecords["observations"][number] = {
+      ...(receipt.output || receipt.protocolError || receipt.resultReadDiagnostic || receipt.statusConflicts || receipt.execution ? { toolReceipt: receipt } : {}),
       ...(parseRuntimeObservation(data.runtimeObservation) ? { runtimeObservation: parseRuntimeObservation(data.runtimeObservation) } : {}),
       position, toolCallId: data.toolCallId, name: typeof data.invokedToolName === "string" ? data.invokedToolName : data.toolName, content,
-      isError: !completed || data.isError === true || operationStatus === "failed",
+      isError: facts.isError,
       ...(resultRef ? { resultRef } : {}),
       executionOutcome: {
-        invocationStatus: completed ? data.invocationStatus === "completed" ? "completed" : undefined : type === "tool.rejected" ? "rejected" : "failed",
+        invocationStatus: facts.invocationStatus,
         operationStatus,
         ...(typeof data.exitCode === "number" || data.exitCode === null ? { exitCode: data.exitCode } : {}),
         ...(!completed ? { failurePhase: type === "tool.rejected" ? "prepare" as const : "execute" as const }

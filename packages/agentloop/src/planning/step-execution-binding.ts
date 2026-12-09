@@ -83,6 +83,7 @@ export function createStepExecutionBinding(input: {
   const targetIds = uniqueStrings(input.step.targetIds ?? []);
   return {
     schema: "agentloop.stepExecutionBinding/v1",
+    ...(input.step.executionContexts?.length ? { executionContexts: input.step.executionContexts } : {}),
     ...((input.step.inputResultRefs?.length ?? 0) === 0 ? {} : { inputResultRefs: input.step.inputResultRefs }),
     requiredCapabilities,
     resolvedToolNames,
@@ -827,7 +828,7 @@ const CAPABILITY_DEFINITIONS: readonly PlanningCapability[] = [
     id: "skill_instruction_load",
     category: "skill_application",
     label: "Load selected Skill instructions",
-    produces: ["explicit_caveats"],
+    produces: [],
     sourceKinds: ["workspace_file"],
     sideEffect: "workspace_read",
     risk: "low",

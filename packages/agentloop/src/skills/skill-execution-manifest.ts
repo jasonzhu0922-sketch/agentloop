@@ -55,6 +55,8 @@ export interface SkillExecutionAction {
 }
 
 export interface SkillExecutionEntrypoint {
+  /** Exact package contract version that declared these executable inputs. */
+  readonly schemaVersion: "agentloop.skillExecutors/v2" | "agentloop.skillExecutors/v3";
   readonly id: string;
   readonly description: string;
   readonly command: string;
@@ -92,12 +94,13 @@ function parseManifest(value: unknown): readonly SkillExecutionEntrypoint[] {
     { reason: "skill_execution_manifest_version_unsupported", expectedSchema: "agentloop.skillExecutors/v2", ...(typeof root.schema === "string" ? { actualSchema: root.schema } : {}) });
   assertKeys(root, ["schema", "executors"], "Skill execution manifest");
   const executors = array(root.executors, "Skill execution manifest executors", 1, 16);
-  const parsed = executors.map((entry) => parseEntrypoint(entry, root.schema === "agentloop.skillExecutors/v3"));
+  const schemaVersion = root.schema as SkillExecutionEntrypoint["schemaVersion"];
+  const parsed = executors.map((entry) => parseEntrypoint(entry, schemaVersion, schemaVersion === "agentloop.skillExecutors/v3"));
   if (new Set(parsed.map(entry => entry.id)).size !== parsed.length) throw new Error("Skill executor ids must be unique");
   return parsed;
 }
 
-function parseEntrypoint(value: unknown, observationEnabled: boolean): SkillExecutionEntrypoint {
+function parseEntrypoint(value: unknown, schemaVersion: SkillExecutionEntrypoint["schemaVersion"], observationEnabled: boolean): SkillExecutionEntrypoint {
   const entry = record(value, "Skill executor");
   assertKeys(entry, ["id", "description", "command", "script", "actions"], "Skill executor");
   const id = identifier(entry.id, "Skill executor id");
@@ -107,7 +110,7 @@ function parseEntrypoint(value: unknown, observationEnabled: boolean): SkillExec
   const script = relativePath(entry.script, "Skill executor script");
   const actions = array(entry.actions, "Skill executor actions", 1, 32).map((action) => parseAction(action, observationEnabled));
   if (new Set(actions.map((action) => action.id)).size !== actions.length) throw new Error("Skill executor action ids must be unique");
-  return { id, description, command, script, actions };
+  return { schemaVersion, id, description, command, script, actions };
 }
 
 function parseAction(value: unknown, observationEnabled: boolean): SkillExecutionAction {

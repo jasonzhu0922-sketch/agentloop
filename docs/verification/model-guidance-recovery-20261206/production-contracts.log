@@ -1,0 +1,41 @@
+✔ LINE uses segment geometry while content boxes and out-of-canvas lines still fail (455.603084ms)
+✔ workspace cwd aliases bind to the scoped root and retain traversal/symlink rejection (96.12575ms)
+✔ real package assembly binds source pointers and intermediate progress; repeated/stale progress cannot reset the window (94.968084ms)
+✔ the discovered PPTX Skill loads by identity and its actual native tools build and inspect an editable deck (246.111333ms)
+✔ direct model calls are narrowed while a named action retains its internal delegate (2.043417ms)
+✔ old grants without directToolNames preserve legacy visibility (0.076959ms)
+✔ the ordinary model repairs a hidden command from the exact receipt without reloading (84.813833ms)
+✔ the streaming model repairs a hidden command from the exact receipt without reloading (59.749209ms)
+✔ host exclusion, package mismatch, changed scope and reload never reuse internal execution authority (4.925125ms)
+✔ mixed roots retain direct commands but reject alternate cwd, normalized paths, symlinks and forged delegation (4.386083ms)
+✔ host policy diagnostics survive model receipts and restart; private plugin details do not (6.792834ms)
+✔ a launched command failure keeps its started receipt and a thrown remote failure stays unknown (43.520125ms)
+✔ workspace scripts and auxiliary package scripts keep legacy behavior in mixed mode (93.7125ms)
+✔ indirect workspace imports and child processes cannot execute a named-only package (97.915916ms)
+✔ RunService grants, persisted events and a recreated host use the explicit invocation mode (430.363333ms)
+✔ same-leaf restart restores the exact rejection to the model without replaying it or reloading (51.747416ms)
+✔ parsed action inputs cannot be mutated across async policy and executor fences (47.149ms)
+✔ automatic process isolation never bypasses a Host transport's own security boundary (2.861083ms)
+✔ OpenAICompatibleModel final SDK wire keeps named interfaces and stable Skill text during local correction (stable-prefix-v1) (64.815208ms)
+ℹ {"protocol":"chat","layout":"stable-prefix-v1","requests":[{"toolCount":1,"schemaCharacters":1066,"systemCharacters":670,"runtimeCharacters":8031},{"toolCount":2,"schemaCharacters":1633,"systemCharacters":670,"runtimeCharacters":14417},{"toolCount":2,"schemaCharacters":1633,"systemCharacters":670,"runtimeCharacters":14732},{"toolCount":2,"schemaCharacters":1633,"systemCharacters":670,"runtimeCharacters":14745}]}
+✔ OpenAICompatibleModel final SDK wire keeps named interfaces and stable Skill text during local correction (history-prefix-v1) (54.875208ms)
+ℹ {"protocol":"chat","layout":"history-prefix-v1","requests":[{"toolCount":1,"schemaCharacters":1066,"systemCharacters":670,"runtimeCharacters":8031},{"toolCount":2,"schemaCharacters":1633,"systemCharacters":670,"runtimeCharacters":14417},{"toolCount":2,"schemaCharacters":1633,"systemCharacters":670,"runtimeCharacters":14732},{"toolCount":2,"schemaCharacters":1633,"systemCharacters":670,"runtimeCharacters":14745}]}
+✔ ResponsesModel final SDK wire keeps named interfaces and stable Skill text during local correction (stable-prefix-v1) (60.183291ms)
+ℹ {"protocol":"responses","layout":"stable-prefix-v1","requests":[{"toolCount":1,"schemaCharacters":1066,"systemCharacters":670,"runtimeCharacters":8031},{"toolCount":2,"schemaCharacters":1633,"systemCharacters":670,"runtimeCharacters":14417},{"toolCount":2,"schemaCharacters":1633,"systemCharacters":670,"runtimeCharacters":14732},{"toolCount":2,"schemaCharacters":1633,"systemCharacters":670,"runtimeCharacters":14745}]}
+✔ ResponsesModel final SDK wire keeps named interfaces and stable Skill text during local correction (history-prefix-v1) (55.077958ms)
+ℹ {"protocol":"responses","layout":"history-prefix-v1","requests":[{"toolCount":1,"schemaCharacters":1066,"systemCharacters":670,"runtimeCharacters":8031},{"toolCount":2,"schemaCharacters":1633,"systemCharacters":670,"runtimeCharacters":14417},{"toolCount":2,"schemaCharacters":1633,"systemCharacters":670,"runtimeCharacters":14732},{"toolCount":2,"schemaCharacters":1633,"systemCharacters":670,"runtimeCharacters":14745}]}
+✔ a host supporting inherited isolation receives Runtime-owned roots and may not silently fall through (4.485792ms)
+✔ a legacy script Skill in the same leaf remains usable while a sibling root is named-only (52.300334ms)
+✔ opt-in catalog size is measured on the same synthetic package without changing action schemas (2.645042ms)
+ℹ {"sample":"same synthetic package, legacy interface versus explicit named-actions","before":{"toolCount":3,"schemaCharacters":6476,"loadedInstructionCharacters":2665},"after":{"toolCount":2,"schemaCharacters":1217,"loadedInstructionCharacters":2569}}
+✔ the original executor rechecks package and activation after async work immediately before launch (6.887667ms)
+✔ a detected package mutation revokes its exact activation and action schemas live and after restart (5.9015ms)
+✔ a proven spawn failure carries a launch diagnostic while retaining the original error code (3.235ms)
+ℹ tests 28
+ℹ suites 0
+ℹ pass 28
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1948.356583

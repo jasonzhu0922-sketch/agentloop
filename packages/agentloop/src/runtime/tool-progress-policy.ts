@@ -1461,7 +1461,8 @@ export function evaluateRuntimeToolProgress(input: {
   const allExploratory = input.calls.every((call) => policy.exploratoryToolNames.includes(call.name));
   const hasEvidenceProducer = input.calls.some((call) => policy.evidenceProducingToolNames.includes(call.name));
   const hasSetupOnly = input.calls.every((call) => policy.setupToolNames.includes(call.name));
-  if (!allExploratory || hasEvidenceProducer || hasSetupOnly) {
+  if (hasSetupOnly) return { state: input.state };
+  if (!allExploratory || hasEvidenceProducer) {
     return {
       state: {
         exploratoryOnlyGraceSteps: 0,

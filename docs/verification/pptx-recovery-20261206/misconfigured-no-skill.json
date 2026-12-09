@@ -1,0 +1,14 @@
+{
+  "modelKey": "deepseek-v4-flash",
+  "runId": "2d09db87-bae0-43e8-9965-7177474526e5",
+  "status": "completed",
+  "scope": "Isolated real-model RunService with uploaded original source and current PPTX package; configured DeepSeek, no platform/production service restart.",
+  "modelCalls": 8,
+  "inputTokens": 264133,
+  "outputTokens": 11554,
+  "budgetRepairs": [],
+  "failures": [],
+  "directory": "local temporary verification workspace",
+  "qualityAccepted": false,
+  "limitation": "Harness did not refresh exact package roots. No Skill activated. Excluded from PPT Skill acceptance."
+}

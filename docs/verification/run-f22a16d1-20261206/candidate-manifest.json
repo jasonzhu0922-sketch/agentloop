@@ -1,0 +1,12 @@
+{
+  "head": "272e610141fd58f7bd00b16df3d445e2ac3bc75b",
+  "sources": {
+    "packages/agentloop/src/runtime/run-service.ts": "b106fbcda56054f3e839da481da757e1e96ee6ca872e21405fa4a9d045fa9746",
+    "packages/agentloop/src/runtime/work-product-semantics.ts": "dbd0ad69cfb0f740474107fb09e8e2ffc321b0e183c48e6b313cb9a23e2809e6",
+    "packages/agentloop/src/tools/delivery-binding-tool.ts": "4c28a18df54c515be2dcc40b5730ccebfc3427a2c205196dc1115340caeaa80c",
+    "packages/agentloop/src/runtime/delivery-target-selection.ts": "81cfe7d8adec5e8348c3ecad191c2206b321b6b15494aac3c244880c18f99e0d"
+  },
+  "sourceTreeSha256": "d98ad7da0c656b78cbb879e57bb18dbe5303d565df778a868fbb89d03a261152",
+  "distTreeSha256": "0126d116b2193e70399302e19520737a301701426aca4c40fe496c5cd073412a",
+  "scope": "Task-specific patch excludes all changes already present at turn start; current workspace also contains other authorized work. No installation, running-process reload, or provider test is attested."
+}

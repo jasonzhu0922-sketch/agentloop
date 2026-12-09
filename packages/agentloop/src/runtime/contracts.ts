@@ -79,6 +79,8 @@ export interface RuntimeDeliveryCandidate {
   /** Claims are target-scoped; evidence and Assessment decide whether they are accepted. */
   readonly deliveryClaims: readonly RuntimeDeliveryClaim[];
   readonly deliveryReceipt?: RuntimeDeliveryReceipt;
+  /** Runtime-resolved registered selections, submitted with this exact candidate. */
+  readonly deliveryBindings?: readonly import("./work-product-semantics.ts").WorkProductDeliveryBinding[];
 }
 
 export interface RuntimeDeliveryClaim {
@@ -122,6 +124,7 @@ export type ModelMessage =
     }
   | {
       readonly role: "tool";
+      readonly toolReceipt?: import("./tool-output-protocol.ts").ToolReceipt;
       readonly runtimeObservation?: import("./observation-identity.ts").RuntimeObservation;
       readonly toolCallId: string;
       readonly name: string;
@@ -373,6 +376,8 @@ export interface ModelAdapter {
 }
 
 export interface CapabilityGrant {
+  /** Admitted host context available to domain tools; it confers no additional capability. */
+  readonly executionContexts?: readonly import("../planning/execution-context.ts").HostExecutionContext[];
   readonly evaluationContract?: import("../planning/evaluation-contract.ts").GoalEvaluationContract;
   readonly actorUserId: string;
   readonly runId: string;
@@ -391,6 +396,8 @@ export interface CapabilityGrant {
   /** Runtime-admitted artifact targets owned by the current execution leaf. */
   readonly artifactTargetIds?: readonly string[];
   readonly allowedToolNames: ReadonlySet<string>;
+  /** Optional narrowing of direct model calls. Internal delegates still require allowedToolNames. */
+  readonly directToolNames?: ReadonlySet<string>;
   readonly allowedSkillIds: ReadonlySet<string>;
 }
 
@@ -428,6 +435,9 @@ export interface SkillExecutionRootGrant {
   readonly name: string;
   readonly cwd: string;
   readonly path: string;
+  readonly packageHash?: string;
+  /** Absent preserves legacy package/script access. */
+  readonly invocationMode?: "named-actions" | "mixed";
 }
 
 export interface RuntimeEvent {
@@ -453,6 +463,7 @@ export interface RuntimeCompletionCaveat {
 }
 
 export interface AgentLoopToolEvidence {
+  readonly toolReceipt?: import("./tool-output-protocol.ts").ToolReceipt;
   readonly runtimeObservation?: import("./observation-identity.ts").RuntimeObservation;
   readonly toolCallId: string;
   readonly toolName: string;

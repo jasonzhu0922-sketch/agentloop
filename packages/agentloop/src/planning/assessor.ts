@@ -4,28 +4,21 @@ import { artifactReferenceContract, resolveAssessmentArtifactVersion, type Artif
 import { projectDecisionWorkingSetForPrompt } from "../runtime/decision-working-set.ts";
 import { projectAssessmentContext, ASSESSMENT_CONTEXT_ENCODING_INSTRUCTION } from "./assessment-context-projection.ts";
 import { projectCanonicalDecisionBasis } from "../runtime/canonical-decision-basis.ts";
-import { assertGoalEvaluationContract, evaluateArtifactRequirement, isAdvisoryContractIssue } from "./evaluation-contract.ts";
+import { assertGoalEvaluationContract, evaluateArtifactRequirement, isArtifactRequirement, isAdvisoryContractIssue } from "./evaluation-contract.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { AppError } from "../shared/errors.ts";
 import { nullableJsonSchema } from "../shared/json-schema.ts";
 import { requireRecord, requireString, requireStringArray } from "../shared/validation.ts";
-import type { ModelAdapter, ModelInvocation, RuntimeContextSnapshot, RuntimeDeliveryCandidate, RuntimeEventSink } from "../runtime/contracts.ts";
+import type { ModelAdapter, ModelInvocation, RuntimeContextSnapshot, RuntimeEventSink } from "../runtime/contracts.ts";
 import { buildDynamicSystemPromptRepresentation, buildTaskProfile, formatDynamicPromptContext, type TaskProfile } from "../runtime/dynamic-prompt.ts";
 import { completeWithStreaming } from "../runtime/model-streaming.ts";
 import { isTextToolInvocation } from "../runtime/text-tool-invocation.ts";
 import { deliveryCandidateCaveats } from "../runtime/delivery-candidate.ts";
 import { buildUserAuthorityContext, USER_AUTHORITY_INSTRUCTION, USER_DELIVERY_SCOPE_INSTRUCTION } from "../runtime/user-authority.ts";
 import { artifactMatchesExpectedTarget } from "../runtime/tool-progress-policy.ts";
-import {
-  canonicalArtifactAcceptanceVerdict,
-  parseJsonRecord,
-  runtimeEvidenceKindArrays,
-  runtimeEvidenceRecordsFromToolResult,
-} from "../runtime/tool-result-evidence.ts";
 import type {
   AssessmentMethod,
   AssessmentProfileId,
-  ArtifactTarget,
   ClaimDependencyAssessment,
   CriterionAssessment,
   FailedBoundary,
@@ -533,7 +526,7 @@ export class AutoApprovedStepAssessor implements StepAssessor {
       skillId: skill.id,
       status: "not_assessed",
       followed: false,
-      rationale: "Automatic approval does not perform additional Skill QA.",
+      rationale: "Automatic approval does not perform Skill QA or independently verify business facts.",
       evidenceRefs: [`skill:${skill.id}:${skill.contentHash}`],
     }));
     return {
@@ -544,6 +537,7 @@ export class AutoApprovedStepAssessor implements StepAssessor {
       attempt: input.attempt,
       assessmentProfile: input.assessmentProfile ?? "deterministic",
       assessmentMethod: "rule",
+      approvalPolicy: "auto_approve",
       approved: true,
       criteria,
       skills,
@@ -608,483 +602,25 @@ export class ProfiledRuleStepAssessor implements StepAssessor {
   }
 
   private assessEvidenceGate(input: StepAssessmentInput): SkillComplianceAssessment {
-    const candidateOutput = input.evidence.candidateOutput.trim();
-    const nonEmpty = candidateOutput.length > 0;
-    const deliveryCandidate = input.evidence.deliveryCandidate;
-    const runtimeEvidenceBundles = input.runtimeEvidenceBundles;
-    const successfulToolRefs = input.evidence.toolCalls
-      .filter((toolCall) => !toolCall.isError && (toolCall.admittedEvidenceKinds?.length ?? 0) > 0)
-      .map((toolCall) => toolCall.toolCallId);
-    const requiredKinds = runtimeGateRequiredKinds(input.step.evidenceContract?.requiredKinds ?? []);
-    const receipts = runtimeObservableReceipts(
-      input.evidence.toolCalls,
-      requiredKinds,
-    );
-    const blockingKinds = new Set(input.step.successCriteria
-      .filter((criterion) => criterion.blocking !== false)
-      .map((criterion) => criterion.id));
-    const requiredKindsSatisfied = requiredKinds
-      .filter((kind) => blockingKinds.has(kind))
-      .every((kind) =>
-      evidenceKindSatisfiedByGate(kind, receipts, successfulToolRefs, deliveryCandidate, input.workflowEvidenceActions, input.expectedArtifactKind, input.expectedArtifactFormat, input.artifactTargets, runtimeEvidenceBundles)
-      );
-    const criteria: CriterionAssessment[] = input.step.successCriteria.map((criterion) => {
-      const evidenceSatisfied = criterionSatisfiedByEvidenceGate(
-        criterion.id,
-        requiredKinds,
-        requiredKindsSatisfied,
-        receipts,
-        successfulToolRefs,
-        deliveryCandidate,
-        input.workflowEvidenceActions,
-        input.expectedArtifactKind,
-        input.expectedArtifactFormat,
-        input.artifactTargets,
-        runtimeEvidenceBundles,
-      );
-      const candidateRequired = criterion.blocking !== false
-        && !isEvidenceCriterion(criterion.id);
-      const satisfied = evidenceSatisfied && (nonEmpty || !candidateRequired);
-      return {
-        criterionId: criterion.id,
-        satisfied,
-        rationale: satisfied
-          ? "The completion candidate and required observable Runtime operations satisfy the principle assessment gate."
-          : rejectedEvidenceGateRationale(nonEmpty, receipts,
-            requiredKinds.includes(criterion.id) || criterion.id === "explicit_caveats" ? [criterion.id] : requiredKinds,
-            successfulToolRefs, deliveryCandidate, candidateRequired, input.expectedArtifactKind, input.expectedArtifactFormat, input.artifactTargets, runtimeEvidenceBundles),
-        evidenceRefs: satisfied
-          ? ["candidateOutput", ...successfulToolRefs, ...receipts.map((receipt) => receipt.toolCallId), ...(deliveryCandidate?.sourceToolCallIds ?? [])]
-          : successfulToolRefs,
-      };
-    });
-    const skills: SkillAssessment[] = input.skills.map((skill) => ({
-      skillId: skill.id,
-      status: "not_assessed",
-      followed: false,
-      rationale: "Runtime principle assessment does not reperform Skill QA or attest to the model's source interpretation; it only checks required observable delivery effects.",
-      evidenceRefs: [`skill:${skill.id}:${skill.contentHash}`, ...receipts.map((receipt) => receipt.toolCallId)],
+    const criteria: CriterionAssessment[] = input.step.successCriteria.map(criterion => ({
+      criterionId: criterion.id, satisfied: input.evidence.candidateOutput.trim().length > 0,
+      rationale: "Semantic content remains outside rule assessment; physical checks use the admitted goal evaluation contract.",
+      evidenceRefs: ["candidateOutput"],
     }));
-    const feedback = criteria.every((criterion) => criterion.satisfied)
-      ? ""
-      : [
-        "Completion rejected by Runtime evidence assessment.",
-        ...criteria.filter((criterion) => !criterion.satisfied).map((criterion) => `${criterion.criterionId}: ${criterion.rationale}`),
-        "A missing Runtime result fact is not proof that an operation never ran. Reuse the bound result; if its fact was not committed, repair the post-commit handoff or the Plan contract. Rewriting the answer cannot create a result fact.",
-      ].join("\n");
-    return buildAssessment(input, criteria, skills, feedback, this.profile, "rule");
+    return buildAssessment(input, criteria, input.skills.map(skill => ({
+      skillId: skill.id, status: "not_assessed" as const, followed: false,
+      rationale: "Rule assessment does not reperform professional Skill QA.", evidenceRefs: [`skill:${skill.id}:${skill.contentHash}`],
+    })), "", this.profile, "rule");
   }
 }
 
-interface RuntimeObservableReceipt {
-  readonly toolCallId: string;
-  readonly toolName: string;
-  readonly schema: string;
-  readonly verdict?: string;
-  readonly artifactPath?: string;
-  readonly artifactKind?: string;
-  readonly satisfied: ReadonlySet<string>;
-  readonly failed: ReadonlySet<string>;
-  readonly caveatsRecorded: boolean;
-  readonly workflowAction?: { readonly skillName: string; readonly executorId: string; readonly actionId: string };
-}
-
-/**
- * The principle gate verifies only effects that Runtime can observe without
- * interpreting the model's work. It verifies only user-visible delivery
- * effects. Source receipts, coverage, caveats, Tool execution, and Skill
- * workflows remain execution/provenance context; they are never completion
- * gates merely because they were used to produce the result.
- */
+// Artifact facts have one authority: the admitted goal evaluation contract.
 const RUNTIME_DELIVERY_GATE_KINDS = new Set([
-  "artifact_path",
-  "artifact_non_empty",
-  "artifact_acceptance",
-  "artifact_openable",
-  "format_matches_request",
-  "delivery_receipt",
+  "artifact_path", "artifact_non_empty", "artifact_acceptance", "artifact_openable", "format_matches_request", "delivery_receipt",
 ]);
-
-function runtimeGateRequiredKinds(requiredKinds: readonly string[]): string[] {
-  return requiredKinds.filter((kind) => RUNTIME_DELIVERY_GATE_KINDS.has(kind));
-}
-
-function runtimeObservableReceipts(
-  toolCalls: readonly { toolCallId: string; toolName: string; isError: boolean; result: string; admittedEvidenceKinds?: readonly string[] }[],
-  requiredKinds: readonly string[],
-): RuntimeObservableReceipt[] {
-  const receipts: RuntimeObservableReceipt[] = [];
-  for (const toolCall of toolCalls) {
-    if (toolCall.isError) continue;
-    const admittedKinds = new Set(toolCall.admittedEvidenceKinds ?? []);
-    if (admittedKinds.size === 0) continue;
-    for (const parsed of runtimeEvidenceRecordsFromToolResult(toolCall.result)) {
-      const topLevelSchema = typeof parsed.schema === "string" ? parsed.schema : undefined;
-      const nestedReceipt = parseToolResultObject(parsed.evidenceReceipt)
-        ?? parseToolResultObject(parsed.artifactReceipt);
-      const schema = isRuntimeEvidenceReceiptSchema(topLevelSchema)
-        ? topLevelSchema
-        : typeof nestedReceipt?.schema === "string" && isRuntimeEvidenceReceiptSchema(nestedReceipt.schema)
-          ? nestedReceipt.schema
-          : undefined;
-      if (
-        schema === undefined
-      ) continue;
-      const evidenceKinds = runtimeEvidenceKindArrays(nestedReceipt ?? parsed);
-      // The receipt remains available for audit, but only the post-commit
-      // admitted facts may participate in assessment.
-      const factAllowed = (kind: string): boolean => admittedKinds.has(kind);
-      receipts.push({
-        toolCallId: toolCall.toolCallId,
-        toolName: toolCall.toolName,
-        schema,
-        verdict: schema === "agentloop.artifactAcceptance/v1" && !admittedKinds.has("artifact_acceptance")
-          ? undefined
-          : canonicalArtifactAcceptanceVerdict(parsed),
-        ...(schema === "agentloop.artifactAcceptance/v1" || schema === "agentloop.artifactReceipt/v1"
-          ? {
-            artifactPath: artifactPathFromRecord(nestedReceipt ?? parsed),
-            artifactKind: artifactKindFromRecord(nestedReceipt ?? parsed),
-          }
-          : {}),
-        satisfied: new Set(evidenceKinds.satisfied.filter(factAllowed)),
-        failed: new Set(evidenceKinds.failed.filter(factAllowed)),
-        caveatsRecorded: factAllowed("explicit_caveats") && (
-          Array.isArray((nestedReceipt ?? parsed).caveats)
-          || evidenceKinds.satisfied.includes("explicit_caveats")
-          || evidenceKinds.caveated.includes("explicit_caveats")
-        ),
-        ...(schema === "agentloop.skillWorkflowEvidenceReceipt/v1" && workflowActionFromRecord(parsed) !== undefined
-          ? { workflowAction: workflowActionFromRecord(parsed) }
-          : {}),
-      });
-    }
-  }
-  return receipts;
-}
-
-function workflowActionFromRecord(record: Record<string, unknown>): RuntimeObservableReceipt["workflowAction"] | undefined {
-  const skill = parseToolResultObject(record.skill);
-  if (skill === undefined) return undefined;
-  const skillName = typeof skill.skillName === "string" ? skill.skillName : undefined;
-  const executorId = typeof skill.executorId === "string" ? skill.executorId : undefined;
-  const actionId = typeof skill.actionId === "string" ? skill.actionId : undefined;
-  return skillName === undefined || executorId === undefined || actionId === undefined ? undefined : { skillName, executorId, actionId };
-}
-
-function criterionSatisfiedByEvidenceGate(
-  criterionId: string,
-  requiredKinds: readonly string[],
-  requiredKindsSatisfied: boolean,
-  receipts: readonly RuntimeObservableReceipt[],
-  successfulToolRefs: readonly string[],
-  candidate?: RuntimeDeliveryCandidate,
-  workflowEvidenceActions?: StepAssessmentInput["workflowEvidenceActions"],
-  expectedArtifactKind?: string,
-  expectedArtifactFormat?: string,
-  artifactTargets?: readonly ArtifactTarget[],
-  runtimeEvidenceBundles?: StepAssessmentInput["runtimeEvidenceBundles"],
-): boolean {
-  // Semantic caveat evidence must not inherit an unrelated source/artifact
-  // failure (nor automatically pass when all other operation receipts pass).
-  if (isEvidenceCriterion(criterionId)) return evidenceKindSatisfiedByGate(criterionId, receipts, successfulToolRefs, candidate, workflowEvidenceActions, expectedArtifactKind, expectedArtifactFormat, artifactTargets, runtimeEvidenceBundles);
-  // A non-delivery criterion is about the result itself.  The rule assessor
-  // cannot infer it from a Tool/Skill receipt, so it must not turn execution
-  // provenance into a synthetic completion gate.
-  if (requiredKinds.length === 0) return true;
-  if (requiredKinds.length > 0) return requiredKindsSatisfied;
-  return true;
-}
-
-function evidenceKindSatisfiedByGate(
-  kind: string,
-  receipts: readonly RuntimeObservableReceipt[],
-  successfulToolRefs: readonly string[],
-  candidate?: RuntimeDeliveryCandidate,
-  workflowEvidenceActions?: StepAssessmentInput["workflowEvidenceActions"],
-  expectedArtifactKind?: string,
-  expectedArtifactFormat?: string,
-  artifactTargets?: readonly ArtifactTarget[],
-  runtimeEvidenceBundles?: StepAssessmentInput["runtimeEvidenceBundles"],
-): boolean {
-  if (kind === "structured_extraction_artifact") {
-    return runtimeEvidenceBundles?.verified.some((bundle) => bundle.sourceResultRefs.length > 0) === true;
-  }
-  if (kind === "explicit_caveats") {
-    // This proves only that limitations were recorded, not that the model's
-    // explanation is sufficient. A Plan requirement itself is not evidence.
-    return receipts.some((receipt) => !receipt.failed.has(kind) && receipt.caveatsRecorded);
-  }
-  // An artifact evidence criterion is satisfied only when every structured
-  // target of this leaf has matching evidence. A target may be adopted from a
-  // dependency; this checks compatibility/provenance-bearing receipts, not
-  // which step originally wrote the bytes.
-  if (
-    artifactTargets !== undefined
-    && artifactTargets.length > 0
-    && (kind === "delivery_receipt" || kind === "artifact_acceptance" || isArtifactAcceptanceEvidenceKind(kind))
-  ) {
-    const eachTargetSatisfied = artifactTargets.every((target) => evidenceKindSatisfiedByGate(
-      kind,
-      receipts,
-      successfulToolRefs,
-      candidate,
-      workflowEvidenceActions,
-      target.kind,
-      target.format,
-      undefined,
-      runtimeEvidenceBundles,
-    ));
-    return eachTargetSatisfied && hasDistinctArtifactReceiptCoverage(receipts, artifactTargets, kind);
-  }
-  if (kind === "delivery_receipt") {
-    const candidateReceipt = candidate?.deliveryReceipt !== undefined
-      && successfulToolRefs.includes(candidate.deliveryReceipt.sourceToolCallId)
-      && deliveryReceiptMatchesExpectedTarget(candidate.deliveryReceipt, expectedArtifactKind, expectedArtifactFormat);
-    return candidateReceipt || receipts.some((receipt) =>
-        (receipt.schema === "agentloop.artifactReceipt/v1" || receipt.schema === "agentloop.artifactAcceptance/v1")
-        && receipt.artifactPath !== undefined
-        && receiptMatchesExpectedTarget(receipt, expectedArtifactKind, expectedArtifactFormat)
-        && !receipt.failed.has("artifact_path")
-        && !receipt.failed.has("artifact_non_empty"),
-      );
-  }
-  if (kind === "artifact_acceptance") {
-    const acceptance = latestArtifactAcceptanceReceipt(receipts, candidate, expectedArtifactKind, expectedArtifactFormat);
-    return acceptance !== undefined
-      && (
-        acceptance.verdict === "accepted"
-        || acceptance.verdict === "caveated"
-        || acceptance.satisfied.has("artifact_acceptance")
-      )
-      && acceptance.failed.size === 0;
-  }
-  // Artifact acceptance is a Runtime-owned, aggregate observation.  A Skill
-  // manifest may advertise an action that can produce an artifact fact, but
-  // that declaration is a capability inventory rather than a Plan commitment
-  // to that action.  Do not let it erase the neutral facts carried by an
-  // accepted acceptance receipt from a custom or other authorized renderer.
-  // Non-artifact workflow facts remain authenticated against their declared
-  // package action below.
-  if (isArtifactAcceptanceEvidenceKind(kind)) {
-    const acceptance = latestArtifactAcceptanceReceipt(receipts, candidate, expectedArtifactKind, expectedArtifactFormat);
-    if (
-      acceptance !== undefined
-      && acceptance.satisfied.has(kind)
-      && !acceptance.failed.has(kind)
-    ) return true;
-    // A producer receipt is the canonical observation for the neutral facts
-    // it directly establishes (path, non-empty output, and requested format).
-    // It must remain usable when the Plan has a semantic target such as
-    // `document`; requiring the separate acceptance aggregate here would
-    // incorrectly erase a successful write/convert operation.  Openability
-    // and aggregate acceptance remain acceptance-receipt-only kinds above.
-    const artifact = latestArtifactReceipt(receipts, candidate, expectedArtifactKind, expectedArtifactFormat);
-    if (
-      artifact !== undefined
-      && artifact.satisfied.has(kind)
-      && !artifact.failed.has(kind)
-    ) return true;
-    if (expectedArtifactKind !== undefined || expectedArtifactFormat !== undefined) return false;
-  }
-  const boundActions = (workflowEvidenceActions ?? []).filter((action) => action.producesEvidenceKinds.includes(kind));
-  if (boundActions.length > 0) {
-    return receipts.some((receipt) => !receipt.failed.has(kind)
-      && receipt.schema === "agentloop.skillWorkflowEvidenceReceipt/v1"
-      && receipt.satisfied.has(kind)
-      && receipt.workflowAction !== undefined
-      && boundActions.some((action) => action.skillName === receipt.workflowAction!.skillName && action.executorId === receipt.workflowAction!.executorId && action.actionId === receipt.workflowAction!.actionId));
-  }
-  return receipts.some((receipt) => {
-    if (receipt.failed.has(kind)) return false;
-    return receipt.satisfied.has(kind);
-  });
-}
-
-/** A target set is not a format count: one Markdown receipt cannot attest two requested Markdown outputs. */
-function hasDistinctArtifactReceiptCoverage(
-  receipts: readonly RuntimeObservableReceipt[],
-  targets: readonly ArtifactTarget[],
-  kind: string,
-): boolean {
-  const byPath = [...new Map(
-    receipts
-      .filter((receipt) => receipt.artifactPath !== undefined && receiptSatisfiesArtifactEvidenceKind(receipt, kind))
-      .map((receipt) => [receipt.artifactPath!, receipt]),
-  ).values()];
-  const assigned = new Set<string>();
-  const assign = (targetIndex: number): boolean => {
-    if (targetIndex === targets.length) return true;
-    const target = targets[targetIndex]!;
-    for (const receipt of byPath) {
-      if (assigned.has(receipt.artifactPath!) || !receiptMatchesExpectedTarget(receipt, target.kind, target.format)) continue;
-      assigned.add(receipt.artifactPath!);
-      if (assign(targetIndex + 1)) return true;
-      assigned.delete(receipt.artifactPath!);
-    }
-    return false;
-  };
-  return assign(0);
-}
-
-function receiptSatisfiesArtifactEvidenceKind(receipt: RuntimeObservableReceipt, kind: string): boolean {
-  if (kind === "delivery_receipt") {
-    return (receipt.schema === "agentloop.artifactReceipt/v1" || receipt.schema === "agentloop.artifactAcceptance/v1")
-      && !receipt.failed.has("artifact_path")
-      && !receipt.failed.has("artifact_non_empty");
-  }
-  if (kind === "artifact_acceptance") {
-    return receipt.schema === "agentloop.artifactAcceptance/v1"
-      && (receipt.verdict === "accepted" || receipt.verdict === "caveated" || receipt.satisfied.has(kind))
-      && receipt.failed.size === 0;
-  }
-  return receipt.satisfied.has(kind) && !receipt.failed.has(kind);
-}
-
-function isArtifactAcceptanceEvidenceKind(kind: string): boolean {
-  return kind === "artifact_path"
-    || kind === "artifact_non_empty"
-    || kind === "artifact_openable"
-    || kind === "format_matches_request";
-}
-
-function isRuntimeEvidenceReceiptSchema(schema: string | undefined): boolean {
-  return schema === "agentloop.artifactAcceptance/v1"
-    || schema === "agentloop.artifactReceipt/v1"
-    || schema === "agentloop.sourceSummary/v1"
-    || schema === "agentloop.toolEvidenceReceipt/v1"
-    || schema === "agentloop.commandComputationReceipt/v1"
-    || schema === "agentloop.skillWorkflowEvidenceReceipt/v1";
-}
-
-/**
- * An artifact can be checked repeatedly while it is repaired. A later check is
- * the authoritative observation for that artifact; retaining an earlier
- * rejection as a permanent failure strands an otherwise deliverable Run.
- */
-function latestArtifactAcceptanceReceipt(
-  receipts: readonly RuntimeObservableReceipt[],
-  candidate?: RuntimeDeliveryCandidate,
-  expectedArtifactKind?: string,
-  expectedArtifactFormat?: string,
-): RuntimeObservableReceipt | undefined {
-  const acceptances = receipts.filter((receipt) => receipt.schema === "agentloop.artifactAcceptance/v1");
-  const deliveredPath = candidate?.deliveryReceipt?.artifact.path;
-  if (deliveredPath !== undefined) {
-    const deliveredAcceptance = acceptances.filter((receipt) =>
-      receipt.artifactPath === deliveredPath
-      && receiptMatchesExpectedTarget(receipt, expectedArtifactKind, expectedArtifactFormat),
-    ).at(-1);
-    if (deliveredAcceptance !== undefined) return deliveredAcceptance;
-  }
-  return acceptances.filter((receipt) => receiptMatchesExpectedTarget(receipt, expectedArtifactKind, expectedArtifactFormat)).at(-1);
-}
-
-/** Latest producer receipt for neutral artifact facts, independent of QA acceptance. */
-function latestArtifactReceipt(
-  receipts: readonly RuntimeObservableReceipt[],
-  candidate?: RuntimeDeliveryCandidate,
-  expectedArtifactKind?: string,
-  expectedArtifactFormat?: string,
-): RuntimeObservableReceipt | undefined {
-  const artifacts = receipts.filter((receipt) =>
-    receipt.schema === "agentloop.artifactReceipt/v1"
-    || receipt.schema === "agentloop.artifactAcceptance/v1",
-  );
-  const deliveredPath = candidate?.deliveryReceipt?.artifact.path;
-  if (deliveredPath !== undefined) {
-    const delivered = artifacts.filter((receipt) =>
-      receipt.artifactPath === deliveredPath
-      && receiptMatchesExpectedTarget(receipt, expectedArtifactKind, expectedArtifactFormat),
-    ).at(-1);
-    if (delivered !== undefined) return delivered;
-  }
-  return artifacts.filter((receipt) =>
-    receiptMatchesExpectedTarget(receipt, expectedArtifactKind, expectedArtifactFormat),
-  ).at(-1);
-}
-
-function artifactPathFromRecord(record: Record<string, unknown>): string | undefined {
-  const artifact = record.artifact;
-  if (typeof artifact === "string" && artifact.trim().length > 0) return artifact;
-  if (artifact === null || typeof artifact !== "object" || Array.isArray(artifact)) return undefined;
-  const path = (artifact as Record<string, unknown>).path;
-  return typeof path === "string" && path.trim().length > 0 ? path : undefined;
-}
-
-function artifactKindFromRecord(record: Record<string, unknown>): string | undefined {
-  const artifact = record.artifact;
-  if (artifact !== null && typeof artifact === "object" && !Array.isArray(artifact)) {
-    const value = artifact as Record<string, unknown>;
-    if (typeof value.kind === "string" && value.kind.trim().length > 0) return value.kind;
-    if (typeof value.artifactKind === "string" && value.artifactKind.trim().length > 0) return value.artifactKind;
-  }
-  if (typeof record.kind === "string" && record.kind.trim().length > 0) return record.kind;
-  if (typeof record.artifactKind === "string" && record.artifactKind.trim().length > 0) return record.artifactKind;
-  return undefined;
-}
-
-function receiptMatchesExpectedTarget(
-  receipt: Pick<RuntimeObservableReceipt, "artifactPath" | "artifactKind">,
-  expectedArtifactKind: string | undefined,
-  expectedArtifactFormat: string | undefined,
-): boolean {
-  if (expectedArtifactKind === undefined && expectedArtifactFormat === undefined) return true;
-  if (receipt.artifactPath === undefined) return false;
-  return artifactMatchesExpectedTarget({
-    path: receipt.artifactPath,
-    ...(receipt.artifactKind === undefined ? {} : { artifactKind: receipt.artifactKind }),
-  }, expectedArtifactKind, expectedArtifactFormat);
-}
-
-function deliveryReceiptMatchesExpectedTarget(
-  receipt: NonNullable<RuntimeDeliveryCandidate["deliveryReceipt"]>,
-  expectedArtifactKind: string | undefined,
-  expectedArtifactFormat: string | undefined,
-): boolean {
-  if (expectedArtifactKind === undefined && expectedArtifactFormat === undefined) return true;
-  return artifactMatchesExpectedTarget({
-    path: receipt.artifact.path,
-    ...(receipt.artifact.kind === undefined ? {} : { artifactKind: receipt.artifact.kind }),
-  }, expectedArtifactKind, expectedArtifactFormat);
-}
-
-function rejectedEvidenceGateRationale(
-  nonEmpty: boolean,
-  receipts: readonly RuntimeObservableReceipt[],
-  requiredKinds: readonly string[],
-  successfulToolRefs: readonly string[],
-  candidate?: RuntimeDeliveryCandidate,
-  candidateRequired = true,
-  expectedArtifactKind?: string,
-  expectedArtifactFormat?: string,
-  artifactTargets?: readonly ArtifactTarget[],
-  runtimeEvidenceBundles?: StepAssessmentInput["runtimeEvidenceBundles"],
-): string {
-  if (!nonEmpty && candidateRequired) return "The candidate output is empty.";
-  if (successfulToolRefs.length === 0) return "No committed Runtime result fact is available.";
-  if (receipts.length === 0 && requiredKinds.length > 0) return "No observable Runtime artifact or acceptance receipt is available for the principle assessment gate.";
-  const missing = requiredKinds.filter((kind) => !evidenceKindSatisfiedByGate(
-    kind,
-    receipts,
-    successfulToolRefs,
-    candidate,
-    undefined,
-    expectedArtifactKind,
-    expectedArtifactFormat,
-    artifactTargets,
-    runtimeEvidenceBundles,
-  ));
-  if (missing.length > 0) return `No bound observable evidence confirms: ${missing.join(", ")}. This does not establish that the underlying content or operation is absent.`;
-  return "The committed Runtime result facts do not satisfy the assessment gate.";
-}
 
 function isEvidenceCriterion(criterionId: string): boolean {
   return RUNTIME_DELIVERY_GATE_KINDS.has(criterionId);
-}
-
-function parseToolResultObject(value: unknown): Record<string, unknown> | undefined {
-  return parseJsonRecord(value);
 }
 
 function parseAssessment(input: StepAssessmentInput, value: unknown, references: AssessmentEvidenceReferences): SkillComplianceAssessment {
@@ -1263,24 +799,21 @@ export function enforceAdmittedAssessment(
 }
 
 function hasArtifactDeliveryEvidence(input: StepAssessmentInput): boolean {
-  return input.evidence.toolCalls.some((toolCall) => {
-    if (toolCall.isError) return false;
-    return runtimeObservableReceipts(
-      [toolCall],
-      runtimeGateRequiredKinds(input.step.evidenceContract?.requiredKinds ?? []),
-    ).some((receipt) =>
-      receipt.schema === "agentloop.artifactReceipt/v1"
-      || receipt.schema === "agentloop.artifactAcceptance/v1",
-    );
-  });
+  const contract = input.step.executionBinding.evaluationContract;
+  return contract !== undefined && contract.requirements.some(requirement => requirement.checks.length > 0
+    && evaluateArtifactRequirement(contract, requirement.criterion.id, input.evidence, input.canonicalState)?.satisfied);
 }
 
 function classifyCriterion(input: StepAssessmentInput, criterion: CriterionAssessment): CriterionAssessment {
   const admitted = input.step.successCriteria.find((item) => item.id === criterion.criterionId);
   const contract = input.step.executionBinding.evaluationContract;
   const advisory = !isEvidenceCriterion(criterion.criterionId)
-    && ((contract === undefined && criterion.contractIssue !== undefined)
-      || isAdvisoryContractIssue(admitted, criterion) || admitted?.basis?.kind === "execution_method");
+    && (isAdvisoryContractIssue(admitted, criterion) || admitted?.basis?.kind === "execution_method");
+  if (contract === undefined && (isArtifactRequirement(admitted ?? { id: criterion.criterionId, description: "", source: "planner" })
+    || (input.step.executionBinding.artifactTargets?.length ?? 0) > 0)) {
+    throw new AppError("ASSESSMENT_ERROR", "Goal evaluation contract missing; re-admission is required before assessment", 409,
+      { reason: "evaluation_contract_required", stepId: input.step.id });
+  }
   if (contract !== undefined) {
     assertGoalEvaluationContract(contract, input.step.successCriteria, input.step.executionBinding.artifactTargets ?? [], input.canonicalState);
     const result = evaluateArtifactRequirement(contract, criterion.criterionId, input.evidence, input.canonicalState);
@@ -1317,58 +850,13 @@ function classifyCriterion(input: StepAssessmentInput, criterion: CriterionAsses
   const blocking = !advisory && (admitted?.blocking ?? true);
   const verification = contract?.requirements.find(requirement => requirement.criterion.id === criterion.criterionId)?.method
     ?? admitted?.verification ?? "deterministic";
-  const receipts = runtimeObservableReceipts(
-    input.evidence.toolCalls,
-    runtimeGateRequiredKinds(input.step.evidenceContract?.requiredKinds ?? []),
-  );
-  const successfulToolRefs = input.evidence.toolCalls
-    .filter((toolCall) => !toolCall.isError && (toolCall.admittedEvidenceKinds?.length ?? 0) > 0)
-    .map((toolCall) => toolCall.toolCallId);
-  // These facts are mechanically bound to committed receipts. In a composite
-  // leaf, `artifactTargets` is the authority: do not collapse its distinct
-  // Markdown/XLSX/etc. targets into a singular expected format and let a
-  // model-produced boolean contradict the complete receipt coverage.
-  const runtimeObservableSatisfied = isEvidenceCriterion(criterion.criterionId)
-    ? criterionSatisfiedByEvidenceGate(
-      criterion.criterionId,
-      runtimeGateRequiredKinds(input.step.evidenceContract?.requiredKinds ?? []),
-      false,
-      receipts,
-      successfulToolRefs,
-      input.evidence.deliveryCandidate,
-      input.workflowEvidenceActions,
-      input.expectedArtifactKind,
-      input.expectedArtifactFormat,
-      input.artifactTargets,
-      input.runtimeEvidenceBundles,
-    )
-    : undefined;
   const targetClaimMissing = admitted?.targetId !== undefined
-    && input.evidence.deliveryCandidate?.deliveryClaims.some((claim) => claim.targetId === admitted.targetId) !== true;
-  return {
-    ...criterion,
-    ...(admitted?.targetId === undefined ? {} : { targetId: admitted.targetId }),
-    ...(runtimeObservableSatisfied === false || targetClaimMissing
-      ? {
-        satisfied: false,
-        rationale: targetClaimMissing
-          ? `The completion candidate has no delivery claim for canonical target ${admitted?.targetId}.`
-          : runtimeObservableSatisfied === false
-          ? `No committed Runtime receipt satisfies ${criterion.criterionId} for every admitted artifact target.`
-          : "No Runtime-owned evidence bundle passed Assessment verification.",
-      }
-      : runtimeObservableSatisfied === true ? { satisfied: true } : {}),
-    blocking,
-    status: ((runtimeObservableSatisfied === false || targetClaimMissing)
-      ? false
-      : runtimeObservableSatisfied ?? criterion.satisfied)
-      ? "satisfied"
-      : runtimeObservableSatisfied === false && !receipts.some(receipt => receipt.failed.has(criterion.criterionId))
-        ? "unverified"
-      : verification === "model_judged" || verification === "decision_context"
-        ? "unverified"
-        : "conflict",
-  };
+    && input.evidence.deliveryCandidate?.deliveryClaims.some(claim => claim.targetId === admitted.targetId) !== true;
+  return { ...criterion, ...(admitted?.targetId === undefined ? {} : { targetId: admitted.targetId }),
+    ...(targetClaimMissing ? { satisfied: false,
+      rationale: `The completion candidate has no delivery claim for canonical target ${admitted?.targetId}.` } : {}),
+    blocking, status: !targetClaimMissing && criterion.satisfied ? "satisfied" : "unverified" };
+
 }
 
 function parseFailedBoundary(input: StepAssessmentInput, value: unknown): FailedBoundary | undefined {
@@ -1691,7 +1179,9 @@ export function assessmentView(input: StepAssessmentInput, references = new Asse
     ...(input.contextSummary === undefined ? {} : { contextSummary: input.contextSummary }),
     ...(input.temporalEvidenceGap === undefined ? {} : { temporalEvidenceGap: input.temporalEvidenceGap }),
   };
-  const projected = projectAssessmentContext(view);
+  const projected = projectAssessmentContext(view, {
+    commandResultReader: input.contextReads?.definitions.some(tool => tool.name === "read_result") === true,
+  });
   references.setEncodedView(projected.view);
   return { ...projected.view, evidenceEncoding: { instruction: ASSESSMENT_CONTEXT_ENCODING_INSTRUCTION, ...projected.diagnostics } };
 }

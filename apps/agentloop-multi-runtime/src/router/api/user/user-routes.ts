@@ -5,6 +5,14 @@ import { identityFromRequest, taskFromRequest } from "../task-submission.ts";
 
 export async function handleUserRoutes(context: UserRouterHttpContext): Promise<void> {
   const { request, response, url, principal, router, options } = context;
+  if (request.method === "POST" && url.pathname === "/v1/auth/presence") {
+    if (!options.identity?.reportPresence) return json(response, 503, { error: "client_presence_unavailable" });
+    const body = record(await readJson(request), "request body");
+    if (Object.keys(body).some(key => !["clientId", "online"].includes(key)) || typeof body.clientId !== "string"
+      || !/^[A-Za-z0-9_-]{16,80}$/.test(body.clientId) || typeof body.online !== "boolean") return json(response, 400, { error: "invalid_client_presence" });
+    await options.identity.reportPresence(request.headers.authorization, { clientId: body.clientId, online: body.online, clientType: "web" });
+    return json(response, 204, undefined);
+  }
   if (request.method === "GET" && url.pathname === "/v1/auth/me") {
     return json(response, 200, { user: { id: principal.userId, email: principal.email, ...(principal.displayName ? { displayName: principal.displayName } : {}) }, tenant: { id: principal.tenantId } });
   }

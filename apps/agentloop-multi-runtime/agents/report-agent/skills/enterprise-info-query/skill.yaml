@@ -1,0 +1,96 @@
+id: enterprise-info-query
+name: enterprise-info-query
+display_name: 企业信息查询与报告
+version: 0.1.8-report-agent
+description: 查询企业统一服务平台的工商、信用、上游股东、对外投资、工商年报及公开财务数据，默认交付自包含 HTML 报告，JSON 为处理与核验的辅助结果；信用来源无记录时仍生成带未披露说明的报告。
+owner:
+  team: 数据资产管理中心
+  contact: 198122@baosteel.com
+status: pilot
+category: domain
+source: internal
+risk: medium
+data_classification: internal
+domain: enterprise-master-data
+tags:
+  - enterprise
+  - company-info
+  - enterprise-report
+  - report-generation
+routing:
+  schema_version: xagent.skill-routing/v0alpha1
+  role: primary
+  specificity: 90
+  capability_statement: 对完整或待确认企业名称执行工商、信用、上游股东、对外投资、年报和公开财务数据查询，并生成带来源和限制说明的 HTML 报告及辅助 JSON；信用来源无记录时按未披露事实完成报告，不触发重试或 HIL。
+  consumes:
+    - type: user-question
+      object: enterprise-information-query-request
+      required: true
+      formats: [text]
+  produces:
+    - type: domain-result
+      object: enterprise-information-result
+      formats: [json]
+      authoritative: true
+    - type: document
+      object: enterprise-information-report
+      formats: [html]
+      authoritative: false
+  intents:
+    - enterprise-information-query
+    - enterprise-shareholder-structure-query
+    - enterprise-disclosure-query
+  domains:
+    - enterprise-master-data
+  triggers:
+    strong: [企业工商查询, 企业统一社会信用代码, 企业信用评分, 企业信用评级, 企业上游股东穿透, 企业股权结构图, 企业对外投资, 企业工商年报, A股企业资产负债表]
+    weak: [企业名称检索, 企业法定代表人, 企业注册资本, 企业披露财务报表]
+    exclude: [创建企业主数据, 修改企业主数据, 企业制度条款, 企业宣传文案, 人力财务对账, 内部经营财务指标报表]
+  decision_rules:
+    - when: 查询指定企业的工商、信用、股东、对外投资或披露数据
+      priority: 100
+      action: select_primary
+    - when: 企业名称不完整或候选不唯一
+      priority: 90
+      action: clarify
+inputs:
+  - name: enterprise_name
+    type: string
+    required: true
+    description: 企业名称；search 可为片段，其余模式必须是完整名称。
+  - name: mode
+    type: string
+    required: true
+    description: search、detail、credit、equity-graph、investments、financial、annual-report 或 balance-sheet。
+outputs:
+  - name: query_json
+    type: file
+    description: 供报告处理、核验与追溯的结构化企业查询结果和来源回执 JSON；用户明确请求时才单独交付。
+  - name: report_html
+    type: file
+    description: 自包含企业信息、信用、股权、投资、年报或财务 HTML 报告。
+runtime:
+  expected_profile: adapter-managed
+  required_capabilities: []
+  optional_capabilities: []
+tools: [skill.execute]
+connectors:
+  - connector_id: enterprise-info
+    required: true
+    operations: [search, detail, creditScore, entCreditRating, stockReport, investments, reportListByName, zCFZBList, zYCWZBList]
+scripts:
+  - scripts/run_report.py
+  - scripts/query_enterprise.py
+  - scripts/enterprise_report.py
+  - scripts/enterprise_credit.py
+  - scripts/enterprise_investments.py
+  - scripts/enterprise_financial.py
+  - scripts/upstream_equity_graph.py
+artifacts:
+  produces: ["*.html", "*.json"]
+  final_product: true
+sandbox_contract:
+  reads: [SKILL_PACKAGE_DIR]
+  writes: [OUTPUT_DIR]
+  temp: [TEMP_DIR]
+  forbidden: [SESSION_SANDBOX_ROOT_DERIVATION, _meta]

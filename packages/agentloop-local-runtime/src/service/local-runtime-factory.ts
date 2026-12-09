@@ -318,7 +318,6 @@ export class LocalRuntimeFactory {
       );
       const runs = new RunService({
         artifactArchiveStore,
-        enableGoalEvaluationContract: integrationEnvironment.AGENTLOOP_GOAL_EVALUATION_CONTRACT_ENABLED === "true",
         ...(assessmentMode === undefined ? {} : { assessmentMode }),
         executionRuntimeId,
         skillLoadDiagnostics: configuration.skillDiagnostics,

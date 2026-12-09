@@ -185,7 +185,7 @@ test("recovery feedback names criterion ownership and the canonical target alloc
     { targetId: "facts-target", ownerStepIds: ["facts"] },
     { targetId: "answer-target", ownerStepIds: ["delivery"] },
   ]);
-  assert.match(correction?.legalShapes.at(-1) ?? "", /subset of that same leaf's targetIds/);
+  assert.match(correction?.legalShapes.at(-1) ?? "", /reachable dependent consumers/);
 });
 
 test("a second failed repair corrects illegal parent and rewritten Step drafts before completing from the original Result", async () => {
@@ -225,7 +225,7 @@ test("a second failed repair corrects illegal parent and rewritten Step drafts b
           const context = JSON.parse(request.runtimeContext!.content);
           assert.equal(context.contractCorrection.allowedEdits[0].path, "planRevision.steps[0].parentId");
           assert.equal(context.contractCorrection.allowedEdits[0].rejectedValue, "delivery");
-          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "correct-parent", name: "submit_recovery_field_correction", arguments: { edits: [{ path: "planRevision.steps[0].parentId", value: null }] } }] };
+          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "correct-parent", name: "submit_recovery_field_correction", arguments: { expectedProposalAttempt: context.contractCorrection.latestRejection.attempt, edits: [{ path: "planRevision.steps[0].parentId", value: null }] } }] };
         }
         if (request.tools[0]?.name === "submit_recovery_decision") {
           recoveryCalls += 1;

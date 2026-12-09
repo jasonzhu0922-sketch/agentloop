@@ -1,4 +1,5 @@
 import { connectorCredentialStatus } from './connector-status.js';
+import { startDesktopPresence } from './client-presence.js';
 import { createBrowserSteerDrafts, createSteerQueueView } from './reference/ui/steer-queue.js';
 import { createComposerPreferences } from './composer-preferences.js';
 import { createArtifactWorkspace } from './artifact-workspace.js';
@@ -388,9 +389,12 @@ element('details-close').onclick = () => details(false);
 element('navigation-toggle').onclick = () => navigation(!element('sidebar').classList.contains('navigation-open'));
 const themeButton = element('theme-toggle');
 const themeKey = 'agentloop.desktop.theme.v1';
-const themes = [{ id: 'light', label: '明亮' }, { id: 'dark', label: '深色' }, { id: 'purple', label: '智慧紫' }];
+const themes = [{ id: 'light', label: '蓝白' }, { id: 'green', label: '清新绿' }, { id: 'dark', label: '深色' }];
 let themeIndex = themes.findIndex(theme => theme.id === localStorage.getItem(themeKey));
-if (themeIndex < 0) themeIndex = themes.findIndex(theme => theme.id === 'purple');
+if (themeIndex < 0) {
+  themeIndex = 0;
+  persistTheme('light');
+}
 function applyTheme() {
   const current = themes[themeIndex];
   const next = themes[(themeIndex + 1) % themes.length];
@@ -402,9 +406,10 @@ function applyTheme() {
 applyTheme();
 themeButton.addEventListener('click', () => {
   themeIndex = (themeIndex + 1) % themes.length;
-  localStorage.setItem(themeKey, themes[themeIndex].id);
+  persistTheme(themes[themeIndex].id);
   applyTheme();
 });
+function persistTheme(value) { try { localStorage.setItem(themeKey, value); } catch { /* Keep the theme usable when storage is full. */ } }
 element('logout').onclick = async () => {
   const button = element('logout'); button.disabled = true;
   try {
@@ -436,6 +441,7 @@ busy(true);
 let initializationPhase = '账号确认';
 try {
   const session = await api('/api/session'); csrf = session.csrfToken;
+  startDesktopPresence(csrf);
   initializationPhase = '本地初始化';
   PENDING_KEY = `agentloop-desktop-pending:${session.accountId}`;
   ACTIVE_KEY = `agentloop-desktop-active:${session.accountId}`;

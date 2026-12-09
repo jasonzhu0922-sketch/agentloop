@@ -1,0 +1,120 @@
+{
+  "boundary": "Current workspace source hashes; some same-file capacity changes were concurrent, not authored by this work. No claim of exclusive ownership.",
+  "sources": {
+    "packages/agentloop/src/index.ts": {
+      "before": "4ad41383d11705be81e432170118554f95f142510b35e8cb5d96a7bf94aa3add",
+      "after": "7bbc196bd5da812b9bd2b4a033dde3406bc8c5489a0ab03603da72010b6a1eb9"
+    },
+    "packages/agentloop/src/planning/plan-draft.ts": {
+      "before": "fc69f38eb6b837f6dc8e9a4f21e0479a988d2d8d25fab64c97264d3140c72a58",
+      "after": "84240468440fc1ada26e0b732ae95d46fc6ff76d258326e16767081137689aec"
+    },
+    "packages/agentloop/src/planning/planner.ts": {
+      "before": "645eb795dcb82cd7f379747dd06eb3910b6ce34205aba245b87b48f505988b97",
+      "after": "e65f83d89dffc262da6c74efeac49cd6017e698d871f25917cc931e219ea4807"
+    },
+    "packages/agentloop/src/planning/contracts.ts": {
+      "after": "866db5063a9f0c5817ccce67eba2e2df5e10bc08dd4d7e636051c7866887e658"
+    },
+    "packages/agentloop/src/planning/step-execution-binding.ts": {
+      "before": "e98c6fc0976ef3ff45a1733925d342181ba6cb176cddac30845e7e4868c998a6",
+      "after": "a54057616dc9994ca5b213cc33f512a18d97163fbe62d164748c1c953f3fa6d5"
+    },
+    "packages/agentloop/src/runtime/context-assembler.ts": {
+      "before": "82270d0534521bb27f4e6b539d31fff988566617511cb652b46840cdc8f069f0",
+      "after": "5b80aed5204a6a65c9ac6ac32f381c6fc3add997fa889afdca8c621716b3dcfb"
+    },
+    "packages/agentloop/src/runtime/skill-activation.ts": {
+      "before": "e3ad08a7a29bf3deb87f43c615e033b3f3a6aae0731c8463ae557832d1ab1061",
+      "after": "fd9bce02c29c453767e2df142f44d54c5f56d2c92c28a47144a5f2cc48200c56"
+    },
+    "packages/agentloop/src/runtime/step-execution-strategy.ts": {
+      "before": "ec24ce75f0cbc8dfee07d00e5233f4c8bb66878746c14d21a3ecb6f5db4f4cf9",
+      "after": "0b7e9b8b8c8939a7aa9aaed9fcf804390ccaf58c8faa7e3d3723befe7d2c2534"
+    },
+    "packages/agentloop/src/runtime/tool-progress-policy.ts": {
+      "before": "c0b660036c5f76c8aadfb2b953c2e90f5786a3a02ec3f27cb94724d436e67222",
+      "after": "6a507b1ec9092270c2309adfdadfa942ba74c2c478fc06bed238c1c8389c0e10"
+    },
+    "packages/agentloop/src/runtime/artifact-repair-progress.ts": {
+      "before": "97394b258028edae3a55a1753791311977d889fc417e2970861a8351a4f0993b",
+      "after": "884adf40430302a79162b829dab93d31d032943202bfc1461a6d9a8f8d0cbf90"
+    },
+    "packages/agentloop/src/runtime/recovery-work-products.ts": {
+      "before": "70a8a25e1ebf9a0c80f4f317339029ce2dc96cdfb6f45670a86539ebd1b87485",
+      "after": "614dad81a3728b2950df3b81880da37c55e330075023f187f848322853b8be53"
+    },
+    "packages/agentloop/src/runtime/current-decision-view.ts": {
+      "before": "781689aaacc39e0a62f7aaa6bdbbd879e370dce8eeeca82579cd8ba93ed7e6c5",
+      "after": "0475b973590b2767ae8309950c6d8a93b815ed6dc28b6b9a1995894970586753"
+    },
+    "packages/agentloop/src/runtime/work-product-context.ts": {
+      "before": "aa80172340bb774ea2ffefef92982859b62e85d3db56ab95f763b1c8345a0b65",
+      "after": "29f790f1e51bdb1b7529c6db2f9063dd3ae3e4c7030d1f42b82b2866d8ebcbb3"
+    },
+    "packages/agentloop/src/runtime/recovery-context.ts": {
+      "before": "caf3fb4ee189f82ae720644ec87e7d097e8f77b1eb43c4e4dd97735567fc7537",
+      "after": "18b4b260d63d0aaacb39b43a8e1d2bc664faf8ca6fb481040f61a173d834fdd9"
+    },
+    "packages/agentloop/src/runtime/recovery-planning.ts": {
+      "before": "7d350c92a3c8a0795b2a7596ce98147e5ed94db044fe8766d9860da95e572f3b",
+      "after": "5722d264ec0c6cf28eb6e184b4bd9907553195f11eabc466728b99a83799efad"
+    },
+    "packages/agentloop/src/runtime/agent-loop.ts": {
+      "before": "33c22f4989663883613a877365caa5d03e41a6dd799ec1d6fb9a227d6d4b98ff",
+      "after": "e9761fc356e7dc0508d6d58a258de269c85f7321cb757ce9d928b9dbaef47608"
+    },
+    "packages/agentloop/src/runtime/run-service.ts": {
+      "before": "7c7c7260d984385c771a55209acae1b8c6ed9b640147eeab346d4589672bdea5",
+      "after": "31a96758f5a7b4438e3de4f1beecb3678328ed534d845db779e9fa9f3abb904c"
+    },
+    "packages/agentloop/src/runtime/canonical-run-state.ts": {
+      "before": "febc5fa99fff6ca257f7b0192002d1fda58531257fc7c44baa2338263444f72b",
+      "after": "0b9d29154c31a7ce338793c22bd634ebe012be2372df75ce7f3223d7556f0df1"
+    },
+    "packages/agentloop/src/runtime/canonical-run-state-repository.ts": {
+      "after": "5f9cb59fd622093a375255fd8faac7bcc18b982df0ac601162eb6b7639ac1160"
+    },
+    "packages/agentloop/src/runtime/practice-profiles.ts": {
+      "before": "60b80680bd6f9df9a0fa47c2f4e4652500c60930e5177a0edf60bb33d0c9f747",
+      "after": "59b1452fc241e28b3be0d3264df54e46cde3ca448b1bed7a40c99ee6bab59b12"
+    },
+    "packages/agentloop/src/computer/computer-executor.ts": {
+      "before": "bd5d0269878a07c34c4a02055687658afdfea977cb4a9f4231c09d3103d7d03a",
+      "after": "4e1ab605c114f471c3be2b3af30a3f2e6ac0c1929367bb759f73db2e07393a38"
+    },
+    "apps/agentloop-multi-runtime/src/platform/runtime-factory.ts": {
+      "after": "fd0e508aaff4a280b9fa9820f6ef24df88f01afad1977078cc0f3b18cb80618b"
+    },
+    "apps/agentloop-multi-runtime/src/runtime-host/main.ts": {
+      "after": "7079df5c1f113d575e172f764e97b9ac3681c586975f2d9cde6d676e0f910389"
+    },
+    "apps/agentloop-multi-runtime/config/practice-profiles.json": {
+      "after": "4fc2e93a5c283ee4b270e3e5f4686d3993b56b889eb8f760b9d8a962067e4889"
+    },
+    "packages/agentloop/src/planning/assessor.ts": {
+      "after": "643d87629cedeeeb2b17f5b5dcc772a84c75c9f900cd21b89a09697266612e48"
+    },
+    "packages/agentloop/src/planning/assessment-context-projection.ts": {
+      "after": "84a4d0145aa49fd2e5ba6376a7e1cd1697e7b93817032965a31c66f4f692579a"
+    },
+    "packages/agentloop/tests/assessment-context-projection.test.ts": {
+      "after": "0f7c1938de1806b0d657924678abb4cecdbdb2805e438f314d2727144bc6408d"
+    },
+    "packages/agentloop-skills/skills/pptx/SKILL.md": {
+      "after": "f70433e43653903c7c2546ddb1749a0a9691866b1293c731c9e6911cb06ba526"
+    },
+    "packages/agentloop-skills/skills/pptx/scripts/office/soffice.py": {
+      "after": "57c1c9e80d4fcaff6cffc92171c3131b3e31435e0e7c25c5ae8fe7b042ccf4bb"
+    },
+    "packages/agentloop-skills/tests/office-font-environment.test.ts": {
+      "after": "1ba225d80dbc1b074c5bbcdf575f5254d535df942158c81f49e70a563d8e60bd"
+    }
+  },
+  "dist": {
+    "packages/agentloop/dist/index.js": "f5632d576c4451aed5b58e43daaab53aab675f9d4598c43812251a39c9d96b29",
+    "packages/agentloop/dist/runtime/agent-loop.js": "3189f22681732a862628ce31b51402e94024a3007163c0548c51fd844268ff6f",
+    "packages/agentloop/dist/runtime/run-service.js": "0b371ca00955d6146143a680fe0813f59e8d1a769158664b1322588649f4ec2b",
+    "packages/agentloop/dist/planning/planner.js": "4a529a4d8d361b1b5d4fc470aaa2e1e4c311ba784917d9f53c45880c8d8cf99a"
+  }
+}

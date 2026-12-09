@@ -1,0 +1,44 @@
+{
+  "schema": "agentloop.skillDeclaration/v1",
+  "identity": {
+    "name": "banned-supplier-report",
+    "description": "生成禁入供应商结算管理提示报告或统计洞察，核对流程和附件；单公司正式报告默认包含主报告、附件1和附件2三个独立 DOCX 终端产物，业务明细取数经本 Skill 声明的固定 Connector 接口完成。用户明确的报支公司代码必须原样用于 JR_RPT01/JR_RPT02；目录中的 SECOND_INNER_CODE_GL/companyInnerCode 仅是管理合并维度，不得替换该代码。"
+  },
+  "activation": {
+    "semanticTags": [
+      "report",
+      "banned-supplier-report"
+    ],
+    "intentExamples": [
+      "生成禁入供应商结算管理提示报告或统计洞察，核对流程和附件。",
+      "生成禁入供应商结算管理提示报告，并将两个附件作为独立最终 DOCX 交付。"
+    ]
+  },
+  "workflow": {
+    "roles": [
+      "primary_builder"
+    ],
+    "sourceKinds": [
+      "api"
+    ],
+    "artifactKinds": [
+      "document",
+      "code",
+      "none"
+    ],
+    "qaKinds": [],
+    "requiredSkills": ["ledger-directory"]
+  },
+  "execution": {
+    "manifest": "agentloop.executors.json"
+  },
+  "compatibility": {
+    "executionProfiles": [
+      "local_script"
+    ],
+    "producesEvidenceKinds": [
+      "source_summary",
+      "record_counts"
+    ]
+  }
+}

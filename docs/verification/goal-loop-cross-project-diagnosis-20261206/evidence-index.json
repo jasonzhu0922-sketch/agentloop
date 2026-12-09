@@ -1,0 +1,623 @@
+{
+  "schema": "agentloop.crossProjectDiagnosisEvidence/v1",
+  "captured_at": "2026-12-06T20:28:18.723637+08:00",
+  "scope": "read-only code, existing logs and archive review; no new business SQL, provider requests, service restart or product source modification",
+  "limitations": [
+    "No paired historical/candidate end-to-end experiment; cannot quantify global regression or attribute every failure to one optimization.",
+    "Hashes describe on-disk files only, not current loaded process builds.",
+    "Worktree contains concurrent changes; candidate patches require independent freeze and acceptance."
+  ],
+  "projects": [
+    {
+      "path": "/Users/zhujun/coding/agentloop",
+      "head": "272e610141fd58f7bd00b16df3d445e2ac3bc75b",
+      "worktree_status_counts": {
+        " M": 116,
+        "??": 68
+      },
+      "declared_kernel": "workspace",
+      "process_loaded_build": "unknown; package files and old logs do not prove current process modules"
+    },
+    {
+      "path": "/Users/zhujun/coding/data-agent",
+      "head": "3f9add9bf8b4c267d74d1bfa3489bc785bcf3095",
+      "worktree_status_counts": {
+        " M": 31,
+        "??": 52
+      },
+      "declared_kernel": "file:vendor/zhujun-agentloop-0.1.0-local-98048536d686.tgz",
+      "process_loaded_build": "unknown; package files and old logs do not prove current process modules"
+    }
+  ],
+  "kernel_channel": {
+    "channel_path": "/Users/zhujun/coding/agentloop/.releases/kernel/releases/0.1.0-a09cff0f83175f25",
+    "releaseId": "0.1.0-a09cff0f83175f25",
+    "artifactSha256": "585e9c3d5b5dac7b5ea961d8eb9c8fd7df28f2a05489bd59dbeb258bc62cc1d8",
+    "createdAt": "2026-11-26T06:27:39.829Z"
+  },
+  "module_files": [
+    {
+      "path": "/Users/zhujun/coding/agentloop/packages/agentloop/dist/runtime/agent-loop.js",
+      "sha256": "b264ae7d00d0bb000a5de5253bf42fc6cf1b9318c84d190c3b5fa9f470963743",
+      "bytes": 263860,
+      "mtime_ns": 1796559958356764013
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/packages/agentloop/dist/runtime/current-decision-view.js",
+      "sha256": "ce7f09995dc05f82fe0e2c4844d59c9930a3c57179420d630b63e79db6e93147",
+      "bytes": 18851,
+      "mtime_ns": 1796559958310529376
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/packages/agentloop/dist/runtime/work-product-semantics.js",
+      "sha256": "2c1a4c9edf5a41efd25d76aff39940b0538946faa9b8aab49466329118ae2d6f",
+      "bytes": 20148,
+      "mtime_ns": 1796559958340958325
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/packages/agentloop/dist/planning/plan-draft.js",
+      "sha256": "ee83243f71c66ab26b89b97d59f733291f325ce3eb75e738819ac12ed1646665",
+      "bytes": 9071,
+      "mtime_ns": 1796559958313231143
+    },
+    {
+      "path": "/Users/zhujun/coding/data-agent/node_modules/@zhujun/agentloop/dist/runtime/agent-loop.js",
+      "sha256": "b264ae7d00d0bb000a5de5253bf42fc6cf1b9318c84d190c3b5fa9f470963743",
+      "bytes": 263860,
+      "mtime_ns": 1796558035153097420
+    },
+    {
+      "path": "/Users/zhujun/coding/data-agent/node_modules/@zhujun/agentloop/dist/runtime/current-decision-view.js",
+      "sha256": "ce7f09995dc05f82fe0e2c4844d59c9930a3c57179420d630b63e79db6e93147",
+      "bytes": 18851,
+      "mtime_ns": 1796558035159729002
+    },
+    {
+      "path": "/Users/zhujun/coding/data-agent/node_modules/@zhujun/agentloop/dist/runtime/work-product-semantics.js",
+      "sha256": "2b43fe356f0a2e3e93c1e8816c130bcadbb943afffb64299d8da3a97458fcfc4",
+      "bytes": 18888,
+      "mtime_ns": 1796558035184045233
+    },
+    {
+      "path": "/Users/zhujun/coding/data-agent/node_modules/@zhujun/agentloop/dist/planning/plan-draft.js",
+      "sha256": "ee83243f71c66ab26b89b97d59f733291f325ce3eb75e738819ac12ed1646665",
+      "bytes": 9071,
+      "mtime_ns": 1796558035167022005
+    }
+  ],
+  "sources": [
+    {
+      "path": "/Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/current-decision-view.ts",
+      "sha256": "781689aaacc39e0a62f7aaa6bdbbd879e370dce8eeeca82579cd8ba93ed7e6c5",
+      "bytes": 26861,
+      "mtime_ns": 1796368707506576129
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/canonical-run-state.ts",
+      "sha256": "febc5fa99fff6ca257f7b0192002d1fda58531257fc7c44baa2338263444f72b",
+      "bytes": 43594,
+      "mtime_ns": 1796448949329230590
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/round-progress.ts",
+      "sha256": "4a0a52181d97b7e1a74b2379539b33860e6f8015225ba37e380737247a043725",
+      "bytes": 2143,
+      "mtime_ns": 1795671339793004558
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/agent-loop.ts",
+      "sha256": "a58ac01ab766202d648a2b4d5c523e5e9631b20d5a95007fdf92742da2f57a0a",
+      "bytes": 254966,
+      "mtime_ns": 1796545980356020930
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/recovery-planning.ts",
+      "sha256": "7bddad83c9fbaf1fd453bb70fa18fae589cc6542e229f0bcc7d20e0cae90a456",
+      "bytes": 91068,
+      "mtime_ns": 1796555017135738281
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/recovery-context.ts",
+      "sha256": "caf3fb4ee189f82ae720644ec87e7d097e8f77b1eb43c4e4dd97735567fc7537",
+      "bytes": 13265,
+      "mtime_ns": 1796555925226856592
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/work-product-semantics.ts",
+      "sha256": "97e2072f8525eac9e4d15a3f84304c0359dbc4b6551c41e39294ccabe7754ed8",
+      "bytes": 23700,
+      "mtime_ns": 1796560060375325374
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/delivery-target-selection.ts",
+      "sha256": "81cfe7d8adec5e8348c3ecad191c2206b321b6b15494aac3c244880c18f99e0d",
+      "bytes": 1379,
+      "mtime_ns": 1796559918265170493
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/work-product-context.ts",
+      "sha256": "aa80172340bb774ea2ffefef92982859b62e85d3db56ab95f763b1c8345a0b65",
+      "bytes": 14307,
+      "mtime_ns": 1796345314548561559
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/packages/agentloop/src/planning/plan-draft.ts",
+      "sha256": "fc69f38eb6b837f6dc8e9a4f21e0479a988d2d8d25fab64c97264d3140c72a58",
+      "bytes": 8814,
+      "mtime_ns": 1796557909116687739
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/packages/agentloop/src/planning/recovery-revision.ts",
+      "sha256": "c255bb419970b300de272217eda50ddb64497097fd76197f1bf9e10725ad3fad",
+      "bytes": 17232,
+      "mtime_ns": 1796543201043461692
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/packages/agentloop/src/tools/artifact-registration-tool.ts",
+      "sha256": "076f48750ca02d33ef75152f91cd265fc368c9916095239f0aed22c5a5ed2f4b",
+      "bytes": 2552,
+      "mtime_ns": 1796350450596145152
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/artifact-registration.ts",
+      "sha256": "de9ba8f2f57c3371130d1c6221ca54b8de6e1ee3170278517f60b1f2037b5c85",
+      "bytes": 10821,
+      "mtime_ns": 1796349503623302898
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/scripts/kernel-release.mjs",
+      "sha256": "3662a7607d52f86ec0c4a85133a3d4abad2ac4dfd21cad31e98bd38da8acce78",
+      "bytes": 13352,
+      "mtime_ns": 1795674450297166860
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/apps/agentloop-multi-runtime/src/platform/runtime-factory.ts",
+      "sha256": "8d5c79d07679b92d8a8b9965e139cf4cce937623979c4323de1e2c152e51f6e0",
+      "bytes": 11728,
+      "mtime_ns": 1796527907947314508
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/apps/agentloop-multi-runtime/src/router/settings/run-settings-service.ts",
+      "sha256": "18d1462c7e76e85ba38a237baacee00514d1a2a1068e77f4e40ee45456803d8f",
+      "bytes": 3554,
+      "mtime_ns": 1796513322082158779
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/apps/agentloop-multi-runtime/src/runtime-host/service/router-run-settings.ts",
+      "sha256": "b6563d95653752a720116a0403dc6983109dda03f6516ba8f00690b2650b852e",
+      "bytes": 1857,
+      "mtime_ns": 1796513155907825345
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/apps/agentloop-multi-runtime/src/runtime-host/infrastructure/agentloop-runtime-run-port.ts",
+      "sha256": "91f17a380a74bb0d44518fea4ff2597c9f9aca23ebd9ceca58a0e5f894f2cd40",
+      "bytes": 8895,
+      "mtime_ns": 1796524131959902901
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/apps/agentloop-multi-runtime/src/shared/contracts.ts",
+      "sha256": "f9683a42bf75f7a6df4bae1cc6a26661a83bf5dd6888289fafcb23014a9693a5",
+      "bytes": 14137,
+      "mtime_ns": 1796523091702377238
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/apps/agentloop-multi-runtime/src/router/admin/service/run-tracking-service.ts",
+      "sha256": "2ff029ea9fb6ddfbe15ed7bcaca5219a46c2e8dc2386b8d48acefdf4fa7574ff",
+      "bytes": 2373,
+      "mtime_ns": 1796524237152128154
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/docs/model-guidance-recovery-results-20261206.md",
+      "sha256": "45158f3ea1df01dba1bdf62fc9e7d96f5e77ac65362fce4116daf67bcd373d20",
+      "bytes": 9459,
+      "mtime_ns": 1796559041868424958
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/docs/kernel-planning-recovery-implementation-results-20261206.md",
+      "sha256": "d3624a7c8abcb5d868342fac7ffa627b35dc1cebdd44724f0e1b55bcc31c83e2",
+      "bytes": 12917,
+      "mtime_ns": 1796546406468070456
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/docs/kernel-skill-invocation-boundary-results-20261206.md",
+      "sha256": "b725db8c2c75bed51453f4f60404585428d58ba6a7b046a491c9882c9336e59c",
+      "bytes": 12610,
+      "mtime_ns": 1796545888884433626
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/docs/kernel-artifact-registration-20261204.md",
+      "sha256": "5f60fd5135b8fe8857489e13e7e2e4f0844d383e0dbc8818eeead0e324b4c444",
+      "bytes": 10858,
+      "mtime_ns": 1796346739397667647
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/docs/pptx-recovery-capacity-implementation-20261206.md",
+      "sha256": "0dfcf3cf47653b7749cff6ceee6b55b074509492b165422519ba2f32e66d3a76",
+      "bytes": 10804,
+      "mtime_ns": 1796541433838699338
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/docs/run-21a5c84f-internal-output-fix-20261206.md",
+      "sha256": "c69dc21e6789e02da1899fcf779aa832f50d7e6e3bf325597ddaf6459e36dae4",
+      "bytes": 6370,
+      "mtime_ns": 1796516202925839799
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/docs/runs-b9effbfe-0c87f919-planning-fix-20261206.md",
+      "sha256": "a5638213cc21947c4dc43a102f47c57b7bc3997ed87c3adacef98b860c91cca7",
+      "bytes": 6795,
+      "mtime_ns": 1796557414272953109
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/docs/run-2f8e1b23-native-multi-output-planning-fix-20261206.md",
+      "sha256": "ec1a0cbfaf3f2f8610b63039049a5161d5dcac0fcbf7353cbaf40affcd71fff2",
+      "bytes": 5370,
+      "mtime_ns": 1796518012949431187
+    },
+    {
+      "path": "/Users/zhujun/coding/agentloop/docs/run-e3b1bb9e-context-budget-diagnosis-20261206.md",
+      "sha256": "36991bfcf6ee503e1e038820c0b2a9793e51441cc8d8b397ffe5114ef7c1d166",
+      "bytes": 5643,
+      "mtime_ns": 1796514386914274542
+    },
+    {
+      "path": "/Users/zhujun/coding/data-agent/AGENTS.md",
+      "sha256": "71ddf8cfc36d239fca78c78276c4b0650205b39d4ffd93f66445d6d2f11307e7",
+      "bytes": 5147,
+      "mtime_ns": 1796458777331160590
+    },
+    {
+      "path": "/Users/zhujun/coding/data-agent/package.json",
+      "sha256": "c74c1b88f3929e86d4788e33d37c4e7ae9f4e7fcb60581ff064093900eee61de",
+      "bytes": 5462,
+      "mtime_ns": 1796558035259356689
+    },
+    {
+      "path": "/Users/zhujun/coding/data-agent/package-lock.json",
+      "sha256": "558557f1a0008aa57becad926c831bb8ad9399e2b29d9760e81eb46309b2797d",
+      "bytes": 44317,
+      "mtime_ns": 1796558066250549907
+    },
+    {
+      "path": "/Users/zhujun/coding/data-agent/src/fixed-planner.ts",
+      "sha256": "99b4dc31e29f5291f04c5ec4f1f438888628c1104a11c2f5ba588cfb0502805e",
+      "bytes": 6915,
+      "mtime_ns": 1796553451864204651
+    },
+    {
+      "path": "/Users/zhujun/coding/data-agent/src/application-planner.ts",
+      "sha256": "a41adc3858690722e28e698e08d5bb713f255413a38e622194deedaa965d664c",
+      "bytes": 2512,
+      "mtime_ns": 1796551886173200301
+    },
+    {
+      "path": "/Users/zhujun/coding/data-agent/src/agent.ts",
+      "sha256": "55f23aba73f402278a1747ac36760ad2d2af28196c183185fc48cf4e9a1de7f6",
+      "bytes": 36047,
+      "mtime_ns": 1796558009002397582
+    },
+    {
+      "path": "/Users/zhujun/coding/data-agent/src/delivery-policy.ts",
+      "sha256": "ff8da05e43b40424c109477f025d0e00a54287fc94f50841daceb74ea9ad46aa",
+      "bytes": 5583,
+      "mtime_ns": 1796551820722714808
+    },
+    {
+      "path": "/Users/zhujun/coding/data-agent/src/run-recovery.ts",
+      "sha256": "38af029974a18361813091ca51571be9d5b312e19996faa5ba32a2c6c071e3ec",
+      "bytes": 676,
+      "mtime_ns": 1796557798521211562
+    },
+    {
+      "path": "/Users/zhujun/coding/data-agent/skills/data-analysis/SKILL.md",
+      "sha256": "b2f15914b54027f460376c2b385490812649557493527e165ac89184904e9e97",
+      "bytes": 7918,
+      "mtime_ns": 1796459317828161437
+    },
+    {
+      "path": "/Users/zhujun/coding/data-agent/skills/data-analysis/scripts/semantic_retrieval.py",
+      "sha256": "7025dfbf12e30bbcb4998278e3c63f29296d4ad4e5d5d79a11f00b4b2d9ef050",
+      "bytes": 98764,
+      "mtime_ns": 1796430619255747541
+    },
+    {
+      "path": "/Users/zhujun/coding/data-agent/skills/data-analysis/scripts/data_client.py",
+      "sha256": "5dc0a07d325c959c30b612efb134ffae688afbe8d787df9a7defcdb191452505",
+      "bytes": 70752,
+      "mtime_ns": 1796534873044898241
+    },
+    {
+      "path": "/Users/zhujun/coding/data-agent/skills/data-analysis/scripts/selected_dependencies.py",
+      "sha256": "5cd3f62bf3cd2a8b06e7da32ad33bb58db84afcfced2e424118b2c0956d71956",
+      "bytes": 3295,
+      "mtime_ns": 1796428716458018640
+    },
+    {
+      "path": "/Users/zhujun/coding/data-agent/skills/data-analysis/scripts/query_packet.py",
+      "sha256": "bb6c64c29d4d9fe04e3333e8e0b2326fbfb53dfa339b71c37aaafc1d8c87af89",
+      "bytes": 20465,
+      "mtime_ns": 1796463099331158377
+    },
+    {
+      "path": "/Users/zhujun/coding/data-agent/docs/run-81d6f8e9-diagnosis-20261206.md",
+      "sha256": "74d94a884a58b0311c5fc428055b7525d3b0afbea358ea4306331e81168f5a12",
+      "bytes": 7036,
+      "mtime_ns": 1796558461713648736
+    },
+    {
+      "path": "/Users/zhujun/coding/data-agent/docs/run-1202f83a-diagnosis-20261206.md",
+      "sha256": "2ec8fda67a1326e6935c75231e0ecd1fa9374d8a7a446c5574f4de649ef85703",
+      "bytes": 5579,
+      "mtime_ns": 1796559083440680163
+    },
+    {
+      "path": "/Users/zhujun/coding/data-agent/docs/kernel-feedback-runs-81d6f8e9-1202f83a-20261206.md",
+      "sha256": "c73ede83ff41a8450e4d6498ab341ef1ca3381ef944c5e2d0c18066ce710ffe9",
+      "bytes": 9720,
+      "mtime_ns": 1796559364167452921
+    },
+    {
+      "path": "/Users/zhujun/coding/data-agent/docs/planning-recovery-adaptation-results-20261206.md",
+      "sha256": "9593508c7b10b5a76650d3a9a8379cd78a8ea97bc4fe300d34894075a3545d05",
+      "bytes": 8981,
+      "mtime_ns": 1796554074922160569
+    }
+  ],
+  "runs": [
+    {
+      "prefix": "caf57706",
+      "source": {
+        "path": "/Users/zhujun/coding/agentloop/apps/agentloop-multi-runtime/data/runtime-archives/8c73d14c8ba7b021356699af84c16b429ae277088fd7612d162fefcd2f241f5e/12b9770505f4826b0ca453e2fed8b9f713901e6d287c52ce789732c5847b02c5/snapshots/1929-b4107775fbf8beaeec9b41ac5eff50753ef42a1baa7cd1dd4bc0bfd42f25d643.json",
+        "sha256": "b4107775fbf8beaeec9b41ac5eff50753ef42a1baa7cd1dd4bc0bfd42f25d643",
+        "bytes": 961283,
+        "mtime_ns": 1796557735812874861
+      },
+      "related_evidence": [
+        {
+          "path": "/Users/zhujun/coding/agentloop/apps/agentloop-multi-runtime/data/runtime-archives/8c73d14c8ba7b021356699af84c16b429ae277088fd7612d162fefcd2f241f5e/12b9770505f4826b0ca453e2fed8b9f713901e6d287c52ce789732c5847b02c5/events/1751-1929-bb4733f00c8efe26696e5eb1064494c936834373e2358cc2de717af41deb4346.json",
+          "sha256": "bb4733f00c8efe26696e5eb1064494c936834373e2358cc2de717af41deb4346",
+          "bytes": 228532,
+          "mtime_ns": 1796557735792334110
+        },
+        {
+          "path": "/Users/zhujun/coding/agentloop/apps/agentloop-multi-runtime/data/runtime-archives/8c73d14c8ba7b021356699af84c16b429ae277088fd7612d162fefcd2f241f5e/12b9770505f4826b0ca453e2fed8b9f713901e6d287c52ce789732c5847b02c5/events/1001-1250-130efcd240fac9441ca4e6d8dad379720c96340e3cbb1d7bb7b7d11074200b48.json",
+          "sha256": "130efcd240fac9441ca4e6d8dad379720c96340e3cbb1d7bb7b7d11074200b48",
+          "bytes": 288843,
+          "mtime_ns": 1796557735738712282
+        },
+        {
+          "path": "/Users/zhujun/coding/agentloop/apps/agentloop-multi-runtime/data/runtime-archives/8c73d14c8ba7b021356699af84c16b429ae277088fd7612d162fefcd2f241f5e/12b9770505f4826b0ca453e2fed8b9f713901e6d287c52ce789732c5847b02c5/events/251-500-3c72b6f986f905ec0ab5691e7ea109a124f69ef5a61c7f0e262fd3e20b1bdbd5.json",
+          "sha256": "3c72b6f986f905ec0ab5691e7ea109a124f69ef5a61c7f0e262fd3e20b1bdbd5",
+          "bytes": 284958,
+          "mtime_ns": 1796557735705734289
+        },
+        {
+          "path": "/Users/zhujun/coding/agentloop/apps/agentloop-multi-runtime/data/runtime-archives/8c73d14c8ba7b021356699af84c16b429ae277088fd7612d162fefcd2f241f5e/12b9770505f4826b0ca453e2fed8b9f713901e6d287c52ce789732c5847b02c5/events/1251-1500-9975cbfbc0c65537a1772f28f48ce827f09ecb441c8c8ae2ab90baf2ff5fbbf6.json",
+          "sha256": "9975cbfbc0c65537a1772f28f48ce827f09ecb441c8c8ae2ab90baf2ff5fbbf6",
+          "bytes": 295246,
+          "mtime_ns": 1796557735753429831
+        },
+        {
+          "path": "/Users/zhujun/coding/agentloop/apps/agentloop-multi-runtime/data/runtime-archives/8c73d14c8ba7b021356699af84c16b429ae277088fd7612d162fefcd2f241f5e/12b9770505f4826b0ca453e2fed8b9f713901e6d287c52ce789732c5847b02c5/events/1-250-b759dced23758034260c391da40db612419f7a9cc082a2da4b29132784172afb.json",
+          "sha256": "b759dced23758034260c391da40db612419f7a9cc082a2da4b29132784172afb",
+          "bytes": 284375,
+          "mtime_ns": 1796557735694320928
+        },
+        {
+          "path": "/Users/zhujun/coding/agentloop/apps/agentloop-multi-runtime/data/runtime-archives/8c73d14c8ba7b021356699af84c16b429ae277088fd7612d162fefcd2f241f5e/12b9770505f4826b0ca453e2fed8b9f713901e6d287c52ce789732c5847b02c5/events/751-1000-993cec7eb7aaf21f4eba7d00df6dd51c8f0bf6d30ad50ba874e1db0e4879bfeb.json",
+          "sha256": "993cec7eb7aaf21f4eba7d00df6dd51c8f0bf6d30ad50ba874e1db0e4879bfeb",
+          "bytes": 308884,
+          "mtime_ns": 1796557735727625631
+        },
+        {
+          "path": "/Users/zhujun/coding/agentloop/apps/agentloop-multi-runtime/data/runtime-archives/8c73d14c8ba7b021356699af84c16b429ae277088fd7612d162fefcd2f241f5e/12b9770505f4826b0ca453e2fed8b9f713901e6d287c52ce789732c5847b02c5/events/1501-1750-8de30bc15bd83b2a6c53e2835aa6d035edb3d52d7d3d4d5cb59c3d3c063569ce.json",
+          "sha256": "8de30bc15bd83b2a6c53e2835aa6d035edb3d52d7d3d4d5cb59c3d3c063569ce",
+          "bytes": 294844,
+          "mtime_ns": 1796557735776476513
+        },
+        {
+          "path": "/Users/zhujun/coding/agentloop/apps/agentloop-multi-runtime/data/runtime-archives/8c73d14c8ba7b021356699af84c16b429ae277088fd7612d162fefcd2f241f5e/12b9770505f4826b0ca453e2fed8b9f713901e6d287c52ce789732c5847b02c5/events/501-750-c6b119005e9ccd3c6df1da6a78823f7d93b4c28c82d0d0ac5ea190b153aa5603.json",
+          "sha256": "c6b119005e9ccd3c6df1da6a78823f7d93b4c28c82d0d0ac5ea190b153aa5603",
+          "bytes": 289770,
+          "mtime_ns": 1796557735716070186
+        }
+      ],
+      "event_count": 1929,
+      "wall_ms": 355878,
+      "model_request_count": 64,
+      "phase_purpose_counts": [
+        {
+          "phase": "planning",
+          "purpose": "conversation_turn_resolver",
+          "count": 2
+        },
+        {
+          "phase": "planning",
+          "purpose": null,
+          "count": 5
+        },
+        {
+          "phase": "execution",
+          "purpose": null,
+          "count": 57
+        }
+      ],
+      "usage": {
+        "inputTokens": 2593366,
+        "outputTokens": 26639,
+        "cacheReadInputTokens": 1040384,
+        "inputTokensNoCache": 1552982
+      },
+      "cache_reporting": {
+        "reported": 64
+      },
+      "tool_counts": {
+        "load_skill": 3,
+        "materialize_source_file": 4,
+        "computer_run_command": 7,
+        "verify_artifact_acceptance": 14,
+        "register_artifacts": 18,
+        "bind_delivery_target": 6,
+        "mcp_amap_mcp_maps_direction_bicycling": 2
+      },
+      "provisional_count": 29,
+      "round_transitions": [
+        {
+          "seq": 326,
+          "round": 1,
+          "decision": {
+            "kind": "next_round",
+            "openGapIds": [
+              "f2261969-c4ef-4d37-9679-04437582a8b2"
+            ],
+            "openTargetIds": [
+              "pdf-split-3"
+            ]
+          }
+        },
+        {
+          "seq": 1374,
+          "round": 2,
+          "decision": {
+            "kind": "next_round",
+            "openGapIds": [
+              "f2261969-c4ef-4d37-9679-04437582a8b2"
+            ],
+            "openTargetIds": [
+              "pdf-split-3"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "prefix": "81d6f8e9",
+      "source": {
+        "path": "/Users/zhujun/coding/data-agent/outputs/run-81d6f8e9-diagnosis-20261206/events.json",
+        "sha256": "ec5a6244e4bc500c4aac8e510983366d878340d16c9b10aad468348b566f2261",
+        "bytes": 752600,
+        "mtime_ns": 1796557909832663703
+      },
+      "related_evidence": [
+        {
+          "path": "/Users/zhujun/coding/data-agent/outputs/run-81d6f8e9-diagnosis-20261206/evidence.json",
+          "sha256": "9c180244073ea8826f492e04c9e7930efb1bec8f823592b7a294cb3f78ec7e71",
+          "bytes": 14939,
+          "mtime_ns": 1796558461666223365
+        },
+        {
+          "path": "/Users/zhujun/coding/data-agent/outputs/run-81d6f8e9-diagnosis-20261206/context.json",
+          "sha256": "3ed784cfdc3255ac7752283643fefc50fe0b75b398ff8914c82d7ce599566137",
+          "bytes": 106022,
+          "mtime_ns": 1796558461665567277
+        }
+      ],
+      "event_count": 450,
+      "wall_ms": 78542,
+      "model_request_count": 21,
+      "phase_purpose_counts": [
+        {
+          "phase": "planning",
+          "purpose": "conversation_turn_resolver",
+          "count": 1
+        },
+        {
+          "phase": "execution",
+          "purpose": null,
+          "count": 12
+        },
+        {
+          "phase": "planning",
+          "purpose": "recovery_planning",
+          "count": 7
+        },
+        {
+          "phase": "execution",
+          "purpose": "failure_report",
+          "count": 1
+        }
+      ],
+      "usage": {
+        "inputTokens": 1337844,
+        "outputTokens": 5944,
+        "cacheReadInputTokens": 390272,
+        "inputTokensNoCache": 947572
+      },
+      "cache_reporting": {
+        "reported": 21
+      },
+      "tool_counts": {
+        "load_skill": 1,
+        "computer_run_command": 2,
+        "computer_read_file": 9
+      },
+      "provisional_count": 1,
+      "round_transitions": []
+    },
+    {
+      "prefix": "1202f83a",
+      "source": {
+        "path": "/Users/zhujun/coding/data-agent/outputs/run-1202f83a-diagnosis-20261206/events.json",
+        "sha256": "dd25b9058d71b70cb79a85affa2a16e4a4741fc58deba9bf657a3d792e4a34c8",
+        "bytes": 1664740,
+        "mtime_ns": 1796558817260182397
+      },
+      "related_evidence": [
+        {
+          "path": "/Users/zhujun/coding/data-agent/outputs/run-1202f83a-diagnosis-20261206/evidence.json",
+          "sha256": "1cbc8fd344b8a6b17399eef9b19cb9456da005c6569e32a29f71f0d7af721f1b",
+          "bytes": 74779,
+          "mtime_ns": 1796559083398289227
+        },
+        {
+          "path": "/Users/zhujun/coding/data-agent/outputs/run-1202f83a-diagnosis-20261206/context.json",
+          "sha256": "d0c769b8eef3abbffee8c5986e8fd2afff91a1389c8fc041ec372e8fec9d7957",
+          "bytes": 130147,
+          "mtime_ns": 1796559083397155886
+        },
+        {
+          "path": "/Users/zhujun/coding/data-agent/outputs/run-1202f83a-diagnosis-20261206/result.json",
+          "sha256": "a1e077713e2b4c8226da3c330fbbcbd40aedea7adaef6c79afebf53fe6060fc5",
+          "bytes": 17256,
+          "mtime_ns": 1796559083397035552
+        }
+      ],
+      "event_count": 951,
+      "wall_ms": 223316,
+      "model_request_count": 42,
+      "phase_purpose_counts": [
+        {
+          "phase": "planning",
+          "purpose": "conversation_turn_resolver",
+          "count": 6
+        },
+        {
+          "phase": "execution",
+          "purpose": null,
+          "count": 29
+        },
+        {
+          "phase": "compaction",
+          "purpose": null,
+          "count": 7
+        }
+      ],
+      "usage": {
+        "inputTokens": 2607265,
+        "outputTokens": 28233,
+        "cacheReadInputTokens": 1122688,
+        "inputTokensNoCache": 1484577
+      },
+      "cache_reporting": {
+        "reported": 42
+      },
+      "tool_counts": {
+        "load_skill": 1,
+        "computer_read_file": 24,
+        "computer_run_command": 3
+      },
+      "provisional_count": 1,
+      "round_transitions": []
+    }
+  ]
+}

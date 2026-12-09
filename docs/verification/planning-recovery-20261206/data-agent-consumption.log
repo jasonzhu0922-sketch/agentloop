@@ -1,0 +1,43 @@
+(node:5920) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("/private/tmp/current-kernel-loader.mjs", pathToFileURL("./")); register("/private/tmp/current-kernel-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ optional plans receive the same host answer acceptance on current delivery targets only (1.045583ms)
+✔ delivery policy follows canonical surfaces, including new file targets, without filename inference (0.183916ms)
+✔ fixed application workflow binds its main Skill even outside lexical recommendations (5.542042ms)
+✔ fixed planner uses the kernel response-only plan contract for conversational follow-ups (5.560041ms)
+✔ fixed planner scopes the SQL method criterion to fresh-source plans (5.272458ms)
+✔ fixed planner refuses an unavailable or wrong application capability (0.179166ms)
+✔ application rejects unsupported state dialects and the old changeset API before initialization (0.453417ms)
+✔ trusted scenario survives deterministic planning into the executable step (0.082291ms)
+(node:5921) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("/private/tmp/current-kernel-loader.mjs", pathToFileURL("./")); register("/private/tmp/current-kernel-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ resolver policy reaches transport, estimates and telemetry with valid sections; other phases remain exact (22.431417ms)
+✔ real application: concise Skill metadata, resolver time interpretation and fixed Plan remain connected (1731.729ms)
+(node:5922) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("/private/tmp/current-kernel-loader.mjs", pathToFileURL("./")); register("/private/tmp/current-kernel-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ trusted prior Result is required without forcing a fresh database receipt (7.359958ms)
+✔ canonical prior_artifact with a bound Result reuses the same formal input (0.329459ms)
+✔ fresh or unbound inputs retain strict sources: {"inputMode":"prior_artifact"} (0.442208ms)
+✔ fresh or unbound inputs retain strict sources: {"inputMode":"prior_artifact","evidenceStrategy":"refresh_sources"} (1.756334ms)
+✔ fresh or unbound inputs retain strict sources: {"inputMode":"none"} (0.072292ms)
+✔ fresh or unbound inputs retain strict sources: {} (0.059459ms)
+✔ fresh or unbound inputs retain strict sources: {"evidenceDemand":"source_grounded"} (0.098375ms)
+✔ fresh or unbound inputs retain strict sources: {"evidenceStrategy":"refresh_sources"} (0.059542ms)
+✔ fresh or unbound inputs retain strict sources: {"evidenceStrategy":"source_grounded"} (0.070166ms)
+✔ optional plan adapter preserves source contracts and unrelated or accepted steps (0.133458ms)
+(node:5923) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("/private/tmp/current-kernel-loader.mjs", pathToFileURL("./")); register("/private/tmp/current-kernel-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ scenario registry preserves the group owner and creates stable isolated owners (0.6775ms)
+✔ scenario registry accepts a user-chosen first ID and an empty setup registry (0.069334ms)
+✔ scenario planning context is derived only from the Run owner (0.826542ms)
+ℹ tests 23
+ℹ suites 0
+ℹ pass 23
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2962.717541

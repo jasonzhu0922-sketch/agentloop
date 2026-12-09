@@ -106,7 +106,7 @@ export class RouterService {
     const catalogs = await Promise.all((await this.store.runtimeEndpoints()).filter(runtime => matching.some(d => d.runtimeId === runtime.id) || (agentId === "general-agent" && !deployments.some(d => d.runtimeId === runtime.id))).map(async (runtime) => {
       try { return await this.endpointFactory(runtime.endpoint).models?.() ?? []; } catch { return []; }
     }));
-    for (const models of catalogs) for (const model of models) if ((!matching.length || matching.some(d => d.modelKeys.includes(model.key))) && !seen.has(model.key)) seen.set(model.key, model);
+    for (const models of catalogs) for (const model of models) if (!seen.has(model.key)) seen.set(model.key, model);
     return [...seen.values()].sort((left, right) => left.key.localeCompare(right.key));
   }
 

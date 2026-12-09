@@ -1,0 +1,27 @@
+✔ stream artifact remains readable before terminal SQL projection and before archive projection (7.667583ms)
+✔ partial archive projection keeps remaining stream identities usable (1.261583ms)
+✔ archive corruption, version ambiguity and descriptor conflicts never use live content (4.357167ms)
+✔ pending artifacts require an owner-scoped Run and exact artifact identity (0.714792ms)
+✔ completed history row without artifact descriptors must not return Artifact 404 (0.585583ms)
+✔ assessment-only retry retains the host query and its immutable context (846.972ms)
+✔ optional plans receive the same host answer acceptance on current delivery targets only (1.321666ms)
+✔ delivery policy follows canonical surfaces, including new file targets, without filename inference (0.213167ms)
+✔ fixed application workflow binds its main Skill even outside lexical recommendations (10.205333ms)
+✔ fixed planner uses the kernel response-only plan contract for conversational follow-ups (4.549167ms)
+✔ fixed planner scopes the SQL method criterion to fresh-source plans (6.913959ms)
+✔ fixed planner refuses an unavailable or wrong application capability (0.21225ms)
+✔ application rejects unsupported state dialects and the old changeset API before initialization (0.682542ms)
+✔ host scenario is scoped before compilation and ignores namesake extensions (0.487625ms)
+✔ fixed and optional planners share scoped host context; only optional planning calls the model (24.727917ms)
+✔ tool policy rejects absent, advisory, foreign-owner and stale bindings before launching a query (30.207666ms)
+✔ two technical replacements and repository reloads preserve application criteria, owner context and Result identity (10.597584ms)
+✔ source-grounded analysis compiles and persists acquisition before delivery with scoped host authority (6.069875ms)
+✔ real DataAgent analysis acquires once and delivers from prerequisite evidence (812.390834ms)
+ℹ tests 19
+ℹ suites 0
+ℹ pass 19
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1485.254416

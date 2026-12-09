@@ -1,0 +1,158 @@
+{
+  "scope": "Deterministic model adapter through actual committed Result repository -> tools -> model input -> correction -> pinned original file reads. No live model, SQL, consumer install or restart.",
+  "originalSnapshot": {
+    "runId": "7cafd91f-6f4b-45f5-9b20-42a5766924b4",
+    "watermark": 1295,
+    "statusAtCapture": "running; final status not queried",
+    "sqlCalls": 1,
+    "readCalls": 42,
+    "modelCompletedRequests": 47,
+    "usage": {
+      "inputTokens": 3555803,
+      "outputTokens": 7954,
+      "cacheReadInputTokens": 2516992,
+      "inputTokensNoCache": 1038811
+    },
+    "usageDetailCoverage": "47/47"
+  },
+  "replay": {
+    "model": "deterministic adapter",
+    "elapsedMs": 73,
+    "modelTurns": 7,
+    "tools": 6,
+    "readFailures": 2,
+    "repeatedFailedSelection": 0,
+    "filePages": 2,
+    "savedRows": 96,
+    "exactRowEquality": true,
+    "sha256": "ef74848a725fa63af21d8425c4190322faa1e1b71f57614beb1dac1e06a236f8",
+    "resultFactsComplete": true,
+    "inputCharactersPerModelTurn": [
+      24644,
+      37169,
+      42324,
+      60196,
+      63385,
+      80525,
+      91502
+    ],
+    "providerUsage": "not applicable; deterministic adapter",
+    "cacheUsage": "not reported; not zero",
+    "businessCorrectness": "unverified: original SQL date role, date bound and join grain remain independent checks",
+    "diagnostics": [
+      {
+        "toolCallId": "read-1",
+        "diagnostic": {
+          "schema": "agentloop.resultReadDiagnostic/v1",
+          "namespace": "runtime_result_envelope",
+          "resultId": "rr_e17b276a-4725-48cd-a696-c802cdb7aba4",
+          "version": "519262739bfbd486160d633b4d76e56dae94bde31108baaa3339efbbbbe5b6ed",
+          "view": "result",
+          "pointer": "/dataset/rows",
+          "reason": "pointer_missing",
+          "selectedType": "missing",
+          "repair": "This pointer is absent in the authorized Runtime envelope. File pointers belong to computer_read_file; preserve the producer navigation and its authorization/version checks.",
+          "childPointers": [
+            "/raw",
+            "/content",
+            "/text",
+            "/evidenceReceipt",
+            "/schema",
+            "/serverKey",
+            "/toolName",
+            "/isError"
+          ],
+          "children": [
+            {
+              "pointer": "/raw",
+              "selectedType": "object",
+              "selectedCharacters": 26994
+            },
+            {
+              "pointer": "/content",
+              "selectedType": "array",
+              "selectedCharacters": 14050
+            },
+            {
+              "pointer": "/text",
+              "selectedType": "string",
+              "selectedCharacters": 14025,
+              "stringCharacters": 12911
+            },
+            {
+              "pointer": "/evidenceReceipt",
+              "selectedType": "object",
+              "selectedCharacters": 350
+            },
+            {
+              "pointer": "/schema",
+              "selectedType": "string",
+              "selectedCharacters": 28,
+              "stringCharacters": 26
+            },
+            {
+              "pointer": "/serverKey",
+              "selectedType": "string",
+              "selectedCharacters": 20,
+              "stringCharacters": 18
+            },
+            {
+              "pointer": "/toolName",
+              "selectedType": "string",
+              "selectedCharacters": 13,
+              "stringCharacters": 11
+            },
+            {
+              "pointer": "/isError",
+              "selectedType": "boolean",
+              "selectedCharacters": 5
+            }
+          ],
+          "recoverableRead": false
+        },
+        "modelErrorCharacters": 1396
+      },
+      {
+        "toolCallId": "read-2",
+        "diagnostic": {
+          "schema": "agentloop.resultReadDiagnostic/v1",
+          "namespace": "runtime_result_envelope",
+          "resultId": "rr_e17b276a-4725-48cd-a696-c802cdb7aba4",
+          "version": "519262739bfbd486160d633b4d76e56dae94bde31108baaa3339efbbbbe5b6ed",
+          "view": "result",
+          "pointer": "/content",
+          "blockingPointer": "/content/0",
+          "reason": "array_item_too_large",
+          "selectedType": "array",
+          "selectedCharacters": 14050,
+          "maximumCharacters": 12000,
+          "offset": 0,
+          "selectedItems": 1,
+          "omittedChildPointers": 0,
+          "repair": "An individual array item exceeds the window; reducing limit cannot split that item. Select its children or page a string child. characterLimit applies only when the selected value is a string.",
+          "childPointers": [
+            "/content/0"
+          ],
+          "children": [
+            {
+              "pointer": "/content/0",
+              "selectedType": "object",
+              "selectedCharacters": 14048
+            }
+          ],
+          "suggestedRead": {
+            "name": "read_result",
+            "arguments": {
+              "resultId": "rr_e17b276a-4725-48cd-a696-c802cdb7aba4",
+              "pointer": "/content/0/text",
+              "characterOffset": 0,
+              "characterLimit": 12000
+            }
+          },
+          "recoverableRead": true
+        },
+        "modelErrorCharacters": 1337
+      }
+    ]
+  }
+}

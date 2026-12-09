@@ -1,3 +1,4 @@
+import type { ToolInvocationDiagnostic } from "./tool-invocation-diagnostic.ts";
 import type { ModelToolCall } from "../runtime/contracts.ts";
 import type { RuntimeTool, ToolExecutionContext } from "./tool-registry.ts";
 
@@ -10,7 +11,7 @@ export interface ToolExecutionPluginInput {
 
 export type ToolExecutionPluginDecision =
   | { readonly decision: "allow" }
-  | { readonly decision: "deny"; readonly code: string; readonly reason: string; readonly ruleId?: string };
+  | { readonly decision: "deny"; readonly code: string; readonly reason: string; readonly ruleId?: string; readonly diagnostic?: ToolInvocationDiagnostic };
 
 /**
  * Host-owned, pre-side-effect policy extension. Plugins may deny a parsed

@@ -40,6 +40,7 @@ npm run start:desktop
 | `POST /v1/auth/login` | `{email,password}` 登录，200 |
 | `GET /v1/auth/me` | Bearer 身份查询，200 |
 | `POST /v1/auth/logout` | 撤销当前 Bearer 会话，204 |
+| `POST /v1/auth/presence` | Bearer 会话上报 `{clientId,clientType:"web"\|"desktop",online:boolean}`，204 |
 | `GET /healthz` | 进程健康，非数据库/业务端到端验收 |
 
 注册/登录返回 `{token,expiresAt,user:{id,email},tenant:{id}}`，邮箱规范化，密码 12 至 256 位，scrypt 哈希；服务仅保存 Token 的 SHA-256 哈希，会话默认 7 天。没有用户自助资料编辑、邮箱验证、找回密码、OAuth/PKCE 或刷新 Token 接口；管理员姓名编辑见下文。
@@ -47,6 +48,12 @@ npm run start:desktop
 不开放 CORS，不发浏览器 cookie，不记录请求正文或凭据。Desktop 通过本机宿主转发认证，云端 Token 仅保留在宿主内存。不要把 Token/密码放在 URL、日志或仓库中。已有的会话撤销不撤销同账号其他独立会话。
 
 ## Multi Runtime 共用一个权威
+
+客户端在线状态也以 Account Service 为唯一权威。服务将每个页面的心跳租约保存在账号数据库 `ac_client_presence`，通过有效登录会话汇总 Web、Desktop 状态；Router 不复制在线状态。Web（含管理页面）通过 Router 转发心跳，Desktop 通过本机宿主持有的云端会话直接上报；Desktop 聊天和记忆页面均覆盖。两端可以同时在线，多标签页独立计时。在线表示客户端最近可达，不表示用户正在操作或某个 Run 正在执行。
+
+客户端每 25 秒续约，超过 90 秒未收到心跳视为离线，管理端每 15 秒刷新列表。关闭页面、断网或系统休眠依靠超时收敛；退出、停用、重置密码或撤销会话立即使相应租约失效。服务重启和多副本读取同一账号数据库；SQLite 到 PostgreSQL 迁移包含该可选表，旧库无需预先补表。启动自动创建新增表和索引，既有账号及会话保持不变。
+
+管理端用户列表与用户详情分别展示 Web 和 Desktop 的在线状态，保留原有效登录会话数。旧服务响应缺少 `presence` 时显示“未知”；旧客户端不发送心跳，更新后打开已登录页面才会显示在线。部署须同步更新 Account Service、Router/Web 和 Desktop（以及所用的 identity 构建包）。回归入口：`node --test apps/agentloop-multi-runtime/tests/client-presence.test.ts`，覆盖真实 Web/Router/Account Service/Desktop 链路和浏览器展示；PostgreSQL 迁移验收需设置专用测试库 `ACCOUNT_SERVICE_TEST_DATABASE_URL`。
 
 Router 可设置 `IDENTITY_SERVICE_URL=https://accounts.your-domain.example`，然后重启 Router；Desktop 设置同一个基址。Router 的注册、登录、身份查询、退出将转发到独立服务，业务授权继续使用服务返回的 tenantId/userId，不接受用户伪造的身份。
 

@@ -1,0 +1,34 @@
+{
+  "candidate": [
+    "a blocked source follows the canonical Recovery chain with its failed Result: alternate",
+    "a blocked source follows the canonical Recovery chain with its failed Result: stop",
+    "a canonical synthesis gap allows a corrected answer from unchanged observations",
+    "a recovery exception reports later committed receipts rather than the original leaf's stale draft",
+    "an accepted file receipt cannot route a requested content property through rule-only assessment",
+    "an invalid Recovery response commits a stopped Outcome and retains the open Gap",
+    "canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=false)",
+    "canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=true)",
+    "ordinary relevance does not force an independent HR provider beside a selected sales workflow",
+    "revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can complete",
+    "revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can stop",
+    "the real data-analysis package owns regional sales acquisition and passes first-turn Planner and final Admission without an HR source",
+    "tidb profile migration replaces only the profile constraint and is idempotent"
+  ],
+  "taskLocalControl": [
+    "a blocked source follows the canonical Recovery chain with its failed Result: alternate",
+    "a blocked source follows the canonical Recovery chain with its failed Result: stop",
+    "a canonical synthesis gap allows a corrected answer from unchanged observations",
+    "a recovery exception reports later committed receipts rather than the original leaf's stale draft",
+    "an accepted file receipt cannot route a requested content property through rule-only assessment",
+    "an invalid Recovery response commits a stopped Outcome and retains the open Gap",
+    "canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=false)",
+    "canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=true)",
+    "ordinary relevance does not force an independent HR provider beside a selected sales workflow",
+    "revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can complete",
+    "revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can stop",
+    "the real data-analysis package owns regional sales acquisition and passes first-turn Planner and final Admission without an HR source",
+    "tidb profile migration replaces only the profile constraint and is idempotent"
+  ],
+  "candidateOnly": [],
+  "scope": "Seven product files restored from before-task snapshots; same current surroundings and current tests. Not production A/B."
+}

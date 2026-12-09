@@ -1,0 +1,187 @@
+✔ new Runs auto-approve the pre-terminal assessment without a model call (142.555959ms)
+✔ an injected assessor remains disabled until model mode is explicitly selected (48.42525ms)
+✔ automatic approval does not reinterpret missing artifact receipts as an assessment rejection (0.247542ms)
+✔ model assessment remains available as a Run-pinned opt-in (47.020625ms)
+✔ a persisted legacy Run cannot acquire automatic approval during an upgrade (6.611833ms)
+✔ af08db9f: source filenames in resolver constraints cannot replace the PPT output format or builder (205.604416ms)
+✔ output format inference separates source constraints from explicit output declarations (7.526208ms)
+✔ PDF follow-ups retain their resolved format when document wording is removed from the subject (2.663083ms)
+✔ a document category without a concrete format preserves both native workflow candidates (2.588458ms)
+✔ structured document formats select their own builders without changing source-provider recall (6.040583ms)
+✔ prior PDF transformation repairs the missing native Skill binding and passes final Admission (24.893917ms)
+✔ OutcomePlan v3 binds actual Skills once per leaf and derives the legacy summary without selecting candidates (5.055709ms)
+✔ explicit Skill remains mandatory and unbound candidates fail admission (v2) (2.3735ms)
+✔ explicit Skill remains mandatory and unbound candidates fail admission (v3) (1.652334ms)
+✔ one native transformation may own three outputs without a delivery tail (prior, grouped=false) (3.050917ms)
+✔ one native transformation may own three outputs without a delivery tail (prior, grouped=true) (0.990958ms)
+✔ one native transformation may own three outputs without a delivery tail (uploaded, grouped=false) (2.427417ms)
+✔ one native transformation may own three outputs without a delivery tail (uploaded, grouped=true) (4.199583ms)
+✔ a redundant transformation tail gets exact structural feedback; the corrected one-leaf multi-output plan passes (1.712584ms)
+✔ native multi-output transformation preserves existing single_leaf admission (1.603583ms)
+✔ native multi-output transformation preserves existing recovery_patch admission (1.286167ms)
+✔ one native producer still cannot omit a requested output (0.719667ms)
+✔ current market request does not bind an unrelated business database (old upload=false) (25.845542ms)
+✔ current market request does not bind an unrelated business database (old upload=true) (3.281167ms)
+✔ source-domain recall retains business coverage and explicit user selection (24.511334ms)
+✔ nested substrings of one shared word do not corroborate domain relevance (0.547625ms)
+✔ current-events conversation can acquire and explain evidence in one admitted leaf (21.117166ms)
+✔ the discovered PPTX Skill loads by identity and its actual native tools build and inspect an editable deck (707.851416ms)
+✔ practice profiles select deterministic, bounded guidance from Runtime task semantics (37.974625ms)
+✔ presentation practice guidance is selected by the resolved presentation artifact (4.094125ms)
+✔ practice profile selection fails closed for unsupported authority-like configuration (0.744917ms)
+✔ practice profile catalog switch and observe mode separate matching from prompt injection (2.498792ms)
+✔ bundled research guidance is discoverable without binding a source or executor (178.553416ms)
+✔ a source-grounded Chinese investigation exposes research to the planner (113.873541ms)
+✖ news research and impact analysis exposes the research workflow alongside unrelated providers (7.773167ms)
+✔ structured data lookup retains its source provider without nominating general research (28.254959ms)
+✔ research for a presentation exposes both research and presentation workflow candidates (37.37725ms)
+✖ domain data analysis retains its workflow and database companion alongside general research (3.117833ms)
+✔ research and presentation can be bound to separate admitted plan steps (30.228042ms)
+✔ enterprise DCMM training request exposes research as an upstream stage and PPTX as the artifact stage (25.075375ms)
+✔ the full DCMM wording keeps PPTX as a presentation producer candidate after format normalization (24.991958ms)
+✔ research handoff requires structured decisions and does not ask for prose approval (53.410958ms)
+✔ Evidence strength, output format and available web tools do not select the source channel (10.477834ms)
+✔ Run resolves a structured preference before committing Local Memory (129.711875ms)
+✖ a response cannot pass assessment with a false Memory receipt when the commit was not saved (106.917917ms)
+✔ response assessment receives confirmed local Memory facts used by the reply (46.234875ms)
+✔ Memory settlement uses the committed Runtime result reference (0.248542ms)
+✔ explicit Skill selection survives support, QA, source and absent role metadata (3.773958ms)
+✔ source-grounded lookup does not nominate every no-artifact primary builder (6.171833ms)
+✔ planning Memory suggestions are applied before Skill selection but only for eligible catalog Skills (4.531417ms)
+✔ recovery plan projection retains canonical delivery target ownership (0.218208ms)
+✔ failed-boundary repair leaf preserves the original artifact and source contract (0.642875ms)
+✔ RunService makes Simplified Chinese the default user-facing execution language (36.383292ms)
+✔ RunService enforces the configured model-turn budget for each Plan step (44.220666ms)
+✔ RunService rejects unsafe configured per-Step turn budgets (2.213708ms)
+✔ hidden reasoning is absent from public Run events but retained for recovery (34.70725ms)
+✔ public event reads authorize first and remove provider-private reasoning (8.370042ms)
+✔ public snapshots omit echoed runtime evidence and provider delimiters while preserving the durable event (10.299375ms)
+✔ latest event reads one durable row without requesting the full ledger (0.288833ms)
+✔ current-turn state stays private through every cumulative snapshot and historical terminal replay (8.824125ms)
+✔ incremental event reads push the cursor into the repository (3.326709ms)
+✔ plan-revision prose stays private during partial streams and old intermediate-result replay (16.913959ms)
+✔ Host Run projection composes durable facts without inferring an Outcome from events or artifacts (5.908291ms)
+✔ Host Outcome hides a legacy state echo without changing completion status (1.316042ms)
+✔ RunService auto approval repairs state echoes and Host reads protect pre-upgrade records (177.122542ms)
+✔ af08db9f: automatic approval publishes the rewritten fact result, never the pseudo plan revision (45.619125ms)
+✔ ordinary completion has no repair call; repeated control prose exhausts the existing bounded repair budget (4.583209ms)
+✔ Skill references resolve exact IDs and unique names without prefix assumptions (1.564667ms)
+✔ ambiguous names cannot resolve by catalog ordering while canonical IDs still work (0.152333ms)
+✔ canonical IDs take precedence over a different Skill's name regardless of ordering (0.110917ms)
+✔ current instructions follow switches, retention and reload instances while loaded facts remain historical (1.710584ms)
+✔ unavailable acknowledged body closes actions and identifies a reload: missing (0.139ms)
+✔ unavailable acknowledged body closes actions and identifies a reload: hash (0.075875ms)
+✔ unavailable acknowledged body closes actions and identifies a reload: length (0.073792ms)
+✔ unavailable acknowledged body closes actions and identifies a reload: preview (0.074333ms)
+✔ unavailable acknowledged body closes actions and identifies a reload: missing-digest (0.056208ms)
+✔ committed expiration and reload recovery have the same state at every persistence boundary (0.741458ms)
+✔ precise expiration removes only its load instance and later same-version loading restores it (0.071666ms)
+✔ expiration cannot cross identity field actorUserId (0.054333ms)
+✔ expiration cannot cross identity field runId (0.069417ms)
+✔ expiration cannot cross identity field planId (0.039584ms)
+✔ expiration cannot cross identity field stepId (0.034375ms)
+✔ expiration cannot cross identity field skillId (0.03725ms)
+✔ expiration cannot cross identity field contentHash (0.028875ms)
+✔ expiration cannot cross identity field packageHash (0.030417ms)
+✔ expiration cannot cross identity field activationId (0.026458ms)
+✔ legacy eviction notifications never guess an instance and exact committed bodies can be recovered (0.032083ms)
+✔ same-name replacement and revoked successor never resurrect an earlier selection (0.076833ms)
+✔ protected exact instructions are decoded losslessly and request accounting reports their new residence (12.07025ms)
+✔ oversized current bodies fail before a model request instead of silently losing instructions (14.730584ms)
+✔ repeated normal and completion-repair compaction protects only the currently composed bodies (55.920417ms)
+✔ same-package reload rejects an old action at the queued boundary before effects (4.283375ms)
+✔ same-package reload rejects an old action at the preflight boundary before effects (0.114375ms)
+✔ same-package reload rejects an old action at the plugin boundary before effects (0.070792ms)
+✔ actual load_skill result preserves domain guidance and exact navigation without repeating native contracts or execution templates (114.851208ms)
+✔ final model requests expose full action schemas immediately after the committed load with no discovery turn (63.825291ms)
+ℹ {"fixture":"15 generic manifest actions","requests":[{"tools":2,"schemaCharacters":1353},{"tools":17,"schemaCharacters":15119}]}
+✔ an executor ID fails explicitly and offers only current-step Skill identities for correction (110.48725ms)
+✔ final ordinary requests expand only committed loaded Skills and keep their entire action set (128.145125ms)
+✔ final streaming requests expand only committed loaded Skills and keep their entire action set (112.413583ms)
+✔ request snapshot rejects load plus an unseen sibling action (ordinary) (93.234ms)
+✔ request snapshot rejects load plus an unseen sibling action (streaming) (73.058167ms)
+✔ a not-found load leaves the final model catalog unexpanded (7.946042ms)
+✔ a policy-denied load leaves the final model catalog unexpanded (7.894792ms)
+✔ a cancelled load leaves the final model catalog unexpanded (7.900917ms)
+✔ recovered formal load facts survive absence of native Skill messages and keep package/owner/Run/Plan/Step boundaries (21.691292ms)
+✔ a rejected persistence commit cannot activate its successful-looking load output (10.914834ms)
+✔ shared context protocol remains present exactly once in the actual request while domain schemas and evidence semantics survive (10.58975ms)
+✔ an actual admitted compaction can remove the loader body without revoking the formal action directory (16.049458ms)
+✔ the chat-completions wire preserves compact native envelopes and the single full shared protocol (80.8425ms)
+✔ the responses wire preserves compact native envelopes and the single full shared protocol (6.223958ms)
+✔ a committed default switch unloads the previous tools and reloading switches back (ordinary) (132.23575ms)
+ℹ {"contract":"A-use-switch-B-use-switch-A","streaming":false,"requests":[{"turn":1,"tools":3,"skillTools":0,"schemaCharacters":8336},{"turn":2,"tools":6,"skillTools":3,"schemaCharacters":10712},{"turn":3,"tools":6,"skillTools":3,"schemaCharacters":10712},{"turn":4,"tools":6,"skillTools":3,"schemaCharacters":10727},{"turn":5,"tools":6,"skillTools":3,"schemaCharacters":10727},{"turn":6,"tools":6,"skillTools":3,"schemaCharacters":10727},{"turn":7,"tools":6,"skillTools":3,"schemaCharacters":10712}]}
+✔ a committed default switch unloads the previous tools and reloading switches back (streaming) (127.180541ms)
+ℹ {"contract":"A-use-switch-B-use-switch-A","streaming":true,"requests":[{"turn":1,"tools":3,"skillTools":0,"schemaCharacters":8336},{"turn":2,"tools":6,"skillTools":3,"schemaCharacters":10712},{"turn":3,"tools":6,"skillTools":3,"schemaCharacters":10712},{"turn":4,"tools":6,"skillTools":3,"schemaCharacters":10727},{"turn":5,"tools":6,"skillTools":3,"schemaCharacters":10727},{"turn":6,"tools":6,"skillTools":3,"schemaCharacters":10727},{"turn":7,"tools":6,"skillTools":3,"schemaCharacters":10712}]}
+✔ failed switching (unknown) preserves the previous active tool set (12.743917ms)
+✔ failed switching (denied) preserves the previous active tool set (9.828584ms)
+✔ failed switching (cancelled) preserves the previous active tool set (10.355583ms)
+✔ failed switching (commit-rejected) preserves the previous active tool set (10.435333ms)
+✔ explicit retention composes active Skills; omitting it later releases the others without erasing their Results (12.461667ms)
+✔ inactive or duplicate retention is rejected before loading and cannot reactivate a retired Skill (12.439208ms)
+✔ a revoked or replaced current Skill never resurrects a previously unloaded Skill during recovery (11.689459ms)
+✔ switching to a knowledge-only Skill unloads the former package tools (8.638959ms)
+✔ batched loads execute in source order and cannot retain tools retired by an earlier switch (ordinary) (11.177125ms)
+✔ batched loads execute in source order and cannot retain tools retired by an earlier switch (streaming) (10.292042ms)
+✔ HIL recovery after a switch restores only the selected Skill tools and keeps all historical load evidence (10.940834ms)
+✔ a queued old action cannot start after its Skill was switched out (ordinary) (10.226834ms)
+✔ a queued old action cannot start after its Skill was switched out (streaming) (9.648542ms)
+ℹ tests 125
+ℹ suites 0
+ℹ pass 122
+ℹ fail 3
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2239.640833
+
+✖ failing tests:
+
+test at packages/agentloop/tests/research-skill.test.ts:40:1
+✖ news research and impact analysis exposes the research workflow alongside unrelated providers (7.773167ms)
+  Error [AppError]: Skill package directory does not exist
+      at badRequest (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/shared/errors.ts:46:10)
+      at file:///Users/zhujun/coding/agentloop/packages/agentloop/src/skills/skill-package.ts:88:11
+      at async inspectSkillPackage (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/skills/skill-package.ts:87:16)
+      at async packageSkill (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/research-skill.test.ts:16:22)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/research-skill.test.ts:42:20)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    code: 'BAD_REQUEST',
+    status: 400,
+    details: undefined
+  }
+
+test at packages/agentloop/tests/research-skill.test.ts:70:1
+✖ domain data analysis retains its workflow and database companion alongside general research (3.117833ms)
+  Error [AppError]: Skill package directory does not exist
+      at badRequest (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/shared/errors.ts:46:10)
+      at file:///Users/zhujun/coding/agentloop/packages/agentloop/src/skills/skill-package.ts:88:11
+      at async inspectSkillPackage (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/skills/skill-package.ts:87:16)
+      at async packageSkill (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/research-skill.test.ts:16:22)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/research-skill.test.ts:72:20)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    code: 'BAD_REQUEST',
+    status: 400,
+    details: undefined
+  }
+
+test at packages/agentloop/tests/run-service-language.test.ts:104:1
+✖ a response cannot pass assessment with a false Memory receipt when the commit was not saved (106.917917ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + '好的，我已经记住了，我叫玄武。'
+  - '我理解你希望称呼我为玄武，但这次没有保存成功。'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/run-service-language.test.ts:169:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '好的，我已经记住了，我叫玄武。',
+    expected: '我理解你希望称呼我为玄武，但这次没有保存成功。',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

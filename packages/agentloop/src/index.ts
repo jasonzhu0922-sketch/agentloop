@@ -92,6 +92,7 @@ export type {
   WebToolsOptions,
 } from "./tools/index.ts";
 export { runAgentLoop } from "./runtime/agent-loop.ts";
+export type { ContextPolicy, ContextAssembly } from "./runtime/context-assembler.ts";
 export {
   ExecutionFailureGuard,
   DEFAULT_EXECUTION_FAILURE_GUARD_POLICY,
@@ -227,6 +228,10 @@ export type { ArtifactQueryEvent, ArtifactQueryRun } from "./runtime/runtime-art
 export { RuntimeWorkspaceService } from "./runtime/runtime-workspace-service.ts";
 export { RuntimeEventQueryService } from "./runtime/runtime-event-query-service.ts";
 export { RuntimeActionRepository } from "./runtime/runtime-action-repository.ts";
+export { createToolReceipt, defineToolOutput, inspectToolOutput } from "./runtime/tool-output-protocol.ts";
+export type { ToolOutput, ToolReceipt, ToolContinuationAction, ToolOutputInspection } from "./runtime/tool-output-protocol.ts";
+export { classifyToolOperationOutcome } from "./runtime/tool-operation-outcome.ts";
+export type { ToolOperationOutcome, ToolOperationStatus, ToolInvocationStatus } from "./runtime/tool-operation-outcome.ts";
 export { RuntimeResultRepository } from "./runtime/runtime-result-repository.ts";
 export { requestedArtifactTargets, understandTask } from "./runtime/task-intent.ts";
 export type {
@@ -404,6 +409,15 @@ export type { SourceChunkRow, SourceRow } from "./storage/repositories/source-re
 export { admitPlan } from "./planning/admission.ts";
 export { DEFAULT_MAX_PLANNING_TURNS, MAX_SUPPORTED_PLANNING_TURNS, ModelPlanner } from "./planning/planner.ts";
 export type { ModelPlannerOptions } from "./planning/planner.ts";
+export { compilePlanDraft } from "./planning/planner.ts";
+export { PLAN_DRAFT_SCHEMA, PLAN_DRAFT_TOOL, PLAN_DRAFT_V2_SCHEMA, PLAN_DRAFT_V2_TOOL } from "./planning/plan-draft.ts";
+export type { PlanDraft, PlanDraftV2 } from "./planning/plan-draft.ts";
+export type { PlanningCheckpoint } from "./planning/planning-checkpoint.ts";
+export type { PlanDiagnostic } from "./planning/plan-diagnostics.ts";
+export type { InitialPlanningFailure } from "./planning/initial-planning.ts";
+export type { HostExecutionContext } from "./planning/execution-context.ts";
+export { parseHostExecutionContexts } from "./planning/execution-context.ts";
+export { buildRecoveryRevision } from "./planning/recovery-revision.ts";
 export { AutoApprovedStepAssessor, ModelStepAssessor, ProfiledRuleStepAssessor, RuleBasedStepAssessor } from "./planning/assessor.ts";
 export type { AssessmentReadSource, AssessmentEvidenceReferenceAudit } from "./planning/assessment-evidence-references.ts";
 export { DependencyScheduler } from "./planning/scheduler.ts";
@@ -486,3 +500,6 @@ export { projectObservationResult } from "./runtime/observation-identity.ts";
 
 export { assertModelPromptSections, legacyModelInvocation, appendDynamicPromptSection } from "./runtime/prompt-sections.ts";
 export { assertPromptLayout, withPromptLayout } from "./runtime/prompt-configuration.ts";
+
+export type { SkillInvocationBinding } from "./runtime/skill-invocation-policy.ts";
+export type { ToolInvocationDiagnostic } from "./tools/tool-invocation-diagnostic.ts";

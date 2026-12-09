@@ -6,10 +6,12 @@ import { AppError } from "../shared/errors.ts";
 import {
   failureEffectState,
   failedResultEffectState,
+  completedToolEffectState,
   type RuntimeActionEffectState,
 } from "./action-effect.ts";
 import type { RuntimeResultRecord } from "./runtime-result.ts";
 import { runtimePerformanceSpan, withRuntimePerformanceContext } from "../diagnostics/runtime-performance.ts";
+import { classifyToolOperationOutcome, type ToolOperationOutcome } from './tool-operation-outcome.ts';
 
 export type RuntimeActionKind =
   | "planning"
@@ -139,6 +141,7 @@ export class RuntimeActionRepository {
             ...(typeof input.metadata?.toolName === "string" ? { toolName: input.metadata.toolName } : {}),
           }, operation);
           const resultFailureCode = input.resultFailureCode?.(value);
+          const toolOperationOutcome = input.kind === 'tool_call' ? classifyToolOperationOutcome(value) : undefined;
           const result = await runtimePerformanceSpan("action.prepare_result", { category: "action", actionKind: input.kind },
             async () => await input.prepareResult?.(value, action));
           await this.flushPendingEvents?.(input.runId);
@@ -146,7 +149,7 @@ export class RuntimeActionRepository {
             await this.commitResult(action.id, action.fence, result, resultFailureCode === undefined ? undefined : {
               code: resultFailureCode,
               effectState: input.resultFailureEffectState?.(value) ?? failedResultEffectState(value),
-            }));
+            }, toolOperationOutcome));
           return value;
         } catch (error) {
           await runtimePerformanceSpan("action.fail", { category: "action", actionKind: input.kind, code: errorCode(error) },
@@ -372,7 +375,7 @@ export class RuntimeActionRepository {
   }
 
   private async commitResult(actionId: string, fence: number, runtimeResult?: RuntimeResultRecord,
-    failure?: { readonly code: string; readonly effectState: RuntimeActionEffectState }): Promise<void> {
+    failure?: { readonly code: string; readonly effectState: RuntimeActionEffectState }, toolOperationOutcome?: ToolOperationOutcome): Promise<void> {
     const now = Date.now();
     await recordTransaction(this.database, async () => {
       const row = await this.requireRow(actionId);
@@ -391,16 +394,20 @@ export class RuntimeActionRepository {
       }
       const metadata = JSON.parse(row.metadata_json) as Record<string, unknown>;
       const resultRef = runtimeResult?.ref.resultId;
-      const effectState = failure?.effectState ?? "applied";
+      const effectState = failure?.effectState ?? (toolOperationOutcome
+        ? completedToolEffectState(runtimeResult?.payload.content, toolOperationOutcome.status) : 'applied');
+      const nextMetadata = { ...metadata, ...(runtimeResult ? { runtimeResult } : {}),
+        ...(toolOperationOutcome ? { toolOperationOutcome } : {}) };
       const changed = await this.database.records.update("runtime_actions", { id: actionId, state: "dispatched", fence, revision: row.revision }, value =>
         ({ state: failure === undefined ? "succeeded" as const : "failed" as const, lease_until: null, error_code: failure?.code ?? null, effect_state: effectState,
-          result_ref: resultRef ?? null, metadata_json: JSON.stringify(runtimeResult === undefined ? metadata : { ...metadata, runtimeResult }),
+          result_ref: resultRef ?? null, metadata_json: JSON.stringify(nextMetadata),
           revision: value.revision + 1, updated_at: now, closed_at: now }));
       if (changed !== 1) throw new AppError("CONFLICT", "Runtime Action lease was lost before result commit", 409);
       await this.appendEvent(row.run_id, failure === undefined ? "action.result_committed" : "action.failed", {
         actionId,
         fence,
         effectState,
+        ...(toolOperationOutcome ? { operationStatus: toolOperationOutcome.status } : {}),
         ...(failure === undefined ? {} : { code: failure.code }),
         ...(resultRef === undefined ? {} : { resultRef }),
       }, now);

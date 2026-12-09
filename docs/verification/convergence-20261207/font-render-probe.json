@@ -1,0 +1,7 @@
+{
+  "status": "passed",
+  "scope": "One copied cover slide: explicit Noto Sans SC + authorized font directory, Office wrapper render, embedded PDF font and recovered Chinese text. Raster observed independently. No semantic or whole-deck acceptance.",
+  "fontDirectory": "packages/agentloop/src/assets/fonts",
+  "pdfFont": "NotoSansSC",
+  "wholeDeckVisualAcceptance": false
+}

@@ -28,6 +28,26 @@ test("cloud Web and Desktop replay hide legacy Runtime state without losing term
   }
 });
 
+test("cloud Web and Desktop hide a legacy intermediate control response while keeping the real final answer", () => {
+  const revision = '<plan_revision_decision>{"decision":"replace","addedSteps":[{"id":"deck"}]}</plan_revision_decision>';
+  const events = [
+    { type: "plan.admitted", data: { steps: [{ id: "facts", status: "pending" }] } },
+    { type: "assistant.streaming", data: { content: revision.slice(0, 18) } },
+    { type: "assistant.committed", data: { content: revision } },
+    { type: "plan.step.completed", data: { stepId: "facts", output: revision } },
+    { type: "assistant.committed", data: { content: "演示文稿已生成。" } },
+    { type: "run.completed", data: { output: "演示文稿已生成。" } },
+  ].map((event, seq) => publicRunEvent({ ...event, seq: seq + 1, createdAt: 1 }));
+  for (const replay of [cloudReplay, desktopReplay]) {
+    const assistant = { text: "", status: "running", events: [], plan: [] };
+    replay(assistant, events);
+    assert.equal(assistant.status, "completed");
+    assert.equal(assistant.plan[0].status, "completed");
+    assert.equal(assistant.text, "演示文稿已生成。");
+    assert.doesNotMatch(JSON.stringify(assistant), /plan_revision_decision|addedSteps/);
+  }
+});
+
 test("Router conversation history projects an old cached state echo without rewriting its stored record", async () => {
   const database = new AppDatabase(":memory:");
   try {

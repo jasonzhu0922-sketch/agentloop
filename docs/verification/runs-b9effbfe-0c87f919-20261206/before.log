@@ -1,0 +1,123 @@
+✖ draft facts compile into source evidence alongside additional artifact receipts and pass first-turn Admission (17.522334ms)
+✖ fact evidence is preserved with omitted, empty or overlapping additional receipts (1.36775ms)
+✖ compiled facts reuse upstream evidence without granting the delivery leaf a source reader (0.594125ms)
+✔ fact declarations do not authorize missing source capabilities or unknown uploads (0.559542ms)
+✖ budget: an evidence-read failure cannot become a planRevision field correction or restart recovery (2.251583ms)
+✖ duplicate: an evidence-read failure cannot become a planRevision field correction or restart recovery (0.265417ms)
+✖ mixed: an evidence-read failure cannot become a planRevision field correction or restart recovery (3.232834ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 1
+ℹ fail 6
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 476.813875
+
+✖ failing tests:
+
+test at packages/agentloop/tests/plan-draft-evidence-contract.test.ts:39:1
+✖ draft facts compile into source evidence alongside additional artifact receipts and pass first-turn Admission (17.522334ms)
+  Error [AppError]: Plan for lookup_lite work must bind a capability that produces required source-grounding evidence
+      at ModelPlanner.plan (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/planning/planner.ts:350:13)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/plan-draft-evidence-contract.test.ts:41:20)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    code: 'PLANNING_ERROR',
+    status: 422,
+    details: undefined
+  }
+
+test at packages/agentloop/tests/plan-draft-evidence-contract.test.ts:54:1
+✖ fact evidence is preserved with omitted, empty or overlapping additional receipts (1.36775ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/plan-draft-evidence-contract.test.ts:60:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/plan-draft-evidence-contract.test.ts:66:1
+✖ compiled facts reuse upstream evidence without granting the delivery leaf a source reader (0.594125ms)
+  Error [AppError]: Plan for lookup_lite work must bind a capability that produces required source-grounding evidence
+      at reject (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/planning/admission.ts:1357:9)
+      at assertRequiredSourceGrounding (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/planning/admission.ts:693:5)
+      at admitPlan (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/planning/admission.ts:478:3)
+      at admit (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/plan-draft-evidence-contract.test.ts:34:10)
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/plan-draft-evidence-contract.test.ts:74:16)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12) {
+    code: 'PLAN_NOT_ADMITTED',
+    status: 422,
+    details: undefined
+  }
+
+test at packages/agentloop/tests/recovery-read-failure-boundary.test.ts:32:3
+✖ budget: an evidence-read failure cannot become a planRevision field correction or restart recovery (2.251583ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + undefined
+  - 'evidence_read'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/recovery-read-failure-boundary.test.ts:36:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: 'evidence_read',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/recovery-read-failure-boundary.test.ts:32:3
+✖ duplicate: an evidence-read failure cannot become a planRevision field correction or restart recovery (0.265417ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + undefined
+  - 'evidence_read'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/recovery-read-failure-boundary.test.ts:36:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: 'evidence_read',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/recovery-read-failure-boundary.test.ts:32:3
+✖ mixed: an evidence-read failure cannot become a planRevision field correction or restart recovery (3.232834ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  
+    assert.ok(readFailure instanceof AppError)
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/recovery-read-failure-boundary.test.ts:35:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }

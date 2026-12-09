@@ -1,0 +1,10 @@
+{
+  "packages/agentloop/src/tools/skill-loader.ts": "b23c2090b7fdf79e06c59188160d9e5b9b980fda74d351f5dbeb4817c21e4a7a",
+  "packages/agentloop/src/skills/skill-identity.ts": "e1a11ec0ffd764d802dfefbd1c54bea82e213d1988a4fb8c9d7e1d3697eb40db",
+  "packages/agentloop/src/runtime/run-service.ts": "5447199c13ba07141de21735e955fbecdf38ac4f7e050db8e2b6ca8396cfb825",
+  "packages/agentloop/src/runtime/human-loop.ts": "65cbc2b11022609f314cebe2443ccbb56bf28a5c6bbea6138718cac72d96d947",
+  "packages/agentloop/src/runtime/decision-ledger.ts": "8dc65ff2c3ba0b635e44527af8ac711dac94de5c7d3792c71e9560db6fc97a12",
+  "packages/agentloop/src/runtime/run-input-decision.ts": "c4a9e96366eaa075d382985d90729bc353d95870b1a32f9eacfbd69abedf2b57",
+  "packages/agentloop/src/runtime/task-intent.ts": "22a569f334335dda191cf3434467c065d4485d754f9ba4da7092244942604af2",
+  "docs/verification/run-7c241c9d-20261206/causal-probe.mts": "01cf14f119b2db82bfd0f0ac883a92e5c3badebfa940e5e18d5540f40c200619"
+}

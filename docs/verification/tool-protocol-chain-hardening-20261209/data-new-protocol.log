@@ -1,0 +1,76 @@
+✔ operation status remains explicit and contradictory same-scope completeness cannot turn true (1.560666ms)
+✔ discovery and overview continuations carry native executable paging inputs; preparation does not invent SQL (8.744125ms)
+✔ actual MCP producers preserve empty results, false/NULL/zero, tail pages, derivation and handle boundaries (134.542208ms)
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+    import openpyxl,json,sys;w=openpyxl.load_workbook(sys.argv[1],data_only=True);print(json.dumps(list(w.active.values)))
+    ^^^^^^^^^^^^^^^^^^^^^^^^
+ModuleNotFoundError: No module named 'openpyxl'
+✖ MCP → Runtime → Result Store → next model → recovery/current evidence → compute/export/register (stable-prefix-v1) (234.152584ms)
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+    import openpyxl,json,sys;w=openpyxl.load_workbook(sys.argv[1],data_only=True);print(json.dumps(list(w.active.values)))
+    ^^^^^^^^^^^^^^^^^^^^^^^^
+ModuleNotFoundError: No module named 'openpyxl'
+✖ MCP → Runtime → Result Store → next model → recovery/current evidence → compute/export/register (history-prefix-v1) (186.721333ms)
+✔ partial derivation, contradictory source, expiration and external errors remain explicit without executable guesses (48.9435ms)
+✔ long paging inputs remain whole and bounded; omitted alternatives keep their legacy navigation (0.404417ms)
+✔ legacy rollout mode keeps original wire fields and errors without producer declarations (1.568042ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 6
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 989.455708
+
+✖ failing tests:
+
+test at tests/mcp-tool-output-protocol.test.ts:149:80
+✖ MCP → Runtime → Result Store → next model → recovery/current evidence → compute/export/register (stable-prefix-v1) (234.152584ms)
+  Error: Command failed: python3 -c import openpyxl,json,sys;w=openpyxl.load_workbook(sys.argv[1],data_only=True);print(json.dumps(list(w.active.values))) /Users/zhujun/coding/data-agent/data/test-tmp/data-output-protocol-9UKN8C/semantic-mcp/run/da522413-b38d-4788-ac4c-02a0226d5b56.xlsx
+  Traceback (most recent call last):
+    File "<string>", line 1, in <module>
+      import openpyxl,json,sys;w=openpyxl.load_workbook(sys.argv[1],data_only=True);print(json.dumps(list(w.active.values)))
+      ^^^^^^^^^^^^^^^^^^^^^^^^
+  ModuleNotFoundError: No module named 'openpyxl'
+  
+      at genericNodeError (node:internal/errors:998:15)
+      at wrappedFn (node:internal/errors:543:14)
+      at checkExecSyncError (node:child_process:925:11)
+      at execFileSync (node:child_process:961:15)
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/data-agent/tests/mcp-tool-output-protocol.test.ts:242:32)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    status: 1,
+    signal: null,
+    output: [ null, '', `Traceback (most recent call last):\n  File "<string>", line 1, in <module>\n    import openpyxl,json,sys;w=openpyxl.load_workbook(sys.argv[1],data_only=True);print(json.dumps(list(w.active.values)))\n    ^^^^^^^^^^^^^^^^^^^^^^^^\nModuleNotFoundError: No module named 'openpyxl'\n` ],
+    pid: 51664,
+    stdout: '',
+    stderr: `Traceback (most recent call last):\n  File "<string>", line 1, in <module>\n    import openpyxl,json,sys;w=openpyxl.load_workbook(sys.argv[1],data_only=True);print(json.dumps(list(w.active.values)))\n    ^^^^^^^^^^^^^^^^^^^^^^^^\nModuleNotFoundError: No module named 'openpyxl'\n`
+  }
+
+test at tests/mcp-tool-output-protocol.test.ts:149:80
+✖ MCP → Runtime → Result Store → next model → recovery/current evidence → compute/export/register (history-prefix-v1) (186.721333ms)
+  Error: Command failed: python3 -c import openpyxl,json,sys;w=openpyxl.load_workbook(sys.argv[1],data_only=True);print(json.dumps(list(w.active.values))) /Users/zhujun/coding/data-agent/data/test-tmp/data-output-protocol-vdF2MI/semantic-mcp/run/e3edced3-9141-411e-9e7d-04bc22c8e471.xlsx
+  Traceback (most recent call last):
+    File "<string>", line 1, in <module>
+      import openpyxl,json,sys;w=openpyxl.load_workbook(sys.argv[1],data_only=True);print(json.dumps(list(w.active.values)))
+      ^^^^^^^^^^^^^^^^^^^^^^^^
+  ModuleNotFoundError: No module named 'openpyxl'
+  
+      at genericNodeError (node:internal/errors:998:15)
+      at wrappedFn (node:internal/errors:543:14)
+      at checkExecSyncError (node:child_process:925:11)
+      at execFileSync (node:child_process:961:15)
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/data-agent/tests/mcp-tool-output-protocol.test.ts:242:32)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    status: 1,
+    signal: null,
+    output: [ null, '', `Traceback (most recent call last):\n  File "<string>", line 1, in <module>\n    import openpyxl,json,sys;w=openpyxl.load_workbook(sys.argv[1],data_only=True);print(json.dumps(list(w.active.values)))\n    ^^^^^^^^^^^^^^^^^^^^^^^^\nModuleNotFoundError: No module named 'openpyxl'\n` ],
+    pid: 51667,
+    stdout: '',
+    stderr: `Traceback (most recent call last):\n  File "<string>", line 1, in <module>\n    import openpyxl,json,sys;w=openpyxl.load_workbook(sys.argv[1],data_only=True);print(json.dumps(list(w.active.values)))\n    ^^^^^^^^^^^^^^^^^^^^^^^^\nModuleNotFoundError: No module named 'openpyxl'\n`
+  }

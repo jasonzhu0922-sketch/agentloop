@@ -1,0 +1,1047 @@
+--- a/packages/agentloop/src/tools/computer-tools.ts
++++ b/packages/agentloop/src/tools/computer-tools.ts
+@@ -18,6 +18,7 @@
+ import type { PatchFileInput, WriteFileMode } from "../computer/computer-executor.ts";
+ import { validateSkillInput } from "../skills/skill-input-schema.ts";
+ import { CONTENT_REFERENCE_WINDOW_CHARACTERS } from "../runtime/content-reference.ts";
++import { observationHash } from "../runtime/observation-identity.ts";
+ import type { ObservationSelection } from "../runtime/observation-identity.ts";
+ 
+ const MAX_COMMAND_ARGUMENTS = 200;
+@@ -279,9 +280,13 @@
+       observation: {
+         capture: async (context, value) => {
+           const input = value as FileReadInput;
+-          return { capability: "agentloop.file.read", recipeVersion: "file-read/v1", implementationVersion: "file-read/v2",
++          return { capability: "agentloop.file.read", recipeVersion: "file-read/v1", implementationVersion: "file-read/v3",
+             arguments: input, dependencies: await executorForContext(executor, context).captureInputDependencies([input.path]),
+-            sourceScope: { kind: "authorized_file" } };
++            sourceScope: { kind: "authorized_file", authorization: observationHash({
++              planId: context.grant.planId, stepId: context.grant.stepId, workspaceRoot: context.grant.workspaceRoot,
++              visibleDirectories: context.grant.visibleDirectories, uploadedSources: context.grant.uploadedSources,
++              skillExecutionRoots: context.grant.skillExecutionRoots,
++            }) } };
+         },
+         selections: (_input, result) => {
+           const record = result as Record<string, unknown>;
+--- a/packages/agentloop/src/runtime/context-assembler.ts
++++ b/packages/agentloop/src/runtime/context-assembler.ts
+@@ -1,5 +1,5 @@
+ import { appendDynamicPromptSection, assertPromptSections, renderPromptBlocks, type PromptBlock } from "./prompt-sections.ts";
+-import { jsonQueryReadState } from "./json-read-state.ts";
++import { jsonQueryReadState, retainedJsonQueryValues } from "./json-read-state.ts";
+ import { projectJsonQueryNavigation } from "./json-read-continuation.ts";
+ import { defaultInputSafetyMarginTokens, estimateModelInputTokens, inputBudget } from "./model-input-budget.ts";
+ import { projectDecisionEvidence } from "./decision-evidence-projection.ts";
+@@ -32,6 +32,8 @@
+ import { isRuntimeResultId, type RuntimeResultContextEntry, type RuntimeResultRef } from "./runtime-result.ts";
+ 
+ export interface ContextPolicy {
++  /** Disable the bounded JSON navigation frontier for controlled comparisons. */
++  readonly jsonReadState?: boolean;
+   /** Opt-in capacity admission trial; legacy remains available for controlled comparisons. */
+   readonly budgetStrategy?: "legacy" | "headroom-v1";
+   /** Controlled baseline comparison. Canonical transcript is always preserved. */
+@@ -59,6 +61,7 @@
+ }
+ 
+ interface ResolvedContextPolicy {
++  readonly jsonReadState: boolean;
+   readonly budgetStrategy: "legacy" | "headroom-v1";
+   readonly executionHistoryProjection: "canonical" | "current";
+   readonly contextWindowTokens: number;
+@@ -1697,7 +1700,8 @@
+   }
+ 
+   private workingSetWithExactEvidence(): Record<string, unknown> {
+-    const { currentEvidence, ...state } = this.workingSet === undefined ? {} : projectDecisionWorkingSetForPrompt(this.workingSet);
++    const { currentEvidence, jsonReadState, ...baseState } = this.workingSet === undefined ? {} : projectDecisionWorkingSetForPrompt(this.workingSet);
++    const state = { ...baseState, ...(this.policy.jsonReadState && jsonReadState ? { jsonReadState } : {}) };
+     const instruction = [DECISION_WORKING_SET_INSTRUCTION,
+       ...(this.actionDecisionOffered || this.workingSet?.currentDecision ? [ACTION_DECISION_INSTRUCTION] : [])].join("\n");
+     if (!currentEvidence?.length) return { instruction, ...state };
+@@ -1794,6 +1798,7 @@
+   }
+   return {
+     contextWindowTokens,
++    jsonReadState: input?.jsonReadState ?? true,
+     budgetStrategy: input?.budgetStrategy ?? "legacy",
+     executionHistoryProjection: input?.executionHistoryProjection ?? "current",
+     outputReserveTokens,
+@@ -2338,27 +2343,14 @@
+ function projectJsonReadQueries(queries: unknown, file: Record<string, any>): Array<Record<string, unknown> | undefined> | undefined {
+   if (!Array.isArray(queries)) return undefined;
+   const records = queries.map(recordValue);
+-  const candidates = records.flatMap((record, index) => {
+-    if (record === undefined || (!Object.hasOwn(record, "value") && !Object.hasOwn(record, "values"))) return [];
+-    return [{ index, characters: JSON.stringify({ value: record.value, values: record.values }).length }];
+-  });
+-  // Allocate complete values from smallest to largest so a bulky query cannot
+-  // evict all the small facts returned alongside it. Keep source order and
+-  // pointers; the canonical Result is never rewritten or sliced here.
+-  let remainingCharacters = 12_000;
+-  const retained = new Set<number>();
+-  for (const candidate of candidates.sort((left, right) => left.characters - right.characters || left.index - right.index)) {
+-    if (candidate.characters > remainingCharacters) continue;
+-    retained.add(candidate.index);
+-    remainingCharacters -= candidate.characters;
+-  }
++  const retained = retainedJsonQueryValues(records);
+   return records.map((record, index) => record === undefined ? undefined : {
+     ...projectJsonQueryNavigation(file, record, ((Object.hasOwn(record, "value") || Object.hasOwn(record, "values")) && !retained.has(index)) || record.valueOmitted === true),
+     readState: jsonQueryReadState({ ...record, valueOmitted: !retained.has(index) || record.valueOmitted === true }),
+     ...(Object.hasOwn(record, "value") || Object.hasOwn(record, "values") ? {
+       value: retained.has(index) ? record.value : undefined,
+       values: retained.has(index) ? record.values : undefined,
+-      valueOmitted: !retained.has(index),
++      valueOmitted: !retained.has(index) || record.valueOmitted === true,
+     } : {}),
+   });
+ }
+--- a/packages/agentloop/src/runtime/step-lifecycle.ts
++++ b/packages/agentloop/src/runtime/step-lifecycle.ts
+@@ -6,6 +6,7 @@
+  * assertion that a file or a user goal has passed semantic assessment. */
+ export interface StepReviewSnapshot {
+   readonly schema: "agentloop.stepReviewSnapshot/v1";
++  readonly jsonReadState?: import("./decision-working-set.ts").DecisionWorkingSet["jsonReadState"];
+   readonly id: string;
+   readonly purpose: "delivery_review" | "execution_diagnostic";
+   readonly reason: string;
+--- a/packages/agentloop/src/runtime/recovery-planning.ts
++++ b/packages/agentloop/src/runtime/recovery-planning.ts
+@@ -51,6 +51,8 @@
+ }
+ 
+ export interface RecoveryPlannerInput {
++  /** Controlled prompt comparison; does not change durable evidence. */
++  readonly includeJsonReadState?: boolean;
+   readonly runId: string;
+   readonly userInput: string;
+   readonly workspaceId?: string;
+@@ -160,11 +162,11 @@
+ 
+ const SUBMIT_RECOVERY_FIELD_CORRECTION_TOOL = {
+   name: "submit_recovery_field_correction",
+-  description: "Edit only the rejected fields listed in contractCorrection.allowedEdits. Use null to remove an optional parentId, criterionChanges, retainedCriterionRefs or contractChanges field; [] explicitly declares an empty list. Preserve every unchanged condition by reference using criterionSources and the complete difference set. All other proposal fields remain exact; admission and independent assessment still apply.",
++  description: "Edit only the rejected fields listed in contractCorrection.allowedEdits. Use remove=true to delete a diagnosed optional override; [] explicitly declares an empty list. Legacy value=null still removes parentId, criterionChanges, retainedCriterionRefs or contractChanges. Preserve every unchanged condition by reference using criterionSources and the complete difference set. All other proposal fields remain exact; admission and independent assessment still apply.",
+   inputSchema: { type: "object", additionalProperties: false, required: ["expectedProposalAttempt", "edits"], properties: {
+     expectedProposalAttempt: { type: "integer", minimum: 1, description: "Copy contractCorrection.latestRejection.attempt. A correction cannot apply to another rejected candidate." },
+     edits: { type: "array", minItems: 1, maxItems: 100, items: { type: "object", additionalProperties: false,
+-      required: ["path", "value"], properties: { path: { type: "string" }, value: {} } } },
++      required: ["path"], properties: { path: { type: "string" }, value: {}, remove: { type: "boolean" } } } },
+   } },
+ } as const;
+ 
+@@ -205,10 +207,11 @@
+     return match ? (revision.steps as Record<string, unknown>[])[Number(match[1])]?.[match[2]!] : revision[path.slice("planRevision.".length)];
+   };
+   return { draft: decision, revision: latest.attempt, paths, allowedEdits: paths.map(path => ({ path, rejectedValue: read(path) ?? null,
++    operations: latest.correction?.diagnostics?.some(item => item.path === path && item.removable) ? ["replace", "remove"] : ["replace"],
+     ...(difference?.path === path || path.endsWith(".successCriteria") ? { authoritativeOriginal: difference?.original, candidate: difference?.candidate } : {}) })) };
+ }
+ 
+-function applyRecoveryFieldCorrection(draft: Record<string, unknown>, expectedAttempt: number, paths: readonly string[], arguments_: unknown) {
++function applyRecoveryFieldCorrection(draft: Record<string, unknown>, expectedAttempt: number, paths: readonly string[], arguments_: unknown, removablePaths: readonly string[] = []) {
+   const record = requireRecord(arguments_, "recovery field correction");
+   if (record.expectedProposalAttempt !== expectedAttempt) throw badRequest("Recovery field correction refers to a stale proposal attempt");
+   if (Object.keys(record).some(key => key !== "edits" && key !== "expectedProposalAttempt") || !Array.isArray(record.edits) || !record.edits.length || record.edits.length > 100) throw badRequest("Recovery field correction requires only versioned edits");
+@@ -218,12 +221,15 @@
+   for (const entry of record.edits) {
+     const edit = requireRecord(entry, "field edit");
+     const path = requireString(edit.path, "correction path", { max: 256 });
+-    if (Object.keys(edit).some(key => key !== "path" && key !== "value") || !Object.hasOwn(edit, "value") || !paths.includes(path) || seen.has(path)) throw badRequest(`Recovery correction cannot change ${path}`);
++    if (Object.keys(edit).some(key => !["path", "value", "remove"].includes(key))
++      || edit.remove !== undefined && typeof edit.remove !== "boolean"
++      || (edit.remove === true ? Object.hasOwn(edit, "value") || !removablePaths.includes(path) : !Object.hasOwn(edit, "value"))
++      || !paths.includes(path) || seen.has(path)) throw badRequest(`Recovery correction cannot change ${path}`);
+     seen.add(path);
+     const match = /^planRevision\.steps\[(\d+)\]\.([A-Za-z]+)$/u.exec(path);
+     if (match) {
+       const step = (revision.steps as Record<string, unknown>[])[Number(match[1])]!;
+-      if (["parentId", "criterionChanges", "retainedCriterionRefs", "contractChanges"].includes(match[2]!) && edit.value === null) delete step[match[2]!];
++      if (edit.remove === true || ["parentId", "criterionChanges", "retainedCriterionRefs", "contractChanges"].includes(match[2]!) && edit.value === null) delete step[match[2]!];
+       else step[match[2]!] = structuredClone(edit.value);
+     }
+     else revision[path.slice("planRevision.".length)] = structuredClone(edit.value);
+@@ -348,6 +354,7 @@
+       "Within every revised Step, each success criterion id must appear exactly once. Copy each existing criterion at most once; do not duplicate a criterion while adding or preserving a delivery condition. Runtime derives delivery_target:<targetId> criteria from targetIds, so never submit those criteria in successCriteria.",
+       "currentPlan is read-only context. Its projected successCriteria and requiredFacts help design new replacement Steps; they are not a lossless representation for resubmitting an existing Step. runtimeDerivedSuccessCriteria preserves observed Runtime obligations for review; never copy that field or its entries into planRevision. Retained Step definitions are loaded by Runtime; canonical targets and targetIds regenerate delivery obligations only for new Steps.",
+       ]),
++      "Read decisionWorkingSet.jsonReadState when present: values_omitted and partial windows remain reading gaps, absent_in_version is a negative pointer observation only for its authorized file/SHA. Keep useful continuations and unresolved criteria; a successful preparation/metadata action or proposed rationale cannot establish task readiness. Select the needed formal Results and immutable dependencies explicitly from availableResults; evidenceRefs alone grants no handoff.",
+       "Use failedBoundary.unmetCriteria to identify the actual result gap and any contractIssue. Choose a continuation that can change that cause, considering previously attempted strategies, available capabilities and the remaining gap budget in runtimeContext. A locally stalled turn does not prove global exhaustion. Never repeat unchanged work or weaken an explicit user requirement to obtain approval.",
+       "Goal incompleteness is not a reason to continue by itself. Use failedBoundary.repairPrerequisite and committed results, including failed operations, to separate answer correction, a necessary new observation and a blocked prerequisite. For any continuation, explain in rationale the gap, the proposed action, what new observation or changed condition makes it useful, and the stopping condition within the remaining budget. A low-cost probe may resolve uncertainty even if it fails; repeating a known failure through another operation sharing the same prerequisite does not create an alternative. Consider only authorized paths that preserve the user's source and result constraints. If no useful path exists, choose fail; use ask_user only when a concrete consumable input is needed.",
+       "Evidence concerns distinguish observations from unverified hypotheses. Do not elevate a suggested explanation or action into a proven cause. Reuse references only for the properties they support; a contradiction can affect several results sharing a premise, and repeated results do not independently verify that premise. Bind the relevant evidence for inspection in the repair instead of assuming it proves the requested result.",
+@@ -382,7 +389,7 @@
+       }
+       const call = response.toolCalls[0];
+       const arguments_ = identityDraft !== undefined ? applyRecoveryGraphCorrection(identityDraft, call.arguments)
+-        : fieldCorrection !== undefined && !completeStrategyRevision ? applyRecoveryFieldCorrection(fieldCorrection.draft, fieldCorrection.revision, fieldCorrection.paths, call.arguments) : call.arguments;
++        : fieldCorrection !== undefined && !completeStrategyRevision ? applyRecoveryFieldCorrection(fieldCorrection.draft, fieldCorrection.revision, fieldCorrection.paths, call.arguments, fieldCorrection.allowedEdits.filter(edit => edit.operations.includes("remove")).map(edit => edit.path)) : call.arguments;
+       rejectedProposal = arguments_;
+       const trustedDraft = !completeStrategyRevision && ["admission", "structure", "result_handoff_admission", "assessment"].includes(input.revisionFeedback?.at(-1)?.stage ?? "")
+         ? identityDraft ?? fieldCorrection?.draft : undefined;
+@@ -418,6 +425,7 @@
+         "Check criterion basis against that current intent: a plan may replace execution methods and repair unjustified derived conditions, but cannot remove or weaken a still-applicable requested result, source constraint or explicit user requirement. A quote and rationale are provenance, not proof that a derived condition is necessary.",
+         "Evaluate any proposed temporal correction against the user quote and authorized domain evidence. The common clock context still describes the previously active interval until adoption; proposedPlan.temporalScopeRevision and canonicalState describe the candidate. Require new coverage only when the interval actually changes and prior evidence cannot cover it. Old Results do not acquire new ranges. The revised Plan covers the goal jointly with deliveryPlanScope.acceptedTargets, whose exact assessed realizations and bindings are retained by Runtime even if their producing Step is retired. New Steps must own outstanding targets, never reproduce or reassign accepted ones. Do not infer new acceptance from an artifact, model prose, or an event alone.",
+         "Assess the revised Plan against open canonical evidence concerns. Do not treat an assessor hypothesis as a proven cause or reuse affected results as proof of a disputed premise without resolving the concern. Repeated results based on the same premise are not independent proof of that premise.",
++        "Inspect jsonReadState when supplied. Missing selectors do not prove absent source definitions; omitted values or incomplete property/character windows cannot become established prerequisites through a recovery rationale. Preserve outstanding criteria and require a continuation that can address the actual remaining gap. The frontier is historical/version-scoped and grants neither access nor effect replay.",
+         "Assess feasibility as well as goal coverage: the continuation must identify an action that can correct the result, add a necessary observation or change a blocked prerequisite using authorized capabilities. Repeating the failed method or changing only wording/Step identities without a justified changed condition cannot repair the gap. Preserve useful evidence and bounded probes, and reject a revision whose only effect is to restart exhausted work.",
+         "Judge the proposed continuation, not a finished artifact: a justified bounded probe may be the action that establishes an uncertain prerequisite. Ground every blocking objection in a still-applicable user requirement, admitted contract, actual evidence concern or unavailable capability, and explain the smallest necessary correction with evidenceRefs. Keep preferred methods and optional improvements advisory. Do not require prose to duplicate exact Runtime input bindings or demand a specific implementation when another authorized method addresses the same cause. Distinguish source-backed facts from proposed narrative structure or clearly labeled assumptions; unsupported factual claims remain blocking when they violate source constraints.",
+         "Use evidenceTimeline in ascending seq order. Later writes and validations cannot establish prerequisites for earlier failed actions. Reject any diagnosis or revision rationale that reverses this ordering; require the plan to act from the latest actually persisted state.",
+@@ -546,7 +554,8 @@
+       failedBoundary: input.failedBoundary,
+       canonicalGap: input.canonicalGap,
+       canonicalState: input.canonicalState === undefined ? undefined : projectCanonicalDecisionBasis(input.canonicalState),
+-      decisionWorkingSet: workingSet === undefined ? undefined : { ...projectDecisionWorkingSetForPrompt(workingSet.view), history: workingSet.history },
++      decisionWorkingSet: workingSet === undefined ? undefined : { ...projectDecisionWorkingSetForPrompt(workingSet.view),
++        ...(input.includeJsonReadState === false ? { jsonReadState: undefined } : {}), history: workingSet.history },
+       currentDecisionView: products === undefined ? undefined : projectCurrentDecisionView(deriveCurrentDecisionView({ runId: input.runId, resultBindings,
+         context: { canonicalState: input.canonicalState, stepId: stepId! }, workProducts: products.derive() })),
+       productApplicabilityGap: products === undefined && workingSet?.items.some(item => item.version !== undefined)
+@@ -676,7 +685,7 @@
+       `Local replacement: steps contains one new id; stepReplacements=[{stepId:${failedId ?? "<active-incomplete-id>"},replacementStepId:<new-id>}]; retain unchanged active Steps by id.`,
+       "Explicit replacement graph: steps contains only new ids with final dependencies/structural milestone parents; retainedStepIds contains unchanged active persisted ids; do not submit stepReplacements.",
+       "A root repair leaf omits parentId. parentId may name only a milestone present in the final active/revised graph.",
+-      "For every new leaf, each success criterion or required-fact basis.targetIds must be a non-empty subset of that same leaf's targetIds. A leaf with targetIds: [] must not submit a target-bound criterion/fact basis.",
++      "Criterion and required-fact basis.targetIds may reference owned targets or targets of reachable dependent consumers, matching Admission. A prerequisite supports downstream targets without owning their delivery. Preserve exact inherited bases and conditions; delivery ownership still occurs exactly once.",
+     ],
+   };
+ }
+@@ -716,6 +725,7 @@
+       retiredStepIds: input.retiredStepIds,
+       recoveryAction: input.recoveryAction,
+       recoveryResultHandoffs: input.recoveryResultHandoffs,
++      jsonReadState: input.jsonReadState,
+       evidenceTimeline: input.evidenceTimeline,
+       currentDecisionView: input.currentDecisionView,
+   });
+--- a/packages/agentloop/src/runtime/json-read-state.ts
++++ b/packages/agentloop/src/runtime/json-read-state.ts
+@@ -1,3 +1,4 @@
++import { projectJsonQueryNavigation } from "./json-read-continuation.ts";
+ import { observationHash, successfulObservation } from "./observation-identity.ts";
+ import type { CommittedDecisionRecords } from "./committed-decision-records.ts";
+ 
+@@ -7,7 +8,7 @@
+  * original whole-selection meaning, including on the final partial page. */
+ export function jsonQueryReadState(query: Record<string, any>) {
+   const hasValue = Object.hasOwn(query, "value") || Object.hasOwn(query, "values");
+-  const valuesComplete = query.found !== false && hasValue && query.valueOmitted !== true;
++  const valuesComplete = query.found !== false && hasValue && query.valueOmitted !== true && query.valuesComplete !== false;
+   const offset = query.offset;
+   const returned = query.returned;
+   const arrayWindow = Number.isSafeInteger(offset) && offset >= 0 && Number.isSafeInteger(returned) && returned >= 0;
+@@ -18,7 +19,7 @@
+     ...(Number.isSafeInteger(query.characterOffset) && typeof query.value === "string"
+       ? { characterRange: { start: query.characterOffset, end: query.characterOffset + query.value.length } } : {}),
+     ...(arrayWindow && query.selectionKind === "properties" ? { propertyRange: { start: offset as number, end: offset + returned } } : {}),
+-    ...(arrayWindow && query.selectionKind !== "properties" ? { itemRange: { start: offset as number, end: offset + returned } } : {}),
++    ...(arrayWindow && query.selectionKind !== "properties" && Array.isArray(query.value) ? { itemRange: { start: offset as number, end: offset + returned } } : {}),
+     hasMore: typeof query.nextCharacterOffset === "number" || typeof query.nextOffset === "number" ? true
+       : query.nextCharacterOffset === null || query.nextOffset === null ? false : undefined,
+     sourceComplete: typeof query.sourceComplete === "boolean" ? query.sourceComplete : query.complete === true,
+@@ -38,11 +39,12 @@
+     const dependency = identity.request?.dependencies.length === 1 ? identity.request.dependencies[0] : undefined;
+     if (!dependency || dependency.sha256 !== body.sha256) continue;
+     const current = currentSources?.find(source => source.path === dependency.path || source.path === body.path);
+-    const sourceVersionStatus = current?.presence === "missing" ? "missing" as const : current?.sha256 === body.sha256 ? "current" as const : current?.sha256 ? "superseded" as const : "unrevalidated" as const;
+-    for (const raw of body.queries) {
++    const sourceVersionStatus = current?.presence === "missing" || current?.presence === "deleted" ? "missing" as const : current?.sha256 === body.sha256 ? "current" as const : current?.sha256 ? "superseded" as const : "unrevalidated" as const;
++    const retained = retainedJsonQueryValues(body.queries);
++    for (const [index, raw] of body.queries.entries()) {
+       const query = record(raw);
+       if (!query) continue;
+-      const state = jsonQueryReadState(query);
++      const state = jsonQueryReadState({ ...query, valueOmitted: query.valueOmitted === true || !retained.has(index) });
+       if (!state.valuesComplete || !state.itemRange || !Number.isSafeInteger(query.totalItems) || query.totalItems < state.itemRange.end
+         || !Array.isArray(query.value) || query.value.length !== query.returned) continue;
+       const sourcePointer = query.sourcePointer ?? query.pointer;
+@@ -70,3 +72,98 @@
+       instruction: "Use the exact retained windows by toolCallIds. This is version-scoped read coverage, not task completion or permission to replay." };
+   });
+ }
++
++/** Same value allocation as the native/historical JSON projection. This view
++ * never counts saved-but-omitted values as consumed by the model. */
++export function retainedJsonQueryValues(queries: readonly any[], budget = 12_000): ReadonlySet<number> {
++  const retained = new Set<number>();
++  const candidates = queries.flatMap((query, index) => query && (Object.hasOwn(query, "value") || Object.hasOwn(query, "values"))
++    ? [{ index, size: JSON.stringify({ value: query.value, values: query.values }).length }] : []);
++  for (const candidate of candidates.sort((a, b) => a.size - b.size || a.index - b.index)) {
++    if (candidate.size > budget) continue;
++    retained.add(candidate.index); budget -= candidate.size;
++  }
++  return retained;
++}
++
++/** Bounded navigation frontier from the existing committed read ledger. Exact
++ * values stay in their Results/exchanges. Selection equality includes the
++ * producer's source/authorization scope and pinned bytes, never revisionId.
++ * A missing selector is a negative file observation, not business evidence. */
++export function deriveJsonReadSelections(
++  observations: readonly CommittedDecisionRecords["observations"][number][],
++  currentSources?: readonly { readonly path: string; readonly sha256?: string; readonly presence?: string }[],
++  authorizationScope?: { readonly runId: string; readonly planId: string; readonly stepId: string; readonly planVersion?: number },
++) {
++  const selections = new Map<string, any>();
++  const latestVersions = new Map<string, string>();
++  for (const observation of observations) {
++    const identity = successfulObservation({ ...observation, ...observation.executionOutcome });
++    if (!identity) continue;
++    let body: Record<string, any> | undefined;
++    try { body = record(JSON.parse(observation.content)); } catch { continue; }
++    if (body?.schema !== "agentloop.jsonRead/v1" || !Array.isArray(body.queries) || typeof body.path !== "string") continue;
++    const dependency = identity.request?.dependencies.length === 1 ? identity.request.dependencies[0] : undefined;
++    if (!dependency || dependency.sha256 !== body.sha256) continue;
++    const scopeKey = observationHash([identity.request!.sourceScope, dependency.path]);
++    latestVersions.set(scopeKey, body.sha256);
++    const retained = retainedJsonQueryValues(body.queries);
++    for (const [index, raw] of body.queries.entries()) {
++      const query = record(raw);
++      if (!query || typeof (query.sourcePointer ?? query.pointer) !== "string") continue;
++      const pointer = query.sourcePointer ?? query.pointer;
++      const request = record(identity.request!.arguments);
++      const rawSelector = Array.isArray(request?.queries) ? request.queries[index] : undefined;
++      // Older hosts may not expose the parsed selector; receipt ranges still
++      // distinguish array, property and character windows without guessing.
++      const selector = rawSelector ?? { pointer, selectionKind: query.selectionKind,
++        offset: query.offset, limit: query.limit, characterOffset: query.characterOffset };
++      const key = observationHash([scopeKey, body.sha256, selector]);
++      const old = selections.get(key);
++      const omitted = query.valueOmitted === true || (Object.hasOwn(query, "value") || Object.hasOwn(query, "values")) && !retained.has(index);
++      const navigation = projectJsonQueryNavigation(body, query, omitted);
++      const state = jsonQueryReadState({ ...query, valueOmitted: omitted });
++      const status = query.found === false ? "absent_in_version" : omitted ? "values_omitted"
++        : state.valuesComplete ? state.sourceComplete ? "selection_available" : "window_available" : "unavailable";
++      const fingerprint = observationHash({ selector, found: query.found, state, value: omitted ? undefined : query.value });
++      selections.delete(key);
++      selections.set(key, { path: body.path, sha256: body.sha256, sourcePointer: pointer, selector,
++        sourceScope: identity.request!.sourceScope, ...(authorizationScope ? { authorizationScope } : {}),
++        status, found: query.found, complete: !omitted && query.complete === true, ...state, totalItems: query.totalItems,
++        toolCallId: observation.toolCallId, resultRef: observation.resultRef, resultPointer: query.resultPointer,
++        nextRead: navigation.nextRead ?? null,
++        repeatedWithoutNewContent: old?.fingerprint === fingerprint ? old.repeatedWithoutNewContent + 1 : 0,
++        previousToolCallId: old?.fingerprint === fingerprint ? old.toolCallId : undefined,
++        ...(old?.fingerprint === fingerprint ? { noProgressReason: query.found === false ? "same_authorized_source_version_and_missing_selector"
++          : omitted ? "same_selection_still_omitted_use_continuation" : "same_exact_window_already_available" } : {}),
++        fingerprint, scopeKey });
++    }
++  }
++  const all = [...selections.values()];
++  // Keep the most recent still-applicable continuation even when a later
++  // missing-selector batch fills the bounded frontier. Do not pin every read.
++  const useful = [...all].reverse().find(selection => selection.nextRead
++    && selection.sha256 === latestVersions.get(selection.scopeKey)
++    && !currentSources?.some(source => source.path === selection.path && (source.presence === "deleted" || source.presence === "missing"
++      || source.sha256 !== undefined && source.sha256 !== selection.sha256)));
++  const recent = all.slice(-32);
++  if (useful && !recent.includes(useful)) { recent.shift(); recent.unshift(useful); }
++  const scopes = [...new Map(recent.map(selection => [observationHash(selection.sourceScope).slice(0, 16), selection.sourceScope])).entries()]
++    .map(([id, sourceScope]) => ({ id, sourceScope }));
++  const sources = [...new Map(recent.map(selection => [observationHash([selection.scopeKey, selection.sha256]).slice(0, 16),
++    { path: selection.path, sha256: selection.sha256, scopeId: observationHash(selection.sourceScope).slice(0, 16) }])).entries()]
++    .map(([id, source]) => ({ id, ...source }));
++  return { schema: "agentloop.jsonReadFrontier/v1" as const, scopes, sources,
++    ...(authorizationScope ? { authorizationScope } : {}),
++    selections: recent.map(({ fingerprint: _fingerprint, scopeKey, sourceScope, authorizationScope: _authorizationScope, selector: _selector, schema: _schema, ...selection }) => {
++      const current = currentSources?.find(source => source.path === selection.path);
++      const version = current?.sha256 ?? latestVersions.get(scopeKey);
++      const sourceVersionStatus = current?.presence === "missing" || current?.presence === "deleted" ? "missing"
++        : version !== selection.sha256 ? "superseded" : current?.sha256 ? "current" : "unrevalidated";
++      const { path: _path, sha256: _sha256, ...state } = selection;
++      return { ...state, sourceId: observationHash([scopeKey, selection.sha256]).slice(0, 16), sourceVersionStatus };
++    }),
++    historicalSelectionCount: Math.max(0, all.length - 32),
++    instruction: "Join sourceId to sources and scopeId to scopes; use nextRead verbatim. This bounded frontier describes model-visible windows, not task readiness. Reuse retained values through their exact exchanges/Results. values_omitted requires nextRead or a relevant direct selector; absent_in_version is missing only at this pointer, authorized scope and SHA, never NULL, an empty array, another page or a claim about the external source. Properties, items and characters have separate units. Preserve unresolved task criteria; metadata success and a recovery rationale do not establish them. Superseded/missing observations cannot establish current absence. Revalidate unrevalidated sources before reuse. Repeated selectors add no content: use the last useful nextRead, change the relevant selection/source preparation, or report the remaining gap. Navigation grants no access or effect replay.",
++  };
++}
+--- a/packages/agentloop/src/runtime/agent-loop.ts
++++ b/packages/agentloop/src/runtime/agent-loop.ts
+@@ -1,7 +1,7 @@
+ import { toolRejectionEvidenceMessage } from "./tool-rejection-evidence.ts";
+ import { boundedInvocationDiagnostic, preEffectReceipt, type ToolInvocationDiagnostic } from "../tools/tool-invocation-diagnostic.ts";
+ import { failureEffectState } from "./action-effect.ts";
+-import { jsonQueryReadState } from "./json-read-state.ts";
++import { jsonQueryReadState, retainedJsonQueryValues } from "./json-read-state.ts";
+ import { projectJsonQueryNavigation } from "./json-read-continuation.ts";
+ import { withPromptLayout } from "./prompt-configuration.ts";
+ import { withInternalInformationPolicy } from "./internal-information-policy.ts";
+@@ -1240,9 +1240,12 @@
+       resultBindings: options.runtimeContext?.resultBindings, stepSemanticFrame: options.stepSemanticFrame,
+       evidence: deriveRuntimeStepEvidenceState({ policy: options.progressPolicy, evidence: toolEvidence }), toolEvidence,
+       ...(facts === undefined ? {} : { workProducts: facts }) });
++    contextAssembler.setCurrentDecisionView(view);
++    await contextAssembler.refreshDecisionWorkingSet(messages, options.tools.materialize(options.grant, { skillActivations: skillActivations() }).definitions);
+     const intent = current?.canonicalState.intent;
+-    const snapshot = freezeStepReview(view, reason, intent === undefined ? undefined : { id: intent.id, revision: intent.revision },
+-      (options.deliveryTargets ?? []).some(target => target.surface === "conversation"));
++    const snapshot = { ...freezeStepReview(view, reason, intent === undefined ? undefined : { id: intent.id, revision: intent.revision },
++      (options.deliveryTargets ?? []).some(target => target.surface === "conversation")),
++      ...(contextAssembler.decisionWorkingSet?.jsonReadState?.length ? { jsonReadState: contextAssembler.decisionWorkingSet.jsonReadState } : {}) };
+     await emit({ type: "runtime.review_snapshot.created", data: { step, snapshot } });
+     const hasReviewableProduct = view.workProducts.objects.some(object => object.presence === "present"
+       && (object.role !== "unknown" || object.deliveryRelevant || object.checks.length > 0));
+@@ -2644,7 +2647,7 @@
+       await emit({ type: "runtime.observation_synthesis_requested", data: { step, observationBasisDigest: basis, originalObservations: originals } });
+       contextAssembler.setRuntimeDirective([
+         "The latest calls published the same scoped observations already available from these committed Results:", JSON.stringify(originals),
+-        "Use their exact values to synthesize or correct the interpretation and submit it for Assessment. Empty values remain valid observations.",
++        "Reuse exact available values. For JSON reads inspect decisionWorkingSet.jsonReadState: values_omitted still needs its nextRead; absent_in_version is an observed missing pointer in that authorized file/SHA, not NULL, an empty value, another page or absence in the external source. Window completeness never proves task readiness. Preserve unmet criteria and the last useful continuation when changing strategy.",
+         "Reusing an observation or publishing another file is not independent proof or a changed evidence basis. Address the actual current gap; if it needs changed inputs, scope or a temporal proof, declare that concrete change through the producer contract. Do not repeat unchanged acquisition to obtain a different receipt.",
+       ].join("\n"));
+     }
+@@ -4589,6 +4592,9 @@
+     serialized = "Tool returned a value that could not be serialized";
+   }
+   if (serialized === undefined) serialized = "null";
++  // Durable tool events retain the complete original receipt. Model transport
++  // alone owns omission; Result storage and reconstruction must remain exact.
++  if (maximum === Number.POSITIVE_INFINITY) return serialized;
+   // JSON file receipts have a stricter transport contract than ordinary
+   // structured output: a ContextAssembler may later omit values at 12k even
+   // when this Tool's broader result budget has not been crossed. Normalize
+@@ -4697,23 +4703,11 @@
+   if (value.schema !== "agentloop.jsonRead/v1" || !Array.isArray(value.queries)) return undefined;
+   const resultId = runtimeResultId(value.resultRef);
+   const queries = value.queries.map(item => isPlainRecord(item) ? item : undefined);
+-  const candidates = queries.flatMap((query, index) => {
+-    if (query === undefined || (!Object.hasOwn(query, "value") && !Object.hasOwn(query, "values"))) return [];
+-    return [{ index, characters: JSON.stringify({ value: query.value, values: query.values }).length }];
+-  });
+-  // Preserve small mixed-query facts, but never let an oversized selection
+-  // evict every other query's exact value from the model handoff.
+-  let remaining = JSON_READ_PROJECTION_VALUE_BUDGET;
+-  const retainedValues = new Set<number>();
+-  for (const candidate of candidates.sort((left, right) => left.characters - right.characters || left.index - right.index)) {
+-    if (candidate.characters > remaining) continue;
+-    retainedValues.add(candidate.index);
+-    remaining -= candidate.characters;
+-  }
++  const retainedValues = retainedJsonQueryValues(queries, JSON_READ_PROJECTION_VALUE_BUDGET);
+   const projectedQueries = queries.map((query, index) => {
+     if (query === undefined) return undefined;
+     const hasValue = Object.hasOwn(query, "value") || Object.hasOwn(query, "values");
+-    const valueOmitted = hasValue && !retainedValues.has(index);
++    const valueOmitted = query.valueOmitted === true || hasValue && !retainedValues.has(index);
+     const sourcePointer = typeof query.sourcePointer === "string"
+       ? query.sourcePointer : typeof query.pointer === "string" ? query.pointer : undefined;
+     const resultPointer = typeof query.resultPointer === "string" ? query.resultPointer : `/queries/${index}/value`;
+@@ -4741,7 +4735,7 @@
+       // the distinct source-window fact without falsely calling an omitted
+       // value complete.
+       complete: hasValue ? !valueOmitted && query.complete === true : query.complete === true,
+-      sourceComplete: query.complete === true,
++      sourceComplete: query.sourceComplete ?? query.complete === true,
+       readState: jsonQueryReadState({ ...query, valueOmitted }),
+       value: !valueOmitted ? query.value : undefined,
+       values: !valueOmitted ? query.values : undefined,
+--- a/packages/agentloop/src/runtime/run-service.ts
++++ b/packages/agentloop/src/runtime/run-service.ts
+@@ -1,3 +1,5 @@
++import { committedDecisionRecords } from "./committed-decision-records.ts";
++import { deriveJsonReadSelections } from "./json-read-state.ts";
+ import { deliveryTargetSelectionIds } from "./delivery-target-selection.ts";
+ import { planningCheckpointFromEvents } from "../planning/planning-checkpoint.ts";
+ import { InitialPlanning } from "../planning/initial-planning.ts";
+@@ -5118,6 +5120,7 @@
+     const recoveryEvidenceBoundary = input.failedBoundary ?? input.canonicalGap;
+     const context: RecoveryPlannerInput = {
+       runId: input.run.id, userInput: input.run.input, action: input.action, plan: input.currentPlan,
++      includeJsonReadState: this.contextPolicy?.jsonReadState,
+       workspaceId: this.runWorkspaceRoot(input.run),
+       canonicalState: catalog.canonicalState, canonicalGap: input.canonicalGap,
+       failedBoundary: input.failedBoundary, events,
+@@ -5369,6 +5372,9 @@
+       proposal: { ...planRevision, steps: admitted.steps },
+       retiredStepIds,
+       recoveryResultHandoffs: assessmentHandoffs,
++      ...(failedStep === undefined || this.contextPolicy?.jsonReadState === false ? {} : { jsonReadState: deriveJsonReadSelections(committedDecisionRecords(
++        reconstructRecoveryTranscript({ userInput: input.run.input, stepId: failedStep.id, events: revisionEvents }).workProductEvents ?? []).observations,
++        productContext?.derive().observations.objects) }),
+       ...(productContext === undefined || failedStep === undefined ? {} : { currentDecisionView: projectCurrentDecisionView(deriveCurrentDecisionView({
+         runId: input.run.id, context: { canonicalState, stepId: failedStep.id }, workProducts: productContext.derive(),
+       })) }),
+--- a/packages/agentloop/src/runtime/decision-working-set.ts
++++ b/packages/agentloop/src/runtime/decision-working-set.ts
+@@ -1,4 +1,4 @@
+-import { deriveJsonReadCoverage } from "./json-read-state.ts";
++import { deriveJsonReadCoverage, deriveJsonReadSelections } from "./json-read-state.ts";
+ import { createHash } from "node:crypto";
+ import type { CommittedDecisionRecords } from "./committed-decision-records.ts";
+ import type { ModelMessage } from "./contracts.ts";
+@@ -24,6 +24,7 @@
+   readonly version?: { path: string; versionId: string };
+ }
+ export interface DecisionWorkingSet {
++  readonly jsonReadState?: readonly ReturnType<typeof deriveJsonReadSelections>[];
+   readonly jsonReadCoverage?: ReturnType<typeof deriveJsonReadCoverage>;
+   readonly schema: "agentloop.decisionWorkingSet/v1";
+   readonly items: readonly DecisionContextItem[];
+@@ -557,6 +558,28 @@
+     const group = coverageScopes.get(key) ?? { scope, observations: [] as CommittedDecisionRecords["observations"][number][] };
+     group.observations.push(entry.result); coverageScopes.set(key, group);
+   }
++  // Explicit Runtime Result handoffs authorize selected historical reads for
++  // this leaf's navigation state. They do not import sibling/model declarations
++  // or reinterpret an old permission scope as the new one.
++  const coveredCalls = new Set([...coverageScopes.values()].flatMap(group => group.observations.map(entry => entry.toolCallId)));
++  const boundIds = new Set(input.currentView?.contract.resultBindings.map(binding => binding.result.resultId) ?? []);
++  const handedOff = records.observations.filter(entry => !coveredCalls.has(entry.toolCallId) && entry.resultRef && boundIds.has(entry.resultRef.resultId)
++    && (successfulObservation({ ...entry, ...entry.executionOutcome })?.request?.sourceScope as { runId?: string } | undefined)?.runId === input.runId);
++  if (handedOff.length && referenceIdentity?.planId && referenceIdentity.stepId) {
++    const scope = { runId: input.runId, planId: referenceIdentity.planId, stepId: referenceIdentity.stepId, planVersion: referenceIdentity.planVersion };
++    coverageScopes.set("explicit_result_handoff", { scope, observations: handedOff });
++  }
++  // Bound the prompt frontier across authorization/revision groups as well;
++  // older exact selections remain in authorized history/Results.
++  let remainingReadSelections = 32;
++  const jsonReadState = [...coverageScopes.values()].reverse().flatMap(group => {
++    if (!remainingReadSelections) return [];
++    const frontier = deriveJsonReadSelections(group.observations, input.currentView?.workProducts.objects, group.scope);
++    if (!frontier.selections.length) return [];
++    const selections = frontier.selections.slice(-remainingReadSelections);
++    remainingReadSelections -= selections.length;
++    return [{ ...frontier, selections, historicalSelectionCount: frontier.historicalSelectionCount + frontier.selections.length - selections.length }];
++  }).reverse();
+   const jsonReadCoverage = [...coverageScopes.values()].flatMap(group => deriveJsonReadCoverage(group.observations, input.currentView?.workProducts.objects, group.scope));
+   return {
+     history: anchor,
+@@ -568,7 +591,7 @@
+     items: active, allItems: [...items.values()], rejections, archived,
+     messages: input.messages.filter((_, index) => !omitted.has(index)),
+     view: {
+-      schema: "agentloop.decisionWorkingSet/v1" as const, ...(jsonReadCoverage.length ? { jsonReadCoverage } : {}), items: active, semanticSource, semanticBasisDigest, observationBasisDigest,
++      schema: "agentloop.decisionWorkingSet/v1" as const, ...(jsonReadCoverage.length ? { jsonReadCoverage } : {}), ...(jsonReadState.length ? { jsonReadState } : {}), items: active, semanticSource, semanticBasisDigest, observationBasisDigest,
+       evidenceInventory: exact.inventory,
+       historicalItemCount: acceptedUpdateCount - active.length, absorbedExchangeCount: releasable.length,
+       retainedExchangeCount: batches.length - releasable.length, rejectionCount: rejections.length,
+--- a/packages/agentloop/src/planning/contracts.ts
++++ b/packages/agentloop/src/planning/contracts.ts
+@@ -918,6 +918,8 @@
+ }
+ 
+ export interface PlanRevisionAssessmentInput {
++  /** Neutral committed read frontier; metadata success is not task readiness. */
++  readonly jsonReadState?: ReturnType<typeof import("../runtime/json-read-state.ts").deriveJsonReadSelections>;
+   readonly runId: string;
+   readonly userInput: string;
+   readonly canonicalState?: CanonicalRunState;
+--- a/packages/agentloop/src/planning/recovery-revision.ts
++++ b/packages/agentloop/src/planning/recovery-revision.ts
+@@ -1,3 +1,4 @@
++import { planDiagnostic } from "./plan-diagnostics.ts";
+ import { AppError } from "../shared/errors.ts";
+ import { observationHash } from "../runtime/observation-identity.ts";
+ import { parseRuntimeResultRef } from "../runtime/runtime-result.ts";
+@@ -88,7 +89,13 @@
+     if (step.contractMode === "inherit_replacement") {
+       if (replacement === undefined || proposal.basePlanVersion === undefined) throw new AppError("PLAN_NOT_ADMITTED", "inherit_replacement requires stepReplacements and basePlanVersion", 422);
+       for (const field of [...CONTRACT_FIELDS, "successCriteria", "retainedCriterionRefs", "criterionChanges", "contractChanges"]) {
+-        if (step[field] !== undefined) throw new AppError("PLAN_NOT_ADMITTED", `inherit_replacement cannot redefine ${field}; use contractMode=define for explicit business differences`, 422);
++        if (step[field] !== undefined) {
++          const path = `planRevision.steps[${index}].${field}`;
++          throw new AppError("PLAN_NOT_ADMITTED", `inherit_replacement cannot redefine ${field}; remove this override or use contractMode=define for explicit business differences`, 422, {
++            recoveryStage: "parse", planDiagnostics: [{ ...planDiagnostic(path, step[field],
++              "omit this inherited field; remove=true deletes an override, whereas [] declares an empty list", [path, `planRevision.steps[${index}].contractMode`]), removable: true }],
++          });
++        }
+       }
+     }
+     const legacyMatches = replacement === undefined && Array.isArray(step.targetIds) && step.targetIds.length > 0
+@@ -124,7 +131,7 @@
+     const { contractMode: _mode, ...resolved } = expanded;
+     return resolved;
+   });
+-  return { ...proposal, goal: proposal.goal ?? current.goal,
++  return { ...proposal, ...(proposal.roundScope ?? current.roundScope ? { roundScope: proposal.roundScope ?? current.roundScope } : {}), goal: proposal.goal ?? current.goal,
+     selectedSkillIds: proposal.selectedSkillIds ?? [...new Set([
+       ...current.steps.filter(step => proposal.retainedStepIds?.includes(step.id)).flatMap(step => step.skillIds),
+       ...steps.flatMap((step: Record<string, unknown>) => Array.isArray(step.skillIds) ? step.skillIds : []),
+@@ -145,12 +152,31 @@
+     if (!step || !criterion || criterionId.startsWith("delivery_target:")) reject(`Unknown retained criterion ${stepId}/${criterionId}`);
+     return { step: step!, criterion: criterion! };
+   };
++  // Basis targetIds record the goal supported by a prerequisite as well as
++  // delivery ownership. Match Admission's reachable-consumer scope, including
++  // retained dependents and replacement edges, without changing any criterion.
++  const replacements = new Map(proposal.stepReplacements?.map(edge => [edge.stepId, edge.replacementStepId]) ?? []);
++  const graph = [...current.steps.filter(step => proposal.retainedStepIds?.includes(step.id) && step.retiredAt === undefined)
++    .map(step => ({ id: step.id, dependencies: step.dependencies, targetIds: step.executionBinding.targetIds })), ...proposal.steps];
++  const relatedTargets = (step: PlanStepProposal) => {
++    const reached = new Set([step.id]);
++    let changed = true;
++    while (changed) {
++      changed = false;
++      for (const node of graph) if (!reached.has(node.id) && node.dependencies.some(id => reached.has(replacements.get(id) ?? id))) {
++        reached.add(node.id); changed = true;
++      }
++    }
++    return new Set([...(proposal.roundScope?.kind === "prerequisite" ? proposal.roundScope.targetIds : []),
++      ...graph.filter(node => reached.has(node.id)).flatMap(node => node.targetIds ?? [])]);
++  };
+   const steps = proposal.steps.map(step => {
++    const supportedTargets = relatedTargets(step);
+     const criteria = [...step.successCriteria];
+     for (const ref of step.retainedCriterionRefs ?? []) {
+       const original = source(ref.stepId, ref.criterionId);
+       if (criteria.some(criterion => criterion.id === ref.criterionId)) reject(`Retained criterion ${ref.criterionId} must not be redefined`);
+-      if (original.criterion.basis?.targetIds.some(id => !step.targetIds?.includes(id))) reject(`Retained criterion ${ref.criterionId} must preserve target ownership`);
++      if (original.criterion.basis?.targetIds.some(id => !supportedTargets.has(id))) reject(`Retained criterion ${ref.criterionId} must preserve target ownership`);
+       criteria.push(structuredClone(original.criterion));
+     }
+     if (!criteria.length) reject(`Recovery Step ${step.id} needs at least one new or retained criterion`);
+--- a/packages/agentloop/tests/recovery-revision-workflow.test.ts
++++ b/packages/agentloop/tests/recovery-revision-workflow.test.ts
+@@ -185,7 +185,7 @@
+     { targetId: "facts-target", ownerStepIds: ["facts"] },
+     { targetId: "answer-target", ownerStepIds: ["delivery"] },
+   ]);
+-  assert.match(correction?.legalShapes.at(-1) ?? "", /subset of that same leaf's targetIds/);
++  assert.match(correction?.legalShapes.at(-1) ?? "", /reachable dependent consumers/);
+ });
+ 
+ test("a second failed repair corrects illegal parent and rewritten Step drafts before completing from the original Result", async () => {
+--- a/packages/agentloop/tests/recovery-retained-steps.test.ts
++++ b/packages/agentloop/tests/recovery-retained-steps.test.ts
+@@ -180,7 +180,7 @@
+   } finally { database.close(); }
+ });
+ 
+-for (const recoveryMode of ["direct", "planned", "inherited-input", "local-criteria", "complete-differences"] as const) {
++for (const recoveryMode of ["direct", "planned", "inherited-input", "inherited-remove", "local-criteria", "complete-differences"] as const) {
+   test(`${recoveryMode} recovery reads the original query Result and delivers without querying again`, async () => {
+     const database = new AppDatabase(":memory:");
+     let queries = 0;
+@@ -213,6 +213,16 @@
+             corrections++;
+             const context = JSON.parse(request.runtimeContext!.content);
+             const rejection = context.contractCorrection.latestRejection;
++            if (recoveryMode === "inherited-remove") {
++              assert.equal(rejection.proposal.planRevision.steps[0].contractMode, "inherit_replacement");
++              assert.deepEqual(rejection.proposal.planRevision.steps[0].successCriteria, []);
++              assert.equal(rejection.correction.diagnostics[0].pointer, "/planRevision/steps/0/successCriteria");
++              const edit = context.contractCorrection.allowedEdits.find((edit: any) => edit.path.endsWith(".successCriteria"));
++              assert.deepEqual(edit.operations, ["replace", "remove"]);
++              return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "remove-override", name: "submit_recovery_field_correction", arguments: {
++                expectedProposalAttempt: rejection.attempt, edits: [{ path: edit.path, remove: true }],
++              } }] };
++            }
+             if (recoveryMode === "complete-differences") {
+               assert.deepEqual(rejection.proposal.planRevision.steps[0].inputResultRefs, [{ schema: "agentloop.resultRef/v1", resultId }]);
+               if (corrections === 1) {
+@@ -245,9 +255,9 @@
+             const failed = context.currentPlan.steps.find((step: any) => step.id === "test-step");
+             return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "plan-repair", name: "submit_recovery_decision", arguments: {
+               actionId: context.recoveryAction.id, expectedActionRevision: context.recoveryAction.revision, decision: "revise_plan", rationale: "Correct the answer using the existing observation.", evidenceRefs: [resultId],
+-              planRevision: recoveryMode === "inherited-input" ? { basePlanVersion: context.currentPlan.version, retainedStepIds: [],
++              planRevision: ["inherited-input", "inherited-remove"].includes(recoveryMode) ? { basePlanVersion: context.currentPlan.version, retainedStepIds: [],
+                 stepReplacements: [{ stepId: "test-step", replacementStepId: "answer-repair" }], steps: [{ id: "answer-repair", objective: failed.objective,
+-                  contractMode: "inherit_replacement", additionalInputResultRefs: [result.result], dependencies: [], requiredCapabilities: ["conversation_delivery"], skillIds: [] }] }
++                  contractMode: "inherit_replacement", ...(recoveryMode === "inherited-remove" ? { successCriteria: [] } : {}), additionalInputResultRefs: [result.result], dependencies: [], requiredCapabilities: ["conversation_delivery"], skillIds: [] }] }
+                 : { basePlanVersion: context.currentPlan.version, goal: context.currentPlan.goal, selectedSkillIds: [], retainedStepIds: [],
+                   ...(recoveryMode === "complete-differences" ? { stepReplacements: [{ stepId: "test-step", replacementStepId: "answer-repair" }] } : {}), steps: [{ id: "answer-repair", objective: failed.objective,
+                 dependencies: [], inputResultRefs: [result.result], requiredCapabilities: ["conversation_delivery"], skillIds: [], targetIds: failed.executionBinding.targetIds,
+@@ -278,6 +288,7 @@
+       assert.equal(run.status, "completed", JSON.stringify(events.filter(event => /failed|rejected/.test(event.type))));
+       assert.equal(queries, 1);
+       assert.equal(reads, 1);
++      if (recoveryMode === "inherited-remove") assert.equal(corrections, 1);
+       if (recoveryMode === "complete-differences") assert.equal(corrections, 2, JSON.stringify({ output: run.output, events: events.filter(e => /recovery|failed/.test(e.type)) }));
+       const applied = events.find(event => event.type === "recovery.plan_revision_applied")!;
+       assert.deepEqual((applied.data.inputResultBindings as any[])[0].resultRefs, [{ schema: "agentloop.resultRef/v1", resultId }]);
+@@ -527,3 +538,58 @@
+   ]) assert.throws(() => admitPlan({ runId: state.runId, canonicalState: state, currentPlan: current,
+     proposal: buildRecoveryRevision(invalid, current), availableSkills: [], availableToolNames: new Set() }), /unknown parent|must be a milestone/);
+ });
++
++test("prerequisite conditions support downstream targets across two technical replacements and cannot migrate to an unrelated leaf", () => {
++  const { state, plan } = fixture();
++  let current = { ...plan, steps: plan.steps.map(step => ({ ...step, status: "pending" as const })) };
++  for (let version = 1; version <= 2; version++) {
++    const facts = current.steps.find(step => step.role === "fact_acquisition")!;
++    const answer = current.steps.find(step => step.executionBinding.targetIds.includes("answer"))!;
++    const proposal = { goal: plan.goal, selectedSkillIds: [], basePlanVersion: current.version,
++      shape: "recovery_patch" as const, retainedStepIds: [answer.id],
++      stepReplacements: [{ stepId: facts.id, replacementStepId: `facts-repair-${version}` }],
++      steps: [{ contractMode: "inherit_replacement" as const, id: `facts-repair-${version}`, objective: facts.objective,
++        dependencies: [], role: "fact_acquisition", skillIds: [], requiredCapabilities: [] }] as any };
++    const parsed = parseRecoveryDecision(call(proposal), state, current).planRevision!;
++    const compiled = buildRecoveryRevision(parsed, current);
++    const admitted = admitPlan({ runId: state.runId, canonicalState: state, currentPlan: current, proposal: compiled,
++      availableSkills: [], availableToolNames: new Set() });
++    const repaired = admitted.steps.find(step => step.role === "fact_acquisition")!;
++    assert.deepEqual(repaired.requiredFacts, facts.requiredFacts);
++    assert.deepEqual(repaired.successCriteria, facts.successCriteria, "all original condition definitions, bases, blocking and verification survive");
++    assert.deepEqual(repaired.executionBinding.targetIds, []);
++    const consumer = admitted.steps.find(step => step.executionBinding.targetIds.includes("answer"))!;
++    assert.deepEqual(consumer.dependencies, [repaired.id]);
++    const disconnected = { ...proposal, retainedStepIds: [], steps: [{ ...proposal.steps[0], contractMode: "define",
++      targetIds: [], successCriteria: [], retainedCriterionRefs: facts.successCriteria.map(c => ({ stepId: facts.id, criterionId: c.id })) }] };
++    assert.throws(() => buildRecoveryRevision(disconnected, current), /preserve target ownership/);
++    current = { ...admitted, version: current.version + 1 } as any;
++  }
++});
++
++test("inherited override correction rejects null, stale attempts, conflicting edits and unauthorized deletion", async () => {
++  const { state, plan } = fixture();
++  const proposal = { actionId: "repair", expectedActionRevision: 1, decision: "revise_plan", rationale: "Preserve the exact contract.", evidenceRefs: [],
++    planRevision: { basePlanVersion: plan.version, retainedStepIds: ["facts"], stepReplacements: [{ stepId: "answer", replacementStepId: "answer-new" }],
++      steps: [{ contractMode: "inherit_replacement", id: "answer-new", objective: "Reuse original facts.", dependencies: ["facts"], skillIds: [], requiredCapabilities: ["conversation_delivery"], successCriteria: [] }] } };
++  let details: any;
++  try { parseRecoveryDecision({ id: "proposal", name: "submit_recovery_decision", arguments: proposal }, state, plan); }
++  catch (error: any) { details = error.details; }
++  assert.equal(details.planDiagnostics[0].pointer, "/planRevision/steps/0/successCriteria");
++  assert.equal(details.planDiagnostics[0].removable, true);
++  const path = "planRevision.steps[0].successCriteria";
++  const input: any = { runId: state.runId, userInput: state.intent.userInput, canonicalState: state, plan, events: [], userResponses: [],
++    action: { id: "repair", revision: 1, metadata: {} }, revisionFeedback: [{ attempt: 1, stage: "parse", code: "PLANNING_ERROR", feedback: "Remove prohibited override", evidenceRefs: [], proposal,
++      correction: recoveryRevisionCorrection(plan, undefined, "", state, details.planDiagnostics) }] };
++  for (const arguments_ of [
++    { expectedProposalAttempt: 0, edits: [{ path, remove: true }] },
++    { expectedProposalAttempt: 1, edits: [{ path, remove: true, value: [] }] },
++    { expectedProposalAttempt: 1, edits: [{ path: "planRevision.steps[0].objective", remove: true }] },
++    { expectedProposalAttempt: 1, edits: [{ path, value: null }] },
++  ]) await assert.rejects(() => new ModelRecoveryPlanner({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "", finishReason: "tool_calls",
++    toolCalls: [{ id: "bad-edit", name: "submit_recovery_field_correction", arguments: arguments_ }] }) }).decide(input), /stale|cannot change|cannot redefine/);
++  const corrected = await new ModelRecoveryPlanner({ limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "", finishReason: "tool_calls", toolCalls: [{
++    id: "good-edit", name: "submit_recovery_field_correction", arguments: { expectedProposalAttempt: 1, edits: [{ path, remove: true }] },
++  }] }) }).decide(input);
++  assert.deepEqual(corrected.planRevision!.steps[0]!.successCriteria, plan.steps.find(step => step.id === "answer")!.successCriteria.filter(c => !c.id.startsWith("delivery_target:")));
++});
+--- /dev/null
++++ b/packages/agentloop/tests/read-state-continuity.test.ts
+@@ -0,0 +1,263 @@
++import assert from "node:assert/strict";
++import test from "node:test";
++import { promises as fs } from "node:fs";
++import { join } from "node:path";
++import { tmpdir } from "node:os";
++import { ComputerExecutor } from "../src/computer/computer-executor.ts";
++import { createComputerTools } from "../src/tools/computer-tools.ts";
++import { ToolRegistry } from "../src/tools/tool-registry.ts";
++import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
++import { runAgentLoop } from "../src/runtime/agent-loop.ts";
++import { committedDecisionRecords } from "../src/runtime/committed-decision-records.ts";
++import { deriveJsonReadSelections, deriveJsonReadCoverage, jsonQueryReadState } from "../src/runtime/json-read-state.ts";
++import { deriveDecisionWorkingSet } from "../src/runtime/decision-working-set.ts";
++import { reconstructRecoveryTranscript } from "../src/runtime/recovery-transcript.ts";
++import { ContextAssembler } from "../src/runtime/context-assembler.ts";
++import { OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";
++import { ModelRecoveryPlanner } from "../src/runtime/recovery-planning.ts";
++import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
++import { understandTask } from "../src/runtime/task-intent.ts";
++import { TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
++
++const parseReceipt = (content: string) => JSON.parse(content.split("\n\n")[0]!);
++const stateFrom = (request: any) => JSON.parse(request.runtimeContext.content.split('<decision_working_set source="server" encoding="json">\n')[1].split("\n</decision_working_set>")[0]).jsonReadState;
++
++for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) test(`real reads preserve omission, negative facts and property continuation in next inputs/recovery: ${layout}`, async () => {
++  const root = await fs.mkdtemp(join(tmpdir(), "read-frontier-"));
++  try {
++    const definition = Object.fromEntries(Array.from({ length: 33 }, (_, i) => [`attribute${i}`, "exact " + "x".repeat(410)]));
++    const source = { available: 9, definitions: [definition, definition, definition, definition], nil: null, empty: [], mode: [1, 2] };
++    await fs.writeFile(join(root, "neutral.json"), JSON.stringify(source));
++    const grant = createCapabilityGrant({ actorUserId: "neutral-owner", runId: "neutral-run", planId: "plan", stepId: "facts", depth: 0,
++      workspaceRoot: root, allowedToolNames: ["computer_read_file"], allowedSkillIds: [] });
++    const events: any[] = [{ seq: 1, type: "plan.step.started", data: { stepId: "facts" } }];
++    let turn = 0, firstSha: string, next: any;
++    const read = (id: string, queries: unknown[]) => ({ id, name: "computer_read_file", arguments: { path: "neutral.json", select: { kind: "json", queries } } });
++    const result = await runAgentLoop({ runId: grant.runId, grant, promptLayout: layout, maxSteps: 6, systemPrompt: "Retain exact evidence and unresolved task conditions.",
++      input: "Inspect the saved definitions and preserve missing content, without claiming the task is ready.",
++      tools: new ToolRegistry(createComputerTools(new ComputerExecutor(root))), emit: event => { events.push({ ...event, seq: events.length + 1 }); },
++      model: { limits: TEST_MODEL_LIMITS, complete: async request => {
++        turn++;
++        if (turn === 1) return { content: "", finishReason: "tool_calls", toolCalls: [read("arrays", [{ pointer: "/definitions" }, { pointer: "/available" }, { pointer: "/nil" }, { pointer: "/empty" }])] };
++        const receipt = parseReceipt(request.messages.filter(m => m.role === "tool").at(-1)!.content);
++        const frontier = stateFrom(request).flatMap((s: any) => s.selections);
++        if (turn === 2) {
++          firstSha = receipt.sha256;
++          assert.equal(receipt.queries[0].totalItems, 4);
++          assert.equal(receipt.queries[0].valueOmitted, true);
++          assert.equal(receipt.queries[0].sourceComplete, false);
++          assert.equal(frontier.find((s: any) => s.sourcePointer === "/definitions").status, "values_omitted");
++          assert.equal(frontier.find((s: any) => s.sourcePointer === "/nil").status, "selection_available");
++          assert.equal(frontier.find((s: any) => s.sourcePointer === "/empty").status, "selection_available");
++          next = receipt.queries[0].nextRead;
++          assert.equal(next.arguments.select.queries[0].pointer, "/definitions/0");
++          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "properties", ...next }] };
++        }
++        if (turn === 3) {
++          const q = receipt.queries[0];
++          assert.equal(q.selectionKind, "properties"); assert.equal(q.totalItems, 33);
++          assert.equal(q.complete, false); assert.equal(q.nextRead.arguments.select.queries[0].propertyOffset, 16);
++          next = q.nextRead;
++          const state = frontier.find((s: any) => s.sourcePointer === "/definitions/0");
++          assert.deepEqual(state.propertyRange, { start: 0, end: 16 }); assert.equal(state.itemRange, undefined);
++          return { content: "", finishReason: "tool_calls", toolCalls: [read("negative-first", [{ pointer: "/definitions/4" }, { pointer: "/mode", itemOffset: 0, itemCount: 1 }])] };
++        }
++        if (turn === 4) {
++          assert.equal(receipt.queries[0].found, false);
++          return { content: "", finishReason: "tool_calls", toolCalls: [read("mixed-repeat", [{ pointer: "/definitions/4" }, { pointer: "/mode", itemOffset: 1, itemCount: 1 }])] };
++        }
++        if (turn === 5) {
++          const missing = frontier.find((s: any) => s.sourcePointer === "/definitions/4");
++          assert.equal(missing.status, "absent_in_version"); assert.equal(missing.repeatedWithoutNewContent, 1);
++          assert.equal(missing.previousToolCallId, "negative-first"); assert.equal(stateFrom(request).flatMap((s: any) => s.sources).find((s: any) => s.id === missing.sourceId).sha256, firstSha);
++          assert.equal(frontier.filter((s: any) => s.sourcePointer === "/mode").length, 2, "new window in mixed read is retained");
++          assert.deepEqual(frontier.find((s: any) => s.sourcePointer === "/definitions/0").nextRead, next, "negative facts do not erase the last useful property continuation");
++          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "continue-properties", ...next }] };
++        }
++        assert.ok(receipt.queries[0].offset >= 16);
++        return { content: "Partial definitions retained; task prerequisites remain unresolved.", finishReason: "stop", toolCalls: [] };
++      } },
++    });
++    assert.match(result.output, /unresolved/);
++    const transcript = reconstructRecoveryTranscript({ userInput: "Retain unresolved conditions", stepId: "facts", events: JSON.parse(JSON.stringify(events)) });
++    const raw = JSON.parse(events.find(e => e.type === "tool.completed" && e.data.toolCallId === "arrays").data.result);
++    assert.deepEqual(raw.queries[0].value, [definition], "formal event keeps original acquired values even when model projection omits them");
++    const records = committedDecisionRecords(transcript.workProductEvents!);
++    const frontier = deriveJsonReadSelections(records.observations);
++    assert.equal(frontier.selections.find(s => s.sourcePointer === "/definitions/4")?.repeatedWithoutNewContent, 1);
++    assert.ok(!deriveJsonReadCoverage(records.observations).some(s => s.sourcePointer === "/definitions"), "omitted array values never become consumed item coverage");
++    const assembler = new ContextAssembler({ runId: grant.runId, systemPrompt: "Retain evidence", model: { limits: TEST_MODEL_LIMITS, complete: async () => { throw Error("unused"); } },
++      runtimeContext: { phase: "execution", content: "Current state" }, decisionEvents: () => transcript.workProductEvents! });
++    const assembled = await assembler.assemble(transcript.messages, []);
++    assert.ok(assembled.runtimeContext!.content.includes("absent_in_version"));
++    for (const Adapter of [OpenAICompatibleModel, ResponsesModel]) {
++      const adapter = new Adapter({ baseUrl: "https://fixture.example.test/v1", apiKey: "fixture-only", model: "neutral", contextWindowTokens: 1_000_000,
++        maxOutputTokens: 4096, maxAttempts: 1, promptLayout: layout });
++      let wire: any;
++      const priorFetch = globalThis.fetch;
++      globalThis.fetch = async (_url, init) => {
++        wire = JSON.parse(String(init!.body));
++        return new Response(JSON.stringify(Adapter === ResponsesModel ? { status: "completed", output_text: "fixture" }
++          : { choices: [{ finish_reason: "stop", message: { content: "fixture" } }] }), { headers: { "content-type": "application/json" } });
++      };
++      try { await adapter.complete({ runId: grant.runId, phase: "execution", systemPrompt: "Retain evidence", runtimeContext: assembled.runtimeContext,
++        messages: assembled.messages, tools: [] }); } finally { globalThis.fetch = priorFetch; }
++      const sent = JSON.stringify(wire);
++      assert.ok(sent.includes("absent_in_version")); assert.ok(sent.includes("values_omitted")); assert.ok(sent.includes("propertyOffset"));
++      assert.equal(wire.promptLayout, undefined);
++      if (layout === "history-prefix-v1") assert.ok(["system", "developer"].includes((wire.messages ?? wire.input).at(-1).role));
++    }
++
++    const state = createCanonicalRunState({ runId: grant.runId, userInput: "Read exact evidence", understanding: understandTask({ objective: "Read exact evidence" }) });
++    let sawRecovery = false;
++    await new ModelRecoveryPlanner({ limits: TEST_MODEL_LIMITS, complete: async request => {
++      const context = JSON.parse(request.runtimeContext!.content);
++      const states = context.decisionWorkingSet.jsonReadState.flatMap((s: any) => s.selections);
++      assert.equal(states.find((s: any) => s.sourcePointer === "/definitions/4").status, "absent_in_version");
++      assert.ok(states.some((s: any) => s.status === "values_omitted"));
++      assert.ok(states.some((s: any) => s.propertyRange && s.nextRead));
++      sawRecovery = true;
++      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "stop", name: "submit_recovery_decision", arguments: { actionId: "recovery", expectedActionRevision: 1,
++        decision: "fail", rationale: "Missing task prerequisites remain unresolved; preparation is not evidence sufficiency.", evidenceRefs: [] } }] };
++    } }).decide({ runId: grant.runId, userInput: state.intent.userInput, canonicalState: state, events, userResponses: [], action: { id: "recovery", revision: 1, stepId: "facts", metadata: {} } as any });
++    assert.equal(sawRecovery, true);
++    await fs.writeFile(join(root, "neutral.json"), JSON.stringify({ definitions: [1, 2, 3, 4, 5] }));
++    const changed = deriveJsonReadSelections(records.observations, [{ path: "neutral.json", sha256: "b".repeat(64), presence: "present" }]);
++    assert.equal(changed.selections.find(s => s.sourcePointer === "/definitions/4")?.sourceVersionStatus, "superseded");
++  } finally { await fs.rm(root, { recursive: true, force: true }); }
++});
++
++test("read state respects explicit completeness, NULL, empty, missing and pagination units", () => {
++  for (const sourceComplete of [false, true]) for (const complete of [false, true]) {
++    for (const value of [null, [], "", 0, false]) {
++      assert.equal(jsonQueryReadState({ found: true, value, complete, sourceComplete }).valuesComplete, true);
++      assert.equal(jsonQueryReadState({ found: true, value, complete, sourceComplete }).sourceComplete, sourceComplete);
++      assert.equal(jsonQueryReadState({ found: true, value, complete, sourceComplete, valueOmitted: true }).valuesComplete, false);
++    }
++  }
++  assert.equal(jsonQueryReadState({ found: false }).valuesComplete, false);
++  assert.equal(jsonQueryReadState({ found: true, value: [], valuesComplete: false }).valuesComplete, false);
++  assert.equal(jsonQueryReadState({ value: { a: 1 }, selectionKind: "properties", offset: 0, returned: 1 }).itemRange, undefined);
++});
++
++test("explicit Result handoff preserves negative navigation through second reconstruction without promoting old scope or granting source access", async () => {
++  const root = await fs.mkdtemp(join(tmpdir(), "read-handoff-"));
++  try {
++    await fs.writeFile(join(root, "neutral.json"), '{"items":[],"text":"preserved"}');
++    const grant = createCapabilityGrant({ actorUserId: "owner", runId: "handoff-run", planId: "plan", stepId: "original", depth: 0,
++      workspaceRoot: root, allowedToolNames: ["computer_read_file"], allowedSkillIds: [] });
++    const tools = new ToolRegistry(createComputerTools(new ComputerExecutor(root))).materialize(grant);
++    const args = { path: "neutral.json", select: { kind: "json", queries: [{ pointer: "/items/0" }, { pointer: "/text" }] } };
++    const receipt: any = await tools.prepare({ id: "read", name: "computer_read_file", arguments: args }).execute({ grant });
++    const ref = { schema: "agentloop.resultRef/v1" as const, resultId: "rr_00000000-0000-0000-0000-000000000321" };
++    const basis = { identity: { runId: grant.runId, planId: "plan", stepId: "original" }, toolEffects: { computer_read_file: "read" } };
++    const original: any[] = [
++      { type: "assistant.committed", data: { content: "", finishReason: "tool_calls", executionHistoryBasis: basis, toolCalls: [{ id: "read", name: "computer_read_file", arguments: args }] } },
++      { type: "tool.completed", data: { toolCallId: "read", toolName: "computer_read_file", result: JSON.stringify(receipt), resultRef: ref,
++        runtimeObservation: receipt.runtimeObservation, invocationStatus: "completed", operationStatus: "succeeded" } },
++    ];
++    const records = committedDecisionRecords(original);
++    const baseView: any = { identity: { runId: grant.runId, planId: "plan", stepId: "replacement", planVersion: 2 },
++      contract: { resultBindings: [] }, workProducts: { objects: [] }, currentGap: { receipts: { missingToolEvidenceKinds: [] } } };
++    const derive = (view: any, r = records) => deriveDecisionWorkingSet({ runId: grant.runId, messages: [], records: r, currentView: view });
++    assert.equal(derive(baseView).view.jsonReadState, undefined);
++    baseView.contract.resultBindings = [{ schema: "agentloop.resultBinding/v1", result: ref, relation: "continue_prior" }];
++    const handed = derive(baseView).view.jsonReadState![0]!;
++    assert.equal(handed.selections[0].status, "absent_in_version");
++    assert.equal(handed.scopes[0].sourceScope.actorUserId, "owner");
++    assert.equal(handed.authorizationScope!.stepId, "replacement");
++    for (let revision = 2; revision <= 3; revision++) {
++      const events: any[] = [{ seq: 1, type: "plan.step.started", data: { stepId: "replacement" } },
++        { seq: 2, type: "recovery.work_products_carried", data: { stepId: "replacement", events: original, messages: [], toolEvidence: [] } }];
++      const rebuilt = reconstructRecoveryTranscript({ userInput: "Keep conditions and negative facts", stepId: "replacement", events: JSON.parse(JSON.stringify(events)) });
++      const projected = derive({ ...baseView, identity: { ...baseView.identity, planVersion: revision } }, committedDecisionRecords(rebuilt.workProductEvents!));
++      assert.equal(projected.view.jsonReadState![0]!.selections[0].status, "absent_in_version");
++    }
++    const other = { ...grant, stepId: "other", actorUserId: "foreign" };
++    const foreignTools = new ToolRegistry(createComputerTools(new ComputerExecutor(root))).materialize(other);
++    const foreign: any = await foreignTools.prepare({ id: "other", name: "computer_read_file", arguments: args }).execute({ grant: other });
++    assert.notEqual(foreign.runtimeObservation.signature, receipt.runtimeObservation.signature);
++    const same: any = await tools.prepare({ id: "again", name: "computer_read_file", arguments: args }).execute({ grant });
++    assert.notEqual(same.revisionId, receipt.revisionId);
++    assert.equal(same.runtimeObservation.signature, receipt.runtimeObservation.signature);
++  } finally { await fs.rm(root, { recursive: true, force: true }); }
++});
++
++test("unchanged negative reads enter the real stall review with missing-pointer facts and original task gap", async () => {
++  const root = await fs.mkdtemp(join(tmpdir(), "read-stall-"));
++  try {
++    await fs.writeFile(join(root, "neutral.json"), '{"definitions":[]}');
++    const grant = createCapabilityGrant({ actorUserId: "owner", runId: "stall-run", planId: "plan", stepId: "facts", depth: 0,
++      workspaceRoot: root, allowedToolNames: ["computer_read_file"], allowedSkillIds: [] });
++    let turns = 0, reads = 0;
++    await assert.rejects(() => runAgentLoop({ runId: grant.runId, grant, maxSteps: 6, systemPrompt: "Preserve exact missing observations and task requirements.",
++      input: "Resolve the required evidence before answering.", tools: new ToolRegistry(createComputerTools(new ComputerExecutor(root))),
++      model: { limits: TEST_MODEL_LIMITS, complete: async request => {
++        if (++turns > 1) assert.equal(stateFrom(request)[0].selections[0].status, "absent_in_version");
++        if (request.toolChoice === "none" || request.tools.length === 0) return { content: "Required evidence remains unresolved.", finishReason: "stop", toolCalls: [] };
++        reads++;
++        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `read-${turns}`, name: "computer_read_file",
++          arguments: { path: "neutral.json", select: { kind: "json", queries: [{ pointer: "/definitions/0" }] } } }] };
++      } },
++    }), (error: any) => {
++      assert.equal(error.details.reason, "unchanged_observation_after_synthesis_request");
++      const selection = error.details.reviewSnapshot.jsonReadState[0].selections[0];
++      assert.equal(selection.status, "absent_in_version"); assert.equal(selection.repeatedWithoutNewContent, 2);
++      assert.equal(selection.noProgressReason, "same_authorized_source_version_and_missing_selector");
++      assert.equal(error.details.failedBoundary.unmetCriteria[0].status, "unverified");
++      return true;
++    });
++    assert.equal(reads, 3);
++  } finally { await fs.rm(root, { recursive: true, force: true }); }
++});
++
++test("bounded negative frontier keeps a useful continuation without merging changed scopes or treating old absence as current", async () => {
++  const root = await fs.mkdtemp(join(tmpdir(), "read-bounds-"));
++  try {
++    await fs.writeFile(join(root, "neutral.json"), JSON.stringify({ object: { a: 1, b: 2 } }));
++    const grant = createCapabilityGrant({ actorUserId: "owner", runId: "bounds-run", planId: "plan", stepId: "facts", depth: 0,
++      workspaceRoot: root, allowedToolNames: ["computer_read_file"], allowedSkillIds: [] });
++    const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
++    const observations: any[] = [];
++    const acquire = async (id: string, queries: unknown[], scope = grant) => {
++      const receipt: any = await registry.materialize(scope).prepare({ id, name: "computer_read_file", arguments: { path: "neutral.json", select: { kind: "json", queries } } }).execute({ grant: scope });
++      observations.push({ position: observations.length, toolCallId: id, name: "computer_read_file", content: JSON.stringify(receipt), isError: false,
++        runtimeObservation: receipt.runtimeObservation, executionOutcome: { invocationStatus: "completed", operationStatus: "succeeded" } });
++      return receipt;
++    };
++    const first = await acquire("properties", [{ pointer: "/object", propertyCount: 1 }]);
++    for (let batch = 0; batch < 3; batch++) await acquire(`missing-${batch}`, Array.from({ length: 20 }, (_, i) => ({ pointer: `/absent${batch * 20 + i}` })));
++    const frontier = deriveJsonReadSelections(observations);
++    assert.equal(frontier.selections.length, 32); assert.equal(frontier.historicalSelectionCount, 29);
++    assert.deepEqual(frontier.selections.find(s => s.propertyRange)?.nextRead, first.queries[0].nextRead);
++    await acquire("foreign-scope", [{ pointer: "/absent59" }], { ...grant, actorUserId: "another-owner", runId: "another-run" });
++    const latest = deriveJsonReadSelections(observations);
++    assert.equal(latest.selections.at(-1)!.repeatedWithoutNewContent, 0);
++    assert.equal(latest.scopes.length, 2);
++    await fs.writeFile(join(root, "neutral.json"), '{"absent59":42}');
++    await acquire("changed-version", [{ pointer: "/absent59" }]);
++    const changed = deriveJsonReadSelections(observations);
++    assert.equal(changed.selections.find(s => s.toolCallId === "missing-2" && s.sourcePointer === "/absent59")?.sourceVersionStatus, "superseded");
++    assert.equal(changed.selections.at(-1)!.status, "selection_available");
++  } finally { await fs.rm(root, { recursive: true, force: true }); }
++});
++
++test("navigation prompt can be disabled for controlled comparison without changing retained evidence", async () => {
++  const root = await fs.mkdtemp(join(tmpdir(), "read-switch-"));
++  try {
++    await fs.writeFile(join(root, "neutral.json"), '{"value":42}');
++    const grant = createCapabilityGrant({ actorUserId: "owner", runId: "switch-run", planId: "plan", stepId: "step", depth: 0,
++      workspaceRoot: root, allowedToolNames: ["computer_read_file"], allowedSkillIds: [] });
++    let turn = 0;
++    const result = await runAgentLoop({ runId: grant.runId, grant, maxSteps: 2, contextPolicy: { jsonReadState: false },
++      systemPrompt: "Use exact retained values", input: "Read value", tools: new ToolRegistry(createComputerTools(new ComputerExecutor(root))),
++      model: { limits: TEST_MODEL_LIMITS, complete: async request => {
++        if (++turn === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "read", name: "computer_read_file", arguments: { path: "neutral.json", select: { kind: "json", queries: [{ pointer: "/value" }] } } }] };
++        assert.equal(stateFrom(request), undefined);
++        assert.equal(parseReceipt(request.messages.find(m => m.role === "tool")!.content).queries[0].value, 42);
++        return { content: "42", finishReason: "stop", toolCalls: [] };
++      } },
++    });
++    assert.equal(result.output, "42");
++  } finally { await fs.rm(root, { recursive: true, force: true }); }
++});
+--- /dev/null
++++ b/packages/agentloop/scripts/replay-read-state.mjs
+@@ -0,0 +1,67 @@
++import fs from 'node:fs/promises';
++import { pathToFileURL } from 'node:url';
++import { join } from 'node:path';
++import { deriveSkillLifecycle } from '../src/runtime/skill-activation.ts';
++import { createHash } from 'node:crypto';
++import { ContextAssembler } from '../src/runtime/context-assembler.ts';
++import { reconstructRecoveryTranscript } from '../src/runtime/recovery-transcript.ts';
++import { deriveJsonReadSelections } from '../src/runtime/json-read-state.ts';
++import { committedDecisionRecords } from '../src/runtime/committed-decision-records.ts';
++
++// Offline, read-only. Source values, selector names, user text and private
++// reasoning never enter the report. No provider call or effect is replayed.
++const [archive, stepId, output, baselinePackage] = process.argv.slice(2);
++if (!archive || !stepId || !output) throw Error('Usage: node replay-read-state.mjs <events.json> <step-id> <output.json>');
++const parsed = JSON.parse(await fs.readFile(archive, 'utf8'));
++const events = (Array.isArray(parsed) ? parsed : parsed.events).map(event => ({ ...event,
++  data: event.data ?? JSON.parse(event.payload_json) }));
++const started = events.find(event => event.type === 'run.started');
++const runId = started.data.runId;
++const userInput = events.find(event => event.type === 'plan.admitted')?.data.goal ?? 'Consume exact authorized evidence and retain unresolved conditions.';
++const digest = text => createHash('sha256').update(text).digest('hex');
++const requests = events.filter(event => event.type === 'model.request.started' && event.data.phase === 'execution' && event.data.step >= 4 && event.data.step <= 11);
++const samples = [];
++const BaselineAssembler = baselinePackage ? (await import(pathToFileURL(join(baselinePackage, 'dist/runtime/context-assembler.js')).href)).ContextAssembler : undefined;
++
++for (const request of requests) {
++  const past = events.filter(event => event.seq < request.seq);
++  const transcript = reconstructRecoveryTranscript({ userInput, stepId, events: past });
++  const reads = deriveJsonReadSelections(committedDecisionRecords(transcript.workProductEvents ?? []).observations);
++  const activations = past.filter(event => event.type === 'skill.activated' && event.data.stepId === stepId).map(event => event.data);
++  const installed = activations.map(a => ({ id: a.skillId, name: a.name, contentHash: a.contentHash, package: { packageHash: a.packageHash } }));
++  const activation = activations.at(-1);
++  const lifecycle = activation ? deriveSkillLifecycle(past, installed, { actorUserId: activation.actorUserId, runId,
++    planId: activation.planId, stepId, allowedSkillIds: new Set(installed.map(skill => skill.id)) }) : { instructions: [], reloadRequired: [] };
++  const views = [];
++  for (const enabled of [false, true, ...(BaselineAssembler ? ["installed_baseline"] : [])]) {
++    const model = { limits: { contextWindowTokens: 1_000_000, maxOutputTokens: 4096 }, complete: async () => { throw Error('Offline only'); } };
++    const Assembler = enabled === "installed_baseline" ? BaselineAssembler : ContextAssembler;
++    const assembler = new Assembler({ runId, systemPrompt: 'Use exact authorized evidence and preserve unresolved criteria.', model,
++      policy: { jsonReadState: enabled === true }, currentSkillInstructions: () => lifecycle.instructions, currentSkillReloads: () => lifecycle.reloadRequired, runtimeContext: { phase: 'execution', content: 'Offline reconstruction; original provider input is unavailable.' },
++      decisionEvents: () => transcript.workProductEvents ?? [] });
++    const projection = await assembler.assemble(transcript.messages, []);
++    views.push({ enabled, runtimeCharacters: projection.runtimeContext.content.length,
++      providerMessageCharacters: JSON.stringify(projection.messages).length, messageCount: projection.messages.length,
++      protectedSkillCharacters: lifecycle.instructions.reduce((n, skill) => n + skill.body.length, 0),
++      frontierCharacters: enabled === true ? JSON.stringify(assembler.decisionWorkingSet?.jsonReadState ?? []).length : 0 });
++  }
++  samples.push({ step: request.data.step, beforeSeq: request.seq, reconstructedNotOriginalWire: true, views,
++    frontier: reads.selections.map(selection => ({ pointerSha256: digest(selection.sourcePointer), found: selection.found,
++      status: selection.status, sourceComplete: selection.sourceComplete, valuesComplete: selection.valuesComplete,
++      itemRange: selection.itemRange, propertyRange: selection.propertyRange, totalItems: selection.totalItems,
++      hasContinuation: selection.nextRead !== null, repeatedWithoutNewContent: selection.repeatedWithoutNewContent,
++      sourceVersionStatus: selection.sourceVersionStatus })) });
++}
++const completions = events.filter(event => event.type === 'model.request.completed');
++const totals = ['inputTokens','outputTokens','cacheReadInputTokens','inputTokensNoCache'].reduce((sum,key) => {
++  sum[key] = completions.reduce((n,event) => n + (event.data.usage?.[key] ?? 0), 0); return sum;
++},{});
++const terminal = events.findLast(event => ['run.failed','run.completed','run.cancelled'].includes(event.type));
++await fs.writeFile(output, JSON.stringify({ schema: 'agentloop.readStateReplay/v1', offline: true,
++  originalWireAvailable: false, sourceValuesAndNamesIncluded: false, modelExecutionPerformed: false,
++  eventCount: events.length, terminal: terminal && { seq: terminal.seq, type: terminal.type, code: terminal.data.code },
++  originalRun: { modelRequests: events.filter(event => event.type === 'model.request.started').length,
++    completedModelRequests: completions.length, usageCoverage: completions.filter(event => event.data.usage).length,
++    usage: totals, elapsedMs: terminal && started.created_at ? Number(terminal.created_at)-Number(started.created_at) : undefined },
++  samples }, null, 2));
++console.log(JSON.stringify({ samples: samples.length, terminal: terminal?.type, output }));

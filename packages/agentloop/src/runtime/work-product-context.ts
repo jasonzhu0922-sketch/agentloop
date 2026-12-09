@@ -54,10 +54,16 @@ export class WorkProductContext {
       .map((operation) => {
         const raw = this.events.find((event) => event.evidence.toolCallId === operation.source.toolCallId)?.evidence.result ?? "";
         const parsed = parseJsonRecord(raw);
+        const progress = parsed?.repairProgress as Record<string, unknown> | undefined;
+        const sourceRefs = progress?.schema === "agentloop.skillRepairProgress/v1" && Array.isArray(progress.sourceRefs)
+          ? progress.sourceRefs.filter((ref): ref is { path: string; sha256: string } => ref && typeof ref.path === "string"
+            && /^[a-f0-9]{64}$/u.test(ref.sha256) && observations.objects.some(object => object.path === ref.path
+              && object.versions.some(version => version.sha256 === ref.sha256))) : [];
         return {
           toolCallId: operation.source.toolCallId,
           toolName: operation.source.toolName,
           diagnosticPreview: String(parsed?.stderr ?? parsed?.error ?? raw).slice(0, 400),
+          ...(sourceRefs.length ? { sourceRefs: sourceRefs.map(({ path, sha256 }) => ({ path, sha256 })) } : {}),
         };
       });
     return {

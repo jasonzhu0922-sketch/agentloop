@@ -3,12 +3,14 @@ import { IdentityError } from "./service.ts";
 
 export interface CloudPrincipal { readonly userId: string; readonly tenantId: string; readonly email: string; readonly displayName?: string }
 export interface CloudSession { readonly token: string; readonly expiresAt: number; readonly principal: CloudPrincipal }
+export interface ClientPresenceReport { readonly clientId: string; readonly clientType: "web" | "desktop"; readonly online: boolean }
 /** Identity only. Local conversations, models, files and Run evidence never cross this port. */
 export interface CloudAuthPort {
   readonly issuer: string;
   authenticate(mode: "login" | "register", email: string, password: string, displayName?: string): Promise<CloudSession>;
   current(token: string): Promise<CloudPrincipal>;
   logout(token: string): Promise<void>;
+  reportPresence?(token: string, report: ClientPresenceReport): Promise<void>;
 }
 export interface AccountServiceClientOptions {
   readonly allowInternalHttp?: boolean;
@@ -40,7 +42,7 @@ function principal(value: unknown): CloudPrincipal {
 export class AccountServiceClient implements CloudAuthPort {
   readonly issuer: string;
   constructor(baseUrl: string, options: AccountServiceClientOptions = {}) { this.issuer = authBaseUrl(baseUrl, options); }
-  private async request(path: string, token?: string, credentials?: { email: string; password: string; displayName?: string } | { currentPassword: string; newPassword: string } | { displayName: string }): Promise<unknown> {
+  private async request(path: string, token?: string, credentials?: { email: string; password: string; displayName?: string } | { currentPassword: string; newPassword: string } | { displayName: string } | ClientPresenceReport): Promise<unknown> {
     let response: Response;
     try {
       response = await fetch(`${this.issuer}/v1/auth/${path}`, {
@@ -79,6 +81,7 @@ export class AccountServiceClient implements CloudAuthPort {
   async current(token: string): Promise<CloudPrincipal> { return principal(await this.request("me", token)); }
   async updateProfile(token: string, displayName: string): Promise<CloudPrincipal> { return principal(await this.request("profile", token, { displayName })); }
   async logout(token: string): Promise<void> { await this.request("logout", token); }
+  async reportPresence(token: string, report: ClientPresenceReport): Promise<void> { await this.request("presence", token, report); }
   async changePassword(token: string, currentPassword: string, newPassword: string): Promise<void> {
     await this.request("change-password", token, { currentPassword, newPassword });
   }

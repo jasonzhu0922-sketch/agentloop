@@ -1,0 +1,89 @@
+{
+  "modelKey": "deepseek-v4-flash",
+  "runId": "77842ab1-03ef-42bf-9b19-bd6f438063db",
+  "status": "completed",
+  "scope": "Original uploaded design document; explicitly authorized DeepSeek request; real RunService, refreshed PPTX package and explicit repository NODE_PATH for the isolated package store. No shared service restart.",
+  "modelCalls": 17,
+  "inputTokens": 1117233,
+  "outputTokens": 20647,
+  "budgetRepairs": [],
+  "failures": [
+    {
+      "seq": 377,
+      "type": "tool.rejected",
+      "toolName": "computer_patch_file",
+      "code": null
+    },
+    {
+      "seq": 407,
+      "type": "tool.failed",
+      "toolName": "computer_patch_file",
+      "code": null
+    }
+  ],
+  "directory": "isolated temporary workspace",
+  "operationFailures": [
+    {
+      "seq": 276,
+      "exitCode": 1,
+      "toolName": "computer_run_command"
+    },
+    {
+      "seq": 358,
+      "exitCode": 1,
+      "toolName": "computer_run_command"
+    }
+  ],
+  "nativeActions": [
+    {
+      "seq": 104,
+      "action": "preflight",
+      "exitCode": 0
+    },
+    {
+      "seq": 358,
+      "action": "validate",
+      "exitCode": 1
+    },
+    {
+      "seq": 492,
+      "action": "build",
+      "exitCode": 0
+    },
+    {
+      "seq": 521,
+      "action": "inspect",
+      "exitCode": 0
+    }
+  ],
+  "activations": [
+    {
+      "name": "pptx",
+      "packageHash": "d856f0b0320b6f92abcfc61423813370cd502c56554d8229b39f32150b5cd433"
+    }
+  ],
+  "repairProgress": [
+    {
+      "seq": 358,
+      "checks": [
+        {
+          "id": "spec_structured",
+          "passed": true
+        },
+        {
+          "id": "spec_valid",
+          "passed": false
+        }
+      ]
+    }
+  ],
+  "qualityAccepted": false,
+  "capacityRecoveryExercised": false,
+  "visualReview": {
+    "renderedPages": 12,
+    "result": "not_passed",
+    "observedIssue": "Chinese glyphs are missing or rendered as square boxes in the LibreOffice PDF/images. Visual acceptance cannot be claimed.",
+    "runtimeVisualQa": false
+  },
+  "userDecision": "2026-12-06: do not force a capacity recovery in real-model testing; retain offline replay and contract evidence."
+}

@@ -45,7 +45,8 @@
 | 用户运行交互 | `web/user/ui`、`state`、`projections`、`presentation`；API 放 `router/api/user` |
 | 管理页面与管理动作 | `web/admin`；HTTP 放 `router/api/admin`，用例放 `router/admin/service` |
 | Host 服务调用 | `router/api/internal`；服务凭据装配放 `router/composition` |
-| 新 Agent 业务 | 外部私有模块 + 注册/Release/部署配置，参考 `examples/platform-third-module` |
+| Report Agent 业务 | `agents/report-agent/` 独立无头模块；由平台 Host 装配，`scripts/package-report-agent.ts` 从本仓库打包 |
+| 其他新 Agent 业务 | 独立无头模块 + 注册/Release/部署配置，参考 `examples/platform-third-module` |
 | 跨宿主执行能力 | 优先复用 Kernel 公共 API；必要改动须按根 AGENTS.md 验证消费路径 |
 
 结构与权限回归：`npm run test:structure --workspace agentloop-multi-runtime`。测试覆盖跨受众凭据拒绝、管理越权无副作用、前端依赖方向、旧静态 URL 与服务源码不可访问。应用完整回归另见 README；结构测试不代替业务验收。
@@ -79,12 +80,12 @@
 
 用户品牌使用“玄武 · AgentLoop”与现有绿色小乌龟图像；用户 CSS 语义变量提供默认蓝白、可选清新绿与深色。旧紫色偏好迁移只影响主题键，不清理账号、会话、草稿或历史。
 
-## 评估管理与 Runtime 配置
+## 运行设置与 Runtime 配置
 
 - `src/router/settings/run-settings-service.ts`：SQL 运行配置、版本冲突与审计；由平台管理员 API 保存。
 - `src/shared/run-settings-contracts.ts`：Router/Host 配置及心跳生效状态协议，不依赖内核实现类型。
 - `src/runtime-host/service/router-run-settings.ts`：Host 启动读取并映射到 RunService 的 assessmentMode/promptLayout；保存不热更新运行实例。
-- `web/admin/console-evaluation.js`：评估管理表单及实例生效状态；模型编辑不拥有布局策略。
+- `web/admin/console-evaluation.js`：运行设置表单及实例生效状态；模型编辑不拥有布局策略。
 
 
 ## 平台 MCP 与联网搜索配置

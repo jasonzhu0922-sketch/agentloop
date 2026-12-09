@@ -13,6 +13,7 @@ import { createRuntimeHostHttpServer } from "../src/runtime-host/api/runtime-hos
 import { createRouterHttpServer } from "../src/router/api/router-api.ts";
 import { platformAdminRequest } from "../src/router/admin/service/platform-admin-service.ts";
 import { IdentityService } from "@zhujun/agentloop-identity";
+import { RouterService } from "../src/router/service/router-service.ts";
 import { executionScope } from "../src/platform/contracts.ts";
 async function listen(server: Server) { server.listen(0, "127.0.0.1"); await once(server, "listening"); return `http://127.0.0.1:${(server.address() as any).port}`; }
 async function close(server: Server) { server.closeAllConnections(); await new Promise<void>(done => server.close(() => done())); }
@@ -40,7 +41,7 @@ test("model catalogs retain immutable revisions, encrypt secrets, reject concurr
  }finally{await db.close();}
 });
 
-test("model management rejects users and wrong Host identities before access; scoped releases cannot fetch latest or other revisions", async t=>{
+test("model management rejects users and wrong Host identities before access; scoped Hosts share the platform catalog and retain Run revisions", async t=>{
  const db=new AppDatabase(":memory:"),accounts=new AppDatabase(":memory:"),registry=new AgentRegistry(db),store=new ControlPlaneStore(db,registry);await store.ready();
  const models=new ModelCatalogService(db,registry,Buffer.alloc(32,1));await models.seed(config(),{SYNTHETIC_KEY:"synthetic-only-secret"});
  const identity=new IdentityService(accounts),admin=await identity.register("model-admin@example.test","synthetic-password-1234"),user=await identity.register("model-user@example.test","synthetic-password-1234");
@@ -53,12 +54,24 @@ test("model management rejects users and wrong Host identities before access; sc
  assert.equal((await request("/v1/platform/admin/models",user.token)).status,403);
  assert.equal((await request("/v1/platform/admin/models","synthetic-private-token")).status,401);
  assert.equal((await request("/v1/platform/admin/models",admin.token)).status,200);
+ const expanded=config();(expanded.models as any).second={...expanded.models.fixture,providerModel:"second",displayName:"Second"};await models.save({expectedRevision:1,configuration:expanded},"admin");
  const internal="/v1/internal/model-configuration",binding={...executionScope(deployment),runtimeId:deployment.runtimeId,protocolVersion:2};
  assert.equal((await request(internal,user.token,{runtimeId:"general"})).status,403);
  assert.equal((await request(internal,"synthetic-general-token",{runtimeId:"unregistered"})).status,403);
- assert.equal((await request(internal,"synthetic-private-token",{runtimeId:"private-host",binding,revision:2})).status,403);
+ assert.equal((await request(internal,"synthetic-private-token",{runtimeId:"private-host",binding,revision:2})).status,200);
  assert.equal((await request(internal,"synthetic-private-token",{runtimeId:"private-host",binding:{...binding,agentId:"other"}})).status,403);
- const allowed=await request(internal,"synthetic-private-token",{runtimeId:"private-host",binding});assert.equal(allowed.status,200);assert.equal((await allowed.json()).revision,1);
+ const allowed=await request(internal,"synthetic-private-token",{runtimeId:"private-host",binding});assert.equal(allowed.status,200);const shared=await allowed.json();assert.equal(shared.revision,2);assert.ok(shared.configuration.models.second);
+ assert.equal((await request(internal,"synthetic-private-token",{runtimeId:"private-host",binding,revision:1})).status,200);
+ await registry.activate('example','r1','test');
+ await registry.setUserAgents({tenantId:user.principal.tenantId,userId:user.principal.userId,agentIds:['example']},'test');
+ await store.seedRuntimes([{id:deployment.runtimeId,endpoint:deployment.endpoint,profile:'general',capabilities:[],maxConcurrentRuns:2,activeRunCount:0,status:'ready'}]);
+ await store.heartbeat({runtimeId:deployment.runtimeId,status:'ready',activeRunCount:0,queuedRunCount:0,observedAt:Date.now()});
+ const router=new RouterService({store,registry,endpointFactory:()=>({models:async()=>[{key:'second',displayName:'Second'}]}) as any});
+ assert.deepEqual((await router.models(user.principal.tenantId,user.principal.userId,'example')).map(m=>m.key),['second']);
+ const task={tenantId:user.principal.tenantId,ownerUserId:user.principal.userId,agentId:'example',conversationId:'shared-model',clientMessageId:'m',input:'synthetic',requestedModelKey:'second',requiredCapabilities:[],executionTarget:{kind:'cloud_pool' as const},dataPolicy:{mode:'cloud' as const}};
+ const assigned=await store.reserve(task,{heartbeatTtlMs:60000,reservationTtlMs:30000});assert.equal(assigned.runtimeId,deployment.runtimeId);
+ await assert.rejects(store.reserve({...task,conversationId:'unknown-model',clientMessageId:'m2',requestedModelKey:'unknown'},{heartbeatTtlMs:60000,reservationTtlMs:30000}),/model_not_authorized/);
+
 });
 
 test("Router-distributed model config reaches real provider HTTP, preserves Runtime prompt sections, pins Run revision and rotates credentials", async t=>{

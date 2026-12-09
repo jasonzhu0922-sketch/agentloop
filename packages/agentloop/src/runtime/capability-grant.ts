@@ -1,4 +1,5 @@
 import type { CapabilityGrant } from "./contracts.ts";
+import { parseHostExecutionContexts } from "../planning/execution-context.ts";
 
 class ImmutableStringSet implements ReadonlySet<string> {
   readonly #values: Set<string>;
@@ -41,6 +42,7 @@ class ImmutableStringSet implements ReadonlySet<string> {
 }
 
 export function createCapabilityGrant(input: {
+  executionContexts?: CapabilityGrant["executionContexts"];
   evaluationContract?: CapabilityGrant["evaluationContract"];
   actorUserId: string;
   runId: string;
@@ -56,9 +58,11 @@ export function createCapabilityGrant(input: {
   workflowEvidenceBindings?: CapabilityGrant["workflowEvidenceBindings"];
   artifactTargetIds?: CapabilityGrant["artifactTargetIds"];
   allowedToolNames: Iterable<string>;
+  directToolNames?: Iterable<string>;
   allowedSkillIds: Iterable<string>;
 }): CapabilityGrant {
   return Object.freeze({
+    ...(input.executionContexts === undefined ? {} : { executionContexts: freezeContext(parseHostExecutionContexts(input.executionContexts)) }),
     ...(input.evaluationContract === undefined ? {} : { evaluationContract: input.evaluationContract }),
     actorUserId: input.actorUserId,
     runId: input.runId,
@@ -69,11 +73,20 @@ export function createCapabilityGrant(input: {
     ...(input.workspaceRoot === undefined ? {} : { workspaceRoot: input.workspaceRoot }),
     visibleDirectories: Object.freeze([...(input.visibleDirectories ?? [])]),
     uploadedSources: Object.freeze([...(input.uploadedSources ?? [])]),
-    skillExecutionRoots: Object.freeze([...(input.skillExecutionRoots ?? [])]),
+    skillExecutionRoots: Object.freeze((input.skillExecutionRoots ?? []).map(root => Object.freeze({ ...root }))),
     resolvedOperationBindings: Object.freeze([...(input.resolvedOperationBindings ?? [])]),
     workflowEvidenceBindings: Object.freeze([...(input.workflowEvidenceBindings ?? [])]),
     ...(input.artifactTargetIds === undefined ? {} : { artifactTargetIds: Object.freeze([...input.artifactTargetIds]) }),
     allowedToolNames: new ImmutableStringSet(input.allowedToolNames),
+    ...(input.directToolNames === undefined ? {} : { directToolNames: new ImmutableStringSet(input.directToolNames) }),
     allowedSkillIds: new ImmutableStringSet(input.allowedSkillIds),
   });
+}
+
+function freezeContext<T>(value: T): T {
+  if (value && typeof value === "object") {
+    for (const item of Object.values(value)) freezeContext(item);
+    Object.freeze(value);
+  }
+  return value;
 }

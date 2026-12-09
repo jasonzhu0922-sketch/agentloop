@@ -1,0 +1,13 @@
+file:///Users/zhujun/coding/agentloop/packages/agentloop/src/planning/planner.ts:350
+          : new AppError("PLANNING_ERROR", error instanceof Error ? error.message : "Invalid OutcomePlan", 422, error instanceof AppError ? error.details : undefined);
+            ^
+
+AppError: Plan for lookup_lite work must bind a capability that produces required source-grounding evidence
+    at ModelPlanner.plan (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/planning/planner.ts:350:13)
+    at async file:///Users/zhujun/coding/agentloop/docs/verification/runs-b9effbfe-0c87f919-20261206/replay.mts:35:18 {
+  code: 'PLANNING_ERROR',
+  status: 422,
+  details: undefined
+}
+
+Node.js v26.0.0

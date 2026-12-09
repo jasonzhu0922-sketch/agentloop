@@ -24,7 +24,7 @@ const intent = { schema: "agentloop.conversationTaskIntent/v1" as const, operati
 const allTools = createComputerTools(new ComputerExecutor(tmpdir()));
 const toolsFor = (verifier: boolean) => allTools.filter(tool => verifier || tool.name !== "verify_artifact_acceptance");
 const stateFor = (contract = false) => createCanonicalRunState({ runId: "admission-boundary", userInput: goal,
-  enableGoalEvaluationContract: contract, understanding: understandTask({ objective: goal, resolvedTaskIntent: intent }) });
+  understanding: understandTask({ objective: goal, resolvedTaskIntent: intent }) });
 const proposalFor = (contract?: EvidenceContract, criteria: SuccessCriterion[] = []): PlanProposal => ({
   goal, selectedSkillIds: [], steps: [{ id: "produce", objective: goal, dependencies: [], role: "produce", skillIds: [],
     targetIds: ["report"], requiredCapabilities: ["workspace_artifact_write"],
@@ -38,7 +38,7 @@ function admit(proposal: PlanProposal, verifier: boolean, contract = false, stat
     availableToolNames: new Set(tools.map(tool => tool.name)) });
 }
 
-for (const evaluationContract of [false, true]) test(`Admission requirements do not grow with verifier availability (contract=${evaluationContract})`, () => {
+test("Admission physical requirements use intrinsic file facts independent of optional verifiers", () => {
   for (const explicit of [undefined, { requiredKinds: ["artifact_path"], caveatPolicy: "none" } as EvidenceContract]) {
     const proposal = proposalFor(explicit), before = structuredClone(proposal), state = stateFor(false);
     const absent = admit(proposal, false, false, state).steps[0]!;
@@ -54,14 +54,9 @@ for (const evaluationContract of [false, true]) test(`Admission requirements do 
       assert.equal(present.successCriteria.some(criterion => criterion.id === kind), false);
     }
     assert.deepEqual(proposal, before);
-    if (evaluationContract) {
-      const frozenState = { ...state, evaluationContractVersion: "agentloop.goalEvaluationContract/v1" as const };
-      const frozen = admit(proposal, true, true, frozenState).steps[0]!;
-      assert.deepEqual(frozen.successCriteria, absent.successCriteria);
-      assert.deepEqual(frozen.executionBinding.evaluationContract!.requirements.map(r => r.criterion), absent.successCriteria);
-      assert.throws(() => admit(proposal, false, true, frozenState), /capability unavailable/,
-        "Do not change the existing unified evidence capability requirement for frozen contracts");
-    }
+    assert.ok(present.executionBinding.evaluationContract);
+    assert.ok(absent.executionBinding.evaluationContract);
+    assert.deepEqual(present.executionBinding.evaluationContract!.requirements.map(r => r.criterion), absent.successCriteria);
   }
 });
 
@@ -72,7 +67,7 @@ test("ModelPlanner guidance, normalization and Admission use the same physical d
     const tools = toolsFor(verifier);
     const proposal = await new ModelPlanner({ limits: TEST_MODEL_LIMITS, complete: async request => {
       assert.doesNotMatch(request.runtimeContext?.content ?? "", /requiredWhenAvailable/);
-      assert.match(request.systemPrompt, /Tool availability never adds an acceptance or openability obligation/);
+      assert.match(request.systemPrompt, /do not invent independent audits, certificates or verification obligations from tool availability/);
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: {
         schema: "agentloop.outcomePlan/v2", goal, shape: "single_leaf", selectedSkillRoles: [], roundScope: null,
         leaves: [{ id: "produce", objective: goal, dependsOn: [], role: "produce", skillIds: [], requiredFacts: [],
@@ -128,7 +123,7 @@ for (const evaluationContract of [false, true]) test(`ordinary delivery records 
   const database = new AppDatabase(join(root, "state.db"));
   let wrote = false;
   try {
-    const runs = new RunService({ database, enableGoalEvaluationContract: evaluationContract, workspaceRoot: root,
+    const runs = new RunService({ database, workspaceRoot: root,
       skills: new SkillService(database), maxSteps: 5,
       plannerFactory: () => ({ plan: async () => proposalFor() }), assessorFactory: () => approvingTestAssessor(),
       recoveryPlannerFactory: () => ({ decide: async () => { throw new Error("Ordinary delivery must not enter recovery"); } }),

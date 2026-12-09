@@ -1,5 +1,7 @@
+import { builtinArtifactVerificationCapabilities } from "../acceptance/verification-capabilities.ts";
 import { temporalReassessmentStepIds } from "../runtime/canonical-run-state.ts";
 import { randomUUID } from "node:crypto";
+import { parseHostExecutionContexts } from "./execution-context.ts";
 import { AppError } from "../shared/errors.ts";
 import { buildSkillReferenceMap } from "../skills/skill-identity.ts";
 import type { PrivateSkill } from "../skills/skill-service.ts";
@@ -139,6 +141,11 @@ export function admitPlan(input: {
     retained.set(id, step);
   }
   for (const step of input.proposal.steps) {
+    if (step.additionalInputResultRefs !== undefined || step.contractMode !== undefined) reject("Recovery strategy fields must be compiled before Admission");
+    if (step.executionContexts !== undefined) {
+      const contexts = parseHostExecutionContexts(step.executionContexts);
+      if (contexts.some(context => context.targetIds.some(id => input.canonicalState.targets[id] === undefined))) reject("Host execution context names an unknown canonical target");
+    }
     if (input.currentPlan?.steps.some(old => old.id === step.id)) {
       reject(`Existing Step ${step.id} must be retained by reference; a replacement requires a new Step id`);
     }
@@ -476,14 +483,13 @@ export function admitPlan(input: {
     input.reusableEvidenceKinds ?? [],
   );
   const contractedSteps = admittedSteps.map(step => {
-    if (retainedIds.includes(step.id)) {
-      const contract = step.executionBinding.evaluationContract;
-      if (contract !== undefined) assertGoalEvaluationContract(contract, step.successCriteria, step.executionBinding.artifactTargets ?? []);
+    if (step.kind !== "leaf") return step;
+    const previous = step.executionBinding.evaluationContract;
+    if (retainedIds.includes(step.id) && previous !== undefined) {
+      assertGoalEvaluationContract(previous, step.successCriteria, step.executionBinding.artifactTargets ?? [], input.canonicalState);
       return step;
     }
-    if (input.canonicalState.evaluationContractVersion === undefined
-      || step.kind !== "leaf" || (step.executionBinding.artifactTargets?.length ?? 0) === 0) return step;
-    const capabilities = availableCapabilities.flatMap(capability => capability.artifactVerification ?? []);
+    const capabilities = [...builtinArtifactVerificationCapabilities(), ...availableCapabilities.flatMap(capability => capability.artifactVerification ?? [])];
     const evaluationContract = compileGoalEvaluationContract({ state: input.canonicalState, criteria: step.successCriteria,
       targets: step.executionBinding.artifactTargets ?? [], capabilities });
     return { ...step, executionBinding: { ...step.executionBinding, evaluationContract } };

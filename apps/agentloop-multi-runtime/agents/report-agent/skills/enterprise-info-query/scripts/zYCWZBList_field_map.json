@@ -1,0 +1,281 @@
+{
+  "top_fields": {
+    "total": "返回列表中记录总数",
+    "items": "财务指标信息列表",
+    "reportdate": "上报日期",
+    "format_reportdate": "格式化上报日期",
+    "sign": "数据签名",
+    "status": "返回结果状态",
+    "message": "返回结果消息"
+  },
+  "display_order": [
+    "cwfxzb",
+    "mgzb",
+    "yynlzb",
+    "cznlzb",
+    "ylzlzb",
+    "ylnlzb"
+  ],
+  "groups": [
+    {
+      "key": "cwfxzb",
+      "label": "财务风险指标",
+      "order": 1,
+      "fields": [
+        {
+          "key": "ld",
+          "label": "流动比率"
+        },
+        {
+          "key": "sd",
+          "label": "速动比率"
+        },
+        {
+          "key": "ldchj",
+          "label": "流动负债/负债合计",
+          "display": "percent",
+          "percent_mode": "direct"
+        },
+        {
+          "key": "zcfzl",
+          "label": "资产负债率",
+          "display": "percent",
+          "percent_mode": "direct"
+        },
+        {
+          "key": "jyxjecld",
+          "label": "现金流动负债比率",
+          "display": "percent",
+          "percent_mode": "direct"
+        }
+      ]
+    },
+    {
+      "key": "mgzb",
+      "label": "每股指标",
+      "order": 2,
+      "fields": [
+        {
+          "key": "ebit",
+          "label": "EBIT(正推法)"
+        },
+        {
+          "key": "yhlxbs",
+          "label": "利息保障倍数"
+        },
+        {
+          "key": "epsjb",
+          "label": "每股收益 EPS(基本)"
+        },
+        {
+          "key": "epskcjb",
+          "label": "扣非每股收益 EPS"
+        },
+        {
+          "key": "mgwfplr",
+          "label": "每股未分配利润"
+        },
+        {
+          "key": "epsxs",
+          "label": "每股收益 EPS(稀释)"
+        },
+        {
+          "key": "mgzbgj",
+          "label": "每股资本公积"
+        },
+        {
+          "key": "mgjyxjje",
+          "label": "每股经营现金流"
+        },
+        {
+          "key": "bps",
+          "label": "每股净资产 BPS"
+        }
+      ]
+    },
+    {
+      "key": "yynlzb",
+      "label": "运营能力指标",
+      "order": 3,
+      "fields": [
+        {
+          "key": "toazzl",
+          "label": "总资产周转率（次）"
+        },
+        {
+          "key": "yszkzzts",
+          "label": "应收账款周转天数（天）"
+        },
+        {
+          "key": "chzzl",
+          "label": "存货周转率（次）"
+        },
+        {
+          "key": "yszkzzl",
+          "label": "应收账款周转率(次)"
+        },
+        {
+          "key": "ldzczzl",
+          "label": "流动资产周转率(次)"
+        },
+        {
+          "key": "gdzczzl",
+          "label": "固定资产周转率(次)"
+        }
+      ]
+    },
+    {
+      "key": "cznlzb",
+      "label": "成长能力指标",
+      "order": 4,
+      "fields": [
+        {
+          "key": "tystz",
+          "label": "营业总收入同比增长(%)",
+          "display": "percent",
+          "percent_mode": "ratio"
+        },
+        {
+          "key": "mlr",
+          "label": "毛利润(元)"
+        },
+        {
+          "key": "sjlktz",
+          "label": "扣非净利润同比增长(%)",
+          "display": "percent",
+          "percent_mode": "ratio"
+        },
+        {
+          "key": "kcfjcxsyjlr",
+          "label": "扣非净利润(元)"
+        },
+        {
+          "key": "sjltz",
+          "label": "归属净利润同比增长(%)",
+          "display": "percent",
+          "percent_mode": "ratio"
+        },
+        {
+          "key": "jlrtbzcl",
+          "label": "净利润增长率(%)",
+          "display": "percent",
+          "percent_mode": "ratio"
+        },
+        {
+          "key": "tsatz",
+          "label": "总资产增长率(%)",
+          "display": "percent",
+          "percent_mode": "ratio"
+        },
+        {
+          "key": "yltz",
+          "label": "营业利润增长率(%)",
+          "display": "percent",
+          "percent_mode": "ratio"
+        },
+        {
+          "key": "nsatz",
+          "label": "净资产增长率(%)",
+          "display": "percent",
+          "percent_mode": "ratio"
+        },
+        {
+          "key": "yffy",
+          "label": "研发费用"
+        },
+        {
+          "key": "jlrczsr",
+          "label": "营业净利率",
+          "display": "percent",
+          "percent_mode": "direct"
+        }
+      ]
+    },
+    {
+      "key": "ylzlzb",
+      "label": "盈利质量指标",
+      "order": 5,
+      "fields": [
+        {
+          "key": "jcsxjecys",
+          "label": "经营现金流/营业收入",
+          "display": "percent",
+          "percent_mode": "ratio"
+        },
+        {
+          "key": "xtlxjcys",
+          "label": "销售现金流/营业收入",
+          "display": "percent",
+          "percent_mode": "ratio"
+        },
+        {
+          "key": "avglrzz",
+          "label": "三年利润平均增长率",
+          "display": "percent",
+          "percent_mode": "ratio"
+        },
+        {
+          "key": "avgzbzz",
+          "label": "三年资本平均增长率",
+          "display": "percent",
+          "percent_mode": "ratio"
+        }
+      ]
+    },
+    {
+      "key": "ylnlzb",
+      "label": "盈利能力指标",
+      "order": 6,
+      "fields": [
+        {
+          "key": "zzcjll",
+          "label": "总资产净利率",
+          "display": "percent",
+          "percent_mode": "direct"
+        },
+        {
+          "key": "roetb",
+          "label": "净资产收益率 ROE(摊薄)",
+          "display": "percent",
+          "percent_mode": "direct"
+        },
+        {
+          "key": "roejq",
+          "label": "净资产收益率 ROE(加权)",
+          "display": "percent",
+          "percent_mode": "direct"
+        },
+        {
+          "key": "xsmll",
+          "label": "销售毛利率",
+          "display": "percent",
+          "percent_mode": "direct"
+        },
+        {
+          "key": "xsjll",
+          "label": "销售净利率",
+          "display": "percent",
+          "percent_mode": "direct"
+        },
+        {
+          "key": "yltz",
+          "label": "营业利润率(%)",
+          "display": "percent",
+          "percent_mode": "direct"
+        },
+        {
+          "key": "jlrtbzcl",
+          "label": "净利润率(%)",
+          "display": "percent",
+          "percent_mode": "direct"
+        },
+        {
+          "key": "roa",
+          "label": "总资产报酬率(%)",
+          "display": "percent",
+          "percent_mode": "direct"
+        }
+      ]
+    }
+  ]
+}

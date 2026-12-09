@@ -1,0 +1,52 @@
+✔ recovery revision parse: preserves the goal, diagnoses candidates and commits consistently (170.309417ms)
+✔ recovery revision admission: preserves the goal, diagnoses candidates and commits consistently (81.868416ms)
+✔ recovery revision assessment: preserves the goal, diagnoses candidates and commits consistently (78.575667ms)
+✔ recovery revision assessment-format: preserves the goal, diagnoses candidates and commits consistently (71.315875ms)
+✔ recovery revision exhaustion: preserves the goal, diagnoses candidates and commits consistently (57.381375ms)
+✔ recovery revision commit: preserves the goal, diagnoses candidates and commits consistently (49.85425ms)
+✔ recovery revision stale: preserves the goal, diagnoses candidates and commits consistently (40.362791ms)
+✔ recovery revision cancel: preserves the goal, diagnoses candidates and commits consistently (35.086875ms)
+✔ candidate reservations are serialized and survive reopening the database (19.726875ms)
+✔ recovery feedback names criterion ownership and the canonical target allocation (0.681125ms)
+✔ a second failed repair corrects illegal parent and rewritten Step drafts before completing from the original Result (148.082375ms)
+✔ interrupted recovery exposes authorized unselected Skills and resumes after reopening; pending=false (94.186375ms)
+✔ interrupted recovery exposes authorized unselected Skills and resumes after reopening; pending=true (83.880958ms)
+✔ duplicate ids report all exact paths without mutating distinct work (12.973416ms)
+✔ duplicate Step ids corrected: bounded automatic correction preserves the original Result (208.689334ms)
+✔ duplicate Step ids exhausted: bounded automatic correction preserves the original Result (67.424208ms)
+✔ only structural rejections omit historical payloads; assessment keeps its evidence context (12.912417ms)
+✔ identity edits preserve distinct work and reject business-field edits; tamper=false (2.306125ms)
+✔ identity edits preserve distinct work and reject business-field edits; tamper=true (0.881583ms)
+✖ same-Run recovery preserves an evidence conflict until a repaired observation resolves it (124.577ms)
+✖ api role lookup delivers the user goal after exact Result consumption and assessment (105.910208ms)
+✖ local_script role lookup delivers the user goal after exact Result consumption and assessment (217.192459ms)
+✖ api inventory comparison delivers the user goal after exact Result consumption and assessment (54.82575ms)
+✖ local_script inventory comparison delivers the user goal after exact Result consumption and assessment (170.904291ms)
+✔ partial source observations keep complementary acquisition available until the user facts are answered (53.155792ms)
+✖ fact acquisition synthesizes its owned facts before a delivery Step consumes the assessed Result (75.072291ms)
+✔ source receipts and non-empty fabricated claims cannot bypass semantic assessment or restart repair indefinitely (74.260041ms)
+✖ unverified source-boundary prose enters canonical recovery instead of Result publication (repair=true) (39.799625ms)
+✖ unverified source-boundary prose enters canonical recovery instead of Result publication (repair=false) (34.875083ms)
+✖ automatic repair reuses committed Results and keeps one bounded GoalGap (approve=true) (32.47375ms)
+✖ automatic repair reuses committed Results and keeps one bounded GoalGap (approve=false) (31.153791ms)
+✔ restored retrieval attempts consume the same budgets when content is scoped=false (5.970625ms)
+✔ restored retrieval attempts consume the same budgets when content is scoped=true (1.71725ms)
+ℹ tests 33
+ℹ suites 0
+ℹ pass 23
+ℹ fail 10
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1828.746917
+✖ failing tests:
+✖ same-Run recovery preserves an evidence conflict until a repaired observation resolves it (124.577ms)
+✖ api role lookup delivers the user goal after exact Result consumption and assessment (105.910208ms)
+✖ local_script role lookup delivers the user goal after exact Result consumption and assessment (217.192459ms)
+✖ api inventory comparison delivers the user goal after exact Result consumption and assessment (54.82575ms)
+✖ local_script inventory comparison delivers the user goal after exact Result consumption and assessment (170.904291ms)
+✖ fact acquisition synthesizes its owned facts before a delivery Step consumes the assessed Result (75.072291ms)
+✖ unverified source-boundary prose enters canonical recovery instead of Result publication (repair=true) (39.799625ms)
+✖ unverified source-boundary prose enters canonical recovery instead of Result publication (repair=false) (34.875083ms)
+✖ automatic repair reuses committed Results and keeps one bounded GoalGap (approve=true) (32.47375ms)
+✖ automatic repair reuses committed Results and keeps one bounded GoalGap (approve=false) (31.153791ms)

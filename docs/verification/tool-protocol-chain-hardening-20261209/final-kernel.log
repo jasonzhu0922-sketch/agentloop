@@ -1,0 +1,884 @@
+✔ authoring a helper does not declare a computation or discharge missing source facts (34.714917ms)
+✔ execution failure guard stops repeated command failures before a third side effect (125.776875ms)
+✖ strategy-change advice lets a repaired operation complete after four same-family failures (137.084583ms)
+✔ cancelling during failure repair stops model and Tool dispatch without a failure report (1.884584ms)
+✔ a successful unrelated command does not reset the Gap failure budget (9.402958ms)
+✔ source-only step still needs source evidence after writing a helper (26.87375ms)
+✔ repeated helper rewrites do not invent a computation execution obligation (0.249875ms)
+✔ a failed computation is executed after its repair instead of converging on the write receipt (78.27075ms)
+✔ chunked repair authoring retains the pending computation without spending the rewrite budget (202.472083ms)
+✔ repeated computation rewrites stop without consuming the entire execution budget (72.882875ms)
+✔ plural delivery claim requires every bound instance to have matching acceptance (0.498375ms)
+✔ parallel tools settle into model source order while completion events stay truthful (36.379375ms)
+✖ ModelPlanner emits a strict Responses schema with every leaf property required (40.447875ms)
+✔ execution turns use the model-declared output budget (111.548541ms)
+✔ single leaf execution carries loop step handoff across model steps (23.440333ms)
+✔ model-authored task intent remains authoritative over lexical task classification (2.467375ms)
+✔ a resolved conversational document remains conversational despite report wording (2.398542ms)
+✔ evidence demand does not imply web research when the source channel is domain-bound (1.2945ms)
+✔ standard context enrichment activates tabular guidance from committed visible-file facts before the next model request (5.433625ms)
+✔ initial Runtime prompt augmentations reach the first model request (4.926167ms)
+✔ custom step execution strategy keeps deprioritized Run-authorized tools callable (6.029333ms)
+✔ batch source reads are observed as one tool action with many source receipts (7.991375ms)
+✔ tool calls from a length-truncated model response are never dispatched (3.664ms)
+✔ the runtime, not model prose, enforces the step budget (5.955625ms)
+✔ the final budgeted turn retains tools and submits existing evidence for assessment (102.008209ms)
+✔ receipt readiness leaves complementary acquisition to the Agent before candidate submission (37.720708ms)
+✔ completion preparation retains the Run catalog and assesses after the exact observation (17.557458ms)
+✔ completion preparation executes an exposed Run-authorized call without reopening (46.925333ms)
+✔ completion-preparation metadata cannot authorize an effectful or result-publishing Tool (0.116209ms)
+✔ Assessment rejection retains the full Run-authorized catalog for repair (52.612458ms)
+✔ the final budgeted turn can execute missing required evidence before convergence (39.707375ms)
+✔ accepted artifact receipts allow a final semantic completion candidate (12.589541ms)
+✔ repeating the same accepted artifact check after candidate rejection stops with a bounded reason (39.541917ms)
+✔ automatic artifact acceptance derives a Word profile from the final path instead of forwarding document semantics (4.242375ms)
+✔ post-commit explicit delivery selection registers the receipt before candidate acceptance (30.180416ms)
+✔ automatic artifact acceptance skips command stdout when the admitted target is PDF (6.987708ms)
+✔ automatic artifact acceptance visits every distinct path required by a target family (37.211416ms)
+✔ delivery candidates publish only the latest receipt matching the admitted artifact target (0.206208ms)
+✔ Runtime returns control for a concrete acceptance diagnostic so the model can repair (16.258917ms)
+✔ source-only evidence receipts do not replace a produce step delivery candidate (18.81475ms)
+✔ a caveat completion requirement does not fabricate limitations or evidence (3.38725ms)
+✔ conversation delivery does not turn a helper script into an artifact-acceptance loop (15.933916ms)
+✖ structured tool candidates go directly to assessment without a final model rewrite (1.874ms)
+✔ source-backed conversation delivery synthesizes a structured source candidate (2.59725ms)
+✔ rejected source rendering returns to model synthesis after a source read (recovered=false) (13.120459ms)
+✔ rejected source rendering returns to model synthesis after a source read (recovered=true) (9.007958ms)
+✔ structured source candidates wait for required artifact acceptance evidence (15.852917ms)
+✔ a declared Skill workflow fact must precede the accepted artifact that consumes it (41.695625ms)
+✔ structured stdout candidates from command-style tools go directly to assessment (0.882792ms)
+✔ conflicting structured tool observations require one synthesis turn instead of last-result delivery (3.566083ms)
+✔ declared appendable structured candidate partitions merge without a synthesis turn (0.941958ms)
+✖ oversized structured stdout candidates from command projections go directly to assessment (10.0865ms)
+✔ an empty completion candidate is repaired within the same budgeted step (8.045042ms)
+✔ two empty completion candidates compact context before one bounded delivery retry (20.158916ms)
+✔ empty completion fails explicitly when only protected user input remains (5.069166ms)
+✔ an empty candidate during artifact execution keeps the delivery tools available (21.869708ms)
+✔ a length-truncated completion candidate receives bounded repair grace (15.614542ms)
+✔ a length-truncated execution turn with tools receives a forward-action repair directive (15.678792ms)
+✔ a truncated unexecuted Tool call receives the same bounded-action repair instead of generic failure feedback (8.941709ms)
+✔ repeated output-truncated Tool calls stop instead of consuming the whole Run budget (6.542333ms)
+✔ modify-artifact writes overwrite a same-Run read target without another model turn (9.065458ms)
+✔ computer_search_text prepare rejection preserves structured argument diagnostics in tool.rejected (6.188709ms)
+✖ prepare-stage argument rejection receives a schema repair directive (1.809291ms)
+✖ missing command is rejected before execution and the corrected structured call runs once (1.576875ms)
+✔ repeated prepare-stage argument rejection produces a recoverable Step boundary (16.834708ms)
+✔ a structured no-effect Skill handler rejection stops identical retries after one correction turn (6.1045ms)
+✔ a rejected assessed candidate grants bounded tool repair grace (14.548208ms)
+✖ paraphrasing an evidence-dependent gap reaches Recovery without another assessment (3.354334ms)
+✔ rejected completion candidates are not projected as prior assistant answers during repair (2.115ms)
+✔ rejected prose candidate cannot complete through deferredValidation (2.195625ms)
+✔ rejected tool candidate cannot complete through deferredValidation (2.157667ms)
+✔ rejected prose candidate cannot complete through evidenceBoundary (2.021667ms)
+✔ rejected tool candidate cannot complete through evidenceBoundary (1.701959ms)
+✔ rejected prose candidate cannot complete through allowRepairLimitCompletion (1.764916ms)
+✔ rejected tool candidate cannot complete through allowRepairLimitCompletion (1.709084ms)
+✔ candidate repair assessment limit does not turn a rejected completion into a caveated success by default (8.767333ms)
+✔ candidate repair assessment limit can be blocked for unmet prerequisite criteria (5.318167ms)
+✔ a mid-work model is granted convergence grace steps to reach real completion (4.415292ms)
+✔ distinct tool calls keep extending grace while the model makes progress (10.908542ms)
+✔ artifact grace records excessive read-only exploration as advice without vetoing tools (57.25825ms)
+✔ artifact progress policy advises after excessive read-only exploration before grace (21.958916ms)
+✔ artifact progress policy advises verification after artifact evidence without vetoing a read (20.417375ms)
+✔ artifact execution keeps multi-tool provider choice auto while Runtime evidence is missing (10.878125ms)
+✔ artifact progress policy treats generated build scripts as source until a deliverable exists (25.857041ms)
+✔ artifact progress policy treats mismatched typed intermediates as source until the requested artifact kind exists (16.824625ms)
+✔ artifact progress policy treats DOC and DOCX receipts as the same Word deliverable family (0.385292ms)
+✔ artifact progress policy keeps a converted mismatched format out of automatic acceptance (0.150333ms)
+✔ artifact progress policy treats requested source code as the deliverable instead of an intermediate (0.092583ms)
+✔ artifact progress policy never accepts a generator script for a requested audio deliverable (0.068834ms)
+✔ artifact progress policy does not bind a mismatched acceptance receipt to requested code (0.104416ms)
+✔ failed setup does not divert requested code from automatic acceptance (7.932666ms)
+✔ artifact progress policy treats a successful PPTX acceptance receipt as the presentation deliverable (0.261583ms)
+✔ a later hashless artifact write invalidates an earlier acceptance receipt (0.426791ms)
+✔ agent loop rejects an HTML acceptance profile before it can self-validate a presentation target (6.578583ms)
+✔ agent loop permits Markdown verification for its structured target alongside an XLSX target (6.059042ms)
+✔ artifact progress policy allows diagnostic-driven intermediate source repair before rerender (19.238458ms)
+✔ artifact progress policy does not require a semantic source receipt after process artifacts exist (18.943208ms)
+✔ artifact progress policy allows a targeted rebase read after patch precondition failure (21.066208ms)
+✔ artifact diagnostics advise source repair without vetoing a targeted reread (25.014333ms)
+✔ artifact diagnostics retain a read-only grace turn as advice after a concrete diagnostic (8.196167ms)
+✔ tool evidence can queue an early convergence turn before the hard limit (4.963834ms)
+✔ next model turn receives explicit execution feedback for failures and file changes (5.377333ms)
+✔ repeated execution failures surface failure phases and a strategy switch directive (4.591042ms)
+✔ a looping model reaches the real hard limit when it repeats authorized tool calls (21.406917ms)
+✔ a converged turn that emits an unexecuted tool invocation gets one candidate repair before assessment (4.947166ms)
+✔ a converged Kimi-style text tool invocation gets one candidate repair before assessment (4.560959ms)
+✔ a no-tool candidate with embedded provider tool protocol is rejected before assessment (1.1655ms)
+✔ a no-tool candidate with embedded provider tool protocol is rejected before assessment (0.9815ms)
+✔ a no-tool candidate with internal Runtime evidence markup is repaired before assessment (1.52ms)
+✔ a no-tool candidate that echoes server evidence is rejected before assessment (2.174458ms)
+✔ a no-tool candidate with provider reasoning or presentation markup is rejected before assessment (7.610625ms)
+✔ current-turn state echo is rewritten before an automatic approver can commit it (5.676542ms)
+✔ an invalid final convergence candidate receives bounded repair grace before the Run limit (7.369417ms)
+✔ convergence keeps tools available until every receipt-backed evidence obligation is satisfied (6.744875ms)
+✔ repeated internal evidence markup stops at the candidate repair boundary instead of consuming the Run (8.760042ms)
+✔ a reused rejected assessment stops instead of resubmitting the same candidate (2.776875ms)
+✔ per-tool search quota rejects excess searches and converges from the bounded evidence (3.351625ms)
+✔ streaming turns emit live deltas before the durable assistant checkpoint (4.138459ms)
+✔ streamed current-turn state is withheld and the Run fails safely (6.96775ms)
+✔ server-owned prompt provenance permits one rewrite without the protected body and then fails safely (4.045375ms)
+✔ ordinary conclusions derived from server-owned evidence remain deliverable (0.8925ms)
+✔ assistant checkpoints persist provider reasoning continuation (1.566708ms)
+✔ tool_call_ready dispatches the tool before the full assistant checkpoint (10.387708ms)
+✔ a ready tool call survives an idle stream timeout under a per-Tool ceiling (2.522167ms)
+✔ model request failures are emitted before the run fails (1.023834ms)
+✔ progress policy advises after an intermediate artifact read without vetoing the authorized call (9.749625ms)
+✔ capability grants are immutable at runtime, not only in TypeScript (0.136167ms)
+✔ a bounded probe permits reassessment only when observations change: recovered=false (7.318584ms)
+✖ a bounded probe permits reassessment only when observations change: recovered=true (10.337291ms)
+✔ a changed-condition prerequisite hands off to the existing Recovery boundary immediately (1.060708ms)
+✔ an evidence-independent interpretation can be corrected without another source action (1.600959ms)
+✔ assessment command views retain exact Result routes and effects without re-expanding large streams (160.985333ms)
+✔ assessment intent has one literal owner and an exact existing-format nested reference (0.489292ms)
+✔ different or short intents and other evidence projections retain their established behavior (67.61925ms)
+✔ code assessment shares identical evidence without losing exact content, unknowns or versions (54.655125ms)
+✔ research assessment shares identical evidence without losing exact content, unknowns or versions (0.7985ms)
+✔ analysis assessment shares identical evidence without losing exact content, unknowns or versions (0.615208ms)
+✔ document assessment shares identical evidence without losing exact content, unknowns or versions (1.058208ms)
+✔ noncanonical JSON, duplicate keys and unsafe numeric representations remain exact text (0.419125ms)
+✔ command JSON streams share receipt values and restore every original byte (4.271917ms)
+✔ assessment and execution use the same exact current evidence encoding (0.293ms)
+✔ distinct evidence and different versions are never replaced by hash, recency or keyword (0.157875ms)
+✔ existing result encoding metadata is preserved rather than overwritten (0.049625ms)
+✔ assessment diagnostics measure structured state and evidence without recording bodies (102.634458ms)
+✔ evidence chronology keeps all referenced events and exact errors instead of a last-N cut (2335.118958ms)
+✔ context policy preserves explicit budget strategies and defaults existing callers to legacy (20.259084ms)
+✔ RunService persists complete compaction attempts before validation and exposes only diagnostic references (422.33475ms)
+✔ headroom compacts before capacity and consumes parallel results with identities and complete values (274.52525ms)
+✔ a protected necessary result with no feasible tail fails once before calling summarizer (28.373042ms)
+✔ large fixed Runtime authority cannot be solved by message compression (1.79075ms)
+✔ schemas, Skill-sized dynamic authority and changed model limits recalculate admission (2.946ms)
+✔ parallel read admission shares capacity and preserves source pagination and raw bytes (197.320125ms)
+✔ capacity retirement releases consumed Runtime bodies without changing semantic membership or retiring a first read (16.342584ms)
+✔ unknown large output uses a bounded projection with exact durable Result identity (12.259583ms)
+✔ read capacity accounts for the final observation identity and Result envelope (13.004833ms)
+✔ current decision evidence remains exact after a complementary metadata read even when declared carry (153.181708ms)
+✔ a deterministic minimum read capacity failure stops before another model turn (193.642334ms)
+✔ classifies execution failures without treating prepare rejection or cancellation as execution failure (11.7185ms)
+✔ a structured read_result correction gets a bounded repair opportunity and participates in failure accounting (0.495042ms)
+✔ quarantines the same operation after two actual failures and blocks the third before execution (0.157875ms)
+✔ counts different commands in the same failure family and opens the Gap at the configured limit (0.213125ms)
+✔ an open circuit allows a bounded HALF_OPEN probe and material progress closes it (34.004917ms)
+✔ an open circuit does not require a semantic strategy change before a different operation (52.563875ms)
+✔ a repeated failure family no longer blocks the most recent operation as a strategy gate (0.552333ms)
+✔ an exact quarantined operation is still blocked while the circuit is open (0.355542ms)
+✔ material progress lifts quarantine so a fixed command can be retried (0.42725ms)
+✔ material progress resets the Gap failure budget instead of carrying it into later repairs (2.063791ms)
+✔ a new Step in the same Gap keeps the failure budget and operation identity (1.0875ms)
+✔ restored evidence replays failures and progress without double counting blocked calls (4.253708ms)
+✔ fingerprints exclude ToolCall ID but preserve command identity (0.162875ms)
+✔ restored evidence keeps the same Gap budget across a Plan revision (8.0385ms)
+✔ durable execution events rebuild the same Gap budget for a repair Step (0.448833ms)
+✔ an unrelated successful command is not material progress (0.317167ms)
+✔ file product changes preserve progress while an undeclared evidence receipt alone cannot prove it (56.426167ms)
+✔ failed or blocked results never count as progress (0.057ms)
+✔ OpenAICompatibleModel: stable native tool history precedes one current high-priority tail in actual SDK wire (235.309916ms)
+✔ ResponsesModel: stable native tool history precedes one current high-priority tail in actual SDK wire (224.103458ms)
+✔ projection changes and user correction immediately rebuild affected history instead of keeping stale evidence for a hit (7.374375ms)
+✔ old snapshots keep complete legacy encoding; corrupt sections are never used as a history layout (0.184417ms)
+✔ OpenAICompatibleModel: no-tools convergence preserves evidence and keeps Runtime tail privileged (0.830583ms)
+✔ ResponsesModel: no-tools convergence preserves evidence and keeps Runtime tail privileged (0.73525ms)
+✔ Responses encrypted continuation stays before the actual latest user and never displaces current Runtime tail (3.068834ms)
+✔ an SDK option that removes high-priority input is rejected before HTTP dispatch, without retries (1.510083ms)
+✔ OpenAICompatibleModel: assembler estimates and sends the same layout including the tail (6.039166ms)
+✔ ResponsesModel: assembler estimates and sends the same layout including the tail (2.296458ms)
+✔ registry admits explicit history layout, preserves inheritance and rejects placement conflicts (83.618083ms)
+✔ history layout preserves existing semantic projection and release decisions instead of pinning stale native exchanges (98.676708ms)
+✔ Skill update and revocation rebuild the fixed prefix immediately while current authority stays at the tail (1.008083ms)
+✔ ordinary compaction still rebuilds a bounded historical prefix and keeps the accepted summary in current state (7.394375ms)
+✔ system-only Responses history layout counts encrypted input and keeps its tail last (2.070875ms)
+✔ MCP tabular receipts promote declared schema and count evidence (102.488791ms)
+✔ MCP tabular receipts do not fabricate semantic evidence without a capability declaration (0.359542ms)
+✔ direct Local Agent-style MCP credentials use the shared HTTP loader (196.79325ms)
+✔ MCP startup handshake and discovery honor the configured request timeout (23.600666ms)
+✔ MCP effect metadata requires trusted read-only annotations independently of replay safety (0.516667ms)
+✔ MCP connection probes use production HTTP JSON/SSE, verify protocol and discovery, and never call business tools (3.039833ms)
+✔ supported HTTP versions negotiate once and remain authoritative on every JSON/SSE probe and loaded Tool request (2.928417ms)
+✔ MCP operation errors are failures without treating business isError values as protocol errors (1.295292ms)
+✔ MCP projection retains complete structured payload and additional content without duplicate encodings (9.443875ms)
+✔ real MCP loader errors enter the existing failure circuit before a third identical execution (214.411416ms)
+✔ model request composition measures neutral context categories without copying their contents (17.954792ms)
+✔ stream projection withholds an exact echo using Runtime prompt-section provenance (11.45675ms)
+✔ safe rewrite context removes a complete nested protected payload and refreshes its section digest (0.321291ms)
+✔ OpenAICompatibleModel forwards external tool schemas without rewriting references, unions or literal values (85.122417ms)
+✔ ResponsesModel forwards external tool schemas without rewriting references, unions or literal values (16.734375ms)
+✔ OpenAICompatibleModel preserves provider request identity in json lifecycle telemetry (124.040667ms)
+✔ OpenAICompatibleModel preserves provider request identity in stream lifecycle telemetry (53.459584ms)
+✔ OpenAICompatibleModel preserves provider request identity in http-error lifecycle telemetry (9.406125ms)
+✔ OpenAICompatibleModel preserves provider request identity in invalid-json lifecycle telemetry (0.959333ms)
+✔ OpenAICompatibleModel preserves provider request identity in stream-error lifecycle telemetry (1.657875ms)
+✔ OpenAICompatibleModel preserves provider request identity in no-request-id lifecycle telemetry (1.605917ms)
+✔ OpenAICompatibleModel preserves provider request identity in gateway-only-json lifecycle telemetry (2.353ms)
+✔ OpenAICompatibleModel preserves provider request identity in gateway-only-stream lifecycle telemetry (5.552166ms)
+✔ ResponsesModel preserves provider request identity in json lifecycle telemetry (1.619125ms)
+✔ ResponsesModel preserves provider request identity in stream lifecycle telemetry (35.095083ms)
+✔ ResponsesModel preserves provider request identity in http-error lifecycle telemetry (0.773541ms)
+✔ ResponsesModel preserves provider request identity in invalid-json lifecycle telemetry (0.759ms)
+✔ ResponsesModel preserves provider request identity in stream-error lifecycle telemetry (1.510667ms)
+✔ ResponsesModel preserves provider request identity in no-request-id lifecycle telemetry (0.893416ms)
+✔ ResponsesModel preserves provider request identity in gateway-only-json lifecycle telemetry (0.8035ms)
+✔ ResponsesModel preserves provider request identity in gateway-only-stream lifecycle telemetry (1.796ms)
+✔ OpenAI-compatible adapter maps server-configured requests and tool calls (0.925833ms)
+✔ OpenAI-compatible adapter preserves provider cache token details separately from totals (0.412542ms)
+✔ OpenAI-compatible streaming persists an anomalous finish-only SSE capture and receipt (70.406708ms)
+✔ OpenAI-compatible streaming parses and captures an unterminated final SSE event (0.802625ms)
+✔ planning streaming can keep provider reasoning internal (0.981667ms)
+✔ hidden reasoning visibility suppresses reasoning from every streamed phase (16.102958ms)
+✔ OpenAI-compatible adapter enables configured thinking only for formal Planner requests (0.868833ms)
+✔ OpenAI-compatible adapter sends configured DeepSeek thinking effort (0.510833ms)
+✔ OpenAI-compatible adapter sends none reasoning effort for Chat Completions tool calls (0.369ms)
+✔ OpenAI-compatible adapter sends server-configured chat template kwargs (0.299042ms)
+✔ OpenAI-compatible adapter rejects provider output that exceeds the requested token budget (0.614834ms)
+✔ OpenAI-compatible streaming adapter stops cumulative deltas at the provider output boundary (29.954542ms)
+✔ Responses streaming adapter rejects a giant SSE event before JSON parsing (2.525792ms)
+✔ OpenAI-compatible adapter normalizes double-encoded object tool arguments (0.611209ms)
+✔ OpenAI-compatible adapter exposes non-object tool arguments for runtime contract repair (0.4265ms)
+✔ OpenAI-compatible adapter renders prior tool execution as non-replayable server evidence when no tools are available (1.367584ms)
+✔ OpenAI-compatible adapter does not replay native tool or reasoning protocol when tools are unavailable (5.725917ms)
+✔ OpenAI-compatible adapter can use a server-labelled user envelope only when a Provider requires it (0.552875ms)
+✔ OpenAI-compatible adapter prevents Runtime Context content from closing its server envelope (0.412041ms)
+✔ OpenAI-compatible adapter can lower constrained tool choice for reasoning-mode Providers (0.584875ms)
+✔ OpenAI-compatible adapter retries when required tool choice returns no tool calls (25.477666ms)
+✔ OpenAI-compatible adapter rejects a Responses payload instead of treating it as no message (0.448792ms)
+✔ OpenAI-compatible streaming adapter rejects Responses chunks at the protocol boundary (0.719541ms)
+✔ OpenAI-compatible adapter exposes status, request id, and a provider body preview (0.381083ms)
+✔ OpenAI-compatible adapter retries response-body transport failures within one model call (2.316792ms)
+✔ OpenAI-compatible adapter classifies exhausted response-body failures as MODEL_ERROR (42.909ms)
+✔ OpenAI-compatible adapter retries HTTP 400 within its attempt budget and reports each retry (10.677792ms)
+✔ OpenAI-compatible adapter streams deltas and aggregates the same ModelResponse (4.059125ms)
+✔ OpenAI-compatible streaming adapter reports event-consumption failures separately from stream reads (1.055709ms)
+✔ OpenAI-compatible streaming adapter retries an unreadable stream before any emitted delta (3.576167ms)
+✔ OpenAI-compatible streaming adapter preserves a prior non-empty tool name when later deltas send an empty name (1.309417ms)
+✔ OpenAI-compatible streaming adapter preserves a prior non-empty tool name when later deltas send null (0.878125ms)
+✔ OpenAI-compatible streaming adapter normalizes double-encoded object tool arguments (0.816ms)
+✔ OpenAI-compatible streaming adapter preserves non-string JSON tool arguments (0.80575ms)
+✔ OpenAI-compatible streaming adapter exposes malformed tool arguments for runtime contract repair (0.713208ms)
+✔ OpenAI-compatible streaming adapter retries request timeout before first chunk (19.291084ms)
+✔ Responses adapter maps input items and emits per-item tool_call_ready before completion (2.963333ms)
+✔ Responses streaming adapter preserves function calls when final response omits output (5.107458ms)
+✔ Responses streaming adapter normalizes nested-encoded object tool arguments (0.836333ms)
+✖ Responses streaming timeout extends while chunks keep arriving (192.839667ms)
+✔ Responses streaming adapter retries request timeout before first event (24.042875ms)
+✔ Responses adapter preserves provider HTTP error details for semantic complete requests (0.698917ms)
+✔ Responses adapter includes bounded provider error evidence on HTTP retries (2.344583ms)
+✔ Responses adapter rejects a Chat Completions payload instead of treating it as an empty stop (0.401959ms)
+✔ Responses streaming adapter rejects Chat Completions chunks at the protocol boundary (2.415875ms)
+✔ Responses adapter preserves final message text when completed response omits top-level output_text (1.671709ms)
+✔ Responses adapter treats observed lifecycle envelopes as normal stream events (1.967208ms)
+✔ Responses adapter fails closed when a stream ends without response.completed (1.40625ms)
+✔ Responses adapter preserves a bounded top-level error event and its private raw capture (1.322542ms)
+✔ Responses adapter keeps the provider error when private raw capture fails (1.659042ms)
+✔ Responses adapter preserves failed and incomplete terminal semantics (3.452ms)
+✔ Responses adapter requests and streams the provider reasoning summary (23.683917ms)
+✔ Responses adapter can disable reasoning without requesting a summary (4.968834ms)
+✔ Responses encrypted reasoning continuation stays private and scoped to one Run (17.943334ms)
+✔ Responses adapter keeps provider input non-empty for system-only runtime phases (5.01025ms)
+✔ Responses adapter can lower named tool choice to required for single-tool structured phases (4.304458ms)
+✔ Responses adapter returns a valid non-tool response for Planner contract validation (1.239583ms)
+✔ Responses adapter renders prior tool execution as neutral evidence when tools are unavailable (0.460334ms)
+✔ Responses adapter does not forward Chat Completions reasoning_content fields (0.6015ms)
+✔ every provider wire request ends with the tool-call-only instruction (415.795958ms)
+✔ OpenAICompatibleModel: actual SDK wire reuses exact Skill prefix and applies current identities, state, updates and revocation (30.334833ms)
+✔ ResponsesModel: actual SDK wire reuses exact Skill prefix and applies current identities, state, updates and revocation (8.4025ms)
+✔ legacy content remains byte-identical and old adapters receive complete Skill and authority (0.385ms)
+✔ history augmentation stays paired to its current legacy digest and preserves assistant statements (1.246125ms)
+✔ OpenAICompatibleModel JSON: raw cache unreported survives SDK normalization (1.759125ms)
+✔ OpenAICompatibleModel JSON: raw cache 0 survives SDK normalization (0.487042ms)
+✔ OpenAICompatibleModel JSON: raw cache 6 survives SDK normalization (1.136667ms)
+✔ OpenAICompatibleModel SSE: raw cache unreported survives SDK normalization (6.334834ms)
+✔ OpenAICompatibleModel SSE: raw cache 0 survives SDK normalization (1.325875ms)
+✔ OpenAICompatibleModel SSE: raw cache 6 survives SDK normalization (0.817ms)
+✔ ResponsesModel JSON: raw cache unreported survives SDK normalization (168.272458ms)
+✔ ResponsesModel JSON: raw cache 0 survives SDK normalization (0.692542ms)
+✔ ResponsesModel JSON: raw cache 6 survives SDK normalization (0.375541ms)
+✔ ResponsesModel SSE: raw cache unreported survives SDK normalization (45.518459ms)
+✔ ResponsesModel SSE: raw cache 0 survives SDK normalization (2.73525ms)
+✔ ResponsesModel SSE: raw cache 6 survives SDK normalization (1.867167ms)
+✔ invalid, duplicate, stale or missing required sections are rejected, including legacy and proxy downgrade paths (0.528875ms)
+✔ registry inherits and overrides layout without leaking it to the provider and rejects inherited placement conflicts (1.912ms)
+✔ wire comparison is bounded, scoped and detects early tool changes independently of stable instructions (3.199042ms)
+✔ durable request events include explicit cache reporting and per HTTP attempt diagnostics (8.832875ms)
+✔ time and bound-Result additions update sections and preserve legacy bytes (9.82775ms)
+✔ real reads preserve omission, negative facts and property continuation in next inputs/recovery: stable-prefix-v1 (702.049833ms)
+✔ real reads preserve omission, negative facts and property continuation in next inputs/recovery: history-prefix-v1 (126.589583ms)
+✔ read state respects explicit completeness, NULL, empty, missing and pagination units (0.410792ms)
+✔ explicit Result handoff preserves negative navigation through second reconstruction without promoting old scope or granting source access (16.394375ms)
+✔ unchanged negative reads enter the real stall review with missing-pointer facts and original task gap (32.207292ms)
+✔ bounded negative frontier keeps a useful continuation without merging changed scopes or treating old absence as current (154.952084ms)
+✔ navigation prompt can be disabled for controlled comparison without changing retained evidence (25.452417ms)
+✔ a replacement leaf receives only selected native exchanges from a mixed prior batch (66.966292ms)
+✔ repair ancestry replays disjoint Step exchanges with the exact committed Result identity (0.623083ms)
+✔ recovery preserves Step-scoped rejection decisions without replaying drafts as answers (0.109958ms)
+✖ recovery reconstructs early-dispatched tool calls whose turn never committed (33.558333ms)
+✔ recovery preserves execution failure budgets and progress markers (0.6835ms)
+✖ recovery preserves returned command operation failure separately from invocation completion (0.506375ms)
+✔ recovery marks orphan early-dispatched tool calls without an outcome as unfinished (0.13625ms)
+✖ recovery keeps the committed assistant path unchanged when the full checkpoint is present (0.364542ms)
+✔ recovery preserves committed provider reasoning continuation (0.272292ms)
+✔ recovery restores hidden provider reasoning from the private checkpoint field (0.201458ms)
+✖ recovery preserves tool failure phase for prepare and execute failures (0.35375ms)
+✖ recovery keeps truncated or malformed tool calls out of the provider transcript (0.270875ms)
+✔ recovery resolves selected HIL options from the persisted waiting-request snapshot (0.294458ms)
+✔ recovery keeps the legacy raw HIL value when historical events lack a request snapshot (0.086208ms)
+✔ recovery restores the durable decision ledger without converting it into a mutable user turn (0.169292ms)
+✔ single oversized item preserves original indices and exposes sized structural choices plus a content window (8.772416ms)
+✔ cumulative array size suggests an executable smaller window at the original nonzero offset (2.720083ms)
+✔ missing, null, false, zero, empty text and array are distinct; JSON string is never implicitly decoded (0.63425ms)
+✔ diagnostic allowlist bounds nested fields and cannot publish credentials or arbitrary tool/file calls (0.182042ms)
+✔ tool failure -> actual next model input -> correction -> exact saved evidence/working set/recovery/wire: stable-prefix-v1 (291.019292ms)
+✔ tool failure -> actual next model input -> correction -> exact saved evidence/working set/recovery/wire: history-prefix-v1 (142.44175ms)
+✔ recoverable reads participate in existing bounded recovery with repeat (16.196042ms)
+✔ recoverable reads participate in existing bounded recovery with mixed (44.422375ms)
+✔ recoverable reads participate in existing bounded recovery with version (14.123125ms)
+✔ recoverable reads participate in existing bounded recovery with resume (10.862791ms)
+✔ legitimate reread adds no progress, different successful window does, and snapshot restoration keeps failure scopes (0.328583ms)
+✔ RunService routes stalled reads into existing review/recovery with exact diagnostics and no false completion (120.10075ms)
+✔ Action failures preserve the explicit pre-effect boundary and otherwise fail closed (16.006417ms)
+✔ a command spawn failure records not_started instead of an unknown unsafe effect (194.491375ms)
+✔ operation-failure receipts distinguish a bounded observed effect from an unbounded command (6.79325ms)
+✔ an expired dispatched Action is fenced and reported as execution authority loss without waiting_recovery (6.274208ms)
+✔ terminal Runs fence new Actions from a stale executor (5.205541ms)
+✔ a resolved tool Action records a returned nonzero exit as operation failure (27.747292ms)
+✔ recovery reconciliation does not mark a freshly created actionless Run as legacy incomplete (9.651416ms)
+✔ old actionless running Runs are reported as interrupted without creating waiting_recovery (5.046334ms)
+✔ reconciliation reports a pre-canonical Run stranded after a succeeded resolver Action (3.899958ms)
+✔ scoped reconciliation cannot interrupt a Run owned by another Runtime Host (2.574875ms)
+✔ legacy waiting_recovery execution loss is migrated to an interruption instead of remaining user-actionable (47.220917ms)
+✔ recovery reconciliation ignores orphaned legacy Actions whose Run no longer exists (6.975834ms)
+✔ bounded command output keeps exact values after the old 800-character preview boundary (6.693ms)
+✔ command Result owns original streams before projection and exact reads survive removal of the audit file (136.662166ms)
+✔ Result bindings and context cards preserve one global Result identity (0.522208ms)
+✔ read_result distinguishes the persisted slice from continuation in the original source (4.640375ms)
+✔ read_result schema and parser reject abbreviated Runtime result ids (0.117709ms)
+✔ read_result diagnoses oversized objects and array elements with type-correct JSON pointers (6.668625ms)
+✔ failed operations commit readable Results without promoting failure or unknown effects to success (5.209833ms)
+✔ successful Tool Actions atomically bind a unified opaque result ref and authorize exact bounded reads (10.603083ms)
+✔ read_result repairs an accidental pointer on a text Result without losing the canonical read (3.621958ms)
+✔ Runtime result parsing rejects payloads whose Runtime-owned integrity metadata was altered (0.100458ms)
+✔ AgentLoop exposes the Runtime-owned ref alongside the current exact result (24.714875ms)
+✔ AgentLoop forwards a parsed Tool execution budget to the Action tracker (8.513708ms)
+✔ RunService gives every successful Tool Action a persisted ref and emits it with the Tool result (60.897917ms)
+✔ authority-loss reconciliation aborts the active Tool executor (27.699667ms)
+✔ checkpoint continuation preserves the parent Run's connector selections (29.376ms)
+✔ RunService records read_result as an audited observation without publishing a derived Runtime Result (59.317458ms)
+✔ recovery reconstructs the model-visible ref from canonical Tool result plus persisted ref metadata (1.138417ms)
+✔ consumed and compacted structured reads keep the canonical Result context even when the summary omits it (14.396958ms)
+✔ an assessed Step result becomes the next Step's formal readable input (49.505458ms)
+✔ original command rows flow through assessed fact Result and ResultBinding into the delivery (128.486375ms)
+✖ Step result publication accepts only Assessment-owned non-blocking caveats (5.295417ms)
+✖ Step result publication is fenced once its Run is terminal (3.881542ms)
+✔ Result history views read exact old exchanges from the existing ledger within the owning Step and hide private reasoning (12.414917ms)
+✔ declarations are opt-in, versioned, JSON exact and bounded without truncating executable identities (3.937583ms)
+✔ operation, content completeness, continuation and business acceptance remain independent (0.142166ms)
+✔ native → existing Result Store → paged reader → recovery preserves receipts (stable-prefix-v1) (145.320083ms)
+✔ native → existing Result Store → paged reader → recovery preserves receipts (history-prefix-v1) (56.036125ms)
+✔ MCP → existing Result Store → paged reader → recovery preserves receipts (stable-prefix-v1) (111.866542ms)
+✔ MCP → existing Result Store → paged reader → recovery preserves receipts (history-prefix-v1) (84.087375ms)
+✔ MCP continuations use exposed local names and cannot escape the server tool namespace (0.241917ms)
+✔ structured MCP projection keeps the normalized receipt inside the same readable JSON object (0.539916ms)
+✔ declared failures enter the existing failure budget without treating receipt repetition as progress (3.52725ms)
+✔ current evidence keeps executable receipt metadata when observation projection selects only values (0.34725ms)
+✔ duplicate batch identities are rejected before any tool effect (9.589083ms)
+✔ streamed ready identity cannot change its arguments before final response (7.332958ms)
+✔ committed Result survives history sink failure without a second model turn or a false tool failure (36.825792ms)
+✔ metadata rejection cannot overwrite a known successful command result (0.32425ms)
+✔ old events have the same conservative state in recovery receipt, evidence and current records (0.412208ms)
+✔ unknown operation stays unknown in the persisted Action outcome and effect knowledge (10.57375ms)
+✔ reconciliation uses identity across out-of-order, missing, duplicate and unknown outcomes (0.576791ms)
+✔ negative facts and conflicts survive the same event interpreter in recovery and current evidence (0.508667ms)
+✔ early orphan and full assistant checkpoints produce the same operation and failure facts (0.536541ms)
+✔ actual history compaction preserves the retained current receipt and exact continuation (18.067708ms)
+✔ continuation suggestions never dispatch another tool or install their own retry/wait policy (15.122167ms)
+ℹ tests 392
+ℹ suites 0
+ℹ pass 376
+ℹ fail 16
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 4364.449333
+
+✖ failing tests:
+
+test at packages/agentloop/tests/agent-loop.test.ts:102:1
+✖ strategy-change advice lets a repaired operation complete after four same-family failures (137.084583ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  false !== true
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/agent-loop.test.ts:134:10)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/agent-loop.test.ts:426:1
+✖ ModelPlanner emits a strict Responses schema with every leaf property required (40.447875ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    [
+      'key',
+      'objective',
+      'targetIds',
+  -   'role',
+  -   'dependsOn',
+  -   'skillBindings',
+  -   'requiredCapabilities',
+  -   'inputs',
+  -   'requiredFacts',
+  -   'resultRequirements',
+  -   'receipts',
+  -   'caveatPolicy'
+    ]
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/agent-loop.test.ts:476:10)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ 'key', 'objective', 'targetIds' ],
+    expected: [ 'key', 'objective', 'targetIds', 'role', 'dependsOn', 'skillBindings', 'requiredCapabilities', 'inputs', 'requiredFacts', 'resultRequirements', 'receipts', 'caveatPolicy' ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/agent-loop.test.ts:2377:1
+✖ structured tool candidates go directly to assessment without a final model rewrite (1.874ms)
+  AssertionError [ERR_ASSERTION]: The input was expected to not match the regular expression /xxxxxxxxxxxxxxxxxxxxxxxx/. Input:
+  
+  '{"schema":"api_catalog_result/v1","deliveryCandidate":{"output":"合同备案记录查询 API has sysId input and verified output fields.\\n\\n## 限制说明\\n\\n- 目录结果需要以精确 API_ID 再确认。"},"assessmentProjection":{"match_count":1,"primary_api_id":"M_DWD_CONTRACT_RECORD_PLATFORM.D_A_BSTACW00_HTBA_001","output_field_counts":{"M_DWD_CONTRACT_RECORD_PLATFORM.D_A_BSTACW00_HTBA_001":32}},"evidenceReceipt":{"schema":"agentloop.toolEvidenceReceipt/v1","sourceType":"api_catalog","receiptId":"api-receipt-with-visible-caveat","facts":[{"kind":"source_summary","primary_api_id":"M_DWD_CONTRACT_RECORD_PLATFORM.D_A_BSTACW00_HTBA_001"}],"caveats":["目录结果需要以精确 API_ID 再确认。"],"evidenceKinds":{"satisfied":["source_summary"],"caveated":["explicit_caveats"],"failed":[]}},"rawRows":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'... 10744 more characters
+  
+      at Object.evaluateCandidate (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/agent-loop.test.ts:2438:14)
+      at evaluateCandidate (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/agent-loop.ts:1000:36)
+      at async evaluateToolBackedCandidate (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/agent-loop.ts:1166:24)
+      at async runAgentLoop (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/agent-loop.ts:3050:26)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/agent-loop.test.ts:2422:18)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '{"schema":"api_catalog_result/v1","deliveryCandidate":{"output":"合同备案记录查询 API has sysId input and verified output fields.\\n\\n## 限制说明\\n\\n- 目录结果需要以精确 API_ID 再确认。"},"assessmentProjection":{"match_count":1,"primary_api_id":"M_DWD_CONTRACT_RECORD_PLATFORM.D_A_BSTACW00_HTBA_001","output_field_counts":{"M_DWD_CONTRACT_RECORD_PLATFORM.D_A_BSTACW00_HTBA_001":32}},"evidenceReceipt":{"schema":"agentloop.toolEvidenceReceipt/v1","sourceType":"api_catalog","receiptId":"api-receipt-with-visible-caveat","facts":[{"kind":"source_summary","primary_api_id":"M_DWD_CONTRACT_RECORD_PLATFORM.D_A_BSTACW00_HTBA_001"}],"caveats":["目录结果需要以精确 API_ID 再确认。"],"evidenceKinds":{"satisfied":["source_summary"],"caveated":["explicit_caveats"],"failed":[]}},"rawRows":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'... 10744 more characters,
+    expected: /xxxxxxxxxxxxxxxxxxxxxxxx/,
+    operator: 'doesNotMatch',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/agent-loop.test.ts:3002:1
+✖ oversized structured stdout candidates from command projections go directly to assessment (10.0865ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /"deliveryCandidate"/. Input:
+  
+  '{"exitCode":0,"signal":null,"stdout":"{\\"schema\\":\\"agentloop.commandOutputProjection/v1\\",\\"stream\\":\\"stdout\\",\\"sourceSchema\\":\\"api_catalog_result/v1\\",\\"deliveryCandidate\\":{\\"output\\":\\"合同备案记录查询 API has sysId input.\\\\n出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 \\",\\"format\\":\\"markdown\\"},\\"assessmentProjection\\":{\\"match_count\\":1,\\"primary_api_id\\":\\"M_DWD_CONTRACT_RECORD_PLATFORM.D_A_BSTACW00_HTBA_001\\"},\\"evidenceReceipt\\":{\\"schema\\":\\"agentloop.toolEvidenceReceipt/v1\\",\\"sourceType\\":\\"api_catalog\\",\\"receiptId\\":\\"api-receipt-large-candidate\\",\\"sourceRefs\\":[{\\"url\\":\\"https://eplat.baocloud.cn/service/D_A_BSTABD00_SHUTU_AGENT\\"}],\\"facts\\":[{\\"kind\\":\\"source_summary\\",\\"primary_api_id\\":\\"M_DWD_CONTRACT_RECORD_PLATFORM.D_A_BSTACW00_HTBA_001\\"}],\\"caveats\\":[\\"Candidate ranking requires exact API_ID confirmation.\\"],\\"evidenceKinds\\":{\\"satisfied\\":[\\"source_summary\\",\\"source_urls\\"],\\"caveated\\":[\\"explicit_caveats\\"],\\"failed\\":[]}},\\"contentLocation\\":{\\"kind\\":\\"content_addressed\\",\\"stream\\":\\"stdout\\",\\"path\\":\\".agentloop/tool-results/aa/example.stdout.txt\\",\\"sha256\\":\\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\",\\"characters\\":30000,\\"bytes\\":30000,\\"previewCharacters\\":2000}}","stderr":""}'
+  
+      at Object.evaluateCandidate (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/agent-loop.test.ts:3071:14)
+      at evaluateCandidate (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/agent-loop.ts:1000:36)
+      at async evaluateToolBackedCandidate (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/agent-loop.ts:1166:24)
+      at async runAgentLoop (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/agent-loop.ts:3050:26)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/agent-loop.test.ts:3054:18)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '{"exitCode":0,"signal":null,"stdout":"{\\"schema\\":\\"agentloop.commandOutputProjection/v1\\",\\"stream\\":\\"stdout\\",\\"sourceSchema\\":\\"api_catalog_result/v1\\",\\"deliveryCandidate\\":{\\"output\\":\\"合同备案记录查询 API has sysId input.\\\\n出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 出参字段 \\",\\"format\\":\\"markdown\\"},\\"assessmentProjection\\":{\\"match_count\\":1,\\"primary_api_id\\":\\"M_DWD_CONTRACT_RECORD_PLATFORM.D_A_BSTACW00_HTBA_001\\"},\\"evidenceReceipt\\":{\\"schema\\":\\"agentloop.toolEvidenceReceipt/v1\\",\\"sourceType\\":\\"api_catalog\\",\\"receiptId\\":\\"api-receipt-large-candidate\\",\\"sourceRefs\\":[{\\"url\\":\\"https://eplat.baocloud.cn/service/D_A_BSTABD00_SHUTU_AGENT\\"}],\\"facts\\":[{\\"kind\\":\\"source_summary\\",\\"primary_api_id\\":\\"M_DWD_CONTRACT_RECORD_PLATFORM.D_A_BSTACW00_HTBA_001\\"}],\\"caveats\\":[\\"Candidate ranking requires exact API_ID confirmation.\\"],\\"evidenceKinds\\":{\\"satisfied\\":[\\"source_summary\\",\\"source_urls\\"],\\"caveated\\":[\\"explicit_caveats\\"],\\"failed\\":[]}},\\"contentLocation\\":{\\"kind\\":\\"content_addressed\\",\\"stream\\":\\"stdout\\",\\"path\\":\\".agentloop/tool-results/aa/example.stdout.txt\\",\\"sha256\\":\\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\",\\"characters\\":30000,\\"bytes\\":30000,\\"previewCharacters\\":2000}}","stderr":""}',
+    expected: /"deliveryCandidate"/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/agent-loop.test.ts:3594:1
+✖ prepare-stage argument rejection receives a schema repair directive (1.809291ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /prefer `mode` and remove the legacy `overwrite` field/. Input:
+  
+  'No additional server runtime state was supplied for this invocation.\n' +
+    '<decision_working_set source="server" encoding="json">\n' +
+    '{"instruction":"Decide from the exact user goal/authority, current state/products and exact currentEvidence; consult history for missing details. Runtime materializes committed Results without a model summary or maintenance turn. arguments identify source selection; result is the observed receipt, never proof of domain truth, completeness, authorization or completion. Different scopes/versions remain distinct. A replacement file does not repair a conclusion from another scope. Check conflicts before combining values.\\nCurrent needs come from currentDecisionView.currentGap and the current stage. actionHistory.beforeExecution is historical interpretation, never the current backlog; its remaining text does not undo afterExecution receipts. Do not infer that a semantic issue is resolved from operation success. Use currentEvidence directly. latestCommittedAction is the Runtime receipt frontier, not a model claim. Model items and assistant statements are authored BEFORE their source action executes: pending/next language there does not undo later committed outcomes. Check the frontier before repeating actions. Repeated identical reads share one copy; obsolete consumed file reads move to history. Historical does not mean resolved. Missing necessary content remains a gap; read it before relying on it.\\nOptional _agentloopContext.updates records CHANGED semantic findings, conflicts, unknowns, decisions or promises alongside a normal action. Runtime strips it before execution. Do not duplicate exact receipts, journal steps, emit updates as prose, or call tools solely to maintain state. Final answers use pending receipts directly.\\nReuse stable item ids for the same subject/scope; preserve necessary exact values, conflicts and uncertainty. Distinct sources stay distinct. evidence accepts visible @e aliases, exact Result IDs or call IDs bound to this request. Use Runtime-prepared bound input Result IDs only when currently authorized; they are inputResults, not local Tool observations. Never invent references or cite an unexecuted call. Runtime checks provenance and presented revisions; all item content remains model interpretation.\\ndisposition=carry declares text contains ALL still-needed content of its cited observations; completed exchanges may then leave input if effect/protocol safety permits. retain keeps the original content. Do not claim carry merely to shorten input. version binds only an observed current file version. Superseded/deleted version-bound items leave the current view without resolving unrelated issues.\\nTo resolve an existing issue/unknown/promise, name its current id in resolves, explain the resolution and cite NEW successful evidence. A same-id finding may resolve its prior unknown incarnation. Tool success alone closes neither unrelated issues nor canonical gaps. Rejected updates preserve prior state/evidence and need no repair-only turn.\\nHistory remains durable. read_result(resultId=history.anchor.resultId,view=\\"step_history\\",pointer=\\"/entries\\",offset/limit) locates exchanges; view=\\"producer_exchange\\",toolCallId retrieves exact arguments/text/receipts. Default view reads the authorized Result. Reuse acquired same-version windows. jsonReadCoverage merges exact consumed item ranges only within the same authorized source version. A final page with hasMore=false can have sourceComplete=false; combine it with earlier retained windows. Reading coverage never approves an answer. Never repeat effects to recover output; unknown effects do not authorize retries.\\nWith each ordinary action emit _agentloopContext.decision: target=stable work subject; progress=supported work with limits; remaining=open needs/unknowns; purpose=how this action advances them; evidence=visible refs ([] if none); disposition=retain or carry. These are model interpretations, not facts, authority or completion. carry declares ALL still-needed content of cited observations is preserved in progress/remaining and current items; otherwise retain. Current sources stay exact; only inactive carried detail can retire. Preserve durable conflicts, unknowns and promises with updates. actionHistory separates beforeExecution interpretation from afterExecution outcome; the outcome is not proof its purpose succeeded. Reconcile it in the next normal decision, without a maintenance call. priorMatchingSuccess locates same-input/same-version success; inspect it and explain any repeat. It grants no reuse/retry permission.","schema":"agentloop.decisionWorkingSet/v1","items":[],"semanticSource":"committed_events","semanticBasisDigest":"3601b8435f012c4d2c351e04","observationBasisDigest":"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945","evidenceInventory":[],"historicalItemCount":0,"absorbedExchangeCount":0,"retainedExchangeCount":0,"rejectionCount":1,"historicalObservationCount":0,"materializedObservationCount":0,"latestCommittedAction":{"checkpointOrdinal":1,"toolCalls":[{"toolCallId":"write-invalid","toolName":"computer_write_file","invocationStatus":"rejected","operationStatus":"unknown","receipt":"committed"}]},"pendingToolCallIds":["write-invalid"],"evidenceReferences":[{"ref":"@e1","toolCallId":"write-invalid"}],"rejectedUpdates":[{"reason":"invalid_action_decision","taskBlocking":false}],"gaps":["Context proposals were not applied. Retained current items and original observations remain available. These metadata diagnostics are not canonical task gaps and require no extra turn or history read merely to clear them. Do not rely on rejected claims."],"actionHistory":[]}\n' +
+    '</decision_working_set>\n' +
+    '<runtime_decision_context_protocol source="server">\n' +
+    '{"argument":"_agentloopContext","instruction":"For every tool exposing this argument, follow this shared schema. Runtime validates decision and evidence semantics before accepting updates; this envelope is stripped before domain parsing/execution. No maintenance call is needed.","schema":{"type":"object","additionalProperties":false,"required":["decision"],"properties":{"decision":{"type":"object","additionalProperties":false,"required":["target","progress","remaining","purpose","evidence","disposition"],"properties":{"target":{"type":"string"},"progress":{"type":"string"},"remaining":{"type":"string"},"purpose":{"type":"string"},"evidence":{"type":"array","items":{"type":"string"}},"disposition":{"type":"string","enum":["carry","retain"]}}},"updates":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["id","category","text","scope","certainty","evidence","disposition"],"properties":{"kind":{"type":"string","enum":["context"]},"id":{"type":"string"},"category":{"type":"string","enum":["observation","inference","unknown","conflict","decision","commitment"]},"text":{"type":"string"},"scope":{"type":"string"},"certainty":{"type":"string","enum":["observed","tentative","unknown"]},"evidence":{"type":"array","items":{"type":"string"}},"disposition":{"type":"string","enum":["carry","retain"]},"resolves":{"type":"array","items":{"type":"string"}},"version":{"type":"object","additionalProperties":false,"required":["path","versionId"],"properties":{"path":{"type":"string"},"versionId":{"type":"string"}}}}}}}}}\n' +
+    '</runtime_decision_context_protocol>\n' +
+    '<loop_step_frame source="server">\n' +
+    `{"schema":"agentloop.loopStepFrame/v2","mode":"current_to_next","modelStep":2,"limits":{"primaryMaxSteps":3,"hardLimit":3,"remainingIncludingCurrent":2},"priorEvidence":{"toolCallCount":1,"successfulToolCallCount":0,"failedToolCallCount":1,"succeededOperationCount":0,"failedOperationCount":0,"unknownOperationCount":1,"recentToolNames":["computer_write_file"]},"nextStage":{"trigger":"after the current model step's tool results or completion candidate are committed","objective":"Consume the current stage's reusable evidence and either complete the current Plan step or request one targeted missing-evidence batch."},"handoffContract":{"reusableOutputPolicy":"Name durable tool evidence, source summaries, artifact refs, caveats, and missing facts so the next loop step does not rediscover them. During execution prefer direct tool calls with complete arguments; expand the final delivery to the user's requested detail. Historical assistant statements are not a style example or confirmed facts.","forbiddenMoves":["do not repeat a successful prior tool call for the same fact set","do not request one obvious missing fact per model step when the same source family can provide the batch now","do not summarize completion before the current Plan step evidence boundary is satisfied"]},"toolCatalog":{"policyId":"agentloop.fullCatalogToolExposurePolicy/v1","mode":"full","availableToolCount":1,"preferredToolCount":1,"deprioritizedToolGroups":[]},"currentStage":{"phase":"execution","objective":"Advance from existing tool evidence toward completion without reacquiring already satisfied facts.","toolUsePolicy":"Inspect reusable prior evidence first; call tools only for missing, stale, unresolved conflicts, or explicitly refreshed facts. A successful scope-matched current-stage result resolves a conflict for this stage; do not call tools solely to reconcile prior evidence.","availableToolCount":1}}\n` +
+    '</loop_step_frame>\n' +
+    '<prompt_projection_policy source="server">\n' +
+    `{"schema":"agentloop.promptProjectionPolicy/v1","policyId":"agentloop.defaultPromptProjectionPolicy/v1","mode":"default","adaptive":true,"instruction":"Use the Runtime's default structured evidence and large-result projection rules."}\n` +
+    '</prompt_projection_policy>\n' +
+    '<runtime_directive>\n' +
+    '<runtime_tool_argument_repair>\n' +
+    'The previous action inputs were rejected.\n' +
+    'Read the structured actionInputDiagnostic and the current action schema. Repair only the reported JSON pointer.\n' +
+    'Preserve all other confirmed inputs, source and directory bindings, context identity, Result references, and authorization scope.\n' +
+    'Retry only when the diagnostic proves the reje'... 550 more characters
+  
+      at Object.complete (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/agent-loop.test.ts:3632:16)
+      at completeWithStreaming (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/model-streaming.ts:186:36)
+      at async completeWithStreamingAndDispatch (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/agent-loop.ts:4026:16)
+      at async runAgentLoop (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/agent-loop.ts:1888:18)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/agent-loop.test.ts:3648:18)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: `No additional server runtime state was supplied for this invocation.\n<decision_working_set source="server" encoding="json">\n{"instruction":"Decide from the exact user goal/authority, current state/products and exact currentEvidence; consult history for missing details. Runtime materializes committed Results without a model summary or maintenance turn. arguments identify source selection; result is the observed receipt, never proof of domain truth, completeness, authorization or completion. Different scopes/versions remain distinct. A replacement file does not repair a conclusion from another scope. Check conflicts before combining values.\\nCurrent needs come from currentDecisionView.currentGap and the current stage. actionHistory.beforeExecution is historical interpretation, never the current backlog; its remaining text does not undo afterExecution receipts. Do not infer that a semantic issue is resolved from operation success. Use currentEvidence directly. latestCommittedAction is the Runtime receipt frontier, not a model claim. Model items and assistant statements are authored BEFORE their source action executes: pending/next language there does not undo later committed outcomes. Check the frontier before repeating actions. Repeated identical reads share one copy; obsolete consumed file reads move to history. Historical does not mean resolved. Missing necessary content remains a gap; read it before relying on it.\\nOptional _agentloopContext.updates records CHANGED semantic findings, conflicts, unknowns, decisions or promises alongside a normal action. Runtime strips it before execution. Do not duplicate exact receipts, journal steps, emit updates as prose, or call tools solely to maintain state. Final answers use pending receipts directly.\\nReuse stable item ids for the same subject/scope; preserve necessary exact values, conflicts and uncertainty. Distinct sources stay distinct. evidence accepts visible @e aliases, exact Result IDs or call IDs bound to this request. Use Runtime-prepared bound input Result IDs only when currently authorized; they are inputResults, not local Tool observations. Never invent references or cite an unexecuted call. Runtime checks provenance and presented revisions; all item content remains model interpretation.\\ndisposition=carry declares text contains ALL still-needed content of its cited observations; completed exchanges may then leave input if effect/protocol safety permits. retain keeps the original content. Do not claim carry merely to shorten input. version binds only an observed current file version. Superseded/deleted version-bound items leave the current view without resolving unrelated issues.\\nTo resolve an existing issue/unknown/promise, name its current id in resolves, explain the resolution and cite NEW successful evidence. A same-id finding may resolve its prior unknown incarnation. Tool success alone closes neither unrelated issues nor canonical gaps. Rejected updates preserve prior state/evidence and need no repair-only turn.\\nHistory remains durable. read_result(resultId=history.anchor.resultId,view=\\"step_history\\",pointer=\\"/entries\\",offset/limit) locates exchanges; view=\\"producer_exchange\\",toolCallId retrieves exact arguments/text/receipts. Default view reads the authorized Result. Reuse acquired same-version windows. jsonReadCoverage merges exact consumed item ranges only within the same authorized source version. A final page with hasMore=false can have sourceComplete=false; combine it with earlier retained windows. Reading coverage never approves an answer. Never repeat effects to recover output; unknown effects do not authorize retries.\\nWith each ordinary action emit _agentloopContext.decision: target=stable work subject; progress=supported work with limits; remaining=open needs/unknowns; purpose=how this action advances them; evidence=visible refs ([] if none); disposition=retain or carry. These are model interpretations, not facts, authority or completion. carry declares ALL still-needed content of cited observations is preserved in progress/remaining and current items; otherwise retain. Current sources stay exact; only inactive carried detail can retire. Preserve durable conflicts, unknowns and promises with updates. actionHistory separates beforeExecution interpretation from afterExecution outcome; the outcome is not proof its purpose succeeded. Reconcile it in the next normal decision, without a maintenance call. priorMatchingSuccess locates same-input/same-version success; inspect it and explain any repeat. It grants no reuse/retry permission.","schema":"agentloop.decisionWorkingSet/v1","items":[],"semanticSource":"committed_events","semanticBasisDigest":"3601b8435f012c4d2c351e04","observationBasisDigest":"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945","evidenceInventory":[],"historicalItemCount":0,"absorbedExchangeCount":0,"retainedExchangeCount":0,"rejectionCount":1,"historicalObservationCount":0,"materializedObservationCount":0,"latestCommittedAction":{"checkpointOrdinal":1,"toolCalls":[{"toolCallId":"write-invalid","toolName":"computer_write_file","invocationStatus":"rejected","operationStatus":"unknown","receipt":"committed"}]},"pendingToolCallIds":["write-invalid"],"evidenceReferences":[{"ref":"@e1","toolCallId":"write-invalid"}],"rejectedUpdates":[{"reason":"invalid_action_decision","taskBlocking":false}],"gaps":["Context proposals were not applied. Retained current items and original observations remain available. These metadata diagnostics are not canonical task gaps and require no extra turn or history read merely to clear them. Do not rely on rejected claims."],"actionHistory":[]}\n</decision_working_set>\n<runtime_decision_context_protocol source="server">\n{"argument":"_agentloopContext","instruction":"For every tool exposing this argument, follow this shared schema. Runtime validates decision and evidence semantics before accepting updates; this envelope is stripped before domain parsing/execution. No maintenance call is needed.","schema":{"type":"object","additionalProperties":false,"required":["decision"],"properties":{"decision":{"type":"object","additionalProperties":false,"required":["target","progress","remaining","purpose","evidence","disposition"],"properties":{"target":{"type":"string"},"progress":{"type":"string"},"remaining":{"type":"string"},"purpose":{"type":"string"},"evidence":{"type":"array","items":{"type":"string"}},"disposition":{"type":"string","enum":["carry","retain"]}}},"updates":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["id","category","text","scope","certainty","evidence","disposition"],"properties":{"kind":{"type":"string","enum":["context"]},"id":{"type":"string"},"category":{"type":"string","enum":["observation","inference","unknown","conflict","decision","commitment"]},"text":{"type":"string"},"scope":{"type":"string"},"certainty":{"type":"string","enum":["observed","tentative","unknown"]},"evidence":{"type":"array","items":{"type":"string"}},"disposition":{"type":"string","enum":["carry","retain"]},"resolves":{"type":"array","items":{"type":"string"}},"version":{"type":"object","additionalProperties":false,"required":["path","versionId"],"properties":{"path":{"type":"string"},"versionId":{"type":"string"}}}}}}}}}\n</runtime_decision_context_protocol>\n<loop_step_frame source="server">\n{"schema":"agentloop.loopStepFrame/v2","mode":"current_to_next","modelStep":2,"limits":{"primaryMaxSteps":3,"hardLimit":3,"remainingIncludingCurrent":2},"priorEvidence":{"toolCallCount":1,"successfulToolCallCount":0,"failedToolCallCount":1,"succeededOperationCount":0,"failedOperationCount":0,"unknownOperationCount":1,"recentToolNames":["computer_write_file"]},"nextStage":{"trigger":"after the current model step's tool results or completion candidate are committed","objective":"Consume the current stage's reusable evidence and either complete the current Plan step or request one targeted missing-evidence batch."},"handoffContract":{"reusableOutputPolicy":"Name durable tool evidence, source summaries, artifact refs, caveats, and missing facts so the next loop step does not rediscover them. During execution prefer direct tool calls with complete arguments; expand the final delivery to the user's requested detail. Historical assistant statements are not a style example or confirmed facts.","forbiddenMoves":["do not repeat a successful prior tool call for the same fact set","do not request one obvious missing fact per model step when the same source family can provide the batch now","do not summarize completion before the current Plan step evidence boundary is satisfied"]},"toolCatalog":{"policyId":"agentloop.fullCatalogToolExposurePolicy/v1","mode":"full","availableToolCount":1,"preferredToolCount":1,"deprioritizedToolGroups":[]},"currentStage":{"phase":"execution","objective":"Advance from existing tool evidence toward completion without reacquiring already satisfied facts.","toolUsePolicy":"Inspect reusable prior evidence first; call tools only for missing, stale, unresolved conflicts, or explicitly refreshed facts. A successful scope-matched current-stage result resolves a conflict for this stage; do not call tools solely to reconcile prior evidence.","availableToolCount":1}}\n</loop_step_frame>\n<prompt_projection_policy source="server">\n{"schema":"agentloop.promptProjectionPolicy/v1","policyId":"agentloop.defaultPromptProjectionPolicy/v1","mode":"default","adaptive":true,"instruction":"Use the Runtime's default structured evidence and large-result projection rules."}\n</prompt_projection_policy>\n<runtime_directive>\n<runtime_tool_argument_repair>\nThe previous action inputs were rejected.\nRead the structured actionInputDiagnostic and the current action schema. Repair only the reported JSON pointer.\nPreserve all other confirmed inputs, source and directory bindings, context identity, Result references, and authorization scope.\nRetry only when the diagnostic proves the reje`... 550 more characters,
+    expected: /prefer `mode` and remove the legacy `overwrite` field/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/agent-loop.test.ts:3664:1
+✖ missing command is rejected before execution and the corrected structured call runs once (1.576875ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /failed validation before any Tool executed/. Input:
+  
+  'No additional server runtime state was supplied for this invocation.\n' +
+    '<decision_working_set source="server" encoding="json">\n' +
+    '{"instruction":"Decide from the exact user goal/authority, current state/products and exact currentEvidence; consult history for missing details. Runtime materializes committed Results without a model summary or maintenance turn. arguments identify source selection; result is the observed receipt, never proof of domain truth, completeness, authorization or completion. Different scopes/versions remain distinct. A replacement file does not repair a conclusion from another scope. Check conflicts before combining values.\\nCurrent needs come from currentDecisionView.currentGap and the current stage. actionHistory.beforeExecution is historical interpretation, never the current backlog; its remaining text does not undo afterExecution receipts. Do not infer that a semantic issue is resolved from operation success. Use currentEvidence directly. latestCommittedAction is the Runtime receipt frontier, not a model claim. Model items and assistant statements are authored BEFORE their source action executes: pending/next language there does not undo later committed outcomes. Check the frontier before repeating actions. Repeated identical reads share one copy; obsolete consumed file reads move to history. Historical does not mean resolved. Missing necessary content remains a gap; read it before relying on it.\\nOptional _agentloopContext.updates records CHANGED semantic findings, conflicts, unknowns, decisions or promises alongside a normal action. Runtime strips it before execution. Do not duplicate exact receipts, journal steps, emit updates as prose, or call tools solely to maintain state. Final answers use pending receipts directly.\\nReuse stable item ids for the same subject/scope; preserve necessary exact values, conflicts and uncertainty. Distinct sources stay distinct. evidence accepts visible @e aliases, exact Result IDs or call IDs bound to this request. Use Runtime-prepared bound input Result IDs only when currently authorized; they are inputResults, not local Tool observations. Never invent references or cite an unexecuted call. Runtime checks provenance and presented revisions; all item content remains model interpretation.\\ndisposition=carry declares text contains ALL still-needed content of its cited observations; completed exchanges may then leave input if effect/protocol safety permits. retain keeps the original content. Do not claim carry merely to shorten input. version binds only an observed current file version. Superseded/deleted version-bound items leave the current view without resolving unrelated issues.\\nTo resolve an existing issue/unknown/promise, name its current id in resolves, explain the resolution and cite NEW successful evidence. A same-id finding may resolve its prior unknown incarnation. Tool success alone closes neither unrelated issues nor canonical gaps. Rejected updates preserve prior state/evidence and need no repair-only turn.\\nHistory remains durable. read_result(resultId=history.anchor.resultId,view=\\"step_history\\",pointer=\\"/entries\\",offset/limit) locates exchanges; view=\\"producer_exchange\\",toolCallId retrieves exact arguments/text/receipts. Default view reads the authorized Result. Reuse acquired same-version windows. jsonReadCoverage merges exact consumed item ranges only within the same authorized source version. A final page with hasMore=false can have sourceComplete=false; combine it with earlier retained windows. Reading coverage never approves an answer. Never repeat effects to recover output; unknown effects do not authorize retries.\\nWith each ordinary action emit _agentloopContext.decision: target=stable work subject; progress=supported work with limits; remaining=open needs/unknowns; purpose=how this action advances them; evidence=visible refs ([] if none); disposition=retain or carry. These are model interpretations, not facts, authority or completion. carry declares ALL still-needed content of cited observations is preserved in progress/remaining and current items; otherwise retain. Current sources stay exact; only inactive carried detail can retire. Preserve durable conflicts, unknowns and promises with updates. actionHistory separates beforeExecution interpretation from afterExecution outcome; the outcome is not proof its purpose succeeded. Reconcile it in the next normal decision, without a maintenance call. priorMatchingSuccess locates same-input/same-version success; inspect it and explain any repeat. It grants no reuse/retry permission.","schema":"agentloop.decisionWorkingSet/v1","items":[],"semanticSource":"committed_events","semanticBasisDigest":"3601b8435f012c4d2c351e04","observationBasisDigest":"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945","evidenceInventory":[],"historicalItemCount":0,"absorbedExchangeCount":0,"retainedExchangeCount":0,"rejectionCount":1,"historicalObservationCount":0,"materializedObservationCount":0,"latestCommittedAction":{"checkpointOrdinal":1,"toolCalls":[{"toolCallId":"command-missing-executable","toolName":"computer_run_command","invocationStatus":"rejected","operationStatus":"unknown","receipt":"committed"}]},"pendingToolCallIds":["command-missing-executable"],"evidenceReferences":[{"ref":"@e1","toolCallId":"command-missing-executable"}],"rejectedUpdates":[{"reason":"invalid_action_decision","taskBlocking":false}],"gaps":["Context proposals were not applied. Retained current items and original observations remain available. These metadata diagnostics are not canonical task gaps and require no extra turn or history read merely to clear them. Do not rely on rejected claims."],"actionHistory":[]}\n' +
+    '</decision_working_set>\n' +
+    '<runtime_decision_context_protocol source="server">\n' +
+    '{"argument":"_agentloopContext","instruction":"For every tool exposing this argument, follow this shared schema. Runtime validates decision and evidence semantics before accepting updates; this envelope is stripped before domain parsing/execution. No maintenance call is needed.","schema":{"type":"object","additionalProperties":false,"required":["decision"],"properties":{"decision":{"type":"object","additionalProperties":false,"required":["target","progress","remaining","purpose","evidence","disposition"],"properties":{"target":{"type":"string"},"progress":{"type":"string"},"remaining":{"type":"string"},"purpose":{"type":"string"},"evidence":{"type":"array","items":{"type":"string"}},"disposition":{"type":"string","enum":["carry","retain"]}}},"updates":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["id","category","text","scope","certainty","evidence","disposition"],"properties":{"kind":{"type":"string","enum":["context"]},"id":{"type":"string"},"category":{"type":"string","enum":["observation","inference","unknown","conflict","decision","commitment"]},"text":{"type":"string"},"scope":{"type":"string"},"certainty":{"type":"string","enum":["observed","tentative","unknown"]},"evidence":{"type":"array","items":{"type":"string"}},"disposition":{"type":"string","enum":["carry","retain"]},"resolves":{"type":"array","items":{"type":"string"}},"version":{"type":"object","additionalProperties":false,"required":["path","versionId"],"properties":{"path":{"type":"string"},"versionId":{"type":"string"}}}}}}}}}\n' +
+    '</runtime_decision_context_protocol>\n' +
+    '<loop_step_frame source="server">\n' +
+    `{"schema":"agentloop.loopStepFrame/v2","mode":"current_to_next","modelStep":2,"limits":{"primaryMaxSteps":5,"hardLimit":5,"remainingIncludingCurrent":4},"priorEvidence":{"toolCallCount":1,"successfulToolCallCount":0,"failedToolCallCount":1,"succeededOperationCount":0,"failedOperationCount":0,"unknownOperationCount":1,"recentToolNames":["computer_run_command"]},"nextStage":{"trigger":"after the current model step's tool results or completion candidate are committed","objective":"Consume the current stage's reusable evidence and either complete the current Plan step or request one targeted missing-evidence batch."},"handoffContract":{"reusableOutputPolicy":"Name durable tool evidence, source summaries, artifact refs, caveats, and missing facts so the next loop step does not rediscover them. During execution prefer direct tool calls with complete arguments; expand the final delivery to the user's requested detail. Historical assistant statements are not a style example or confirmed facts.","forbiddenMoves":["do not repeat a successful prior tool call for the same fact set","do not request one obvious missing fact per model step when the same source family can provide the batch now","do not summarize completion before the current Plan step evidence boundary is satisfied"]},"toolCatalog":{"policyId":"agentloop.fullCatalogToolExposurePolicy/v1","mode":"full","availableToolCount":1,"preferredToolCount":1,"deprioritizedToolGroups":[]},"currentStage":{"phase":"execution","objective":"Advance from existing tool evidence toward completion without reacquiring already satisfied facts.","toolUsePolicy":"Inspect reusable prior evidence first; call tools only for missing, stale, unresolved conflicts, or explicitly refreshed facts. A successful scope-matched current-stage result resolves a conflict for this stage; do not call tools solely to reconcile prior evidence.","availableToolCount":1}}\n` +
+    '</loop_step_frame>\n' +
+    '<prompt_projection_policy source="server">\n' +
+    `{"schema":"agentloop.promptProjectionPolicy/v1","policyId":"agentloop.defaultPromptProjectionPolicy/v1","mode":"default","adaptive":true,"instruction":"Use the Runtime's default structured evidence and large-result projection rules."}\n` +
+    '</prompt_projection_policy>\n' +
+    '<runtime_directive>\n' +
+    '<runtime_tool_argument_repair>\n' +
+    'The previous action inputs were rejected.\n' +
+    'Read the structured actionInputDiagnostic and the current action schema. Repair only the reported JSON pointer.\n' +
+    'Preserve all other confirmed inputs, source and directory bindings, context identity, Result references, and authorization scope.\n' +
+    'Retry'... 558 more characters
+  
+      at Object.complete (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/agent-loop.test.ts:3694:16)
+      at completeWithStreaming (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/model-streaming.ts:186:36)
+      at async completeWithStreamingAndDispatch (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/agent-loop.ts:4026:16)
+      at async runAgentLoop (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/agent-loop.ts:1888:18)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/agent-loop.test.ts:3707:18)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: `No additional server runtime state was supplied for this invocation.\n<decision_working_set source="server" encoding="json">\n{"instruction":"Decide from the exact user goal/authority, current state/products and exact currentEvidence; consult history for missing details. Runtime materializes committed Results without a model summary or maintenance turn. arguments identify source selection; result is the observed receipt, never proof of domain truth, completeness, authorization or completion. Different scopes/versions remain distinct. A replacement file does not repair a conclusion from another scope. Check conflicts before combining values.\\nCurrent needs come from currentDecisionView.currentGap and the current stage. actionHistory.beforeExecution is historical interpretation, never the current backlog; its remaining text does not undo afterExecution receipts. Do not infer that a semantic issue is resolved from operation success. Use currentEvidence directly. latestCommittedAction is the Runtime receipt frontier, not a model claim. Model items and assistant statements are authored BEFORE their source action executes: pending/next language there does not undo later committed outcomes. Check the frontier before repeating actions. Repeated identical reads share one copy; obsolete consumed file reads move to history. Historical does not mean resolved. Missing necessary content remains a gap; read it before relying on it.\\nOptional _agentloopContext.updates records CHANGED semantic findings, conflicts, unknowns, decisions or promises alongside a normal action. Runtime strips it before execution. Do not duplicate exact receipts, journal steps, emit updates as prose, or call tools solely to maintain state. Final answers use pending receipts directly.\\nReuse stable item ids for the same subject/scope; preserve necessary exact values, conflicts and uncertainty. Distinct sources stay distinct. evidence accepts visible @e aliases, exact Result IDs or call IDs bound to this request. Use Runtime-prepared bound input Result IDs only when currently authorized; they are inputResults, not local Tool observations. Never invent references or cite an unexecuted call. Runtime checks provenance and presented revisions; all item content remains model interpretation.\\ndisposition=carry declares text contains ALL still-needed content of its cited observations; completed exchanges may then leave input if effect/protocol safety permits. retain keeps the original content. Do not claim carry merely to shorten input. version binds only an observed current file version. Superseded/deleted version-bound items leave the current view without resolving unrelated issues.\\nTo resolve an existing issue/unknown/promise, name its current id in resolves, explain the resolution and cite NEW successful evidence. A same-id finding may resolve its prior unknown incarnation. Tool success alone closes neither unrelated issues nor canonical gaps. Rejected updates preserve prior state/evidence and need no repair-only turn.\\nHistory remains durable. read_result(resultId=history.anchor.resultId,view=\\"step_history\\",pointer=\\"/entries\\",offset/limit) locates exchanges; view=\\"producer_exchange\\",toolCallId retrieves exact arguments/text/receipts. Default view reads the authorized Result. Reuse acquired same-version windows. jsonReadCoverage merges exact consumed item ranges only within the same authorized source version. A final page with hasMore=false can have sourceComplete=false; combine it with earlier retained windows. Reading coverage never approves an answer. Never repeat effects to recover output; unknown effects do not authorize retries.\\nWith each ordinary action emit _agentloopContext.decision: target=stable work subject; progress=supported work with limits; remaining=open needs/unknowns; purpose=how this action advances them; evidence=visible refs ([] if none); disposition=retain or carry. These are model interpretations, not facts, authority or completion. carry declares ALL still-needed content of cited observations is preserved in progress/remaining and current items; otherwise retain. Current sources stay exact; only inactive carried detail can retire. Preserve durable conflicts, unknowns and promises with updates. actionHistory separates beforeExecution interpretation from afterExecution outcome; the outcome is not proof its purpose succeeded. Reconcile it in the next normal decision, without a maintenance call. priorMatchingSuccess locates same-input/same-version success; inspect it and explain any repeat. It grants no reuse/retry permission.","schema":"agentloop.decisionWorkingSet/v1","items":[],"semanticSource":"committed_events","semanticBasisDigest":"3601b8435f012c4d2c351e04","observationBasisDigest":"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945","evidenceInventory":[],"historicalItemCount":0,"absorbedExchangeCount":0,"retainedExchangeCount":0,"rejectionCount":1,"historicalObservationCount":0,"materializedObservationCount":0,"latestCommittedAction":{"checkpointOrdinal":1,"toolCalls":[{"toolCallId":"command-missing-executable","toolName":"computer_run_command","invocationStatus":"rejected","operationStatus":"unknown","receipt":"committed"}]},"pendingToolCallIds":["command-missing-executable"],"evidenceReferences":[{"ref":"@e1","toolCallId":"command-missing-executable"}],"rejectedUpdates":[{"reason":"invalid_action_decision","taskBlocking":false}],"gaps":["Context proposals were not applied. Retained current items and original observations remain available. These metadata diagnostics are not canonical task gaps and require no extra turn or history read merely to clear them. Do not rely on rejected claims."],"actionHistory":[]}\n</decision_working_set>\n<runtime_decision_context_protocol source="server">\n{"argument":"_agentloopContext","instruction":"For every tool exposing this argument, follow this shared schema. Runtime validates decision and evidence semantics before accepting updates; this envelope is stripped before domain parsing/execution. No maintenance call is needed.","schema":{"type":"object","additionalProperties":false,"required":["decision"],"properties":{"decision":{"type":"object","additionalProperties":false,"required":["target","progress","remaining","purpose","evidence","disposition"],"properties":{"target":{"type":"string"},"progress":{"type":"string"},"remaining":{"type":"string"},"purpose":{"type":"string"},"evidence":{"type":"array","items":{"type":"string"}},"disposition":{"type":"string","enum":["carry","retain"]}}},"updates":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["id","category","text","scope","certainty","evidence","disposition"],"properties":{"kind":{"type":"string","enum":["context"]},"id":{"type":"string"},"category":{"type":"string","enum":["observation","inference","unknown","conflict","decision","commitment"]},"text":{"type":"string"},"scope":{"type":"string"},"certainty":{"type":"string","enum":["observed","tentative","unknown"]},"evidence":{"type":"array","items":{"type":"string"}},"disposition":{"type":"string","enum":["carry","retain"]},"resolves":{"type":"array","items":{"type":"string"}},"version":{"type":"object","additionalProperties":false,"required":["path","versionId"],"properties":{"path":{"type":"string"},"versionId":{"type":"string"}}}}}}}}}\n</runtime_decision_context_protocol>\n<loop_step_frame source="server">\n{"schema":"agentloop.loopStepFrame/v2","mode":"current_to_next","modelStep":2,"limits":{"primaryMaxSteps":5,"hardLimit":5,"remainingIncludingCurrent":4},"priorEvidence":{"toolCallCount":1,"successfulToolCallCount":0,"failedToolCallCount":1,"succeededOperationCount":0,"failedOperationCount":0,"unknownOperationCount":1,"recentToolNames":["computer_run_command"]},"nextStage":{"trigger":"after the current model step's tool results or completion candidate are committed","objective":"Consume the current stage's reusable evidence and either complete the current Plan step or request one targeted missing-evidence batch."},"handoffContract":{"reusableOutputPolicy":"Name durable tool evidence, source summaries, artifact refs, caveats, and missing facts so the next loop step does not rediscover them. During execution prefer direct tool calls with complete arguments; expand the final delivery to the user's requested detail. Historical assistant statements are not a style example or confirmed facts.","forbiddenMoves":["do not repeat a successful prior tool call for the same fact set","do not request one obvious missing fact per model step when the same source family can provide the batch now","do not summarize completion before the current Plan step evidence boundary is satisfied"]},"toolCatalog":{"policyId":"agentloop.fullCatalogToolExposurePolicy/v1","mode":"full","availableToolCount":1,"preferredToolCount":1,"deprioritizedToolGroups":[]},"currentStage":{"phase":"execution","objective":"Advance from existing tool evidence toward completion without reacquiring already satisfied facts.","toolUsePolicy":"Inspect reusable prior evidence first; call tools only for missing, stale, unresolved conflicts, or explicitly refreshed facts. A successful scope-matched current-stage result resolves a conflict for this stage; do not call tools solely to reconcile prior evidence.","availableToolCount":1}}\n</loop_step_frame>\n<prompt_projection_policy source="server">\n{"schema":"agentloop.promptProjectionPolicy/v1","policyId":"agentloop.defaultPromptProjectionPolicy/v1","mode":"default","adaptive":true,"instruction":"Use the Runtime's default structured evidence and large-result projection rules."}\n</prompt_projection_policy>\n<runtime_directive>\n<runtime_tool_argument_repair>\nThe previous action inputs were rejected.\nRead the structured actionInputDiagnostic and the current action schema. Repair only the reported JSON pointer.\nPreserve all other confirmed inputs, source and directory bindings, context identity, Result references, and authorization scope.\nRetry`... 558 more characters,
+    expected: /failed validation before any Tool executed/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/agent-loop.test.ts:3883:1
+✖ paraphrasing an evidence-dependent gap reaches Recovery without another assessment (3.354334ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /^[a-f0-9]{64}$/u. Input:
+  
+  'undefined'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/agent-loop.test.ts:3943:10)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'undefined',
+    expected: /^[a-f0-9]{64}$/u,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/agent-loop.test.ts:8023:3
+✖ a bounded probe permits reassessment only when observations change: recovered=true (10.337291ms)
+  Error [AppError]: Assessment identified a substantive gap, but no Runtime decision-basis transition repaired it.
+      at completionFailure (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/agent-loop.ts:1118:44)
+      at stopRepeatedAssessmentWithoutNewEvidence (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/agent-loop.ts:1143:17)
+      at async runAgentLoop (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/agent-loop.ts:2285:7)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/agent-loop.test.ts:8053:34)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    code: 'STEP_NOT_COMPLETED',
+    status: 422,
+    details: { feedback: 'A source observation is still required.', repairExhausted: true, decisionBasisUnchanged: true, failedBoundary: { stepId: 'read', missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: [], suggestedRepairShape: 'repair_leaf', repairPrerequisite: 'new_observation' } },
+    reportPromise: undefined
+  }
+
+test at packages/agentloop/tests/models.test.ts:2015:1
+✖ Responses streaming timeout extends while chunks keep arriving (192.839667ms)
+  Error [AppError]: Model request timed out
+      at redactModelError (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/models.ts:620:10)
+      at ResponsesModel.invoke (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/models.ts:461:26)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/models.test.ts:2034:20)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    code: 'MODEL_ERROR',
+    status: 502,
+    details: { abortReason: 'stream_wall_timeout', idleTimeoutMs: 40, wallTimeoutMs: 120, streamReceipt: { schema: 'agentloop.modelStreamReceipt/v1', transport: 'sse', httpStatus: 200, contentType: 'text/event-stream', rawBytes: 655, rawSha256: '12bd2539b5232dcd7cc719c42774810b6684dd73a78a1364da3ffc7c34c51050', readChunkCount: 5, sseEventCount: 5, jsonEventCount: 5, nonJsonEventCount: 0, doneEventCount: 0, unrecognizedJsonEventCount: 0, unterminatedFinalEventBytes: 0, finishReasonObserved: true, sinkEmissionObserved: true, observedDeltaFields: [Array], anomalyReasons: [Array] } }
+  }
+
+test at packages/agentloop/tests/recovery-transcript.test.ts:74:1
+✖ recovery reconstructs early-dispatched tool calls whose turn never committed (33.558333ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  ... Skipped lines
+  
+    [
+      {
+        content: 'do the thing',
+        role: 'user'
+      },
+  ...
+        toolCallId: 'call-1',
+  +     toolReceipt: {
+  +       invocation: {
+  +         status: 'completed',
+  +         toolCallId: 'call-1',
+  +         toolName: 'read_file'
+  +       },
+  +       operation: {
+  +         status: 'unknown'
+  +       },
+  +       protocolStatus: 'legacy',
+  +       schema: 'agentloop.toolReceipt/v1'
+  +     }
+      }
+    ]
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/recovery-transcript.test.ts:85:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ { role: 'user', content: 'do the thing' }, { role: 'assistant', content: '', toolCalls: [Array] }, { role: 'tool', toolCallId: 'call-1', name: 'read_file', content: 'hello', toolReceipt: [Object], isError: false } ],
+    expected: [ { role: 'user', content: 'do the thing' }, { role: 'assistant', content: '', toolCalls: [Array] }, { role: 'tool', toolCallId: 'call-1', name: 'read_file', content: 'hello', isError: false } ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/recovery-transcript.test.ts:124:1
+✖ recovery preserves returned command operation failure separately from invocation completion (0.506375ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+      content: '{"exitCode":2,"stdout":"","stderr":"syntax error","fileChanges":[]}',
+      isError: true,
+      name: 'computer_run_command',
+      role: 'tool',
+      toolCallId: 'call-1',
+  +   toolReceipt: {
+  +     invocation: {
+  +       status: 'completed',
+  +       toolCallId: 'call-1',
+  +       toolName: 'computer_run_command'
+  +     },
+  +     operation: {
+  +       exitCode: 2,
+  +       reason: 'nonzero_exit_code',
+  +       status: 'failed'
+  +     },
+  +     protocolStatus: 'legacy',
+  +     schema: 'agentloop.toolReceipt/v1'
+  +   }
+    }
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/recovery-transcript.test.ts:151:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { role: 'tool', toolCallId: 'call-1', name: 'computer_run_command', content: '{"exitCode":2,"stdout":"","stderr":"syntax error","fileChanges":[]}', toolReceipt: { schema: 'agentloop.toolReceipt/v1', invocation: [Object], operation: [Object], protocolStatus: 'legacy' }, isError: true },
+    expected: { role: 'tool', toolCallId: 'call-1', name: 'computer_run_command', content: '{"exitCode":2,"stdout":"","stderr":"syntax error","fileChanges":[]}', isError: true },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/recovery-transcript.test.ts:186:1
+✖ recovery keeps the committed assistant path unchanged when the full checkpoint is present (0.364542ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  ... Skipped lines
+  
+    [
+      {
+        content: 'do the thing',
+        role: 'user'
+      },
+  ...
+        toolCallId: 'call-1',
+  +     toolReceipt: {
+  +       invocation: {
+  +         status: 'completed',
+  +         toolCallId: 'call-1',
+  +         toolName: 'read_file'
+  +       },
+  +       operation: {
+  +         status: 'unknown'
+  +       },
+  +       protocolStatus: 'legacy',
+  +       schema: 'agentloop.toolReceipt/v1'
+  +     }
+      }
+    ]
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/recovery-transcript.test.ts:197:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ { role: 'user', content: 'do the thing' }, { role: 'assistant', content: '', toolCalls: [Array] }, { role: 'tool', toolCallId: 'call-1', name: 'read_file', content: 'hello', toolReceipt: [Object], isError: false } ],
+    expected: [ { role: 'user', content: 'do the thing' }, { role: 'assistant', content: '', toolCalls: [Array] }, { role: 'tool', toolCallId: 'call-1', name: 'read_file', content: 'hello', isError: false } ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/recovery-transcript.test.ts:253:1
+✖ recovery preserves tool failure phase for prepare and execute failures (0.35375ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  ... Skipped lines
+  
+    [
+      {
+        failurePhase: 'prepare',
+        invocationStatus: 'rejected',
+        isError: true,
+  ...
+        toolName: 'write_file',
+  +     toolReceipt: {
+  +       invocation: {
+  +         status: 'rejected',
+  +         toolCallId: 'call-prepare',
+  +         toolName: 'write_file'
+  +       },
+  +       operation: {
+  +         status: 'unknown'
+  +       },
+  +       protocolStatus: 'legacy',
+  +       schema: 'agentloop.toolReceipt/v1'
+  +     }
+      },
+      {
+        failurePhase: 'execute',
+        invocationStatus: 'failed',
+        isError: true,
+  ...
+        toolName: 'run_step',
+  +     toolReceipt: {
+  +       invocation: {
+  +         status: 'failed',
+  +         toolCallId: 'call-execute',
+  +         toolName: 'run_step'
+  +       },
+  +       operation: {
+  +         status: 'unknown'
+  +       },
+  +       protocolStatus: 'legacy',
+  +       schema: 'agentloop.toolReceipt/v1'
+  +     }
+      }
+    ]
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/recovery-transcript.test.ts:273:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ { toolReceipt: [Object], toolCallId: 'call-prepare', toolName: 'write_file', result: 'invalid args', invocationStatus: 'rejected', operationStatus: 'unknown', isError: true, failurePhase: 'prepare' }, { toolReceipt: [Object], toolCallId: 'call-execute', toolName: 'run_step', result: 'spawn . EACCES', invocationStatus: 'failed', operationStatus: 'unknown', isError: true, failurePhase: 'execute' } ],
+    expected: [ { toolCallId: 'call-prepare', toolName: 'write_file', result: 'invalid args', invocationStatus: 'rejected', operationStatus: 'unknown', isError: true, failurePhase: 'prepare' }, { toolCallId: 'call-execute', toolName: 'run_step', result: 'spawn . EACCES', invocationStatus: 'failed', operationStatus: 'unknown', isError: true, failurePhase: 'execute' } ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/recovery-transcript.test.ts:295:1
+✖ recovery keeps truncated or malformed tool calls out of the provider transcript (0.270875ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  ... Skipped lines
+  
+    [
+      {
+        failurePhase: 'runtime',
+        invocationStatus: 'rejected',
+        isError: true,
+  ...
+        toolName: 'write_file',
+  +     toolReceipt: {
+  +       invocation: {
+  +         status: 'rejected',
+  +         toolCallId: 'call-partial',
+  +         toolName: 'write_file'
+  +       },
+  +       operation: {
+  +         status: 'unknown'
+  +       },
+  +       protocolStatus: 'legacy',
+  +       schema: 'agentloop.toolReceipt/v1'
+  +     }
+      }
+    ]
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/recovery-transcript.test.ts:319:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ { toolReceipt: [Object], toolCallId: 'call-partial', toolName: 'write_file', result: 'Tool call was not executed because the model response hit its output limit', invocationStatus: 'rejected', operationStatus: 'unknown', isError: true, failurePhase: 'runtime' } ],
+    expected: [ { toolCallId: 'call-partial', toolName: 'write_file', result: 'Tool call was not executed because the model response hit its output limit', invocationStatus: 'rejected', operationStatus: 'unknown', isError: true, failurePhase: 'runtime' } ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/runtime-result-contract.test.ts:1182:1
+✖ Step result publication accepts only Assessment-owned non-blocking caveats (5.295417ms)
+  Error [AppError]: Publication requires satisfied requirements for the current evaluation contract
+      at StepResultCommitter.commit (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/step-result-committer.ts:54:15)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/runtime-result-contract.test.ts:1255:23)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    code: 'ASSESSMENT_ERROR',
+    status: 409,
+    details: undefined
+  }
+
+test at packages/agentloop/tests/runtime-result-contract.test.ts:1310:1
+✖ Step result publication is fenced once its Run is terminal (3.881542ms)
+  AssertionError [ERR_ASSERTION]: The validation function is expected to return "true". Received false
+  
+  Caught error:
+  
+  AppError: Publication requires satisfied requirements for the current evaluation contract
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/runtime-result-contract.test.ts:1356:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: AppError: Publication requires satisfied requirements for the current evaluation contract
+        at StepResultCommitter.commit (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/step-result-committer.ts:54:15)
+        at async waitForActual (node:assert:615:5)
+        at async strict.rejects (node:assert:738:25)
+        at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/runtime-result-contract.test.ts:1356:5)
+        at async Test.run (node:internal/test_runner/test:1208:7)
+        at async Test.processPendingSubtests (node:internal/test_runner/test:831:7),
+    operator: 'rejects',
+    diff: 'simple'
+  }

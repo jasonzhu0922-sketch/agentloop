@@ -33,7 +33,7 @@ const boundaryProvider = { id: "fixture-boundary", capabilities: [boundaryCapabi
     request.requestedChecks.filter(id => boundaryCapability.checks.includes(id)).map(id => ({ id,
       status: id === "self_contained_resources" ? "failed" as const : "passed" as const,
       evidence: { mode: "controlled_protocol_fixture" } })) }) };
-const stateFor = (goal: string) => createCanonicalRunState({ enableGoalEvaluationContract: true, runId: "light-delivery", userInput: goal,
+const stateFor = (goal: string) => createCanonicalRunState({ runId: "light-delivery", userInput: goal,
   understanding: understandTask({ objective: goal }) });
 const target = (id: string) => ({ id, deliveryTargetId: id, purpose: id, kind: "html", format: "html", terminalRequired: true as const });
 
@@ -74,12 +74,12 @@ test("same-format target checks follow current Runtime bindings, including expli
 
 for (const goal of ["生成一份有中文标题的 HTML。", "生成 HTML，必须验收通过再交付，检查中文标题。", "生成 HTML，浏览器检查通过再给我。", "Verify in a browser before delivering the HTML."]) test(`Planner preserves semantics and explicit pre-delivery checks: ${goal}`, async () => {
   const explicit = goal !== "生成一份有中文标题的 HTML。";
-  const state = createCanonicalRunState({ enableGoalEvaluationContract: true, runId: "planner-light", userInput: goal,
+  const state = createCanonicalRunState({ runId: "planner-light", userInput: goal,
     understanding: understandTask({ objective: goal, resolvedTaskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true,
       deliverables: [{ targetId: "report", purpose: goal, kind: "html", format: "html", surface: "workspace_artifact", action: "create", expectedArtifactCount: 1 }] } }) });
   const tools = createComputerTools(new ComputerExecutor(tmpdir()), undefined, new ArtifactAcceptanceService({ providers: [boundaryProvider] }));
   const result = await new ModelPlanner({ limits: TEST_MODEL_LIMITS, complete: async request => {
-    assert.match(request.systemPrompt, /optional inspection failures are limitations/);
+    assert.match(request.systemPrompt, /Keep optional inspections nonblocking/);
     return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: {
       schema: "agentloop.outcomePlan/v2", goal, shape: "single_leaf", roundScope: null, selectedSkillRoles: [],
       leaves: [{ id: "produce", objective: goal, role: "produce", dependsOn: [], skillIds: [], requiredFacts: [], targetIds: ["report"], sourceConstraint: null,
@@ -135,7 +135,7 @@ test("RunService commits delivery after acceptance, explicit binding and a reuse
   let verificationCalls = 0;
   const goal = "Create report.html and deliver it after checking its format.";
   try {
-    const runs = new RunService({ database, enableGoalEvaluationContract: true, workspaceRoot: root,
+    const runs = new RunService({ database, workspaceRoot: root,
       skills: new SkillService(database), maxSteps: 8,
       plannerFactory: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: "produce", objective: goal,
         dependencies: [], role: "produce", skillIds: [], targetIds: ["report"], requiredCapabilities: ["workspace_artifact_write", "artifact_acceptance"],
@@ -276,7 +276,7 @@ for (const rejectUnreadInput of [false, true]) test(`feedback reuses the publish
   let skippedInput = false;
   const content = (text: string) => `<!doctype html><html><head><title>收入报告</title></head><body><table><tr><td>销售</td><td>300</td></tr><tr><td>研发</td><td>300</td></tr></table><p>${text}</p></body></html>`;
   try {
-    const runs = new RunService({ database, enableGoalEvaluationContract: true, workspaceRoot: root, skills: new SkillService(database), maxSteps: 6,
+    const runs = new RunService({ database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 6,
       assessorFactory: () => approvingTestAssessor(),
       recoveryPlannerFactory: () => ({ decide: async () => { throw new Error("Feedback should execute the new request directly"); } }),
       plannerFactory: () => ({ plan: async task => {
@@ -350,7 +350,7 @@ test("bounded argument repair records the current contract before canonical Reco
   let calls = 0, recoveries = 0;
   const goal = "Generate report.html for review.";
   try {
-    const runs = new RunService({ database, workspaceRoot: root, skills: new SkillService(database), enableGoalEvaluationContract: true,
+    const runs = new RunService({ database, assessmentMode: "model", workspaceRoot: root, skills: new SkillService(database),
       plannerFactory: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: "produce", objective: goal,
         dependencies: [], role: "produce", skillIds: [], targetIds: ["report"], requiredCapabilities: ["workspace_artifact_write", "artifact_acceptance"],
         successCriteria: [{ id: "content", description: goal, source: "task", verification: "model_judged" }] }] }) }),
@@ -402,7 +402,7 @@ for (const scenario of [{ format: "html", failed: false }, { format: "csv", fail
       return { providerId: "browser-down", checks: [{ id: "rendered_open", status: "failed" as const, message: "Optional rendering observation failed" }] };
     } }];
   try {
-    const runs = new RunService({ database, enableGoalEvaluationContract: true, workspaceRoot: root, skills: new SkillService(database), acceptanceProviders: providers, maxSteps: 5,
+    const runs = new RunService({ database, assessmentMode: "model", workspaceRoot: root, skills: new SkillService(database), acceptanceProviders: providers, maxSteps: 5,
       plannerFactory: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: "produce", objective: goal, dependencies: [], role: "produce", skillIds: [], targetIds: ["report"],
         requiredCapabilities: ["workspace_artifact_write", "artifact_acceptance"], successCriteria: [
           { id: "content", description: goal, source: "task", verification: "model_judged", ...(failed ? { targetId: "report", checks: ["rendered_open"] } : {}) },

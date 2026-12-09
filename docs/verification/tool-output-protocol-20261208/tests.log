@@ -1,0 +1,18 @@
+✔ declarations are opt-in, versioned, JSON exact and bounded without truncating executable identities (1.629583ms)
+✔ operation, content completeness, continuation and business acceptance remain independent (0.094791ms)
+✔ native → existing Result Store → paged reader → recovery preserves receipts (stable-prefix-v1) (83.481583ms)
+✔ native → existing Result Store → paged reader → recovery preserves receipts (history-prefix-v1) (27.655541ms)
+✔ MCP → existing Result Store → paged reader → recovery preserves receipts (stable-prefix-v1) (54.238125ms)
+✔ MCP → existing Result Store → paged reader → recovery preserves receipts (history-prefix-v1) (53.745ms)
+✔ MCP continuations use exposed local names and cannot escape the server tool namespace (0.325167ms)
+✔ structured MCP projection keeps the normalized receipt inside the same readable JSON object (0.65075ms)
+✔ declared failures enter the existing failure budget without treating receipt repetition as progress (4.093625ms)
+✔ current evidence keeps executable receipt metadata when observation projection selects only values (0.430292ms)
+ℹ tests 10
+ℹ suites 0
+ℹ pass 10
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 495.851125

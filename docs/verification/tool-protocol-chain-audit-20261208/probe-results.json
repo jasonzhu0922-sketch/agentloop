@@ -1,0 +1,61 @@
+{
+  "legacyStatus": {
+    "live": "succeeded",
+    "recoveredReceipt": "succeeded",
+    "recoveredEvidence": "(absent)",
+    "currentEvidence": "unknown"
+  },
+  "unknownAction": {
+    "operation": {
+      "status": "unknown"
+    },
+    "actionState": "succeeded",
+    "effectState": "applied",
+    "resultRef": {
+      "schema": "agentloop.resultRef/v1",
+      "resultId": "rr_1da86fbb-e263-423d-a7ab-0c022fc8b6bc"
+    }
+  },
+  "invalidDeclaration": {
+    "operation": {
+      "status": "failed",
+      "reason": "invalid_tool_output"
+    },
+    "actionState": "failed",
+    "effectState": "unknown",
+    "resultRef": {
+      "schema": "agentloop.resultRef/v1",
+      "resultId": "rr_b9e3d17a-7147-4563-b8a8-3cb64abf72b6"
+    }
+  },
+  "commitGap": {
+    "loopReturned": true,
+    "modelTurns": 2,
+    "toolExecutions": 1,
+    "savedResults": 1,
+    "toolEvents": [
+      {
+        "type": "tool.result_committed",
+        "operationStatus": "succeeded",
+        "invocationStatus": "completed",
+        "resultRef": {
+          "schema": "agentloop.resultRef/v1",
+          "resultId": "rr_9e16de6e-8efd-4f16-b93f-d401db8969fd"
+        }
+      },
+      {
+        "type": "tool.failed",
+        "operationStatus": "unknown",
+        "invocationStatus": "failed",
+        "resultRef": null
+      }
+    ]
+  },
+  "duplicateCalls": {
+    "returned": false,
+    "error": "MODEL_ERROR",
+    "toolExecutions": 2,
+    "modelTurns": 1,
+    "completedEvents": 2
+  }
+}

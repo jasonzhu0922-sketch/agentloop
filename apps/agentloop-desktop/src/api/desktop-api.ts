@@ -150,6 +150,13 @@ export class DesktopApi {
         json(response, 200, { loggedOut: true, cloudRevoked }); return;
       }
       await this.#sessions.verify(session, this.#cloud, url.pathname === "/api/session");
+      if (write && url.pathname === "/api/presence") {
+        const body = await readJson(request); fields(body, ["clientId", "online"]);
+        if (typeof body.clientId !== "string" || !/^[A-Za-z0-9_-]{16,80}$/.test(body.clientId) || typeof body.online !== "boolean") throw new HttpError(400, "invalid_client_presence");
+        if (!this.#cloud.reportPresence) throw new HttpError(503, "client_presence_unavailable");
+        await this.#cloud.reportPresence(session.cloudToken, { clientId: body.clientId, online: body.online, clientType: "desktop" });
+        json(response, 200, { reported: true }); return;
+      }
       if (request.method === "GET" && url.pathname === "/api/session") {
         json(response, 200, this.sessionView(session)); return;
       }

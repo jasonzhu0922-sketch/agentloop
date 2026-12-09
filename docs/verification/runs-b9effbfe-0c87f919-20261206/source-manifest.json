@@ -1,0 +1,24 @@
+{
+  "date": "2026-12-06",
+  "baseCommit": "272e610141fd58f7bd00b16df3d445e2ac3bc75b",
+  "built": true,
+  "packaged": false,
+  "installed": false,
+  "restarted": false,
+  "providerReplay": false,
+  "businessAccepted": false,
+  "files": {
+    "packages/agentloop/src/planning/plan-draft.ts": "5afd36cbf340878917c7d250845fff8296078da604bcbf3f63b56bec54e3e775",
+    "packages/agentloop/src/runtime/recovery-context.ts": "caf3fb4ee189f82ae720644ec87e7d097e8f77b1eb43c4e4dd97735567fc7537",
+    "packages/agentloop/src/runtime/run-service.ts": "e5b81f8ac54009eac037a172f984f3225d9b7596e3c67108043bf347864b4b7c",
+    "packages/agentloop/scripts/run-test-suite.mjs": "21ab20dfb95a9ab034c0eacc157447d06f818507cd85df9dd5ddcdda62b832a8",
+    "packages/agentloop/tests/plan-draft-evidence-contract.test.ts": "5dea790c008b42cd603d88291efbc14708d917bd20cdc064bd40c261f24048fb",
+    "packages/agentloop/tests/recovery-read-failure-boundary.test.ts": "e65dbba4e0ca7293cba8456d73e1a0aaf8da117a5bd6df74731acf78dd0405fc",
+    "packages/agentloop/tests/recovery-context-budget.test.ts": "ae6500478ee02c47d210f644d667813dd02a4498ca8c734374a42a2ce418e3eb"
+  },
+  "beforeOwnedFiles": {
+    "recovery-context.ts": "f37c41fa8ac7255198f8b1ab47a01355ee1a057f78dc0dac97e224992249c4fd",
+    "plan-draft.ts": "c658e9e72a726435e2a251f711d920f28e82ac44d39bd38c01b046149fd34ad7",
+    "run-service.ts": "aff2132a368a016607f7e5637a12eba2f997599968356e6a428dbabd90e044ce"
+  }
+}

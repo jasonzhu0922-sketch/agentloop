@@ -1,0 +1,275 @@
+{
+  "c5249921": {
+    "runId": "c5249921-6ebf-4b30-b13a-7fa0552e4d34",
+    "status": "completed",
+    "modelKey": "model-8848497c",
+    "createdAt": 1796596781741,
+    "finishedAt": 1796597367979,
+    "durationSeconds": 586.238,
+    "eventCount": 2062,
+    "modelRequestsCompleted": 58,
+    "uniqueProviderRequestIds": 58,
+    "cacheReportingCoverage": 58,
+    "usage": {
+      "inputTokens": 3270622,
+      "outputTokens": 41552,
+      "cacheReadInputTokens": 1383168
+    },
+    "perLeaf": {
+      "initial_planning": {
+        "requests": 5,
+        "inputTokens": 65029,
+        "outputTokens": 3420,
+        "cacheReadInputTokens": 12288
+      },
+      "outcome.1": {
+        "requests": 35,
+        "inputTokens": 1706452,
+        "outputTokens": 14195,
+        "cacheReadInputTokens": 755712
+      },
+      "outcome.2": {
+        "requests": 18,
+        "inputTokens": 1499141,
+        "outputTokens": 23937,
+        "cacheReadInputTokens": 615168
+      }
+    },
+    "loads": [
+      {
+        "seq": 253,
+        "createdAt": 1796596917814,
+        "stepId": "outcome.1",
+        "skill": "discovered:research"
+      },
+      {
+        "seq": 343,
+        "createdAt": 1796596934310,
+        "stepId": "outcome.1",
+        "skill": "discovered:research"
+      },
+      {
+        "seq": 397,
+        "createdAt": 1796596946286,
+        "stepId": "outcome.1",
+        "skill": "discovered:research"
+      },
+      {
+        "seq": 427,
+        "createdAt": 1796596951145,
+        "stepId": "outcome.1",
+        "skill": "discovered:research"
+      },
+      {
+        "seq": 457,
+        "createdAt": 1796596956018,
+        "stepId": "outcome.1",
+        "skill": "discovered:research"
+      },
+      {
+        "seq": 487,
+        "createdAt": 1796596961193,
+        "stepId": "outcome.1",
+        "skill": "discovered:research"
+      },
+      {
+        "seq": 516,
+        "createdAt": 1796596965775,
+        "stepId": "outcome.1",
+        "skill": "discovered:research"
+      },
+      {
+        "seq": 545,
+        "createdAt": 1796596970547,
+        "stepId": "outcome.1",
+        "skill": "discovered:research"
+      },
+      {
+        "seq": 574,
+        "createdAt": 1796596975559,
+        "stepId": "outcome.1",
+        "skill": "discovered:research"
+      },
+      {
+        "seq": 603,
+        "createdAt": 1796596980885,
+        "stepId": "outcome.1",
+        "skill": "discovered:research"
+      },
+      {
+        "seq": 632,
+        "createdAt": 1796596985937,
+        "stepId": "outcome.1",
+        "skill": "discovered:research"
+      },
+      {
+        "seq": 661,
+        "createdAt": 1796596990700,
+        "stepId": "outcome.1",
+        "skill": "discovered:research"
+      },
+      {
+        "seq": 690,
+        "createdAt": 1796596995424,
+        "stepId": "outcome.1",
+        "skill": "discovered:research"
+      },
+      {
+        "seq": 719,
+        "createdAt": 1796597000352,
+        "stepId": "outcome.1",
+        "skill": "discovered:research"
+      },
+      {
+        "seq": 748,
+        "createdAt": 1796597005316,
+        "stepId": "outcome.1",
+        "skill": "discovered:research"
+      },
+      {
+        "seq": 778,
+        "createdAt": 1796597010883,
+        "stepId": "outcome.1",
+        "skill": "discovered:research"
+      },
+      {
+        "seq": 807,
+        "createdAt": 1796597016011,
+        "stepId": "outcome.1",
+        "skill": "discovered:research"
+      },
+      {
+        "seq": 837,
+        "createdAt": 1796597022161,
+        "stepId": "outcome.1",
+        "skill": "discovered:research"
+      },
+      {
+        "seq": 866,
+        "createdAt": 1796597028234,
+        "stepId": "outcome.1",
+        "skill": "discovered:research"
+      },
+      {
+        "seq": 895,
+        "createdAt": 1796597033509,
+        "stepId": "outcome.1",
+        "skill": "discovered:research"
+      },
+      {
+        "seq": 924,
+        "createdAt": 1796597038749,
+        "stepId": "outcome.1",
+        "skill": "discovered:research"
+      },
+      {
+        "seq": 954,
+        "createdAt": 1796597043502,
+        "stepId": "outcome.1",
+        "skill": "discovered:research"
+      },
+      {
+        "seq": 983,
+        "createdAt": 1796597048191,
+        "stepId": "outcome.1",
+        "skill": "discovered:research"
+      },
+      {
+        "seq": 1012,
+        "createdAt": 1796597052832,
+        "stepId": "outcome.1",
+        "skill": "discovered:research"
+      },
+      {
+        "seq": 1042,
+        "createdAt": 1796597059332,
+        "stepId": "outcome.1",
+        "skill": "discovered:research"
+      },
+      {
+        "seq": 1071,
+        "createdAt": 1796597064163,
+        "stepId": "outcome.1",
+        "skill": "discovered:research"
+      },
+      {
+        "seq": 1100,
+        "createdAt": 1796597069921,
+        "stepId": "outcome.1",
+        "skill": "discovered:research"
+      },
+      {
+        "seq": 1129,
+        "createdAt": 1796597074731,
+        "stepId": "outcome.1",
+        "skill": "discovered:research"
+      },
+      {
+        "seq": 1158,
+        "createdAt": 1796597079542,
+        "stepId": "outcome.1",
+        "skill": "discovered:research"
+      },
+      {
+        "seq": 1221,
+        "createdAt": 1796597092804,
+        "stepId": "outcome.2",
+        "skill": "discovered:pptx"
+      }
+    ],
+    "steps": [
+      {
+        "id": "outcome.2",
+        "startedAt": 1796597089235,
+        "finishedAt": 1796597367940,
+        "status": "completed"
+      },
+      {
+        "id": "outcome.1",
+        "startedAt": 1796596880052,
+        "finishedAt": 1796597089211,
+        "status": "completed"
+      }
+    ]
+  },
+  "13e99c1e": {
+    "runId": "13e99c1e-0614-4d54-82a7-4f212c984a24",
+    "status": "failed",
+    "modelKey": "deepseek-v4-flash",
+    "createdAt": 1796597385917,
+    "finishedAt": 1796597499343,
+    "durationSeconds": 113.426,
+    "eventCount": 531,
+    "modelRequestsCompleted": 18,
+    "uniqueProviderRequestIds": 18,
+    "cacheReportingCoverage": 18,
+    "usage": {
+      "inputTokens": 726114,
+      "outputTokens": 21241,
+      "cacheReadInputTokens": 144384
+    },
+    "perLeaf": {
+      "initial_planning": {
+        "requests": 2,
+        "inputTokens": 27208,
+        "outputTokens": 1052,
+        "cacheReadInputTokens": 0
+      },
+      "outcome.1": {
+        "requests": 16,
+        "inputTokens": 698906,
+        "outputTokens": 20189,
+        "cacheReadInputTokens": 144384
+      }
+    },
+    "loads": [],
+    "steps": [
+      {
+        "id": "outcome.1",
+        "startedAt": 1796597392978,
+        "finishedAt": 1796597471797,
+        "status": "failed"
+      }
+    ]
+  }
+}

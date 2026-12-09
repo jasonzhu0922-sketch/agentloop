@@ -1,0 +1,39 @@
+{
+  "runId": "caf57706-45cc-4be1-899a-89147b174985",
+  "firstRoundToolCalls": 8,
+  "deliveryClaims": [
+    {
+      "targetId": "pdf-split-3",
+      "artifacts": [
+        {
+          "path": "split/合同管理通知_第1部分_第1-2页.pdf",
+          "sha256": "09692d09b9d903e0a07ee5bc2c782e521a74e2f8f8f65d41a02510bed389de4e",
+          "bytes": 145232
+        },
+        {
+          "path": "split/合同管理通知_第2部分_第3-4页.pdf",
+          "sha256": "bda52c7514b337cfc3f124b708d7b5f2be7f2832063cb4d1e7e626a99542254f",
+          "bytes": 232221
+        },
+        {
+          "path": "split/合同管理通知_第3部分_第5-6页.pdf",
+          "sha256": "ef4167a8862ff48c48b4804fb1a4bef6bd49e476ac3bf41cdb21ad3ad70838eb",
+          "bytes": 343857
+        }
+      ]
+    }
+  ],
+  "decision": {
+    "kind": "complete_goal"
+  },
+  "originalDecision": {
+    "kind": "next_round",
+    "openGapIds": [
+      "f2261969-c4ef-4d37-9679-04437582a8b2"
+    ],
+    "openTargetIds": [
+      "pdf-split-3"
+    ]
+  },
+  "boundary": "Original first-round Tool facts and original approval; current projection/reducers only; no original Run mutation or provider execution"
+}

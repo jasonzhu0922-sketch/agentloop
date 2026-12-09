@@ -1,0 +1,27 @@
+✔ one three-file delivery resolves all admitted instances via command (3.193667ms)
+✔ one three-file delivery resolves all admitted instances via registration (0.551ms)
+✔ an incomplete replacement never borrows missing members from an older complete set (0.258291ms)
+✔ independent registrations accumulate a complete delivery without another binding or registration call (0.291334ms)
+✔ registration cannot choose between independent same-format deliveries (0.129916ms)
+✔ explicit instance IDs and current physical identities retain their old contract (0.19525ms)
+✔ legacy declarations and the binding Tool resolve the same complete logical file set (1.384209ms)
+✔ real RunService completes a three-file target in its first round (auto_approve, contract=false, registration) (198.765791ms)
+✔ real RunService completes a three-file target in its first round (auto_approve, contract=false, logical command binding) (129.228875ms)
+✔ real RunService completes a three-file target in its first round (auto_approve, contract=false, individual registration) (129.913208ms)
+✔ real RunService completes a three-file target in its first round (auto_approve, contract=false, create only missing member) (154.258375ms)
+✔ real RunService completes a three-file target in its first round (model, contract=false, registration) (151.971583ms)
+✔ real RunService completes a three-file target in its first round (model, contract=false, logical command binding) (136.681708ms)
+✔ real RunService completes a three-file target in its first round (model, contract=false, individual registration) (159.572208ms)
+✔ real RunService completes a three-file target in its first round (model, contract=false, create only missing member) (181.219375ms)
+✔ real RunService completes a three-file target in its first round (model, contract=true, registration) (108.795958ms)
+✔ real RunService completes a three-file target in its first round (model, contract=true, logical command binding) (108.842417ms)
+✔ real RunService completes a three-file target in its first round (model, contract=true, individual registration) (121.880708ms)
+✔ real RunService completes a three-file target in its first round (model, contract=true, create only missing member) (154.134792ms)
+ℹ tests 19
+ℹ suites 0
+ℹ pass 19
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2271.446375

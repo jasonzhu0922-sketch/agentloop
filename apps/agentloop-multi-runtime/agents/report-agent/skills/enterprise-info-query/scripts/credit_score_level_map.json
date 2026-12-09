@@ -1,0 +1,77 @@
+{
+  "R1": {
+    "description": "极优资质，信用状况最好等级",
+    "score_lower": "767",
+    "score_upper": "1000"
+  },
+  "R10": {
+    "description": "资质或信用状况相对欠佳，外部环境波动对其经营能力影响可能会比较明显",
+    "score_lower": "436",
+    "score_upper": "488"
+  },
+  "R11": {
+    "description": "资质或信用状况相对较差，外部环境波动对其经营能力影响可能会很明显",
+    "score_lower": "408",
+    "score_upper": "436"
+  },
+  "R12": {
+    "description": "综合评估相对较弱或历史风险较多，可能整体抗风险能力较弱",
+    "score_lower": "368",
+    "score_upper": "408"
+  },
+  "R13": {
+    "description": "综合评估很弱或历史风险很多，可能需要持续进行关注",
+    "score_lower": "324",
+    "score_upper": "368"
+  },
+  "R14": {
+    "description": "综合评估很弱或历史风险很多，未来持续经营能力可能较差",
+    "score_lower": "281",
+    "score_upper": "324"
+  },
+  "R15": {
+    "description": "综合评估非常弱或历史风险非常多，未来可能难以维持经营",
+    "score_lower": "200",
+    "score_upper": "281"
+  },
+  "R2": {
+    "description": "优等资质，信用状况优异",
+    "score_lower": "737",
+    "score_upper": "767"
+  },
+  "R3": {
+    "description": "次优等资质，信用状况优秀，有相对较强的经营能力",
+    "score_lower": "705",
+    "score_upper": "737"
+  },
+  "R4": {
+    "description": "资质或信用状况优良，风险较小，有不错的经营能力",
+    "score_lower": "677",
+    "score_upper": "705"
+  },
+  "R5": {
+    "description": "资质或信用状况良好，稍有风险，有一定的经营能力",
+    "score_lower": "657",
+    "score_upper": "677"
+  },
+  "R6": {
+    "description": "资质或信用状况相对较好，存在一些风险",
+    "score_lower": "617",
+    "score_upper": "657"
+  },
+  "R7": {
+    "description": "资质或信用状况一般，存在一定程度的风险",
+    "score_lower": "571",
+    "score_upper": "617"
+  },
+  "R8": {
+    "description": "资质或信用状况一般，存在一定程度的风险，外部环境波动可能会削弱经营能力",
+    "score_lower": "533",
+    "score_upper": "571"
+  },
+  "R9": {
+    "description": "资质或信用状况相对欠佳，外部环境波动可能会一定程度影响经营能力",
+    "score_lower": "488",
+    "score_upper": "533"
+  }
+}

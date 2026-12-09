@@ -38,7 +38,7 @@ export class RuntimeHostService implements RuntimeControlPort {
     resourceImporter: ResourceImporter,
     capacity?: RuntimeCapacityGate,
     dispatchStore?: HostDispatchStore,
-    policy?: { deployment: AgentExecutionBinding; authorize(envelope: RuntimeDispatchEnvelope): Promise<void>; modelKeys: readonly string[]; allowCommands?: boolean },
+    policy?: { deployment: AgentExecutionBinding; authorize(envelope: RuntimeDispatchEnvelope): Promise<void>; modelKeys: readonly string[] | (() => readonly string[]); allowCommands?: boolean },
   ) {
     this.runs = runs;
     this.resourceImporter = resourceImporter;
@@ -47,7 +47,7 @@ export class RuntimeHostService implements RuntimeControlPort {
     this.allowCommands = policy?.allowCommands ?? false;
     this.deployment = policy ? { ...executionScope(policy.deployment), runtimeId: policy.deployment.runtimeId, protocolVersion: 2 } : undefined;
     this.authorize = policy ? async envelope => {
-      if (!envelope.requestedModelKey || !policy.modelKeys.includes(envelope.requestedModelKey)) throw new PlatformError("model_not_authorized", 403);
+      if (!envelope.requestedModelKey || !(typeof policy.modelKeys === "function" ? policy.modelKeys() : policy.modelKeys).includes(envelope.requestedModelKey)) throw new PlatformError("model_not_authorized", 403);
       await policy.authorize(envelope);
     } : undefined;
   }
@@ -71,6 +71,7 @@ export class RuntimeHostService implements RuntimeControlPort {
     return {
       remoteRunId: run.id,
       status: run.status,
+      ...(run.usage === undefined ? {} : { usage: run.usage }),
       ...(run.modelKey === undefined ? {} : { modelKey: run.modelKey }),
       ...(run.output === undefined ? {} : { output: run.output }),
       ...(run.errorCode === undefined ? {} : { errorCode: run.errorCode }),

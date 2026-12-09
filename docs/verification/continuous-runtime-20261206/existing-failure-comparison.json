@@ -1,0 +1,31 @@
+{
+  "controlFailures": [
+    "a canonical synthesis gap allows a corrected answer from unchanged observations",
+    "all model phases use one persisted clock across midnight; derived bounds remain separate from user constraints",
+    "an accepted file receipt cannot route a requested content property through rule-only assessment",
+    "an invalid Recovery response commits a stopped Outcome and retains the open Gap",
+    "canonical assessment gaps survive local exhaustion and drive one shared recovery path",
+    "computer_patch_file transactionally applies exact revision-bound hunks and receipts the patched artifact",
+    "computer_write_file append fails closed when the target is missing",
+    "convert_artifact converts an existing workspace artifact and returns a standard artifact receipt",
+    "dangerous computer tools remain unavailable until the Run grant explicitly includes them",
+    "tidb profile migration replaces only the profile constraint and is idempotent",
+    "visible directory tools read only from explicitly granted local directories"
+  ],
+  "candidateFailures": [
+    "a canonical synthesis gap allows a corrected answer from unchanged observations",
+    "all model phases use one persisted clock across midnight; derived bounds remain separate from user constraints",
+    "an accepted file receipt cannot route a requested content property through rule-only assessment",
+    "an invalid Recovery response commits a stopped Outcome and retains the open Gap",
+    "canonical assessment gaps survive local exhaustion and drive one shared recovery path",
+    "computer_patch_file transactionally applies exact revision-bound hunks and receipts the patched artifact",
+    "computer_write_file append fails closed when the target is missing",
+    "convert_artifact converts an existing workspace artifact and returns a standard artifact receipt",
+    "dangerous computer tools remain unavailable until the Run grant explicitly includes them",
+    "tidb profile migration replaces only the profile constraint and is idempotent",
+    "visible directory tools read only from explicitly granted local directories"
+  ],
+  "candidateOnly": [],
+  "controlOnly": [],
+  "scope": "Task-local snapshots for previously modified files; same current surrounding code and tests, not historical production or full repository baseline."
+}

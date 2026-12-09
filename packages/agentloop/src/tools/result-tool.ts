@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { defineToolOutput } from "../runtime/tool-output-protocol.ts";
 import { badRequest, forbidden, notFound } from "../shared/errors.ts";
 import type { RuntimeResultRepository } from "../runtime/runtime-result-repository.ts";
 import { isRuntimeResultId, RUNTIME_RESULT_ID_PATTERN, type RuntimeResultRef } from "../runtime/runtime-result.ts";
@@ -47,6 +49,27 @@ export function createResultTool(repository: RuntimeResultRepository, options?: 
         characterLimit: { type: "integer", minimum: 1, maximum: MAX_RESULT_WINDOW_CHARACTERS },
       },
     },
+    observation: {
+      capture: async (context, input) => {
+        const { runId, planId, stepId, actorUserId, conversationId } = context.grant;
+        if (!planId || !stepId) throw forbidden("Runtime result access requires a Plan-step-scoped Runtime grant");
+        const record = await repository.readAuthorized({ resultId: input.resultId, runId, planId, stepId, actorUserId, conversationId });
+        if (!record) throw notFound("Runtime result");
+        const version = record.payload.sha256 ?? createHash("sha256").update(record.payload.content).digest("hex");
+        // The actual returned ranges and values below define observation
+        // equality. Requested limits alone never manufacture a new fact.
+        return { capability: RESULT_READER_NAME, recipeVersion: "runtime-result-window/v1", implementationVersion: "1",
+          arguments: { view: input.view, pointer: input.pointer },
+          dependencies: [], sourceScope: { runId, planId, stepId, conversationId, resultId: input.resultId, version,
+            view: input.view, toolCallId: input.toolCallId, assistantEventSeq: input.assistantEventSeq } };
+      },
+      selections: (_input, result: any) => [
+        { pointer: "/sourceResultRef", role: "scope" }, { pointer: "/source", role: "scope" },
+        ...["pointer", "offset", "characterOffset"].filter(key => Object.hasOwn(result, key)).map(key => ({ pointer: `/${key}`, role: "scope" as const })),
+        ...["returnedItems", "totalItems", "nextOffset", "returnedCharacters", "nextCharacterOffset"].filter(key => Object.hasOwn(result, key)).map(key => ({ pointer: `/${key}`, role: "completeness" as const })),
+        { pointer: Object.hasOwn(result, "value") ? "/value" : "/content", role: "value" },
+      ],
+    },
     executionMode: "parallel",
     // The selected window is bounded before JSON escaping adds transport bytes.
     maxResultCharacters: MAX_RESULT_WINDOW_CHARACTERS * 6 + 32_000,
@@ -81,6 +104,13 @@ export function createResultTool(repository: RuntimeResultRepository, options?: 
       };
     },
     async execute(context, input) {
+      let valueCapacity = MAX_RESULT_WINDOW_CHARACTERS;
+      if (context.readAdmission && !context.readAdmission.fits) {
+        const allowed = context.readAdmission.take(MAX_RESULT_WINDOW_CHARACTERS);
+        if (allowed < 1) throw badRequest("Context Result read capacity exhausted; batch reads or increase the model window", { reason: "read_capacity_insufficient" });
+        input = { ...input, characterLimit: Math.min(input.characterLimit, allowed) };
+        valueCapacity = allowed;
+      }
       const planId = context.grant.planId;
       const stepId = context.grant.stepId;
       if (planId === undefined || stepId === undefined) {
@@ -116,10 +146,11 @@ export function createResultTool(repository: RuntimeResultRepository, options?: 
         const content = JSON.stringify(history);
         payload = { ...record.payload, resultSchema: String(history.schema), content, contentFormat: "json", characters: content.length, bytes: Buffer.byteLength(content) };
       }
+      const resultVersion = input.view === "result" ? record.payload.sha256 ?? createHash("sha256").update(payload.content).digest("hex") : createHash("sha256").update(payload.content).digest("hex");
       const source = {
         view: input.view,
         producer: record.producer,
-        version: record.payload.sha256,
+        version: resultVersion,
         kind: record.kind,
         ...(record.producer.toolName === undefined ? {} : { toolName: record.producer.toolName }),
         ...(payload.resultSchema === undefined ? {} : { resultSchema: payload.resultSchema }),
@@ -143,8 +174,8 @@ export function createResultTool(repository: RuntimeResultRepository, options?: 
       try {
         selected = resolveJsonPointer(document, input.pointer);
       } catch (error) {
-        if (error instanceof Error && /pointer does not exist/u.test(error.message)) {
-          throw jsonResultPointerDiagnostic(document, input.pointer, input.resultId);
+        if (error instanceof Error && /pointer does not exist|pointer array index is out of range/u.test(error.message)) {
+          throw jsonResultPointerDiagnostic(document, input, resultVersion);
         }
         throw error;
       }
@@ -157,12 +188,22 @@ export function createResultTool(repository: RuntimeResultRepository, options?: 
         };
       }
       const array = selectedArray !== undefined;
-      const value = selectedArray === undefined
+      let value = selectedArray === undefined
         ? selected
         : selectedArray.slice(input.offset, input.offset + input.limit);
+      if (selectedArray && context.readAdmission && !context.readAdmission.fits) {
+        const window: unknown[] = [];
+        for (const item of value as unknown[]) {
+          if (JSON.stringify([...window, item]).length > valueCapacity) break;
+          window.push(item);
+        }
+        value = window;
+        if (!window.length && selectedArray.length > input.offset) throw badRequest("One required Result item exceeds context read capacity; select child pointers or use a larger window", {
+          reason: "necessary_item_exceeds_capacity", resultId: input.resultId, pointer: input.pointer, valueCapacity });
+      }
       const serialized = JSON.stringify(value);
-      if (serialized.length > MAX_RESULT_WINDOW_CHARACTERS) {
-        throw oversizedJsonSelection(input.pointer, value, serialized.length, input.resultId);
+      if (serialized.length > valueCapacity) {
+        throw oversizedJsonSelection(input, value, serialized.length, valueCapacity, resultVersion);
       }
       return {
         schema: "agentloop.resultRead/v1",
@@ -184,10 +225,11 @@ export function createResultTool(repository: RuntimeResultRepository, options?: 
     },
   };
   return { ...tool, async execute(context, input) {
-    const result = await tool.execute(context, input) as Record<string, unknown>;
+    const result = await tool.execute(context, input) as Record<string, any>;
+    const receipt = () => {
     const character = typeof result.nextCharacterOffset === "number";
     const next = character ? result.nextCharacterOffset : result.nextOffset;
-    return { ...result, nextRead: typeof next === "number" ? {
+    const nextRead = typeof next === "number" ? {
       name: RESULT_READER_NAME,
       arguments: { resultId: input.resultId, ...(input.view === "result" ? {} : { view: input.view }),
         ...(input.toolCallId === undefined ? {} : { toolCallId: input.toolCallId }),
@@ -195,37 +237,97 @@ export function createResultTool(repository: RuntimeResultRepository, options?: 
         ...(result.pointerApplied === false || input.pointer === undefined ? {} : { pointer: input.pointer }),
         ...(character ? { characterOffset: next, characterLimit: input.characterLimit }
           : { offset: next, limit: input.limit }) },
-    } : null };
+    } : null;
+    return { ...result, nextRead, toolOutput: defineToolOutput({
+      operation: { status: "succeeded" },
+      content: { completeness: typeof next === "number" || (result.characterOffset ?? result.offset ?? 0) > 0 ? "partial" : "complete",
+        scope: { resultId: input.resultId, view: input.view, version: result.source.version,
+          ...(typeof result.content === 'string' ? { window: { unit: 'characters', offset: result.characterOffset, returned: result.returnedCharacters } }
+            : Array.isArray(result.value) && typeof result.returnedItems === 'number'
+              ? { window: { unit: 'items', offset: result.offset, returned: result.returnedItems } } : {}),
+          ...(result.pointerApplied === false || input.pointer === undefined ? {} : { pointer: input.pointer }) } },
+      ...(nextRead ? { continuation: { state: "ready", actions: [nextRead] } } : {}),
+    }) };
+    };
+    const admission = context.readAdmission;
+    if (admission?.fits && admission.commit) {
+      while (!admission.fits(JSON.stringify(receipt()))) {
+        if (Array.isArray(result.value) && result.value.length > 1) {
+          result.value = result.value.slice(0, -1);
+          result.returnedItems = result.value.length;
+          result.nextOffset = (result.offset ?? input.offset) + result.value.length;
+        } else if (typeof result.content === "string" && result.content.length > 1) {
+          result.content = result.content.slice(0, Math.floor(result.content.length / 2));
+          result.returnedCharacters = result.content.length;
+          result.nextCharacterOffset = input.characterOffset + result.content.length;
+          result.complete = false;
+        } else throw badRequest("Required Result selection or minimum receipt exceeds context capacity; select children or use a larger model window", {
+          reason: "necessary_item_exceeds_capacity", resultId: input.resultId, pointer: input.pointer, sourcePreserved: true });
+      }
+      if (!admission.commit(JSON.stringify(receipt()))) throw badRequest("Context Result capacity changed during admission", { reason: "read_capacity_insufficient" });
+    }
+    return receipt();
   } };
 }
 
-function oversizedJsonSelection(pointer: string, value: unknown, characters: number, resultId: string) {
-  const type = Array.isArray(value) ? "array" : isRecord(value) ? "object" : value === null ? "null" : typeof value;
-  const childPointers = isRecord(value)
-    ? Object.keys(value).slice(0, 40).map((key) => `${pointer}/${escapePointerToken(key)}`)
-    : Array.isArray(value)
-      ? value.slice(0, 40).map((_, index) => `${pointer}/${index}`)
-      : [];
-  const repair = Array.isArray(value)
-    ? "Retry the same pointer with a smaller array limit, or select one listed child pointer. characterLimit applies only when the selected value is a string."
-    : isRecord(value)
-      ? "Select one of the listed child pointers. characterLimit applies only when the selected value is a string."
-      : "Select a narrower JSON Pointer. characterLimit applies only when the selected value is a string.";
+function oversizedJsonSelection(input: ReadResultInput, value: unknown, characters: number, maximum: number, version: string) {
+  const pointer = input.pointer!;
+  const array = Array.isArray(value);
+  const blockingIndex = array ? value.findIndex(item => JSON.stringify([item]).length > maximum) : -1;
+  const reason = array ? blockingIndex >= 0 ? "array_item_too_large" : "array_window_too_large" : "object_too_large";
+  const repair = reason === "array_item_too_large"
+    ? "An individual array item exceeds the window; reducing limit cannot split that item. Select its children or page a string child."
+    : array ? "Multiple items exceed the window together. Reduce limit using the supplied bounded array window."
+      : "Select children of this object; each listed read is a partial selection, not completion of the requested content.";
+  const children = childStructure(value, pointer, array ? input.offset : 0);
+  let suggestedRead: Record<string, unknown> | undefined;
+  if (array && blockingIndex < 0) {
+    let count = 0, size = 2;
+    for (const item of value) {
+      const next = JSON.stringify(item).length + (count ? 1 : 0);
+      if (size + next > maximum) break;
+      size += next; count++;
+    }
+    if (count) suggestedRead = resultReadCall(input, pointer, { offset: input.offset, limit: count });
+  } else {
+    suggestedRead = array
+      ? boundedResultReadCall(value[blockingIndex], `${pointer}/${input.offset + blockingIndex}`, input, maximum)
+      : boundedResultReadCall(value, pointer, input, maximum);
+  }
   return badRequest(
-    `Selected Runtime result ${pointer} is a ${type} whose serialized value is ${characters} characters, above the ${MAX_RESULT_WINDOW_CHARACTERS}-character model window. ${repair}`,
-    {
-      schema: "agentloop.resultReadDiagnostic/v1",
-      pointer,
-      selectedType: type,
-      selectedCharacters: characters,
-      maximumCharacters: MAX_RESULT_WINDOW_CHARACTERS,
-      childPointers,
-      omittedChildPointers: Math.max(0, (Array.isArray(value) ? value.length : isRecord(value) ? Object.keys(value).length : 0) - childPointers.length),
-      repair,
-      recoverableRead: true,
-      suggestedRead: boundedResultReadCall(value, pointer, resultId),
-    },
-  );
+    `Selected Runtime result ${pointer} is a ${jsonType(value)} whose serialized value is ${characters} characters, above the ${maximum}-character model window. ${repair} characterLimit applies only when the selected value is a string.`,
+    { schema: "agentloop.resultReadDiagnostic/v1", namespace: "runtime_result_envelope",
+      resultId: input.resultId, version, view: input.view, pointer, reason,
+      ...(input.toolCallId === undefined ? {} : { toolCallId: input.toolCallId }),
+      ...(input.assistantEventSeq === undefined ? {} : { assistantEventSeq: input.assistantEventSeq }),
+      selectedType: jsonType(value), selectedCharacters: characters, maximumCharacters: maximum,
+      ...(array ? { offset: input.offset, selectedItems: value.length,
+        ...(blockingIndex < 0 ? {} : { blockingPointer: `${pointer}/${input.offset + blockingIndex}` }) } : {}),
+      childPointers: children.map(child => child.pointer), children,
+      omittedChildPointers: Math.max(0, (array ? value.length : isRecord(value) ? Object.keys(value).length : 0) - children.length),
+      repair: repair + " characterLimit applies only when the selected value is a string.",
+      recoverableRead: suggestedRead !== undefined, suggestedRead,
+    });
+}
+
+function jsonType(value: unknown): string { return Array.isArray(value) ? "array" : value === null ? "null" : typeof value; }
+function childStructure(value: unknown, pointer: string, offset = 0) {
+  const entries = Array.isArray(value) ? value.slice(0, 16).map((item, index) => [String(offset + index), item] as const)
+    : isRecord(value) ? Object.entries(value).sort((a, b) => JSON.stringify(b[1]).length - JSON.stringify(a[1]).length).slice(0, 16) : [];
+  return entries.flatMap(([key, child]) => {
+    const childPointer = `${pointer}/${escapePointerToken(key)}`;
+    // Do not truncate a pointer into an executable but incorrect identity.
+    return childPointer.length > 2000 ? [] : [{ pointer: childPointer, selectedType: jsonType(child),
+      selectedCharacters: JSON.stringify(child).length,
+      ...(typeof child === "string" ? { stringCharacters: child.length } : {}) }];
+  });
+}
+function resultReadCall(input: ReadResultInput, pointer: string, selection: Record<string, unknown> = {}) {
+  if (pointer.length > 2000) return undefined;
+  return { name: RESULT_READER_NAME, arguments: { resultId: input.resultId,
+    ...(input.view === "result" ? {} : { view: input.view }),
+    ...(input.toolCallId === undefined ? {} : { toolCallId: input.toolCallId }),
+    ...(input.assistantEventSeq === undefined ? {} : { assistantEventSeq: input.assistantEventSeq }), pointer, ...selection } };
 }
 
 /** Provenance of an exact stored JSON read window, never a redirected read. */
@@ -280,7 +382,7 @@ function resolveJsonPointer(document: unknown, pointer: string): unknown {
       current = current[index];
       continue;
     }
-    if (current === null || typeof current !== "object" || !(token in current)) {
+    if (current === null || typeof current !== "object" || !Object.hasOwn(current, token)) {
       throw badRequest(`pointer does not exist: ${pointer}`);
     }
     current = (current as Record<string, unknown>)[token];
@@ -298,28 +400,35 @@ function escapePointerToken(value: string): string {
  * persisted result envelope. Keep that distinction explicit instead of
  * silently translating arbitrary pointers.
  */
-function jsonResultPointerDiagnostic(document: unknown, pointer: string, resultId: string) {
+function jsonResultPointerDiagnostic(document: unknown, input: ReadResultInput, version: string) {
+  const pointer = input.pointer!;
+  const identity = { resultId: input.resultId, version, view: input.view, pointer, reason: "pointer_missing", selectedType: "missing" };
   if (!isRecord(document) || document.schema !== "agentloop.jsonRead/v1" || !Array.isArray(document.queries)) {
-    return badRequest(`pointer does not exist: ${pointer}`);
+    return badRequest(`pointer does not exist: ${pointer}`, {
+      schema: "agentloop.resultReadDiagnostic/v1", namespace: "runtime_result_envelope", ...identity,
+      children: childStructure(document, ""), childPointers: childStructure(document, "").map(child => child.pointer),
+      repair: "This pointer is absent in the authorized Runtime envelope. File pointers belong to computer_read_file; preserve the producer navigation and its authorization/version checks.",
+    });
   }
-  const queries = document.queries.filter(isRecord);
-  const pairs = queries.slice(0, 8).map((query, index) => {
+  const queries = document.queries;
+  const pairs = queries.slice(0, 8).flatMap((query, index) => {
+    if (!isRecord(query)) return [];
     const sourcePointer = typeof query.sourcePointer === "string" ? query.sourcePointer
       : typeof query.pointer === "string" ? query.pointer : "?";
     return `${sourcePointer} -> /queries/${index}/value`;
   });
-  const matchingIndex = queries.findIndex((query) => query.pointer === pointer || query.sourcePointer === pointer);
+  const matchingIndex = queries.findIndex((query) => isRecord(query) && (query.pointer === pointer || query.sourcePointer === pointer));
   if (matchingIndex >= 0) {
     const resultPointer = `/queries/${matchingIndex}/value`;
     return badRequest(
       `pointer does not exist in the Runtime result envelope: ${pointer}; this is a sourcePointer. Use the supplied suggestedRead (under resultPointer ${resultPointer}) with read_result, or use computer_read_file select.kind=json with a query for that sourcePointer`,
       {
-        schema: "agentloop.resultReadDiagnostic/v1",
+        schema: "agentloop.resultReadDiagnostic/v1", ...identity,
         namespace: "runtime_result_envelope",
         sourcePointer: pointer,
         resultPointer,
         recoverableRead: true,
-        suggestedRead: boundedResultReadCall(queries[matchingIndex]?.value, resultPointer, resultId),
+        suggestedRead: boundedResultReadCall(queries[matchingIndex]?.value, resultPointer, input),
       },
     );
   }
@@ -328,31 +437,26 @@ function jsonResultPointerDiagnostic(document: unknown, pointer: string, resultI
     : "";
   return badRequest(
     `pointer does not exist in the Runtime result envelope: ${pointer}; read_result uses /queries/<index>/value, not the source JSON pointer.${singleQueryHint} Available sourcePointer -> resultPointer pairs: ${pairs.join("; ") || "none"}`,
-    { schema: "agentloop.resultReadDiagnostic/v1", namespace: "runtime_result_envelope", availablePointers: pairs },
+    { schema: "agentloop.resultReadDiagnostic/v1", ...identity, namespace: "runtime_result_envelope", availablePointers: pairs },
   );
 }
 
-/** Returns one bounded, executable descendant read, never a pointer rewrite. */
-function boundedResultReadCall(value: unknown, pointer: string, resultId: string): Record<string, unknown> | undefined {
-  if (typeof value === "string") {
-    return { name: RESULT_READER_NAME, arguments: { resultId, pointer, characterOffset: 0, characterLimit: Math.min(MAX_RESULT_WINDOW_CHARACTERS, Math.max(1, value.length)) } };
+/** Size-directed structural navigation, not a claim about semantic relevance.
+ * Small sibling fields remain visible in children; no field-name heuristics.
+ * The bounded search never parses JSON encoded strings or opens files. */
+function boundedResultReadCall(value: unknown, pointer: string, input: ReadResultInput, maximum = MAX_RESULT_WINDOW_CHARACTERS, depth = 0): Record<string, unknown> | undefined {
+  if (pointer.length > 2000 || depth > 16) return undefined;
+  if (typeof value === "string") return resultReadCall(input, pointer, { characterOffset: 0, characterLimit: Math.min(maximum, Math.max(1, value.length)) });
+  if (Array.isArray(value) && value.length && JSON.stringify([value[0]]).length <= maximum)
+    return resultReadCall(input, pointer, { offset: 0, limit: 1 });
+  if (JSON.stringify(value)?.length <= maximum) return resultReadCall(input, pointer);
+  const children = childStructure(value, pointer).sort((a, b) => b.selectedCharacters - a.selectedCharacters);
+  for (const child of children) {
+    const token = child.pointer.slice(pointer.length + 1).replace(/~1/gu, "/").replace(/~0/gu, "~");
+    const nested = boundedResultReadCall((value as any)[token], child.pointer, input, maximum, depth + 1);
+    if (nested) return nested;
   }
-  let characters: number;
-  try { characters = JSON.stringify(value).length; } catch { characters = Number.POSITIVE_INFINITY; }
-  if (characters <= MAX_RESULT_WINDOW_CHARACTERS) {
-    return { name: RESULT_READER_NAME, arguments: { resultId, pointer, ...(Array.isArray(value) ? { offset: 0, limit: 1 } : {}) } };
-  }
-  if (Array.isArray(value)) {
-    for (let index = 0; index < value.length; index += 1) {
-      const nested = boundedResultReadCall(value[index], `${pointer}/${index}`, resultId);
-      if (nested !== undefined) return nested;
-    }
-  } else if (isRecord(value)) {
-    for (const [key, child] of Object.entries(value)) {
-      const nested = boundedResultReadCall(child, `${pointer}/${escapePointerToken(key)}`, resultId);
-      if (nested !== undefined) return nested;
-    }
-  }
+  // Extremely deep structure remains readable as exact serialized text.
   return undefined;
 }
 

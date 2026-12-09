@@ -258,7 +258,7 @@ test("read_result diagnoses oversized objects and array elements with type-corre
     );
     assert.ok(suggested);
     const corrected = await reader.execute({ grant }, reader.parse(suggested.arguments)) as Record<string, any>;
-    assert.equal(corrected.value, 1);
+    assert.equal(corrected.content, "大".repeat(12_000), "size-directed navigation reads content, not the first short metadata field");
     const payload = await reader.execute({ grant }, reader.parse({ resultId: ref.resultId, pointer: "/rows/0/payload", characterLimit: 12_000 })) as Record<string, any>;
     assert.equal(payload.pointerApplied, true);
     assert.equal(payload.returnedCharacters, 12_000);

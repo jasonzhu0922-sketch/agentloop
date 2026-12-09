@@ -1,0 +1,110 @@
+✖ af08db9f: source filenames in resolver constraints cannot replace the PPT output format or builder (74.825458ms)
+✖ output format inference separates source constraints from explicit output declarations (4.545583ms)
+✖ plan-revision prose stays private during partial streams and old intermediate-result replay (2.819041ms)
+✖ af08db9f: automatic approval publishes the rewritten fact result, never the pseudo plan revision (65.492333ms)
+✖ an executor ID fails explicitly and offers only current-step Skill identities for correction (27.730875ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 0
+ℹ fail 5
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1025.239917
+
+✖ failing tests:
+
+test at packages/agentloop/tests/planning-artifact-skill-selection.test.ts:21:1
+✖ af08db9f: source filenames in resolver constraints cannot replace the PPT output format or builder (74.825458ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  'markdown' !== 'pptx'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/planning-artifact-skill-selection.test.ts:33:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'markdown',
+    expected: 'pptx',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/planning-artifact-skill-selection.test.ts:44:1
+✖ output format inference separates source constraints from explicit output declarations (4.545583ms)
+  AssertionError [ERR_ASSERTION]: Create a PPTX pitch deck
+  
+  'markdown' !== 'pptx'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/planning-artifact-skill-selection.test.ts:54:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'markdown',
+    expected: 'pptx',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/runtime-event-query-service.test.ts:101:1
+✖ plan-revision prose stays private during partial streams and old intermediate-result replay (2.819041ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  '<p' !== ''
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/runtime-event-query-service.test.ts:104:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.start (node:internal/test_runner/test:1096:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:385:17) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '<p',
+    expected: '',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/runtime-host-run-projection-query-service.test.ts:70:1
+✖ af08db9f: automatic approval publishes the rewritten fact result, never the pseudo plan revision (65.492333ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  1 !== 2
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/runtime-host-run-projection-query-service.test.ts:89:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/skill-tool-catalog-integration.test.ts:86:1
+✖ an executor ID fails explicitly and offers only current-step Skill identities for correction (27.730875ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /not an executor ID/. Input:
+  
+  'Skill not found'
+  
+      at Object.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/skill-tool-catalog-integration.test.ts:93:12)
+      at expectedException (node:assert:547:17)
+      at expectsError (node:assert:672:21)
+      at strict.rejects (node:assert:738:3)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/skill-tool-catalog-integration.test.ts:90:3)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Skill not found',
+    expected: /not an executor ID/,
+    operator: 'match',
+    diff: 'simple'
+  }

@@ -248,8 +248,12 @@ function requiredString(value: unknown, field: string): string {
 
 function assertPracticeProfileConfigShape(value: unknown, index: number): void {
   if (!isRecord(value)) throw new TypeError(`practice profile config profiles[${index}] must be an object`);
-  assertOnlyKeys(value, ["schema", "id", "version", "enabled", "name", "priority", "appliesTo", "guidance"], `practice profile config profiles[${index}]`);
+  assertOnlyKeys(value, ["schema", "id", "version", "enabled", "name", "priority", "appliesTo", "guidance", "executionScope"], `practice profile config profiles[${index}]`);
   if (value.enabled !== undefined && typeof value.enabled !== "boolean") throw new TypeError(`practice profile config profiles[${index}].enabled must be boolean when provided`);
+  if (value.executionScope !== undefined) {
+    if (!isRecord(value.executionScope)) throw new TypeError(`practice profile config profiles[${index}].executionScope must be an object`);
+    assertOnlyKeys(value.executionScope, ["leafRoles", "artifactKinds"], `practice profile config profiles[${index}].executionScope`);
+  }
   if (value.appliesTo !== undefined) {
     if (!isRecord(value.appliesTo)) throw new TypeError(`practice profile config profiles[${index}].appliesTo must be an object`);
     assertOnlyKeys(value.appliesTo, ["operationProfiles", "artifactKinds", "sourceNeeds", "deliverySurfaces", "inputFamilies", "allTerms", "anyTerms"], `practice profile config profiles[${index}].appliesTo`);

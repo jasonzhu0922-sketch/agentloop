@@ -64,7 +64,13 @@ test("new Runs auto-approve the pre-terminal assessment without a model call", a
     assert.equal(run.status, "completed");
     assert.equal(assessmentCalls, 0);
     const plan = await new PlanRepository(database).getByRun(run.id);
-    assert.equal((await new PlanRepository(database).assessments(plan.id))[0]?.assessmentMethod, "rule");
+    const assessment = (await new PlanRepository(database).assessments(plan.id))[0];
+    assert.equal(assessment?.assessmentMethod, "rule");
+    assert.equal(assessment?.approvalPolicy, "auto_approve");
+    const events = await runs.events("owner", run.id);
+    const assessed = events.find(event => event.type === "skill.compliance.assessed")!;
+    assert.equal(assessed.data.approvalPolicy, "auto_approve");
+    assert.equal(assessed.data.skillQaPerformed, false);
     assert.equal((await new CanonicalRunStateRepository(database).get(run.id)).assessmentMode, "auto_approve");
   } finally {
     await database.close();
@@ -97,6 +103,8 @@ test("automatic approval does not reinterpret missing artifact receipts as an as
   } as unknown as StepAssessmentInput;
   const assessment = await new AutoApprovedStepAssessor().assess(input);
   assert.equal(assessment.approved, true);
+  assert.equal(assessment.approvalPolicy, "auto_approve");
+  assert.ok(assessment.skills.every(skill => skill.status === "not_assessed"));
   assert.equal(assessment.criteria[0]?.satisfied, true);
 });
 

@@ -1,0 +1,36 @@
+✔ PPTX validation reports all defects and verifies the repaired object across reordering (429.006584ms)
+✔ PPTX repair comparison never treats removed or ambiguous anonymous objects as fixed (117.436917ms)
+✔ PPTX executors publish deterministic native build, inspection, and unified-theme contracts (1.362292ms)
+✔ PPTX assembly preserves ordered slide parts and never replaces a valid spec with a broken repair (312.70425ms)
+✔ PPTX assembly rejects duplicate, escaping, and overwritten inputs (169.471917ms)
+✔ PPTX native runtime preflights, builds, and inspects a Unicode deck without API probing (181.71275ms)
+✔ PPTX native runtime rejects private API fields and unknown public shape keys (121.015708ms)
+✔ PPTX native runtime requires an explicit canvas and rejects out-of-bounds geometry (181.521791ms)
+✔ PPTX native runtime preserves the 13.333 x 7.5 inch wide canvas (75.715792ms)
+✔ LINE uses segment geometry while content boxes and out-of-canvas lines still fail (517.640542ms)
+✔ workspace cwd aliases bind to the scoped root and retain traversal/symlink rejection (91.906917ms)
+✔ real package assembly binds source pointers and intermediate progress; repeated/stale progress cannot reset the window (90.962084ms)
+✔ oversized recovery automatically rebuilds historical payloads while preserving current authority and unknown effects (19.719125ms)
+✔ recovery reads the exact offered tail without replay, and cannot access unoffered payloads (3.282916ms)
+✔ irreducible protected evidence stops after bounded representation repair without changing a contract (36.678125ms)
+✔ a final-wire overflow after a read narrows only the not-yet-delivered window and preserves its next cursor (3.364041ms)
+✔ OpenAICompatibleModel: a final-wire overflow returns to recovery; actual SDK body preserves history-prefix authority (39.939166ms)
+✔ ResponsesModel: a final-wire overflow returns to recovery; actual SDK body preserves history-prefix authority (21.612292ms)
+✔ artifact hints alone do not start repair checkpoints for source work (9.819958ms)
+✔ argument preparation failures never start an artifact repair episode (1.502417ms)
+✔ accepted current artifacts checkpoint repeated non-progress while another receipt remains missing (1.800042ms)
+✔ artifact repair tracks delivery milestones rather than changing file hashes, tool IDs, or error text (10.877792ms)
+✔ changing repair operations exhausts the local window through Assessment with canonical evidence intact (45.989542ms)
+✔ a successful retry of the failed executable advances repair once; unrelated success and repeated toggles do not (1.216208ms)
+✔ stale patch recovery binds current content, supports a reviewed repair, and stays stale after another edit (16.454375ms)
+✔ failed patch recovery survives the real loop transcript and next model decision (11.25025ms)
+✔ bounded patch recovery prioritizes the failed hunk after the first four hunks (6.096ms)
+✔ generation and in-place transformation retain operation results without creating calculation rerun obligations (232.632334ms)
+ℹ tests 28
+ℹ suites 0
+ℹ pass 28
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1720.367375

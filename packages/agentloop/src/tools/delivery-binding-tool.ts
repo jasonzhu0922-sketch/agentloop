@@ -2,6 +2,7 @@ import { ComputerExecutor } from "../computer/computer-executor.ts";
 import type { CapabilityGrant } from "../runtime/contracts.ts";
 import type { WorkProductContext } from "../runtime/work-product-context.ts";
 import { artifactMatchesExpectedTarget } from "../runtime/tool-progress-policy.ts";
+import { resolveDeliveryTargetFileSet } from "../runtime/delivery-target-selection.ts";
 import { validateSkillInput } from "../skills/skill-input-schema.ts";
 import { badRequest, forbidden } from "../shared/errors.ts";
 import type { RuntimeTool } from "./tool-registry.ts";
@@ -33,9 +34,10 @@ export function createDeliveryBindingTool(products: WorkProductContext, scope: C
       if (!bound(grant)) throw forbidden("Delivery selection is outside the current execution scope");
       const selection = value as { targetId: string; artifacts: { path: string; versionId: string }[] };
       const facts = products.derive();
-      const target = facts.admittedDeliveryTargets?.find(target => target.targetId === selection.targetId);
-      if (!grant.artifactTargetIds?.includes(selection.targetId)
-        || target === undefined) throw forbidden("Delivery target is not admitted");
+      const targets = resolveDeliveryTargetFileSet(facts.admittedDeliveryTargets ?? [], selection.targetId, selection.artifacts.map(member => member.path));
+      if (!(grant.artifactTargetIds?.includes(selection.targetId) || targets.length > 0 && targets.every(item => grant.artifactTargetIds?.includes(item.target.targetId)))
+        || targets.length === 0) throw forbidden("Delivery target is not admitted");
+      if (targets.some(target => target.paths.length === 0)) throw badRequest("Select the complete admitted delivery file set");
       if (new Set(selection.artifacts.map(member => member.path)).size !== selection.artifacts.length) throw badRequest("Delivery file set contains duplicate paths");
       const selectedPaths = new Set(selection.artifacts.map(member => member.path));
       const latestSets = new Map<string, readonly string[]>();
@@ -46,6 +48,7 @@ export function createDeliveryBindingTool(products: WorkProductContext, scope: C
         throw badRequest("Select every member of the declared formal output slot", { paths: latestSets.get(path) });
       }
       const artifacts = selection.artifacts.map(member => {
+        const target = targets.find(target => target.paths.includes(member.path))!.target;
         const object = facts.observations.objects.find(object => object.path === member.path);
         const version = object?.versions.find(version => version.id === member.versionId);
         const origin = facts.observations.observations.find(observation => observation.id === version?.observationIds[0]);

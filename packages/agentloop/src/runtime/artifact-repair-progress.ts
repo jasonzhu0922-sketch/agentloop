@@ -11,6 +11,7 @@ export interface ArtifactRepairCheckpoint {
   readonly warning: boolean;
   readonly assessmentRequired: boolean;
   readonly completionCandidateRequired?: boolean;
+  readonly verificationPending?: boolean;
 }
 
 /**
@@ -30,6 +31,7 @@ export class ArtifactRepairProgress {
   private evidenceGapKey?: string;
   private selectionTurns = 0;
   private selectionKey?: string;
+  private verificationOpportunityUsed = false;
 
   observe(input: {
     readonly policy?: RuntimeToolProgressPolicy;
@@ -74,11 +76,25 @@ export class ArtifactRepairProgress {
     const required = new Set(view.evidence.requiredEvidenceKinds);
     const current = view.evidence.satisfiedEvidenceKinds.filter(kind => required.has(kind)).map(kind => `receipt:${kind}`);
     for (const item of latestEvidence) {
+      const receipt = parseJsonRecord(item.result)?.repairProgress as {
+        schema?: string; skill?: { skillId?: string; packageHash?: string; executorId?: string; actionId?: string };
+        sourceRefs?: { path: string; sha256: string }[]; checks?: { id: string; passed: boolean }[];
+      } | undefined;
+      if (receipt?.schema !== "agentloop.skillRepairProgress/v1" || !receipt.sourceRefs?.length || !receipt.checks?.length
+        || !receipt.skill?.skillId || !receipt.skill.packageHash
+        || receipt.sourceRefs.some(source => !view.workProducts.objects.some(object => object.path === source.path && object.presence === "present" && object.sha256 === source.sha256))) continue;
+      const scope = JSON.stringify(receipt.skill);
+      // Check IDs and meanings are package-owned. Count each proven stage once
+      // per installed action in this Step; changing paths/hashes or repeating the same report cannot
+      // refresh the window indefinitely. This never closes an acceptance gap.
+      for (const check of receipt.checks) if (check.passed) current.push(`repair_check:${scope}:${check.id}`);
+    }
+    for (const item of latestEvidence) {
       const call = input.toolCall?.(item.toolCallId);
       // This is an operation transition, not an assertion about stdout or
       // artifact correctness. Unrelated exit-0 commands and successful file
       // patches cannot discharge an earlier failed executable invocation.
-      if (item.toolName !== "computer_run_command" || !call || item.failurePhase === "prepare"
+      if (item.toolName !== "computer_run_command" || !call || item.failurePhase === "prepare" || operationNotStarted(item)
         || item.invocationStatus === "rejected") continue;
       const args = call.arguments as Record<string, unknown> | null;
       if (!args || typeof args.command !== "string" || !Array.isArray(args.args)) continue;
@@ -103,22 +119,38 @@ export class ArtifactRepairProgress {
     }
     const progressed = current.some(key => !this.milestones.has(key));
     for (const key of current) this.milestones.add(key);
-    if (progressed) { this.turns = 0; this.failed.clear(); this.observed.clear(); }
+    if (progressed) { this.turns = 0; this.failed.clear(); this.observed.clear(); this.verificationOpportunityUsed = false; }
     for (const item of latestEvidence) {
       // Rejected arguments never executed the artifact operation. They belong
       // to the tool contract loop, not evidence of a defective work product.
-      if (item.failurePhase !== "prepare" && item.invocationStatus !== "rejected"
+      if (item.failurePhase !== "prepare" && item.invocationStatus !== "rejected" && !operationNotStarted(item)
         && input.toolEffect(item.toolName) === "write" && (item.isError || item.operationStatus === "failed")) this.failed.add(item.toolCallId);
     }
     if (this.failed.size === 0) return undefined;
     for (const item of latestEvidence) this.observed.add(item.toolCallId);
     this.turns += 1;
+    // One pending execution/validation opportunity per progress episode. This
+    // does not certify a repair or reset the counter: a subsequent unchanged
+    // turn still enters review. Only physically observed current mutations
+    // qualify, never new names or model assertions alone.
+    const changed = latestEvidence.some(item => !item.isError && input.toolEffect(item.toolName) === "write"
+      && view.workProducts.objects.some(object => object.presence === "present" && object.observedBy === item.toolCallId
+        && object.currentVersionId !== undefined));
+    const verificationPending = this.turns >= 10 && changed && !this.verificationOpportunityUsed;
+    if (verificationPending) this.verificationOpportunityUsed = true;
     return { turnsWithoutDeliveryProgress: this.turns, failedToolCallIds: [...this.failed], observedToolCallIds: [...this.observed],
-      warning: this.turns >= 6, assessmentRequired: this.turns >= 10 };
+      warning: this.turns >= 6, assessmentRequired: this.turns >= 10 && !verificationPending,
+      ...(verificationPending ? { verificationPending: true } : {}) };
   }
 }
 
+function operationNotStarted(item: AgentLoopToolEvidence): boolean {
+  const receipt = parseJsonRecord(item.result)?.executionReceipt as Record<string, unknown> | undefined;
+  return receipt?.startState === "not_started";
+}
+
 export function artifactRepairCheckpointAdvice(checkpoint: ArtifactRepairCheckpoint): string {
+  if (checkpoint.verificationPending) return "A new current work-product version was committed after earlier failures. Those failures do not validate this version. Execute or validate the affected current version now using authorized tools; do not replace the Plan or infer contamination from historical failures. This bounded opportunity does not certify repair or reset the progress window.";
   if (checkpoint.failedToolCallIds.length === 0 && !checkpoint.missingEvidenceKinds?.length) return [
     "The current accepted file set is already bound to its delivery targets. Repeating the same selection adds no delivery evidence.",
     "Submit a concise user-visible completion candidate grounded in the current Results for independent semantic Assessment. Physical checks and binding do not approve completion.",

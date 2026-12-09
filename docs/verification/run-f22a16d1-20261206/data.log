@@ -1,0 +1,32 @@
+✔ artifact bundle preserves all committed files via live scoped reader (24.218375ms)
+✔ artifact bundle preserves all committed files via history scoped reader (2.986625ms)
+✔ artifact bundle rejects incomplete, empty, changed and oversized deliveries (0.251ms)
+✔ registered files bundle independently of Run running (2.165541ms)
+✔ registered files bundle independently of Run failed (2.206709ms)
+✔ registered files bundle independently of Run cancelled (1.481291ms)
+✔ stream artifact remains readable before terminal SQL projection and before archive projection (7.817541ms)
+✔ partial archive projection keeps remaining stream identities usable (2.305375ms)
+✔ archive corruption, version ambiguity and descriptor conflicts never use live content (5.905375ms)
+✔ pending artifacts require an owner-scoped Run and exact artifact identity (1.264209ms)
+✔ completed history row without artifact descriptors must not return Artifact 404 (0.517417ms)
+✔ resolver policy reaches transport, estimates and telemetry with valid sections; other phases remain exact (20.243834ms)
+✔ real application: concise Skill metadata, resolver time interpretation and fixed Plan remain connected (730.002625ms)
+✔ fixed and optional planners share scoped host context; only optional planning calls the model (26.360042ms)
+✔ tool policy rejects absent, advisory, foreign-owner and stale bindings before launching a query (29.489958ms)
+✔ two technical replacements and repository reloads preserve application criteria, owner context and Result identity (17.597625ms)
+✔ old tool allowlists migrate without inventing exclusions, preserving Skill choices and backups (45.185625ms)
+✔ corrupt old configuration remains an explicit error while unknown valid tool names do not block startup (7.580542ms)
+✔ installed actions use exact tool exclusions while Skill restrictions remain independent (97.810083ms)
+✔ explicit exclusions persist, reject stale or malformed settings, and detect corrupt configuration (6.043458ms)
+✔ kernel registry blocks disabled writes before effects, and re-enabling preserves fixed Skill protections (5.15875ms)
+✔ Skill exclusions come only from configuration and can be added, persisted, and removed (2.437791ms)
+✔ Skill selector is sourced from bundled packages and retains removed catalog selections (100.607834ms)
+✔ positive available-Skill settings preserve old restrictions and required application capability (3.554583ms)
+ℹ tests 24
+ℹ suites 0
+ℹ pass 24
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1580.288792

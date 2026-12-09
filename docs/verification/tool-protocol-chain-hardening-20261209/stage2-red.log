@@ -1,0 +1,85 @@
+✔ duplicate batch identities are rejected before any tool effect (17.861541ms)
+✔ streamed ready identity cannot change its arguments before final response (5.97125ms)
+✔ committed Result survives history sink failure without a second model turn or a false tool failure (9.901959ms)
+✖ metadata rejection cannot overwrite a known successful command result (1.135167ms)
+✖ old events have the same conservative state in recovery receipt, evidence and current records (0.942166ms)
+✖ unknown operation stays unknown in the persisted Action outcome and effect knowledge (3.191459ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 3
+ℹ fail 3
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 257.9035
+
+✖ failing tests:
+
+test at packages/agentloop/tests/tool-protocol-chain.test.ts:76:1
+✖ metadata rejection cannot overwrite a known successful command result (1.135167ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+      exitCode: 0,
+  +   reason: 'invalid_tool_output',
+  +   status: 'failed'
+  -   status: 'succeeded'
+    }
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/tool-protocol-chain.test.ts:77:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { status: 'failed', exitCode: 0, reason: 'invalid_tool_output' },
+    expected: { status: 'succeeded', exitCode: 0 },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/tool-protocol-chain.test.ts:82:1
+✖ old events have the same conservative state in recovery receipt, evidence and current records (0.942166ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + undefined
+  - 'unknown'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/tool-protocol-chain.test.ts:91:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: 'unknown',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/tool-protocol-chain.test.ts:97:1
+✖ unknown operation stays unknown in the persisted Action outcome and effect knowledge (3.191459ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'applied'
+  - 'unknown'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/tool-protocol-chain.test.ts:106:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'applied',
+    expected: 'unknown',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

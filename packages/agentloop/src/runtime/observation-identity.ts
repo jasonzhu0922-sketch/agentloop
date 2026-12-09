@@ -130,7 +130,7 @@ export async function executeWithObservation<T>(input: {
   readonly adapter?: ToolObservationAdapter<T>;
   readonly context: ToolExecutionContext;
   readonly input: T;
-  readonly execute: () => Promise<unknown>;
+  readonly execute: (context: ToolExecutionContext) => Promise<unknown>;
 }): Promise<unknown> {
   const adapter = input.adapter;
   let before: ObservationRequest | undefined;
@@ -138,7 +138,21 @@ export async function executeWithObservation<T>(input: {
     try { before = await adapter.capture(input.context, input.input); }
     catch (error) { throw markActionFailedBeforeEffect(error); }
   }
-  const raw = await input.execute();
+  let context = input.context;
+  const admission = context.readAdmission;
+  if (before && adapter && admission?.fits && admission.commit) {
+    const encodeReceipt = (content: string) => {
+      const value = JSON.parse(content);
+      const selections = typeof adapter.selections === "function" ? adapter.selections(input.input, value) : adapter.selections;
+      const request: ObservationRequest = { ...before!, sourceScope: { declared: before!.sourceScope,
+        actorUserId: context.grant.actorUserId, runId: context.grant.runId } };
+      return JSON.stringify({ ...value, runtimeObservation: createRuntimeObservation(request, value, selections, adapter.acquisition) });
+    };
+    context = { ...context, readAdmission: { ...admission,
+      fits: content => admission.fits!(encodeReceipt(content)),
+      commit: content => admission.commit!(encodeReceipt(content)) } };
+  }
+  const raw = await input.execute(context);
   const body = record(raw);
   if (!body) return raw;
   // A returned envelope cannot declare its own trusted identity.

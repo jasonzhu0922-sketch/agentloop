@@ -29,6 +29,7 @@ import {
   type StoredConversationTurn,
   type StoredRuntimeEndpoint,
 } from "../ports/control-plane-contracts.ts";
+import type { AdminRunQuery, AdminRunRecord } from "../admin/ports/runs.ts";
 import { migrateRouterState } from "./state-migrations.ts";
 
 interface TaskRow {
@@ -303,6 +304,59 @@ export class ControlPlaneStore implements ControlPlaneRepository {
         this.registeredRuntimeIds.add(runtime.id);
       }
     });
+  }
+
+  /** Global admin index; authorization is enforced before this port is called.
+   * One row per assignment (including dispatch failures and checkpoint children).
+   * Strict-local historical payloads never cross this boundary. */
+  async adminRuns(query: AdminRunQuery, assignmentId?: string): Promise<{ runs: AdminRunRecord[]; hasMore: boolean; nextOffset?: number }> {
+    const conditions = ["1 = 1"], params: SqlValue[] = [];
+    for (const [value, column] of [[query.status, "a.status"], [query.runtimeId, "a.runtime_id"], [query.modelKey, "COALESCE(o.model_key, turn.model_key)"]] as const) {
+      if (value) { conditions.push(`${column} = ?`); params.push(value); }
+    }
+    if (assignmentId) { conditions.push("a.id = ?"); params.push(assignmentId); }
+    if (query.query) {
+      // Literal case-insensitive substring search; %, _ are not wildcards.
+      const columns = ["a.id", "a.remote_run_id", "t.owner_user_id", "t.tenant_id", "t.conversation_id", "t.requested_model_key", "o.model_key", "turn.model_key", "CASE WHEN t.data_policy_json = '{\"mode\":\"strict_local\"}' THEN '' ELSE t.input END"];
+      conditions.push(`(${columns.map(column => `LOWER(COALESCE(${column}, '')) LIKE ? ESCAPE '!'`).join(" OR ")})`);
+      const value = `%${query.query.toLowerCase().replaceAll("!", "!!").replaceAll("%", "!%").replaceAll("_", "!_")}%`;
+      params.push(...columns.map(() => value));
+    }
+    const rows = await this.database.prepare(`
+      SELECT a.id, a.remote_run_id, a.runtime_id, a.status, a.error_code, a.error_message,
+        a.created_at, a.updated_at, t.tenant_id, t.owner_user_id, t.conversation_id, t.requested_model_key,
+        ${assignmentId ? "t.input" : "SUBSTR(t.input, 1, 240)"} AS input,
+        t.data_policy_json, n.display_name, b.binding_json,
+        COALESCE(o.model_key, turn.model_key) AS model_key,
+        ${assignmentId ? "turn.assistant_output" : "SUBSTR(turn.assistant_output, 1, 240)"} AS output,
+        turn.completed_at, o.usage_json, o.observed_at
+      FROM mr_assignments a JOIN mr_tasks t ON t.id = a.task_id
+      LEFT JOIN mr_runtime_nodes n ON n.id = a.runtime_id
+      LEFT JOIN mr_platform_assignment_bindings b ON b.assignment_id = a.id
+      LEFT JOIN mr_turns turn ON turn.assignment_id = a.id
+      LEFT JOIN mr_run_observations o ON o.assignment_id = a.id
+      WHERE ${conditions.join(" AND ")}
+      ORDER BY a.created_at DESC, a.id DESC LIMIT ? OFFSET ?
+    `).all(...params, query.limit + 1, query.offset) as Array<{
+      id: string; remote_run_id: string | null; runtime_id: string; status: string; error_code: string | null; error_message: string | null;
+      created_at: number; updated_at: number; tenant_id: string; owner_user_id: string; conversation_id: string; requested_model_key: string | null;
+      input: string; data_policy_json: string; display_name: string | null; binding_json: string | null; model_key: string | null;
+      output: string | null; completed_at: number | null; usage_json: string | null; observed_at: number | null;
+    }>;
+    const runs = rows.slice(0, query.limit).map(row => {
+      const strict = executionLocationFromDataPolicy(row.data_policy_json) === "strict_local";
+      return { assignmentId: row.id, remoteRunId: row.remote_run_id || undefined, tenantId: row.tenant_id, userId: row.owner_user_id,
+        conversationId: row.conversation_id, agentId: row.binding_json ? JSON.parse(row.binding_json).agentId : "general-agent",
+        runtimeId: row.runtime_id, runtimeDisplayName: row.display_name ?? undefined,
+        requestedModelKey: row.requested_model_key ?? undefined, modelKey: row.model_key ?? undefined,
+        input: strict ? "[严格本地内容不在平台展示]" : row.input, output: strict ? undefined : row.output ?? undefined,
+        status: row.status, errorCode: row.error_code ?? undefined, errorMessage: row.error_message ?? undefined,
+        createdAt: Number(row.created_at), updatedAt: Number(row.updated_at), finishedAt: row.completed_at === null ? undefined : Number(row.completed_at),
+        observedAt: row.observed_at === null ? undefined : Number(row.observed_at), usage: strict || !row.usage_json ? undefined : JSON.parse(row.usage_json),
+      };
+    });
+    const hasMore = rows.length > query.limit;
+    return { runs, hasMore, ...(hasMore ? { nextOffset: query.offset + query.limit } : {}) };
   }
 
   async deploymentReady(runtimeId: string, now = Date.now(), ttlMs = 15_000): Promise<boolean> {
@@ -707,9 +761,10 @@ export class ControlPlaneStore implements ControlPlaneRepository {
     const finishedAt = Number.isSafeInteger(run.finishedAt) && run.finishedAt! >= 0 ? run.finishedAt! : null;
     const completedAt = terminalTurnCompletedAt(finishedAt, now);
     const provenance = await this.database.prepare(`
-      SELECT t.data_policy_json FROM mr_assignments a JOIN mr_tasks t ON t.id = a.task_id WHERE a.id = ?
-    `).get(assignmentId) as { data_policy_json: string } | undefined;
+      SELECT t.data_policy_json, a.remote_run_id FROM mr_assignments a JOIN mr_tasks t ON t.id = a.task_id WHERE a.id = ?
+    `).get(assignmentId) as { data_policy_json: string; remote_run_id: string | null } | undefined;
     if (provenance === undefined) throw new RangeError("assignment not found");
+    if (provenance.remote_run_id !== run.remoteRunId) throw new TypeError("run observation identity mismatch");
     const executionLocation = executionLocationFromDataPolicy(provenance.data_policy_json);
     await this.database.transaction(async () => {
       // A Host Run is terminal once completed, failed, or cancelled.  A late
@@ -734,6 +789,18 @@ export class ControlPlaneStore implements ControlPlaneRepository {
           now,
           assignmentId,
         );
+      // Terminal records can be enriched after upgrading an old Host, but a
+      // delayed running receipt cannot overwrite terminal provenance or usage.
+      const current = await this.database.prepare("SELECT status FROM mr_assignments WHERE id = ?").get<{ status: string }>(assignmentId);
+      if (current?.status === status && executionLocation !== "strict_local") {
+        await this.database.prepare(upsertSql({
+          dialect: this.database.dialect,
+          insert: "INSERT INTO mr_run_observations(assignment_id, model_key, usage_json, observed_at) VALUES (?, ?, ?, ?)",
+          conflictTarget: "assignment_id",
+          sqliteAndPostgresUpdate: "model_key = COALESCE(excluded.model_key, mr_run_observations.model_key), usage_json = COALESCE(excluded.usage_json, mr_run_observations.usage_json), observed_at = excluded.observed_at",
+          tidbUpdate: "model_key = COALESCE(VALUES(model_key), model_key), usage_json = COALESCE(VALUES(usage_json), usage_json), observed_at = VALUES(observed_at)",
+        })).run(assignmentId, run.modelKey ?? null, run.usage === undefined ? null : JSON.stringify(run.usage), now);
+      }
       if (updated.changes === 0) return;
       if (status !== "accepted") {
         // Observation time belongs to the assignment. Conversation recency must
@@ -788,7 +855,9 @@ export class ControlPlaneStore implements ControlPlaneRepository {
   async authorizeAssignment(id: string, tenantId: string, userId: string): Promise<StoredAssignment | undefined> {
     const assignment = await this.assignment(id);
     if (!assignment || assignment.tenantId !== tenantId || assignment.ownerUserId !== userId) return undefined;
-    if (assignment.binding) await this.registry.authorize(tenantId, userId, { agentId: assignment.binding.agentId, releaseId: assignment.binding.releaseId, storageDomainId: assignment.binding.storageDomainId });
+    await this.registry.authorize(tenantId, userId, assignment.binding
+      ? { agentId: assignment.binding.agentId, releaseId: assignment.binding.releaseId, storageDomainId: assignment.binding.storageDomainId }
+      : LEGACY_GENERAL_SCOPE);
     return assignment;
   }
 
@@ -811,7 +880,7 @@ export class ControlPlaneStore implements ControlPlaneRepository {
     const scoped = await this.database.prepare("SELECT scope_json FROM mr_platform_task_bindings WHERE task_id = ?").get<{ scope_json: string }>(task.id);
     const scope: AgentExecutionScope = scoped ? JSON.parse(scoped.scope_json) : LEGACY_GENERAL_SCOPE;
     const deployments = await this.registry.list<AgentDeployment>("deployment");
-    const matching = deployments.filter(d => d.agentId === scope.agentId && d.releaseId === scope.releaseId && d.storageDomainId === scope.storageDomainId && (task.requested_model_key === null || d.modelKeys.includes(task.requested_model_key)));
+    const matching = deployments.filter(d => d.agentId === scope.agentId && d.releaseId === scope.releaseId && d.storageDomainId === scope.storageDomainId);
     const legacy = canonicalJson(scope) === canonicalJson(LEGACY_GENERAL_SCOPE);
     const selectedRuntimeId = task.requested_runtime_id;
     if (selectedRuntimeId !== null) {
@@ -901,11 +970,15 @@ export class ControlPlaneStore implements ControlPlaneRepository {
       const old = await this.database.prepare("SELECT id FROM mr_tasks WHERE tenant_id = ? AND owner_user_id = ? AND conversation_id = ? LIMIT 1").get(task.tenantId, task.ownerUserId, task.conversationId);
       if (old && task.agentId && task.agentId !== "general-agent") throw new PlatformError("conversation_agent_conflict");
       scope = old ? LEGACY_GENERAL_SCOPE : await this.registry.resolve(task.tenantId, task.ownerUserId, task.agentId ?? "general-agent");
+      if (old) await this.registry.authorize(task.tenantId, task.ownerUserId, scope);
       await this.database.prepare("INSERT INTO mr_platform_sessions(tenant_id,owner_user_id,conversation_id,scope_json) VALUES (?,?,?,?)").run(task.tenantId, task.ownerUserId, task.conversationId, canonicalJson(scope));
     }
     if (task.clientMessageId !== "upload" && scope.releaseId !== LEGACY_GENERAL_SCOPE.releaseId) {
       const release = await this.registry.release(scope.agentId, scope.releaseId);
-      if (!task.requestedModelKey || !release.modelKeys.includes(task.requestedModelKey)) throw new PlatformError("model_not_authorized", 403);
+      const head = await this.registry.get<{ revision: number }>("model-catalog-head", "current");
+      const catalog = head ? await this.registry.get<{ configuration: { models: Record<string, unknown> } }>("model-catalog-revision", String(head.revision)) : undefined;
+      const allowed = catalog ? Object.keys(catalog.configuration.models) : release.modelKeys;
+      if (!task.requestedModelKey || !allowed.includes(task.requestedModelKey)) throw new PlatformError("model_not_authorized", 403);
     }
     return scope;
   }

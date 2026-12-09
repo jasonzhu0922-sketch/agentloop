@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
-import { deriveSkillLifecycle, type SkillActivation } from "../src/runtime/skill-activation.ts";
+import { deriveSkillLifecycle, recoverySkillLoads, type SkillActivation } from "../src/runtime/skill-activation.ts";
 import { ContextAssembler } from "../src/runtime/context-assembler.ts";
 import { modelInvocationComposition } from "../src/runtime/model-streaming.ts";
 import { ToolRegistry, type RuntimeTool } from "../src/tools/tool-registry.ts";
@@ -24,6 +24,18 @@ function load(index: number, callId: string, retain: number[] = [], body = `Exac
   ];
 }
 const derive = (events: RuntimeEvent[]) => deriveSkillLifecycle(events, skills, grant);
+test("recovery uses committed Skill identity and requires a fresh leaf-local load", () => {
+  const events = load(0, "by-name");
+  events.unshift({ type: "assistant.committed", data: { toolCalls: [{ id: "by-name", name: "load_skill", arguments: { name: "archive-index" } }] } });
+  const next = { ...grant, stepId: "replacement", allowedSkillIds: new Set([skills[0]!.id]) };
+  assert.deepEqual(recoverySkillLoads(events, skills, next, new Set([scope.stepId])), [{ skillId: skills[0]!.id, sourceToolCallId: "by-name",
+    reload: { name: "load_skill", arguments: { name: skills[0]!.id } } }]);
+  assert.deepEqual(deriveSkillLifecycle(events, skills, next).active, [], "historical loads confer no new-scope activation");
+  assert.deepEqual(recoverySkillLoads(events, skills, { ...next, actorUserId: "other" }, new Set([scope.stepId])), []);
+  assert.deepEqual(recoverySkillLoads(events, skills.map(s => ({ ...s, contentHash: "updated" })), next, new Set([scope.stepId])), []);
+  assert.deepEqual(recoverySkillLoads(events.filter(e => e.type !== "tool.result_committed"), skills, next, new Set([scope.stepId])), []);
+  assert.deepEqual(recoverySkillLoads(events, skills, { ...next, allowedSkillIds: new Set() }, new Set([scope.stepId])), []);
+});
 const expire = (activation: SkillActivation, patch: Record<string, unknown> = {}): RuntimeEvent => ({ type: "skill.activation.expired", data: {
   schema: "agentloop.skillExpiration/v1", ...activation, reason: "instructions_unavailable", contextEpoch: 1, ...patch,
 } });

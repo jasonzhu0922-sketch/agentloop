@@ -94,6 +94,8 @@ export interface CanonicalDeliveryTarget {
     readonly sha256: string;
     readonly bytes: number;
     readonly observedByToolCallId: string;
+    /** Registered snapshots remain valid independently of later workspace writes. */
+    readonly registrationToolCallId?: string;
     readonly boundAt: number;
   };
   readonly artifactBindings?: readonly NonNullable<CanonicalDeliveryTarget["artifactBinding"]>[];
@@ -111,7 +113,9 @@ export interface CanonicalDeliveryTarget {
 }
 
 export interface CanonicalRunState {
-  /** Absent only on persisted legacy Runs; never inferred from a new host. */
+  /** Optional on historical Runs; absence preserves legacy control behavior. */
+  readonly executionProtocol?: { readonly planningDraft: "v1" | "v2"; readonly stepCandidateControl: boolean; readonly candidateDeliveries?: "artifact-ref-v1" };
+  /** Absent on historical snapshots; those snapshots are readable but cannot use an older evaluator. */
   readonly evaluationContractVersion?: "agentloop.goalEvaluationContract/v1";
   /** Absent only on legacy Runs, which retain the historical model assessment. */
   readonly assessmentMode?: AssessmentMode;
@@ -150,7 +154,7 @@ export interface CanonicalRunState {
 }
 
 export function createCanonicalRunState(input: {
-  readonly enableGoalEvaluationContract?: boolean;
+  readonly executionProtocol?: CanonicalRunState["executionProtocol"];
   /** New Runs default to a recorded automatic approval before terminal commit. */
   readonly assessmentMode?: AssessmentMode;
   readonly runId: string;
@@ -188,7 +192,8 @@ export function createCanonicalRunState(input: {
     openedAt: now,
   }));
   const state: CanonicalRunState = Object.freeze({
-    ...(input.enableGoalEvaluationContract === true ? { evaluationContractVersion: "agentloop.goalEvaluationContract/v1" as const } : {}),
+    ...(input.executionProtocol === undefined ? {} : { executionProtocol: Object.freeze({ ...input.executionProtocol }) }),
+    evaluationContractVersion: "agentloop.goalEvaluationContract/v1" as const,
     assessmentMode: input.assessmentMode ?? "auto_approve",
     schema: "agentloop.canonicalRunState/v1",
     stateId: randomUUID(),
@@ -462,6 +467,11 @@ export function recordCanonicalAssessment(
   now = Date.now(),
 ): CanonicalRunState {
   assertMutable(state);
+  if (evidence.deliveryCandidate?.deliveryBindings !== undefined) {
+    // Candidate identity and its assessment form one canonical transition.
+    const selected = reconcileCanonicalDeliveryTargetBindings(state, { stepId: assessment.stepId, bindings: evidence.deliveryCandidate.deliveryBindings, now });
+    state = { ...selected, revision: state.revision };
+  }
   const step = requiredStep(state, assessment.stepId);
   if (step.evaluationContractDigest !== undefined && step.evaluationContractDigest !== assessment.evaluationContractDigest) {
     throw conflict("Assessment does not reference this canonical Step evaluation contract");
@@ -621,6 +631,7 @@ export function reconcileCanonicalDeliveryTargetBindings(
     // was retired. Any later committed observation can invalidate that identity.
     const currentBindings = target.artifactBindings ?? (target.artifactBinding === undefined ? [] : [target.artifactBinding]);
     const invalidated = currentBindings.some((binding) => {
+      if (binding.registrationToolCallId !== undefined) return false;
       const object = input.observations?.objects.find((item) => item.path === binding.path);
       if (object === undefined) return false;
       const version = object.versions.find((item) => item.id === object.currentVersionId);
@@ -659,10 +670,12 @@ export function reconcileCanonicalDeliveryTargetBindings(
       sha256: binding.sha256,
       bytes: binding.bytes,
       observedByToolCallId: binding.observedByToolCallId,
+      ...(state.executionProtocol?.candidateDeliveries !== "artifact-ref-v1" || binding.registrationToolCallId === undefined
+        ? {} : { registrationToolCallId: binding.registrationToolCallId }),
       boundAt: now,
     }));
     const identity = (binding: NonNullable<CanonicalDeliveryTarget["artifactBinding"]>) =>
-      JSON.stringify([binding.targetId, binding.stepId, binding.declarationId, binding.path, binding.versionId, binding.sha256, binding.bytes, binding.observedByToolCallId]);
+      JSON.stringify([binding.targetId, binding.stepId, binding.declarationId, binding.path, binding.versionId, binding.sha256, binding.bytes, binding.observedByToolCallId, binding.registrationToolCallId]);
     const current = target.artifactBindings ?? (target.artifactBinding === undefined ? [] : [target.artifactBinding]);
     if (!invalidated && current.length === nextBindings.length
       && current.map(identity).sort().every((value, index) => value === nextBindings.map(identity).sort()[index])) return [targetId, target];

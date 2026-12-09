@@ -1,0 +1,6 @@
+npm warn Unknown builtin config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> agentloop-data-agent@0.1.0 typecheck
+> tsc -p tsconfig.json
+
+src/agent.ts(193,7): error TS2353: Object literal may only specify known properties, and 'modelStreamRetries' does not exist in type '{ enableGoalEvaluationContract?: boolean | undefined; assessmentMode?: AssessmentMode | undefined; database: RuntimePersistenceInput; ... 38 more ...; memory?: AgentLoopMemoryPlugin | undefined; }'.

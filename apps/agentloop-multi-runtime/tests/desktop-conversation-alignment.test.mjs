@@ -95,9 +95,80 @@ test('routine execution events stay in history without adding placeholder rows b
     const html = view({ ...turn, status, detailEvents: JSON.parse(JSON.stringify(events)) });
     assert.doesNotMatch(html, /正在执行当前步骤|<div class="process-progress"><\/div>/);
     assert.match(html, /工具调用 · 2 次/);
-    assert.ok(html.indexOf('read_file') < html.indexOf('read_result'));
+    assert.ok(html.indexOf('data-tool-call="a"') < html.indexOf('data-tool-call="b"'));
     assert.match(html, /process-tool-status[^>]*title="已完成"/);
   }
+});
+
+test('process prose has no boundary blank lines before tools during streaming or history replay', () => {
+  for (const type of ['assistant.streaming', 'assistant.committed']) {
+    const events = [event(1, type, { content: '\n\n先检查资料\n\n保留正文分段\r\n\r\n' }), event(2, 'tool.dispatched', { toolCallId: 'a', toolName: 'read_file' })];
+    for (const replayed of [events, JSON.parse(JSON.stringify(events))]) {
+      const html = view(message({ detailEvents: replayed }));
+      assert.match(html, /<div class="process-text">先检查资料<br><br>保留正文分段<\/div><details class="process-tool-group"/);
+      assert.equal(replayed[0].data.content, events[0].data.content);
+    }
+  }
+});
+
+test('Multi Runtime collapsed tool summary refreshes from replayed live events and stops on termination', () => {
+  const turn = message();
+  const summary = () => view(turn).match(/data-tool-group="1"[^>]*><summary>(.*?)<\/summary>/)[1];
+  replayAssistantEvents(turn, [event(1, 'tool.dispatched', { toolCallId: 'a', toolName: 'amap_route' })]);
+  assert.match(summary(), /process-tool-activity running[\s\S]*执行中[\s\S]*amap_route/);
+  replayAssistantEvents(turn, [event(2, 'tool.completed', { toolCallId: 'a' }), event(3, 'tool.dispatched', { toolCallId: 'b', toolName: 'search_routes' })]);
+  assert.match(summary(), /执行中[\s\S]*search_routes[\s\S]*工具调用 · 2 次/);
+  assert.doesNotMatch(summary(), /amap_route/);
+  replayAssistantEvents(turn, [event(4, 'run.failed', { message: '服务中断' })]);
+  assert.match(summary(), /process-tool-activity unfinished[\s\S]*未确认完成/);
+  assert.doesNotMatch(summary(), /process-tool-activity running/);
+});
+
+test('tool purposes survive stripped execution arguments, parallel completion and history replay', () => {
+  const args = purpose => ({ path: 'source.pdf', _agentloopContext: { decision: {
+    purpose, target: 'private-target', progress: 'private-progress', remaining: 'private-remaining', evidence: ['@e1'], disposition: 'carry',
+  } } });
+  const events = [
+    event(1, 'assistant.tool_call.committed', { toolCallId: 'a', name: 'materialize', arguments: args('获取可合并的原始 PDF') }),
+    event(2, 'tool.planned', { toolCallId: 'a', toolName: 'materialize', arguments: { path: 'source.pdf' } }),
+    event(3, 'tool.dispatched', { toolCallId: 'a' }),
+    event(4, 'assistant.tool_call.committed', { toolCallId: 'b', name: 'inspect', arguments: args('核对页数 <script>alert(1)</script>') }),
+    event(5, 'tool.dispatched', { toolCallId: 'b' }),
+    event(6, 'tool.completed', { toolCallId: 'b' }),
+  ];
+  for (const replayed of [events, JSON.parse(JSON.stringify(events))]) {
+    const turn = message({ detailEvents: replayed });
+    const html = view(turn);
+    const summary = html.match(/data-tool-group="1"[^>]*><summary>(.*?)<\/summary>/)[1];
+    assert.match(summary, /执行中[\s\S]*获取可合并的原始 PDF/);
+    assert.doesNotMatch(summary, /核对页数/);
+    assert.match(html, /process-tool-title[^>]*>获取可合并的原始 PDF<\/span>/);
+    assert.match(html, /核对页数 &lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+    assert.doesNotMatch(html, /private-target|private-progress|private-remaining|_agentloopContext|<script>/);
+    assert.match(html, /process-tool-detail-label">工具<\/div><pre>materialize<\/pre>/);
+    assert.match(html, /source.pdf/);
+    assert.equal(visibleToolCalls(replayed)[0].purpose, '获取可合并的原始 PDF');
+    assert.deepEqual(replayed, events, 'rendering never mutates persisted evidence');
+    const cancelled = view({ ...turn, status: 'cancelled' });
+    assert.match(cancelled, /process-tool-call cancelled[\s\S]*获取可合并的原始 PDF[\s\S]*已取消/);
+    assert.doesNotMatch(cancelled, /process-tool-activity running/);
+  }
+});
+
+test('missing or malformed purpose keeps legacy labels and hydrated evidence can supply a purpose', () => {
+  for (const purpose of [undefined, null, '', '  ', 42, { text: 'invalid' }]) {
+    const events = [event(1, 'tool.planned', { toolCallId: 'a', toolName: 'legacy_tool', arguments: { path: 'source.pdf', _agentloopContext: { decision: { purpose } } } })];
+    const html = renderProcess({ status: 'running', events });
+    assert.match(html, /process-tool-activity-name[^>]*>legacy_tool<\/span>/);
+    assert.match(html, /legacy_tool · path=source.pdf/);
+    assert.doesNotMatch(html, /_agentloopContext|调用目的/);
+    const hydrated = renderProcess({ status: 'running', events, toolEvidence: { a: { arguments: { path: 'source.pdf', _agentloopContext: { decision: { purpose: '读取完整 PDF' } } } } } });
+    assert.match(hydrated, /process-tool-activity-name[^>]*>读取完整 PDF<\/span>/);
+    assert.match(hydrated, /process-tool-title[^>]*>读取完整 PDF<\/span>/);
+    assert.doesNotMatch(hydrated, /_agentloopContext/);
+  }
+  const delegated = visibleToolCalls([event(1, 'tool.planned', { toolCallId: 'a', toolName: 'delegate', arguments: { command: 'python3' }, invocationArguments: { _agentloopContext: { decision: { purpose: '合并文档' } } } })]);
+  assert.equal(delegated[0].purpose, '合并文档');
 });
 
 test('terminal answer collapses process and shows three files, final first, with retained stage files', () => {

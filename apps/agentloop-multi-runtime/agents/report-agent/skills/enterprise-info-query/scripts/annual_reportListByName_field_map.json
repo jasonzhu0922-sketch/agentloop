@@ -1,0 +1,383 @@
+{
+  "top_fields": {
+    "items": "企业年报信息列表"
+  },
+  "trend": {
+    "limit": 3,
+    "fields": [
+      {
+        "key": "sale_income",
+        "label": "营业总收入"
+      },
+      {
+        "key": "serv_fare_income",
+        "label": "主营业务收入"
+      },
+      {
+        "key": "profit_total",
+        "label": "利润总额"
+      },
+      {
+        "key": "net_amount",
+        "label": "净利润"
+      },
+      {
+        "key": "tax_total",
+        "label": "纳税总额"
+      },
+      {
+        "key": "total_equity",
+        "label": "资产总额"
+      },
+      {
+        "key": "debit_amount",
+        "label": "负债总额"
+      },
+      {
+        "key": "profit_reta",
+        "label": "所有者权益合计"
+      },
+      {
+        "key": "collegues_num",
+        "label": "从业人数"
+      },
+      {
+        "key": "prac_person_num",
+        "label": "实际员工数量"
+      }
+    ]
+  },
+  "latest_sections": [
+    {
+      "key": "basic",
+      "title": "一、企业基本信息",
+      "type": "fields",
+      "fields": [
+        {
+          "key": "name",
+          "label": "企业名称"
+        },
+        {
+          "key": "credit_no",
+          "label": "统一社会信用代码"
+        },
+        {
+          "key": "reg_no",
+          "label": "注册号"
+        },
+        {
+          "key": "oper_name",
+          "label": "企业法定代表人"
+        },
+        {
+          "key": "address",
+          "label": "企业通信地址"
+        },
+        {
+          "key": "zip_code",
+          "label": "邮政编码"
+        },
+        {
+          "key": "telephone",
+          "label": "企业联系电话"
+        },
+        {
+          "key": "email",
+          "label": "电子邮箱"
+        },
+        {
+          "key": "status",
+          "label": "返回结果状态"
+        },
+        {
+          "key": "origin_status",
+          "label": "企业经营状态"
+        },
+        {
+          "key": "enterprise_holding_situation",
+          "label": "企业控股情况"
+        },
+        {
+          "key": "sup_ename",
+          "label": "隶属企业名称"
+        },
+        {
+          "key": "sup_credit_no",
+          "label": "隶属企业统一社会信用代码或注册号"
+        },
+        {
+          "key": "sup_eid",
+          "label": "隶属企业ID"
+        }
+      ]
+    },
+    {
+      "key": "operation_finance",
+      "title": "二、企业经营与财务信息",
+      "type": "fields",
+      "fields": [
+        {
+          "key": "fare_scope",
+          "label": "主营业务"
+        },
+        {
+          "key": "sale_income",
+          "label": "营业总收入"
+        },
+        {
+          "key": "serv_fare_income",
+          "label": "主营业务收入"
+        },
+        {
+          "key": "profit_total",
+          "label": "利润总额"
+        },
+        {
+          "key": "net_amount",
+          "label": "净利润"
+        },
+        {
+          "key": "tax_total",
+          "label": "纳税总额"
+        },
+        {
+          "key": "total_equity",
+          "label": "资产总额"
+        },
+        {
+          "key": "debit_amount",
+          "label": "负债总额"
+        },
+        {
+          "key": "profit_reta",
+          "label": "所有者权益合计"
+        },
+        {
+          "key": "reg_capi",
+          "label": "注册资本"
+        },
+        {
+          "key": "collegues_num",
+          "label": "从业人数"
+        },
+        {
+          "key": "female_collegues_num",
+          "label": "女性从业人数"
+        },
+        {
+          "key": "prac_person_num",
+          "label": "实际员工数量"
+        },
+        {
+          "key": "parc_person_num",
+          "label": "参保人数"
+        }
+      ]
+    },
+    {
+      "key": "disclosure",
+      "title": "三、披露事项",
+      "type": "fields",
+      "fields": [
+        {
+          "key": "if_website",
+          "label": "是否有网站或网店"
+        },
+        {
+          "key": "if_invest",
+          "label": "企业是否有投资信息或购买其他公司股权"
+        },
+        {
+          "key": "if_external_guarantee",
+          "label": "是否提供对外担保"
+        },
+        {
+          "key": "if_equity",
+          "label": "有限责任公司本年度是否发生股东股权转让"
+        },
+        {
+          "key": "if_equiy",
+          "label": "有限责任公司本年度是否发生股东股权转让"
+        }
+      ]
+    },
+    {
+      "key": "partners",
+      "title": "四、股东及出资信息",
+      "type": "table",
+      "source": "partners",
+      "fields": [
+        {
+          "key": "stock_name",
+          "label": "股东名称"
+        },
+        {
+          "key": "stock_type",
+          "label": "股东类型"
+        },
+        {
+          "key": "stock_percent",
+          "label": "股东所占比例"
+        },
+        {
+          "key": "identify_type",
+          "label": "证件类型"
+        },
+        {
+          "key": "identify_no",
+          "label": "企业证照号"
+        }
+      ],
+      "nested_tables": [
+        {
+          "key": "should_capi_items",
+          "title": "认缴出资信息",
+          "fields": [
+            {
+              "key": "shoud_capi",
+              "label": "认缴出资额"
+            },
+            {
+              "key": "should_capi_date",
+              "label": "认缴出资时间"
+            },
+            {
+              "key": "invest_type",
+              "label": "认缴出资方式"
+            }
+          ]
+        },
+        {
+          "key": "real_capi_items",
+          "title": "实缴出资信息",
+          "fields": [
+            {
+              "key": "real_capi",
+              "label": "实缴出资额"
+            },
+            {
+              "key": "real_capi_date",
+              "label": "实缴出资时间"
+            },
+            {
+              "key": "invest_type",
+              "label": "实缴出资方式"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "key": "websites",
+      "title": "五、网站或网店信息",
+      "type": "table",
+      "source": "websites",
+      "fields": [
+        {
+          "key": "web_name",
+          "label": "网站名称"
+        },
+        {
+          "key": "web_type",
+          "label": "网站类型"
+        },
+        {
+          "key": "web_url",
+          "label": "网站网址"
+        }
+      ]
+    },
+    {
+      "key": "invest_items",
+      "title": "六、对外投资信息",
+      "type": "table",
+      "source": "invest_items",
+      "fields": [
+        {
+          "key": "invest_name",
+          "label": "对外投资企业名称"
+        },
+        {
+          "key": "invest_reg_no",
+          "label": "对外投资企业注册号"
+        },
+        {
+          "key": "invest_capi",
+          "label": "对外投资金额"
+        },
+        {
+          "key": "invest_percent",
+          "label": "对外投资比例"
+        }
+      ]
+    },
+    {
+      "key": "guarantee_items",
+      "title": "七、对外担保信息",
+      "type": "table",
+      "source": "guarantee_items",
+      "fields": [
+        {
+          "key": "creditor",
+          "label": "债权人"
+        },
+        {
+          "key": "debitor",
+          "label": "债务人"
+        },
+        {
+          "key": "debit_type",
+          "label": "主债权种类"
+        },
+        {
+          "key": "debit_amount",
+          "label": "主债权数额"
+        },
+        {
+          "key": "debit_period",
+          "label": "履行债务的期限"
+        },
+        {
+          "key": "guarant_method",
+          "label": "保证的方式"
+        },
+        {
+          "key": "guarant_period",
+          "label": "保证的期间"
+        },
+        {
+          "key": "guarant_scope",
+          "label": "保证担保的范围"
+        }
+      ]
+    },
+    {
+      "key": "stock_changes",
+      "title": "八、股权变更信息",
+      "type": "table",
+      "source": "stock_changes",
+      "fields": [
+        {
+          "key": "name",
+          "label": "股东"
+        },
+        {
+          "key": "before_percent",
+          "label": "变更前股权比例"
+        },
+        {
+          "key": "after_percent",
+          "label": "变更后股权比例"
+        },
+        {
+          "key": "public_date",
+          "label": "发布日期"
+        },
+        {
+          "key": "change_date",
+          "label": "股权变更日期"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,783 @@
+--- before/src/runtime/agent-loop.ts
++++ candidate/src/runtime/agent-loop.ts
+@@ -2,6 +2,7 @@
+ import { boundedInvocationDiagnostic, preEffectReceipt, type ToolInvocationDiagnostic } from "../tools/tool-invocation-diagnostic.ts";
+ import { failureEffectState } from "./action-effect.ts";
+ import { jsonQueryReadState } from "./json-read-state.ts";
++import { projectJsonQueryNavigation } from "./json-read-continuation.ts";
+ import { withPromptLayout } from "./prompt-configuration.ts";
+ import { withInternalInformationPolicy } from "./internal-information-policy.ts";
+ import { isInternalEvidenceMarkupCandidate } from "./internal-runtime-markup.ts";
+@@ -4612,9 +4613,7 @@
+     const safeReads = valueOmitted && resultId !== undefined
+       ? boundedJsonReadCalls(query.value, resultPointer, resultId, JSON_READ_PROJECTION_CALLS_PER_QUERY)
+       : [];
+-    const sourceReads = valueOmitted && sourcePointer !== undefined
+-      ? sourceReadCalls(query.value, sourcePointer, query.offset, value.path, value.sha256, valueOmitted, JSON_READ_PROJECTION_CALLS_PER_QUERY)
+-      : [];
++    const navigation = projectJsonQueryNavigation(value, query, valueOmitted);
+     return omitUndefinedRecord({
+       pointer: typeof query.pointer === "string" ? query.pointer : sourcePointer,
+       sourcePointer,
+@@ -4622,6 +4621,10 @@
+       found: typeof query.found === "boolean" ? query.found : undefined,
+       summary: compactStructuredValue(query.summary),
+       sourceRange: typeof query.sourceRange === "string" ? query.sourceRange : undefined,
++      selectionKind: query.selectionKind,
++      characterOffset: query.characterOffset,
++      nextCharacterOffset: query.nextCharacterOffset,
++      resumeQueries: query.resumeQueries,
+       offset: integerValue(query.offset),
+       limit: integerValue(query.limit),
+       returned: integerValue(query.returned),
+@@ -4637,7 +4640,8 @@
+       values: !valueOmitted ? query.values : undefined,
+       valueOmitted: valueOmitted || query.valueOmitted === true ? true : undefined,
+       valueOmissionReason: valueOmitted ? "model_projection_limit" : undefined,
+-      nextRead: query.nextRead,
++      nextRead: navigation.nextRead,
++      sourceNextRead: navigation.sourceNextRead,
+       continuation: valueOmitted ? {
+         result: resultId === undefined ? undefined : {
+           toolName: "read_result",
+@@ -4645,13 +4649,7 @@
+           pointerNamespace: "Runtime result envelope",
+           calls: safeReads,
+         },
+-        source: {
+-          toolName: "computer_read_file",
+-          pointerNamespace: "source file",
+-          exactVersion: typeof value.sha256 === "string" ? value.sha256 : undefined,
+-          nextRead: query.nextRead,
+-          calls: sourceReads,
+-        },
++        source: navigation.continuation?.source,
+       } : undefined,
+     });
+   });
+@@ -4692,31 +4690,6 @@
+   }));
+ }
+ 
+-function sourceReadCalls(value: unknown, sourcePointer: string, offset: unknown, path: unknown, expectedSha256: unknown, valueOmitted: boolean, maximum: number): Array<Record<string, unknown>> {
+-  if (!valueOmitted || typeof path !== "string" || typeof expectedSha256 !== "string") return [];
+-  const sourceOffset = integerValue(offset) ?? 0;
+-  const array = Array.isArray(value);
+-  return boundedJsonPointers(value, "", maximum)
+-    .filter(candidate => candidate.characterLimit === undefined)
+-    .map(candidate => {
+-      const suffix = candidate.pointer;
+-      const sourceSuffix = array && /^\/[0-9]+(?:\/|$)/u.test(suffix)
+-        ? suffix.replace(/^\/([0-9]+)/u, (_match, index: string) => `/${sourceOffset + Number(index)}`)
+-        : suffix;
+-      const sourceArrayOffset = candidate.limit === undefined ? undefined
+-        : array && suffix.length === 0 ? sourceOffset : 0;
+-      return {
+-        name: "computer_read_file",
+-        arguments: {
+-          path,
+-          expectedSha256,
+-          select: { kind: "json", queries: [omitUndefinedRecord({ pointer: joinJsonPointer(sourcePointer, sourceSuffix),
+-            itemOffset: sourceArrayOffset, itemCount: sourceArrayOffset === undefined ? undefined : 1 })] },
+-        },
+-      };
+-    });
+-}
+-
+ function boundedJsonPointers(value: unknown, pointer: string, maximum: number, output: Array<{ pointer: string; characterLimit?: number; limit?: number }> = []): Array<{ pointer: string; characterLimit?: number; limit?: number }> {
+   if (output.length >= maximum) return output;
+   const characters = jsonCharacters(value);
+@@ -4745,10 +4718,7 @@
+   try { return JSON.stringify(value).length; } catch { return Number.POSITIVE_INFINITY; }
+ }
+ 
+-function joinJsonPointer(base: string, suffix: string): string {
+-  if (suffix.length === 0) return base;
+-  return `${base}${suffix}`;
+-}
++
+ 
+ function escapeJsonPointerToken(value: string): string {
+   return value.replace(/~/gu, "~0").replace(/\//gu, "~1");
+--- before/src/runtime/context-assembler.ts
++++ candidate/src/runtime/context-assembler.ts
+@@ -1,5 +1,6 @@
+ import { appendDynamicPromptSection, assertPromptSections, renderPromptBlocks, type PromptBlock } from "./prompt-sections.ts";
+ import { jsonQueryReadState } from "./json-read-state.ts";
++import { projectJsonQueryNavigation } from "./json-read-continuation.ts";
+ import { defaultInputSafetyMarginTokens } from "./model-input-budget.ts";
+ import { projectDecisionEvidence } from "./decision-evidence-projection.ts";
+ import type { ActiveSkillInstructions, SkillReloadRequirement } from "./skill-activation.ts";
+@@ -2080,7 +2081,7 @@
+     }));
+   }
+   if (["computer_read_file", "computer_read_json"].includes(toolName) && schema === "agentloop.jsonRead/v1") {
+-    const queries = projectJsonReadQueries(value.queries);
++    const queries = projectJsonReadQueries(value.queries, value);
+     return JSON.stringify(omitUndefinedDeep({
+       schema: "agentloop.contextJsonRead/v1",
+       resultRef: resultRefProjection(value.resultRef),
+@@ -2103,7 +2104,7 @@
+   return undefined;
+ }
+ 
+-function projectJsonReadQueries(queries: unknown): Array<Record<string, unknown> | undefined> | undefined {
++function projectJsonReadQueries(queries: unknown, file: Record<string, any>): Array<Record<string, unknown> | undefined> | undefined {
+   if (!Array.isArray(queries)) return undefined;
+   const records = queries.map(recordValue);
+   const candidates = records.flatMap((record, index) => {
+@@ -2121,7 +2122,7 @@
+     remainingCharacters -= candidate.characters;
+   }
+   return records.map((record, index) => record === undefined ? undefined : {
+-    ...record,
++    ...projectJsonQueryNavigation(file, record, ((Object.hasOwn(record, "value") || Object.hasOwn(record, "values")) && !retained.has(index)) || record.valueOmitted === true),
+     readState: jsonQueryReadState({ ...record, valueOmitted: !retained.has(index) || record.valueOmitted === true }),
+     ...(Object.hasOwn(record, "value") || Object.hasOwn(record, "values") ? {
+       value: retained.has(index) ? record.value : undefined,
+--- before/src/tools/computer-tools.ts
++++ candidate/src/tools/computer-tools.ts
+@@ -1,5 +1,6 @@
+ import { delegatedSkillAction, revalidateDelegatedSkillAction } from "./tool-registry.ts";
+ import { jsonQueryReadState } from "../runtime/json-read-state.ts";
++import { jsonSourceRead, type JsonSourceQuery } from "../runtime/json-read-continuation.ts";
+ import { createTableTools } from "./table-tools.ts";
+ import { createHash } from "node:crypto";
+ import { badRequest } from "../shared/errors.ts";
+@@ -69,7 +70,16 @@
+   characterOffset?: number;
+   characterLimit?: number;
+   queries?: JsonReadQuery[];
+-}
++  resumeQueries?: JsonReadQuery[];
++}
++
++const JSON_QUERY_SCHEMA = objectSchema(["pointer"], {
++  pointer: { type: "string", minLength: 0, maxLength: JSON_READ_MAX_POINTER_LENGTH, pattern: "^(?:/|$)",
++    description: "Exact RFC 6901 JSON Pointer. Escape each literal ~ in a key as ~0 and each literal / as ~1 before joining tokens with /. Copy sourcePointer from receipts when available. Empty string selects the root. found=false means this selector did not match; inspect the parent keys before concluding that the requested value is absent." },
++  itemOffset: { type: "integer", minimum: 0 }, itemCount: { type: "integer", minimum: 1, maximum: JSON_READ_MAX_ARRAY_LIMIT },
++  propertyOffset: { type: "integer", minimum: 0 }, propertyCount: { type: "integer", minimum: 1, maximum: 500 },
++  characterOffset: { type: "integer", minimum: 0 }, characterCount: { type: "integer", minimum: 1, maximum: 4096 },
++});
+ 
+ const FILE_READ_SCHEMA = objectSchema(["path"], {
+   path: { type: "string", minLength: 1, maxLength: 4_000 },
+@@ -84,10 +94,9 @@
+     }),
+     objectSchema(["kind"], {
+       kind: { const: "json" }, queries: { type: "array", minItems: 1, maxItems: JSON_READ_MAX_QUERIES,
+-        items: objectSchema(["pointer"], {
+-          pointer: { type: "string", minLength: 0, maxLength: JSON_READ_MAX_POINTER_LENGTH, pattern: "^(?:/|$)" },
+-          itemOffset: { type: "integer", minimum: 0 }, itemCount: { type: "integer", minimum: 1, maximum: JSON_READ_MAX_ARRAY_LIMIT },
+-        }) },
++        items: JSON_QUERY_SCHEMA },
++      resume: { type: "array", maxItems: 64, items: JSON_QUERY_SCHEMA,
++        description: "Copy from nextRead to resume the same pinned file after its current omitted value. Each selector is reauthorized; this is not a grant." },
+     }),
+     objectSchema(["kind"], { kind: { const: "metadata" } }),
+   ] },
+@@ -124,15 +133,17 @@
+         characterLimit: requireBoundedInteger(select.characterCount ?? CONTENT_REFERENCE_WINDOW_CHARACTERS, "select.characterCount", 1, CONTENT_REFERENCE_WINDOW_CHARACTERS) };
+     }
+     if (select.kind === "json") {
+-      assertReadKeys(select, ["kind", "queries"], "select");
++      assertReadKeys(select, ["kind", "queries", "resume"], "select");
+       const raw = select.queries;
+       if (raw !== undefined && (!Array.isArray(raw) || raw.length < 1 || raw.length > JSON_READ_MAX_QUERIES)) throw badRequest("select.queries must have 1 to 20 queries");
+       const queries = raw === undefined ? undefined : (raw as unknown[]).map((entry, index) => {
+         const query = requireRecord(entry, `select.queries[${index}]`);
+-        assertReadKeys(query, ["pointer", "itemOffset", "itemCount"], `select.queries[${index}]`);
+-        return { pointer: query.pointer, offset: query.itemOffset, limit: query.itemCount };
++        return publicJsonQuery(query, `select.queries[${index}]`);
+       });
+-      return { ...base, kind: "json", queries: parseJsonReadQueries(queries) };
++      if (select.resume !== undefined && (!Array.isArray(select.resume) || select.resume.length > 64)) throw badRequest("select.resume must contain at most 64 selectors");
++      const resume = (select.resume as unknown[] | undefined)?.map((value, index) => publicJsonQuery(requireRecord(value, `select.resume[${index}]`), `select.resume[${index}]`));
++      return { ...base, kind: "json", queries: parseJsonReadQueries(queries),
++        resumeQueries: resume?.length ? parseJsonReadQueries(resume, 64) : undefined };
+     }
+     throw badRequest("select.kind must be metadata, lines, characters, or json");
+   }
+@@ -149,6 +160,22 @@
+ 
+ function fileReadCall(path: string, expectedSha256: string, select: Record<string, unknown>) {
+   return { name: "computer_read_file", arguments: { path, expectedSha256, select } };
++}
++
++function publicJsonQuery(query: Record<string, unknown>, label: string) {
++  assertReadKeys(query, ["pointer", "itemOffset", "itemCount", "propertyOffset", "propertyCount", "characterOffset", "characterCount"], label);
++  return { pointer: query.pointer, offset: query.itemOffset, limit: query.itemCount,
++    propertyOffset: query.propertyOffset, propertyCount: query.propertyCount,
++    characterOffset: query.characterOffset, characterCount: query.characterCount };
++}
++
++function sourceSelector(query: JsonReadQuery): JsonSourceQuery {
++  return { pointer: query.pointer, ...(query.offset === undefined ? {} : { itemOffset: query.offset }),
++    ...(query.limit === undefined ? {} : { itemCount: query.limit }),
++    ...(query.propertyOffset === undefined ? {} : { propertyOffset: query.propertyOffset }),
++    ...(query.propertyCount === undefined ? {} : { propertyCount: query.propertyCount }),
++    ...(query.characterOffset === undefined ? {} : { characterOffset: query.characterOffset }),
++    ...(query.characterCount === undefined ? {} : { characterCount: query.characterCount }) };
+ }
+ 
+ async function readJsonFile(executor: ComputerExecutor, input: FileReadInput) {
+@@ -164,9 +191,16 @@
+   const caveats: string[] = [];
+   const queries = (input.queries ?? []).map((query, index) => {
+     const result = readJsonPointer(document, query, caveats, index);
+-    return { ...result, readState: jsonQueryReadState(result), ...(result.nextOffset === undefined ? {} : { nextRead: typeof result.nextOffset === "number"
+-      ? fileReadCall(path, sha256, { kind: "json", queries: [{ pointer: query.pointer, itemOffset: result.nextOffset, itemCount: query.limit ?? 50 }] })
+-      : null }) };
++    const resume = (input.resumeQueries ?? []).map(sourceSelector);
++    const next = typeof result.nextOffset === "number" ? { ...sourceSelector(query),
++      ...(result.selectionKind === "properties" ? { propertyOffset: result.nextOffset, propertyCount: query.propertyCount ?? 16 }
++        : { itemOffset: result.nextOffset, itemCount: query.limit ?? 50 }) }
++      : typeof result.nextCharacterOffset === "number" ? { ...sourceSelector(query), characterOffset: result.nextCharacterOffset, characterCount: query.characterCount ?? 4096 } : undefined;
++    return { ...result, readState: jsonQueryReadState(result), ...(resume.length ? { resumeQueries: resume } : {}),
++      ...(next || resume.length || result.nextOffset !== undefined || result.nextCharacterOffset !== undefined ? {
++        nextRead: next ? jsonSourceRead(path, sha256, next, resume)
++          : resume.length ? jsonSourceRead(path, sha256, resume[0]!, resume.slice(1)) : null,
++      } : {}) };
+   });
+   return { schema: "agentloop.jsonRead/v1", path, ...(file.requestedPath === undefined ? {} : { requestedPath: file.requestedPath }),
+     ...(file.revisionId === undefined ? {} : { revisionId: file.revisionId }), bytes: file.bytes, sha256, root: summarizeJsonValue(document), queries, caveats };
+@@ -205,7 +239,7 @@
+       // A verified 12000-character window can expand sixfold in JSON escaping.
+       // Keep serialization from corrupting a window already bounded by the reader.
+       maxResultCharacters: CONTENT_REFERENCE_WINDOW_CHARACTERS * 6 + 32_000,
+-      description: "Read UTF-8 workspace or @skills/<name>/ files using a relative path. Omit select for text; select.kind=metadata observes physical bytes/sha256 without decoding binary files; other selectors choose lines (1-based), characters (0-based, max 12000), or json (profile without queries; JSON Pointer queries with 0-based itemOffset/itemCount). Empty pointer selects the JSON root. Copy nextRead for continuation; expectedSha256 pins that file version. Keep revisionId as baseRevisionId for later patches. Use read_result for committed Runtime evidence.",
++      description: "Read UTF-8 workspace or @skills/<name>/ files using a relative path. Omit select for text; select.kind=metadata observes physical bytes/sha256 without decoding binary files; other selectors choose lines (1-based), characters (0-based, max 12000), or json (profile without queries; JSON Pointer queries with 0-based itemOffset/itemCount for arrays, propertyOffset/propertyCount for objects, characterOffset/characterCount for strings). Empty pointer selects the JSON root. Copy the complete nextRead for continuation: it fills omitted current values before later pages. Select other relevant pointers directly when sufficient. expectedSha256 pins that file version. Keep revisionId as baseRevisionId for later patches. Use read_result for committed Runtime evidence.",
+       inputSchema: FILE_READ_SCHEMA,
+       executionMode: "parallel",
+       replaySafe: true,
+@@ -803,11 +837,15 @@
+   readonly pointer: string;
+   readonly offset?: number;
+   readonly limit?: number;
+-}
+-
+-function parseJsonReadQueries(value: unknown): JsonReadQuery[] | undefined {
++  readonly propertyOffset?: number;
++  readonly propertyCount?: number;
++  readonly characterOffset?: number;
++  readonly characterCount?: number;
++}
++
++function parseJsonReadQueries(value: unknown, maximum = JSON_READ_MAX_QUERIES): JsonReadQuery[] | undefined {
+   if (value === undefined) return undefined;
+-  if (!Array.isArray(value) || value.length === 0 || value.length > JSON_READ_MAX_QUERIES) {
++  if (!Array.isArray(value) || value.length === 0 || value.length > maximum) {
+     throw badRequest(`queries must be an array with 1 to ${JSON_READ_MAX_QUERIES} entries`);
+   }
+   return value.map((item, index) => {
+@@ -821,10 +859,16 @@
+     if (pointer !== "" && !pointer.startsWith("/")) {
+       throw badRequest(`queries[${index}].pointer must be an empty string or a JSON Pointer beginning with /`);
+     }
++    const modes = [[record.offset, record.limit], [record.propertyOffset, record.propertyCount], [record.characterOffset, record.characterCount]];
++    if (modes.filter(values => values.some(value => value !== undefined)).length > 1) throw badRequest("A JSON query chooses only one window unit");
+     return {
+       pointer,
+       offset: optionalBoundedInteger(record.offset, `queries[${index}].offset`, 0, Number.MAX_SAFE_INTEGER),
+       limit: optionalBoundedInteger(record.limit, `queries[${index}].limit`, 1, JSON_READ_MAX_ARRAY_LIMIT),
++      propertyOffset: optionalBoundedInteger(record.propertyOffset, `queries[${index}].propertyOffset`, 0, Number.MAX_SAFE_INTEGER),
++      propertyCount: optionalBoundedInteger(record.propertyCount, `queries[${index}].propertyCount`, 1, 500),
++      characterOffset: optionalBoundedInteger(record.characterOffset, `queries[${index}].characterOffset`, 0, Number.MAX_SAFE_INTEGER),
++      characterCount: optionalBoundedInteger(record.characterCount, `queries[${index}].characterCount`, 1, 4096),
+     };
+   });
+ }
+@@ -845,6 +889,9 @@
+   readonly totalItems?: number;
+   readonly nextOffset?: number | null;
+   readonly sourceRange?: string;
++  readonly selectionKind?: "properties" | "characters";
++  readonly characterOffset?: number;
++  readonly nextCharacterOffset?: number | null;
+ } {
+   const selected = selectJsonPointer(document, query.pointer);
+   const resultPointer = `/queries/${queryIndex}/value`;
+@@ -855,6 +902,28 @@
+     found: false,
+   };
+   const value = selected.value;
++  if (query.characterOffset !== undefined || query.characterCount !== undefined) {
++    if (typeof value !== "string") throw badRequest("JSON character windows require a string value");
++    const offset = query.characterOffset ?? 0, count = query.characterCount ?? 4096;
++    const text = value.slice(offset, offset + count);
++    return { pointer: query.pointer, sourcePointer: query.pointer, resultPointer, found: true, selectionKind: "characters",
++      value: text, summary: summarizeJsonValue(value), characterOffset: offset,
++      nextCharacterOffset: offset + text.length < value.length ? offset + text.length : null,
++      complete: offset === 0 && text.length === value.length };
++  }
++  if (query.propertyOffset !== undefined || query.propertyCount !== undefined) {
++    if (value === null || typeof value !== "object" || Array.isArray(value)) throw badRequest("JSON property windows require an object value");
++    const entries = Object.entries(value), offset = query.propertyOffset ?? 0, limit = query.propertyCount ?? 16;
++    const window: [string, unknown][] = []; let characters = 2;
++    for (const entry of entries.slice(offset, offset + limit)) {
++      const size = JSON.stringify(entry).length;
++      if (window.length && characters + size > JSON_READ_ARRAY_WINDOW_CHARACTERS) break;
++      window.push(entry); characters += size;
++    }
++    return { pointer: query.pointer, sourcePointer: query.pointer, resultPointer, found: true, selectionKind: "properties",
++      value: Object.fromEntries(window), summary: summarizeJsonValue(value), offset, limit, returned: window.length, totalItems: entries.length,
++      nextOffset: offset + window.length < entries.length ? offset + window.length : null, complete: offset === 0 && window.length === entries.length };
++  }
+   if (Array.isArray(value)) {
+     const offset = query.offset ?? 0;
+     const limit = query.limit ?? 50;
+--- before/src/runtime/json-read-state.ts
++++ candidate/src/runtime/json-read-state.ts
+@@ -14,8 +14,13 @@
+   return {
+     schema: "agentloop.jsonQueryReadState/v1" as const,
+     valuesComplete,
+-    ...(arrayWindow ? { itemRange: { start: offset as number, end: offset + returned } } : {}),
+-    hasMore: typeof query.nextOffset === "number" ? true : query.nextOffset === null ? false : undefined,
++    ...(query.selectionKind === undefined ? {} : { windowKind: query.selectionKind }),
++    ...(Number.isSafeInteger(query.characterOffset) && typeof query.value === "string"
++      ? { characterRange: { start: query.characterOffset, end: query.characterOffset + query.value.length } } : {}),
++    ...(arrayWindow && query.selectionKind === "properties" ? { propertyRange: { start: offset as number, end: offset + returned } } : {}),
++    ...(arrayWindow && query.selectionKind !== "properties" ? { itemRange: { start: offset as number, end: offset + returned } } : {}),
++    hasMore: typeof query.nextCharacterOffset === "number" || typeof query.nextOffset === "number" ? true
++      : query.nextCharacterOffset === null || query.nextOffset === null ? false : undefined,
+     sourceComplete: typeof query.sourceComplete === "boolean" ? query.sourceComplete : query.complete === true,
+   };
+ }
+--- before/src/runtime/runtime-clock.ts
++++ candidate/src/runtime/runtime-clock.ts
+@@ -1,5 +1,14 @@
+ import { appendDynamicPromptSection } from "./prompt-sections.ts";
+ import type { ModelInvocation } from "./contracts.ts";
++import { planDiagnostic, type PlanDiagnostic } from "../planning/plan-diagnostics.ts";
++
++/** Parser-owned locations, not diagnostics inferred from an error message. */
++export class TemporalScopeFieldError extends Error {
++  readonly diagnostics: readonly PlanDiagnostic[];
++  constructor(message: string, field: string, value: unknown, expected: string) {
++    super(message); this.diagnostics = [planDiagnostic(`temporalScope.${field}`, value, expected)];
++  }
++}
+ 
+ /** One immutable reference instant per Run, not a moving date per model phase. */
+ export interface RuntimeClock {
+@@ -155,10 +164,13 @@
+   let end: number;
+   if (spec.basis === "runtime_clock") {
+     if (timeZone !== clock.timeZone && !userInputs.some((input) => input.includes(timeZone))) throw new Error("A different temporal timeZone must be explicitly requested by the user");
+-    if (!["calendar_month", "calendar_year", "calendar_quarter", "rolling_year"].includes(String(spec.alignment)) && (spec.startMonthOffset !== undefined || spec.endMonthOffset !== undefined)) throw new Error("Month offsets require calendar_month alignment");
++    if (!["calendar_month", "calendar_year", "calendar_quarter", "rolling_year"].includes(String(spec.alignment)) && (spec.startMonthOffset !== undefined || spec.endMonthOffset !== undefined)) throw new TemporalScopeFieldError(
++      "Month offsets require calendar_month alignment", "alignment", spec.alignment,
++      "calendar_month for the submitted natural-month offsets; preserve the quoted expression, offsets, clock and all other intent fields");
+     const obviousUnit = /^(今年|本年|去年|明年|this year|last year|next year)$/iu.test(expression) ? "calendar_year"
+       : /^(本季度|上季度|下季度|this quarter|last quarter|next quarter)$/iu.test(expression) ? "calendar_quarter" : undefined;
+-    if (obviousUnit && spec.alignment !== obviousUnit) throw new Error(`The quoted calendar expression requires ${obviousUnit}, not ${String(spec.alignment)}; select its calendar unit instead of calculating month offsets`);
++    if (obviousUnit && spec.alignment !== obviousUnit) throw new TemporalScopeFieldError(`The quoted calendar expression requires ${obviousUnit}, not ${String(spec.alignment)}; select its calendar unit instead of calculating month offsets`,
++      "alignment", spec.alignment, `the calendar unit ${obviousUnit} required by the preserved quote`);
+     if (["calendar_year", "calendar_quarter", "rolling_year"].includes(String(spec.alignment))) {
+       if (["startDayOffset", "endDayOffset", "startMonthOffset", "endMonthOffset", "startSecondOffset", "endSecondOffset"].some(key => spec[key] !== undefined)) throw new Error("Calendar units use period offsets only");
+       if (spec.endAtReferenceInstant !== undefined && typeof spec.endAtReferenceInstant !== "boolean") throw new Error("endAtReferenceInstant must be boolean");
+--- before/src/runtime/resolver-repair.ts
++++ candidate/src/runtime/resolver-repair.ts
+@@ -1,6 +1,29 @@
+ import { createHash } from "node:crypto";
+ import type { ModelMessage, ModelResponse } from "./contracts.ts";
+ import { parseToolArguments } from "./model-provider-policy.ts";
++import { PLAN_FIELD_CORRECTION_TOOL, readPlanDiagnostics, type PlanDiagnostic } from "../planning/plan-diagnostics.ts";
++
++export const RESOLVER_CORRECTION_TOOL = { ...PLAN_FIELD_CORRECTION_TOOL, name: "submit_conversation_turn_correction",
++  description: "Correct only the diagnosed fields of the exact unexecuted resolver candidate using expectedRevision and edits. All confirmed goal, entity, source, user constraints, time quote and history bindings remain unchanged. Runtime merges and revalidates the entire intent before planning or execution." } as const;
++
++export interface ResolverCheckpoint {
++  readonly revision: number;
++  readonly basis: string;
++  readonly candidate: unknown;
++  readonly diagnostics: readonly PlanDiagnostic[];
++}
++
++export function resolverCheckpointFromEvents(events: readonly { type: string; data: Readonly<Record<string, unknown>> }[], basis: string): ResolverCheckpoint | undefined {
++  for (const event of [...events].reverse()) {
++    if (event.type === "conversation.turn.resolved") return undefined;
++    if (event.type !== "conversation.turn.resolution_rejected") continue;
++    if (event.data.privateResolverDraft === undefined) return undefined;
++    const diagnostics = readPlanDiagnostics({ planDiagnostics: event.data.fieldDiagnostics });
++    if (event.data.resolverBasis !== basis || !Number.isSafeInteger(event.data.candidateRevision) || !diagnostics?.length) return undefined;
++    return { revision: Number(event.data.candidateRevision), basis, candidate: event.data.privateResolverDraft, diagnostics };
++  }
++  return undefined;
++}
+ 
+ /** Resolver submissions never execute operations. Invalid values are evidence
+  * for correction, not legal function.arguments to replay to a provider. */
+--- before/src/runtime/run-service.ts
++++ candidate/src/runtime/run-service.ts
+@@ -1,15 +1,15 @@
+ import { deliveryTargetSelectionIds } from "./delivery-target-selection.ts";
+ import { planningCheckpointFromEvents } from "../planning/planning-checkpoint.ts";
+-import { appendDynamicPromptSection } from "./prompt-sections.ts";
++import { appendDynamicPromptSection, renderPromptBlocks } from "./prompt-sections.ts";
+ import { recoverySkillLoads } from "./skill-activation.ts";
+-import { readPlanDiagnostics, planDiagnostic } from "../planning/plan-diagnostics.ts";
++import { readPlanDiagnostics, planDiagnostic, applyPlanFieldEdits, type PlanDiagnostic } from "../planning/plan-diagnostics.ts";
+ import { proposeTemporalScopeRevision, temporalReassessmentStepIds } from "./canonical-run-state.ts";
+ import { assertPromptLayout, withPromptLayout } from "./prompt-configuration.ts";
+ import { INTERNAL_INFORMATION_POLICY } from "./internal-information-policy.ts";
+ import { publicDeliveryText } from "./internal-runtime-markup.ts";
+ import { estimateModelInputTokens } from "./model-input-budget.ts";
+ import { observationHash } from "./observation-identity.ts";
+-import { resolverRepairMessages } from "./resolver-repair.ts";
++import { resolverRepairMessages, RESOLVER_CORRECTION_TOOL, resolverCheckpointFromEvents, type ResolverCheckpoint } from "./resolver-repair.ts";
+ import { assessmentArtifactFacts } from "./artifact-reference.ts";
+ import { AssessmentCheckpoints, ASSESSMENT_INCOMPLETE, type AssessmentCheckpoint, type IncompleteAssessment } from "./assessment-checkpoint.ts";
+ import { ArtifactRegistrationService } from "./artifact-registration.ts";
+@@ -249,7 +249,7 @@
+ } from "./canonical-run-state.ts";
+ import { CanonicalRunStateRepository } from "./canonical-run-state-repository.ts";
+ import type { AgentLoopMemoryPlugin, CurrentTurnMemoryCommitState, ExplicitMemoryCommitResult, InteractionMemoryProjection, MemoryIntentCandidate, PlanningMemoryProjection } from "./memory-plugin.ts";
+-import { assertNoInferredCalendarDates, createRuntimeClock, parseRecurringTimeCondition, parseResolvedTemporalScope, resolveTemporalScope, withRuntimeClock, type RuntimeClock, type ResolvedTemporalScope, type RecurringTimeCondition, TEMPORAL_SCOPE_SPEC_SCHEMA } from "./runtime-clock.ts";
++import { TemporalScopeFieldError, assertNoInferredCalendarDates, createRuntimeClock, parseRecurringTimeCondition, parseResolvedTemporalScope, resolveTemporalScope, withRuntimeClock, type RuntimeClock, type ResolvedTemporalScope, type RecurringTimeCondition, TEMPORAL_SCOPE_SPEC_SCHEMA } from "./runtime-clock.ts";
+ import { temporalEvidenceGap } from "./temporal-evidence.ts";
+ import { CONVERSATION_TASK_INTENT_SCHEMA, parseConversationTaskIntent } from "./conversation-task-intent.ts";
+ import { decideRoundProgress } from "./round-progress.ts";
+@@ -2652,6 +2652,7 @@
+               runtimeClock,
+             },
+             runController.signal,
++            resumePlanning === undefined ? [] : await this.runtimeEvents(runId),
+           );
+         } catch (error) {
+           if (error instanceof AppError && error.code === "PLANNING_ERROR") {
+@@ -10237,9 +10238,25 @@
+   conversationHistory: readonly ModelMessage[] | undefined,
+   context: ConversationIntentExternalContext,
+   signal?: AbortSignal,
++  priorEvents: readonly StoredRunEvent[] = [],
+ ): Promise<ConversationTurnResolution> {
+   await emit({ type: "conversation.turn.resolution_started", data: { maxAttempts: CONVERSATION_TURN_RESOLUTION_ATTEMPTS } });
+   const runtimeContextId = `conversation-turn-context:${randomUUID()}`;
++  // Authority, catalog, evidence and frozen clock all participate. Snapshot
++  // capture time alone is bookkeeping, not a change to capability knowledge.
++  const resolverBasis = observationHash({ input, conversationHistory, context: { ...context,
++    runtimeCapabilitySnapshots: context.runtimeCapabilitySnapshots?.map(({ capturedAt: _time, ...snapshot }) => snapshot),
++  } });
++  let draft: ResolverCheckpoint | undefined = resolverCheckpointFromEvents(priorEvents, resolverBasis);
++  let candidateRevision = draft?.revision ?? 0;
++  if (draft !== undefined) {
++    const parsed = parseConversationTurnResolution({ content: "", finishReason: "tool_calls", toolCalls: [{
++      id: "saved-intent", name: CONVERSATION_TURN_TOOL_NAME, arguments: draft.candidate,
++    }] }, context, input);
++    // Recompute diagnostics with the current parser; never trust saved paths.
++    draft = !parsed.valid && parsed.fieldDiagnostics?.length
++      ? { ...draft, diagnostics: parsed.fieldDiagnostics } : undefined;
++  }
+   let repairFeedback: string | undefined;
+   const repairMessages: ModelMessage[] = [];
+   const retainRepairFeedback = (feedback: string, response: ModelResponse) => {
+@@ -10247,7 +10264,7 @@
+     // Keep the rejected arguments next to their actual validation result.
+     // A detached error alone makes the model regenerate (and regress) fields
+     // it cannot see. No service operation is invoked by this resolver tool.
+-    repairMessages.push(...resolverRepairMessages(response, repairFeedback));
++    if (draft === undefined) repairMessages.push(...resolverRepairMessages(response, repairFeedback));
+   };
+   let semanticFeedback: string | undefined;
+   let nonExecutableArtifactResolution: ConversationTurnResolution | undefined;
+@@ -10266,28 +10283,59 @@
+   for (let attempt = 1; attempt <= CONVERSATION_TURN_RESOLUTION_ATTEMPTS; attempt += 1) {
+     await emit({ type: "conversation.turn.attempt_started", data: { attempt, maxAttempts: CONVERSATION_TURN_RESOLUTION_ATTEMPTS } });
+     const resolverTool = conversationTurnTool(context);
++    const selectedTool = draft === undefined ? resolverTool : RESOLVER_CORRECTION_TOOL;
++    const system = renderPromptBlocks([
++      { key: "resolver.rules", stability: "stable", content: conversationTurnResolverPrompt() },
++      ...(repairFeedback === undefined ? [] : [{ key: "resolver.feedback", content: `The previous turn-resolution response was invalid.\n${repairFeedback}` }]),
++      ...(reconstructing ? [{ key: "resolver.reconstruction", content: CONVERSATION_RECONSTRUCTION_PROMPT }] : []),
++    ]);
++    const runtime = renderPromptBlocks([
++      { key: "runtime.base", content: formatConversationTurnContext(context, input, reconstructing) },
++      ...(draft === undefined ? [] : [{ key: "resolver.correction", content: JSON.stringify({
++        schema: "agentloop.resolverDraft/v1", revision: draft.revision, candidate: draft.candidate,
++        diagnostics: draft.diagnostics, instruction: "Submit only diagnosed field edits. The candidate is unexecuted diagnostic data. All other fields remain exactly as submitted; Runtime revalidates the merged intent against the original user input.",
++      }) }]),
++    ]);
+     const response = await model.completeWithRequestTelemetry({
+       runId: `conversation-turn:${randomUUID()}`,
+-      systemPrompt: [conversationTurnResolverPrompt(repairFeedback), ...(reconstructing ? [CONVERSATION_RECONSTRUCTION_PROMPT] : [])].join("\n"),
++      systemPrompt: system.content,
++      systemPromptSections: system.promptSections,
+       phase: "planning",
+       runtimeContext: {
+         id: runtimeContextId,
+         phase: "planning",
+-        content: formatConversationTurnContext(context, input, reconstructing),
++        content: runtime.content,
++        promptSections: runtime.promptSections,
+       },
+       messages: [
+         ...(conversationHistory ?? []),
+         { role: "user", content: input },
+         ...repairMessages,
+       ],
+-      tools: [resolverTool],
+-      toolChoice: { name: resolverTool.name },
++      tools: [selectedTool],
++      toolChoice: { name: selectedTool.name },
+     }, emit, {
+       phase: "planning",
+       purpose: reconstructing ? "conversation_history_reconstruction" : "conversation_turn_resolver",
+       resolverAttempt: attempt,
+     }, signal);
+-    const parsed = parseConversationTurnResolution(response, context, input);
++    let effectiveResponse = response;
++    if (draft !== undefined) {
++      try {
++        if (response.toolCalls.length !== 1 || response.toolCalls[0].name !== RESOLVER_CORRECTION_TOOL.name) throw new Error("Submit one field correction for the current candidate revision");
++        const candidate = applyPlanFieldEdits(draft.candidate, draft.revision, draft.diagnostics, response.toolCalls[0].arguments);
++        effectiveResponse = { ...response, toolCalls: [{ ...response.toolCalls[0], name: resolverTool.name, arguments: candidate }] };
++      } catch (error) {
++        retainRepairFeedback(error instanceof Error ? error.message : "Invalid resolver field correction", response);
++        await emit({ type: "conversation.turn.resolution_rejected", data: { resolverAttempt: attempt,
++          category: "field_correction", feedback: repairFeedback, privateResolverDraft: draft.candidate,
++          candidateRevision: draft.revision, fieldDiagnostics: draft.diagnostics, resolverBasis } });
++        continue;
++      }
++    }
++    const parsed = parseConversationTurnResolution(effectiveResponse, context, input);
++    draft = !parsed.valid && parsed.fieldDiagnostics?.length ? { revision: ++candidateRevision, basis: resolverBasis,
++      candidate: effectiveResponse.toolCalls[0].arguments, diagnostics: parsed.fieldDiagnostics } : undefined;
+     lastFailureWasBinding = !parsed.valid && parsed.bindingFailure === true;
+     if (!parsed.valid) {
+       semanticFeedback = undefined;
+@@ -10307,7 +10355,7 @@
+       if (nonExecutableArtifactFeedback !== undefined) {
+         nonExecutableArtifactResolution = resultBound;
+         semanticFeedback = nonExecutableArtifactFeedback;
+-        retainRepairFeedback(nonExecutableArtifactFeedback, response);
++        retainRepairFeedback(nonExecutableArtifactFeedback, effectiveResponse);
+         await emit({
+           type: "conversation.turn.resolution_rejected",
+           data: {
+@@ -10341,7 +10389,7 @@
+         } });
+         return finalResolution;
+       }
+-      retainRepairFeedback(semanticFeedback, response);
++      retainRepairFeedback(semanticFeedback, effectiveResponse);
+       await emit({
+         type: "conversation.turn.resolution_rejected",
+         data: {
+@@ -10353,12 +10401,14 @@
+       });
+       continue;
+     }
+-    retainRepairFeedback(parsed.feedback, response);
++    retainRepairFeedback(parsed.feedback, effectiveResponse);
+     await emit({
+       type: "conversation.turn.resolution_rejected",
+       data: {
+         resolverAttempt: attempt,
+         category: "shape_contract",
++        ...(draft === undefined ? {} : { privateResolverDraft: draft.candidate, candidateRevision: draft.revision,
++          fieldDiagnostics: draft.diagnostics, resolverBasis }),
+         ...(parsed.bindingFailure ? { boundary: "prior_work_binding" } : {}),
+         feedback: repairFeedback,
+         ...conversationTurnResolutionAttemptSummary(response, input),
+@@ -10892,7 +10942,7 @@
+   return rank[right] > rank[left] ? right : left;
+ }
+ 
+-function conversationTurnResolverPrompt(repairFeedback: string | undefined): string {
++function conversationTurnResolverPrompt(): string {
+   return [
+       INTERNAL_INFORMATION_POLICY,
+       "Resolve the latest user turn against the full conversation transcript and canonical prior-Run metadata.",
+@@ -10943,14 +10993,7 @@
+       "Set applicability.scope=global_interaction only for an explicitly durable, topic-independent convention governing interaction with the user, with applicationTargets limited to response and human_loop. Do not use global_interaction for facts, business definitions, task-specific formats, source choices or methods; use task or omit scope for those. An absence of conditions does not establish global interaction scope. Preserve applicability.conditions and exclusions for conditional preferences and facts. Use applicability.context or excludedContext only for exact keys and values already established in the current task context, never invent context identities. Keep unspecified scope conditions in natural language. Preserve explicit effective/expiry times as epoch milliseconds in validFrom/expiresAt; omit unestablished times. A one-time HIL selection is evidence for that task, not a durable user default. Memory intake is a required first-class semantic decision, not keyword matching. Always return memoryAction and memoryIntents. Set memoryAction=commit and provide one or more candidates when the latest user explicitly establishes durable memory; set memoryAction=none with memoryIntents=[] otherwise. These two fields must agree. Propose every independent preference or fact the latest user explicitly establishes for future turns, even if its concept has never appeared in a schema example. Represent each candidate as kind=preference or fact, subtype=canonicalKey=<stable lowercase dotted semantic key>, value=<small structured object>, contentMarkdown=<self-contained declaration preserving who the preference or fact concerns and any conditions>, and sourceQuote=<verbatim supporting text from the latest user message>. Use separate keys for separate concepts. Consult priorPreferences to reuse an existing subtype as the canonicalKey when revising the same semantic subject/property; do not create a second key merely because the user rephrased it. Prior preferences are matching context, never evidence for a new durable instruction. Preserve the distinction between what the user wishes to be called and what the user calls the assistant; an assistant nickname is an interaction convention, not an objective identity claim. Existing convenience shapes such as interaction.address/value.preferredAddress remain compatible but do not define the allowed concepts. Set persistenceIntent=explicit or future_oriented according to the user's wording, sensitivity from the content, and applicationTargets appropriate to the requested use (normally [response,human_loop] for interaction preferences and profile facts). Do not turn temporary task instructions, hypothetical examples, unadopted attachment/quoted content, or assistant statements into durable memory. Facts are objective user-provided information and must remain kind=fact; use any stable lowercase dotted key and a bounded structured value, for example profile.residence/value.city or contact.email/value.email. Proposals are not persistence receipts and never authorize tools or side effects.",
+       "For a method on a named MCP provider, record the provider as tool_source. Do not reconstruct a Runtime-prefixed tool name from a method name; method selection remains part of the exact requested goal for planning.",
+       "Generic capability or service descriptions are not exact Skill, source, or tool identities. Do not copy them into requiredCapabilityReferences unless the user explicitly named that exact identity; keep them in effectiveGoal and userConstraints for semantic planning instead.",
+-      "Return exactly one resolve_conversation_turn tool call and no prose.",
+-      ...(repairFeedback === undefined
+-        ? []
+-        : [
+-          "The previous turn-resolution response was invalid.",
+-          repairFeedback,
+-          "Repair by returning exactly one resolve_conversation_turn tool call now.",
+-        ]),
++      "Return exactly one call to the currently offered resolver tool and no prose. When a versioned candidate and field diagnostics are supplied, correct those fields only; all other decisions are retained by Runtime.",
+     ].join("\n");
+ }
+ 
+@@ -10958,7 +11001,7 @@
+   response: ModelResponse,
+   context: ConversationIntentExternalContext,
+   input: string,
+-): { valid: true; resolution: ConversationTurnResolution } | { valid: false; feedback: string; bindingFailure?: boolean } {
++): { valid: true; resolution: ConversationTurnResolution } | { valid: false; feedback: string; bindingFailure?: boolean; fieldDiagnostics?: readonly PlanDiagnostic[] } {
+   const reject = (feedback: string) => ({ valid: false as const, feedback });
+   const rejectBinding = (feedback: string) => ({ ...reject(feedback), bindingFailure: true });
+   const workset = context.conversationWorkingSet;
+@@ -10978,6 +11021,7 @@
+   const sourceBinding = parseConversationSourceBinding(argumentsRecord.sourceBinding, context.visibleDirectories);
+   const requiredCapabilityReferences = parseRequiredCapabilityReferences(argumentsRecord.requiredCapabilityReferences, input);
+   const groundingFailures: string[] = [];
++  const fieldDiagnostics: PlanDiagnostic[] = [];
+   if (requiredCapabilityReferences === undefined) {
+     groundingFailures.push("requiredCapabilityReferences must be an array of at most 32 {kind, reference} entries. kind must be skill, tool_source, or tool; reference must be a non-empty string of at most 200 characters copied exactly from the latest user request. Do not infer mandatory capabilities from output formats or the available catalog; use [] when none were explicitly named.");
+   }
+@@ -11121,11 +11165,14 @@
+         } else if (originalScope !== undefined) temporalScope = originalScope;
+       }
+     }
+-    catch (error) { groundingFailures.push(`temporalScope: ${error instanceof Error ? error.message : "Invalid temporalScope"}. temporalScope is for one continuous interval; put recurring conditions in recurringTime and omit temporalScope if no continuous interval was requested.`); }
++    catch (error) {
++      if (error instanceof TemporalScopeFieldError) fieldDiagnostics.push(...error.diagnostics);
++      groundingFailures.push(`temporalScope: ${error instanceof Error ? error.message : "Invalid temporalScope"}. temporalScope is for one continuous interval; put recurring conditions in recurringTime and omit temporalScope if no continuous interval was requested.`);
++    }
+   }
+   const recurringTime = argumentsRecord.recurringTime === undefined ? lineage?.recurringTime : parseRecurringTimeCondition(argumentsRecord.recurringTime, temporalUserInputs);
+   if (argumentsRecord.recurringTime !== undefined && recurringTime === undefined) groundingFailures.push("recurringTime must contain only kind=recurring and expression quoting one contiguous current or selected prior user input exactly. Do not infer clock boundaries.");
+-  if (groundingFailures.length > 0 || requiredCapabilityReferences === undefined) return reject(groundingFailures.join("\n"));
++
+   const evidenceDemand = conversationEvidenceDemandForStrategy(evidenceStrategy);
+   if (!isConversationSourceBindingConsistent(evidenceStrategy, sourceBinding)) {
+     if (evidenceStrategy === "bound_visible_sources" && sourceBinding.mode === "none" && context.sources.length > 0) {
+@@ -11142,6 +11189,10 @@
+     ) === true;
+     if (!isReusable) return reject("targetArtifact.path must identify a reusable prior artifact in this conversation.");
+   }
++  if (groundingFailures.length > 0 || requiredCapabilityReferences === undefined) return {
++    ...reject(groundingFailures.join("\n")),
++    ...(fieldDiagnostics.length === groundingFailures.length && requiredCapabilityReferences !== undefined ? { fieldDiagnostics } : {}),
++  };
+   return { valid: true, resolution: {
+     schema: "agentloop.conversationTurnResolution/v1",
+     mode,
+--- before/src/runtime/recovery-planning.ts
++++ candidate/src/runtime/recovery-planning.ts
+@@ -105,6 +105,7 @@
+   /** Exact current ownership, so a corrective proposal can preserve it. */
+   readonly canonicalDeliveryTargets: readonly { readonly targetId: string; readonly ownerStepIds: readonly string[] }[];
+   readonly legalShapes: readonly string[];
++  readonly criterionSources?: readonly { readonly stepId: string; readonly refs: readonly { readonly stepId: string; readonly criterionId: string }[] }[];
+ }
+ 
+ export interface RecoveryPlanner {
+@@ -159,7 +160,7 @@
+ 
+ const SUBMIT_RECOVERY_FIELD_CORRECTION_TOOL = {
+   name: "submit_recovery_field_correction",
+-  description: "Edit only the rejected fields listed in contractCorrection.allowedEdits. Use null to remove parentId. All other proposal fields remain exact. Admission and independent assessment still apply.",
++  description: "Edit only the rejected fields listed in contractCorrection.allowedEdits. Use null to remove an optional parentId, criterionChanges, retainedCriterionRefs or contractChanges field; [] explicitly declares an empty list. Preserve every unchanged condition by reference using criterionSources and the complete difference set. All other proposal fields remain exact; admission and independent assessment still apply.",
+   inputSchema: { type: "object", additionalProperties: false, required: ["expectedProposalAttempt", "edits"], properties: {
+     expectedProposalAttempt: { type: "integer", minimum: 1, description: "Copy contractCorrection.latestRejection.attempt. A correction cannot apply to another rejected candidate." },
+     edits: { type: "array", minItems: 1, maxItems: 100, items: { type: "object", additionalProperties: false,
+@@ -217,7 +218,7 @@
+     const match = /^planRevision\.steps\[(\d+)\]\.([A-Za-z]+)$/u.exec(path);
+     if (match) {
+       const step = (revision.steps as Record<string, unknown>[])[Number(match[1])]!;
+-      if (match[2] === "parentId" && edit.value === null) delete step.parentId;
++      if (["parentId", "criterionChanges", "retainedCriterionRefs", "contractChanges"].includes(match[2]!) && edit.value === null) delete step[match[2]!];
+       else step[match[2]!] = structuredClone(edit.value);
+     }
+     else revision[path.slice("planRevision.".length)] = structuredClone(edit.value);
+@@ -242,7 +243,8 @@
+   const substantive = (value: unknown): unknown => Array.isArray(value) ? value.map(substantive)
+     : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).filter(([key]) => key !== "rationale" && key !== "reason").map(([key, item]) => [key, substantive(item)])) : value;
+   const evidence = (value: unknown) => Array.isArray(value) ? [...new Set(value)].sort() : value;
+-  return observationHash({ candidate: substantive(candidate), evidence: evidence(proposal?.evidenceRefs ?? []), assessmentEvidence: evidence(feedback.evidenceRefs) });
++  return observationHash({ candidate: substantive(candidate), differences: substantive((feedback.definitionChanges as { differences?: unknown } | undefined)?.differences),
++    evidence: evidence(proposal?.evidenceRefs ?? []), assessmentEvidence: evidence(feedback.evidenceRefs) });
+ }
+ 
+ /** This edit transport never guesses which colliding definition is redundant. */
+@@ -336,6 +338,7 @@
+       "Submit basis metadata (kind, targetIds, rationale) only. Omit basis.intentId and basis.requirement, including when copying currentPlan criteria or facts: Runtime binds both from canonicalState.intent. A rationale must justify the condition; binding provenance does not prove that a derived condition is necessary.",
+       "A derived temporal interpretation can be corrected with planRevision.temporalScopeRevision:{expectedVersion,scope,reason,evidenceRefs}. scope is the resolver temporal specification, not a new clock. Keep the user quote and immutable Run clock; explain changed evidence coverage. Old Results retain their original ranges. A true user goal change must use the user input path instead. A changed interval reopens prior accepted targets for independent reassessment; retire/replace their old completed producer Steps explicitly and preserve their Results as historical inputs. Unchanged intervals preserve acceptance and require no new observation solely for rewording.",
+       "Use retainedCriterionRefs:[{stepId,criterionId}] for unchanged criteria in new replacement leaves; successCriteria then contains only new/explicitly changed definitions and may be empty. Runtime copies basis, blocking, verification, source and target ownership exactly. A reused criterion id with a changed definition needs criterionChanges:[{stepId,criterionId,rationale,targetIds}], and remains subject to admission and independent assessment. Do not rewrite a necessary condition into an execution method during technical repair.",
++      "Before authoring a revision, use recoveryGraphContract.criterionSources as the exact reference inventory. Prefer inherit_replacement for one technical replacement; omit unchanged business fields entirely. For a split or explicit definition, assign every still-applicable criterion to its correct owning leaf by reference. Correct the complete supplied difference set together; optional list fields are omitted or arrays, never null.",
+       "Within every revised Step, each success criterion id must appear exactly once. Copy each existing criterion at most once; do not duplicate a criterion while adding or preserving a delivery condition. Runtime derives delivery_target:<targetId> criteria from targetIds, so never submit those criteria in successCriteria.",
+       "currentPlan is read-only context. Its projected successCriteria and requiredFacts help design new replacement Steps; they are not a lossless representation for resubmitting an existing Step. runtimeDerivedSuccessCriteria preserves observed Runtime obligations for review; never copy that field or its entries into planRevision. Retained Step definitions are loaded by Runtime; canonical targets and targetIds regenerate delivery obligations only for new Steps.",
+       "Use failedBoundary.unmetCriteria to identify the actual result gap and any contractIssue. Choose a continuation that can change that cause, considering previously attempted strategies, available capabilities and the remaining gap budget in runtimeContext. A locally stalled turn does not prove global exhaustion. Never repeat unchanged work or weaken an explicit user requirement to obtain approval.",
+@@ -376,7 +379,7 @@
+     } catch (error) {
+       if (!(error instanceof AppError)) throw error;
+       throw new AppError("PLANNING_ERROR", error.message, 422, {
+-        ...error.details, recoveryStage: "parse", rejectedProposal,
++        ...error.details, recoveryStage: error.details?.recoveryStage ?? "parse", rejectedProposal,
+         ...(response.finishReason === "length" ? { recoveryResponseIssue: "truncated", incomplete: true }
+           : response.toolCalls.length !== 1 || response.toolCalls[0]?.name !== submissionTool.name ? { recoveryResponseIssue: "structured_decision_missing" } : {}),
+       });
+@@ -646,6 +649,9 @@
+     replaceableStepIds: active.filter(step => step.status !== "completed").map(step => step.id),
+     activeMilestoneParentIds: active.filter(step => step.kind === "milestone").map(step => step.id),
+     canonicalDeliveryTargets: targetIds.map(targetId => ({ targetId, ownerStepIds: owners.get(targetId) ?? [] })),
++    criterionSources: active.filter(step => step.status !== "completed").map(step => ({ stepId: step.id,
++        refs: (step.successCriteria ?? []).filter(criterion => !criterion.id.startsWith("delivery_target:"))
++          .map(criterion => ({ stepId: step.id, criterionId: criterion.id })) })),
+     legalShapes: [
+       `Local replacement: steps contains one new id; stepReplacements=[{stepId:${failedId ?? "<active-incomplete-id>"},replacementStepId:<new-id>}]; retain unchanged active Steps by id.`,
+       "Explicit replacement graph: steps contains only new ids with final dependencies/structural milestone parents; retainedStepIds contains unchanged active persisted ids; do not submit stepReplacements.",
+--- before/src/planning/recovery-revision.ts
++++ candidate/src/planning/recovery-revision.ts
+@@ -134,6 +134,7 @@
+ /** Shared by model parsing and host-authored recovery. No new evidence or
+  * read grants are created by carrying a criterion reference. */
+ export function resolveRecoveryCriteria(proposal: PlanProposal, current: ExecutionPlan): PlanProposal {
++  const differences: Array<{ stepId: string; replacementStepId: string; original: unknown; candidate: unknown }> = [];
+   const reject = (message: string): never => { throw new AppError("PLAN_NOT_ADMITTED", message, 422, { recoveryStage: "admission" }); };
+   if (proposal.basePlanVersion !== undefined && proposal.basePlanVersion !== current.version) reject("Recovery basePlanVersion is stale");
+   const referenced = proposal.steps.some(step => step.retainedCriterionRefs?.length || step.criterionChanges?.length || step.contractChanges?.length);
+@@ -144,7 +145,7 @@
+     if (!step || !criterion || criterionId.startsWith("delivery_target:")) reject(`Unknown retained criterion ${stepId}/${criterionId}`);
+     return { step: step!, criterion: criterion! };
+   };
+-  return { ...proposal, steps: proposal.steps.map(step => {
++  const steps = proposal.steps.map(step => {
+     const criteria = [...step.successCriteria];
+     for (const ref of step.retainedCriterionRefs ?? []) {
+       const original = source(ref.stepId, ref.criterionId);
+@@ -166,9 +167,7 @@
+       if (criterion.id.startsWith("delivery_target:")) continue;
+       if (!criteria.some(candidate => candidate.id === criterion.id)
+         && !step.criterionChanges?.some(change => change.stepId === original.id && change.criterionId === criterion.id)) {
+-        throw new AppError("PLAN_NOT_ADMITTED", `Omitting criterion ${criterion.id} requires explicit criterionChanges`, 422, {
+-          recoveryStage: "admission", criterionDifference: { stepId: original.id, replacementStepId: step.id, original: criterion, candidate: null },
+-        });
++        differences.push({ stepId: original.id, replacementStepId: step.id, original: criterion, candidate: null });
+       }
+     }
+     // Full legacy proposals still work. A reused identity must preserve its
+@@ -183,15 +182,31 @@
+         const inherited = { ...original.criterion, ...criterion };
+         if (observationHash(original.criterion) !== observationHash(inherited)
+           && !step.criterionChanges?.some(change => change.stepId === original.stepId && change.criterionId === criterion.id)) {
+-          throw new AppError("PLAN_NOT_ADMITTED", `Criterion ${criterion.id} changes an admitted definition; use retainedCriterionRefs or an explicit criterionChanges entry`, 422,
+-            { recoveryStage: "admission", criterionDifference: { stepId: original.stepId, replacementStepId: step.id, original: original.criterion, candidate: inherited } });
++          differences.push({ stepId: original.stepId, replacementStepId: step.id, original: original.criterion, candidate: inherited });
+         }
+         if (!step.criterionChanges?.some(change => change.stepId === original.stepId && change.criterionId === criterion.id)) criteria[index] = inherited;
+       }
+     }
+     const { retainedCriterionRefs: _refs, ...expanded } = step;
+     return { ...expanded, successCriteria: criteria };
+-  }) };
++  });
++  if (differences.length) {
++    const first = differences[0]!;
++    const indices = [...new Set(differences.map(diff => proposal.steps.findIndex(step => step.id === diff.replacementStepId)))];
++    throw new AppError("PLAN_NOT_ADMITTED", differences.map(diff => diff.candidate === null
++      ? `Omitting criterion ${(diff.original as { id: string }).id} requires explicit criterionChanges`
++      : `Criterion ${(diff.original as { id: string }).id} changes an admitted definition; use retainedCriterionRefs or an explicit criterionChanges entry`).join("; "), 422, {
++      recoveryStage: "admission",
++      // Keep the old first-difference shape for old consumers; current planners
++      // receive the complete set and can correct all affected leaves together.
++      criterionDifference: { ...first, differences },
++      planDiagnostics: indices.map(index => ({ code: "RECOVERY_CRITERIA_DIFFERENCE", stage: "admission", path: `planRevision.steps[${index}].successCriteria`,
++        pointer: `/planRevision/steps/${index}/successCriteria`, actualType: "array",
++        expected: "Retain every unchanged original criterion by reference, or declare each explicit change; the complete differences are supplied together",
++        allowedPaths: ["successCriteria", "retainedCriterionRefs", "criterionChanges"].map(key => `planRevision.steps[${index}].${key}`) })),
++    });
++  }
++  return { ...proposal, steps };
+ }
+ 
+ /** Only scheduling identity changes; evidence, provenance and source bindings survive. */

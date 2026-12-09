@@ -1,0 +1,49 @@
+{
+  "runId": "47309a81-1f69-427c-ab9c-8acac02046b7",
+  "scope": "Archived draft/current compiler and final Admission, reconstructed built-in tool-name capability catalog; no tools executed, no supplier call, not an exact historical Host invocation",
+  "samples": [
+    {
+      "revision": 1,
+      "admitted": false,
+      "error": "Plan for strict_user_source work must bind a capability that produces required source-grounding evidence"
+    },
+    {
+      "revision": 3,
+      "admitted": true,
+      "targetIds": [
+        "pdf-split-part-1",
+        "pdf-split-part-2",
+        "pdf-split-part-3"
+      ],
+      "evidenceContract": {
+        "requiredKinds": [
+          "source_summary",
+          "explicit_caveats",
+          "artifact_path",
+          "artifact_non_empty",
+          "artifact_acceptance"
+        ],
+        "caveatPolicy": "mark_unverified_facts"
+      }
+    },
+    {
+      "revision": 7,
+      "admitted": true,
+      "targetIds": [
+        "pdf-split-part-1",
+        "pdf-split-part-2",
+        "pdf-split-part-3"
+      ],
+      "evidenceContract": {
+        "requiredKinds": [
+          "source_summary",
+          "explicit_caveats",
+          "artifact_path",
+          "artifact_non_empty",
+          "artifact_acceptance"
+        ],
+        "caveatPolicy": "mark_unverified_facts"
+      }
+    }
+  ]
+}

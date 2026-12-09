@@ -98,7 +98,7 @@ test("Planner does not preserve an aggregation process as a completion evidence 
       calls += 1;
       if (calls === 1) {
         assert.match(request.runtimeContext?.content ?? "", /"canonicalRunState"/);
-        assert.match(request.runtimeContext?.content ?? "", /"userInput":"查询 ODS 表的数据结构/);
+        assert.match(request.runtimeContext?.content ?? "", /"currentUserInput":"查询 ODS 表的数据结构/);
         assert.doesNotMatch(request.runtimeContext?.content ?? "", /"planningTask"/);
         return proposal(["data_asset.ods_read", "workspace_structured_artifact_read"]);
       }

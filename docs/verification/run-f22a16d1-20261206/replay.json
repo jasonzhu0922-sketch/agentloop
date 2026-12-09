@@ -1,0 +1,39 @@
+{
+  "runId": "f22a16d1-9fae-4b3a-b301-a58af44a19da",
+  "firstRoundToolCalls": 7,
+  "deliveryClaims": [
+    {
+      "targetId": "pdf-split-3-parts",
+      "artifacts": [
+        {
+          "path": "output/关于发布合同管理常见问题及提升合同管理质量的通知_第1份.pdf",
+          "sha256": "09692d09b9d903e0a07ee5bc2c782e521a74e2f8f8f65d41a02510bed389de4e",
+          "bytes": 145232
+        },
+        {
+          "path": "output/关于发布合同管理常见问题及提升合同管理质量的通知_第2份.pdf",
+          "sha256": "bda52c7514b337cfc3f124b708d7b5f2be7f2832063cb4d1e7e626a99542254f",
+          "bytes": 232221
+        },
+        {
+          "path": "output/关于发布合同管理常见问题及提升合同管理质量的通知_第3份.pdf",
+          "sha256": "ef4167a8862ff48c48b4804fb1a4bef6bd49e476ac3bf41cdb21ad3ad70838eb",
+          "bytes": 343857
+        }
+      ]
+    }
+  ],
+  "decision": {
+    "kind": "complete_goal"
+  },
+  "originalDecision": {
+    "kind": "next_round",
+    "openGapIds": [
+      "054f51df-1e1a-4727-a7c2-dba36b501c89"
+    ],
+    "openTargetIds": [
+      "pdf-split-3-parts"
+    ]
+  },
+  "boundary": "Original first-round Tool facts and original approval; current projection/reducers only; no original Run mutation or provider execution"
+}

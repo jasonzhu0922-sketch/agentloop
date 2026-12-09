@@ -1,0 +1,167 @@
+id: banned-supplier-report
+name: banned-supplier-report
+display_name: 禁入供应商结算管理提示
+version: 1.0.2
+description: 处理禁入供应商结算固定接口取数、统计洞察与报告交付；覆盖拦截金额、付款、驳回、复核表完整性和Top排名，输出JSON、DOCX或ZIP。
+owner:
+  team: 财务智能团队
+  contact: 财务智能团队
+status: pilot
+category: domain
+source: internal
+risk: medium
+data_classification: internal
+domain: banned-supplier-settlement
+
+tags:
+  - finance
+  - banned-supplier
+  - report-generation
+
+routing:
+  schema_version: xagent.skill-routing/v0alpha1
+  role: primary
+  specificity: 95
+  capability_statement: 对禁入供应商结算取数、统计洞察和报告请求，按公司或批量返回拦截金额、付款、驳回、复核表完整性和Top排名，或生成含附件的DOCX交付包。
+  consumes:
+    - type: user-question
+      object: banned-supplier-report-request
+      required: true
+      formats: [text]
+      description: 包含禁入供应商结算对象以及公司、期间或批量限定条件的请求。
+  produces:
+    - type: domain-result
+      object: banned-supplier-report-result
+      formats: [docx, zip, csv, json, markdown]
+      authoritative: true
+      description: 单公司 ZIP 交付；批量时为 ZIP、status.jsonl 和 summary.csv。
+  intents:
+    - banned-supplier-report-generate
+    - banned-supplier-insights-query
+  domains:
+    - financial-reporting
+  triggers:
+    strong:
+      - 禁入供应商结算管理提示
+      - 禁入供应商结算
+      - 禁入供应商数据
+      - 禁入供应商拦截金额
+      - 禁入供应商Top排名
+      - 禁入供应商统计
+      - 禁入供应商提示函
+    weak:
+      - 报支拦截
+      - 结算复核表
+      - 付款金额
+      - 驳回金额
+    exclude:
+      - 通用API查询
+      - 通用报支单查询
+      - 预付账款超期提示
+      - 公司差旅费用分析报告
+  supersedes: []
+  conflicts_with: [api-query, nl2sql, reimbursement-report, reimbursement-query]
+  composes_with: [ledger-directory]
+  fallback_to: []
+  decision_rules:
+    - when: 明确出现禁入供应商结算管理对象
+      priority: 100
+      action: select_primary
+    - when: 同时出现禁入供应商业务对象和统计、取数、Top排名或洞察意图
+      priority: 100
+      action: select_primary
+    - when: 只出现供应商或结算弱词但没有禁入供应商业务对象
+      priority: 90
+      action: reject_candidate
+    - when: 同时命中禁入供应商与相邻财务报告意图且无法确定权威交付物
+      priority: 100
+      action: clarify
+
+inputs:
+  - name: company_code
+    type: string
+    required: false
+    description: 报支公司代码 companyCode；唯一代码进入单公司报告，多个代码或空值进入批量。JR_RPT01/JR_RPT02 使用报支公司 COMPANY_CODE；目录返回的 SECOND_INNER_CODE_GL/companyInnerCode 管理合并编码不得替换用户明确代码。
+  - name: period_start
+    type: string
+    required: false
+    description: 起始期间 YYYYMM。
+  - name: period_end
+    type: string
+    required: false
+    description: 截止期间 YYYYMM。
+  - name: input_manifest
+    type: string
+    required: false
+    description: 批量离线生成使用的公司清单与分部数据 manifest。
+
+outputs:
+  - name: delivery_zip
+    type: file
+    description: 正文与两个附件 DOCX 的交付 ZIP。
+  - name: batch_summary
+    type: file
+    description: 批量状态与失败诊断汇总。
+
+execution:
+  mode: automatic
+
+runtime:
+  expected_profile: adapter-managed
+  required_capabilities:
+    - docx-editing
+  optional_capabilities: []
+
+tools:
+  - skill.execute
+
+connectors:
+  - connector_id: report-eplat-connector
+    ctools:
+      - JR_RPT01
+      - JR_RPT02
+      - JR_RPT03
+  - connector_id: znsd-connector
+    ctools:
+      - S_BZ_OC_995
+      - S_BZ_OC_996
+
+scripts:
+  - scripts/main.py
+  - scripts/fetch_connector_inputs.py
+
+artifacts:
+  produces: ["*.docx", "*.zip", "summary.csv", "status.jsonl", "aggregated.json"]
+  final_product: true
+
+sandbox_contract:
+  reads: [SKILL_PACKAGE_DIR, UPLOAD_INPUT_PATH, RUNTIME_OUTPUT_PATH, OUTPUT_DIR]
+  writes: [RUNTIME_OUTPUT_PATH, OUTPUT_DIR]
+  temp: [TEMP_DIR]
+  forbidden:
+    - SESSION_SANDBOX_ROOT_DERIVATION
+    - _meta
+
+security:
+  credential_policy: connector-runtime
+  pii: false
+  audit_required: true
+  approval_required: false
+
+tests:
+  unit:
+    - PYTHONPATH=skills/banned-supplier-report python -m unittest skills.tests.test_banned_supplier_abbr
+    - PYTHONPATH=skills/banned-supplier-report python -m unittest skills.tests.test_banned_supplier_connector_fetch
+    - PYTHONPATH=skills/banned-supplier-report python -m unittest skills.tests.test_banned_supplier_rules
+    - PYTHONPATH=skills/banned-supplier-report python -m unittest skills.tests.test_banned_supplier_batch
+  smoke:
+    - tests/smoke.md
+  route_evals:
+    - tests/route-evals.yaml#positive.explicit-banned-supplier
+    - tests/route-evals.yaml#positive.batch-delivery
+    - tests/route-evals.yaml#positive.company-and-period
+    - tests/route-evals.yaml#negative.generic-report-only
+    - tests/route-evals.yaml#negative.excluded-prepay-overdue
+    - tests/route-evals.yaml#negative.excluded-business-trip
+    - tests/route-evals.yaml#boundary.offline-input
+    - tests/route-evals.yaml#conflict.adjacent-financial-report

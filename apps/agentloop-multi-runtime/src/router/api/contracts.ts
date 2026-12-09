@@ -75,7 +75,9 @@ export type RouterHttpOptions = {
   readonly authorizeRuntime?: (runtimeId: string, authorization: string | undefined, binding: unknown) => void | Promise<void>;
   readonly authorizeRuntimeDispatch?: (envelope: RuntimeDispatchEnvelope, authorization: string | undefined) => Promise<void>;
   readonly authorizeRuntimeAttachment?: (id: string, authorization: string | undefined, binding: string | undefined) => Promise<void>;
-  readonly identity?: Pick<IdentityService, "register" | "login" | "authenticate" | "revoke"> & Partial<Pick<IdentityService, "changePassword" | "updateProfile">>;
+  readonly identity?: Pick<IdentityService, "register" | "login" | "authenticate" | "revoke"> & Partial<Pick<IdentityService, "changePassword" | "updateProfile">> & {
+    reportPresence?(authorization: string | string[] | undefined, report: import("@zhujun/agentloop-identity").ClientPresenceReport): Promise<void>;
+  };
   readonly attachments?: RouterAttachmentBroker;
   readonly runtimeAttachmentToken?: string;
   readonly runtimeDispatchToken?: string;

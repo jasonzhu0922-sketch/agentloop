@@ -1,0 +1,845 @@
+{
+  "runId": "a7a041f9-93a0-4cd6-957f-d770c19645aa",
+  "archiveSegmentHashes": [
+    {
+      "file": "251-414-647cbbf61e61ce5190978efc716a338f2f791fb846c4c2026396a4109bed9def.json",
+      "sha256": "647cbbf61e61ce5190978efc716a338f2f791fb846c4c2026396a4109bed9def"
+    },
+    {
+      "file": "1-250-f0a474e3dd35ca66af7a7b3b2f31d5843983526a3de778047aac8abc09ed8b44.json",
+      "sha256": "f0a474e3dd35ca66af7a7b3b2f31d5843983526a3de778047aac8abc09ed8b44"
+    }
+  ],
+  "steps": [
+    {
+      "seq": 31,
+      "estimatedInputTokens": 42734,
+      "usableInputTokens": 107520,
+      "components": {
+        "systemPrompt": 3713,
+        "toolSchemas": 8390,
+        "runtimeContext": 25368,
+        "userMessages": 41,
+        "assistantText": 149,
+        "assistantReasoning": 0,
+        "assistantToolArguments": 0,
+        "skillResults": 0,
+        "otherToolResults": 0
+      },
+      "diagnostics": {
+        "accounting": "diagnostic_subcomponents_not_additive_to_totals; character_estimates_are_not_provider_usage_or_billing",
+        "currentStateAndProducts": {
+          "characters": 5238,
+          "estimatedTokens": 1310
+        },
+        "currentWorkingSetAndHistoryIndex": {
+          "characters": 5127,
+          "estimatedTokens": 1282
+        },
+        "historicalHints": {
+          "characters": 0,
+          "estimatedTokens": 0
+        },
+        "currentSemanticState": {
+          "characters": 2,
+          "estimatedTokens": 1
+        },
+        "semanticHistoricalHints": {
+          "characters": 2,
+          "estimatedTokens": 1
+        },
+        "exactCurrentEvidence": {
+          "characters": 2,
+          "estimatedTokens": 1
+        },
+        "historyDetails": {
+          "characters": 2,
+          "estimatedTokens": 1
+        },
+        "nativeProtocol": {
+          "messages": 0,
+          "characters": 2,
+          "reasoningCharacters": 0
+        },
+        "residentHistoryReadCount": 0
+      },
+      "workingSet": {
+        "semanticSource": "committed_events",
+        "observationCount": 0,
+        "reconciledObservationCount": 0,
+        "pendingObservationCount": 0,
+        "projectionMs": 1.1811669999733567,
+        "transport": {
+          "retainedReasons": {},
+          "nativeReasoningCharacters": 0,
+          "nativeToolResultCharacters": 0,
+          "materializedResultCharacters": 0
+        },
+        "itemCount": 0,
+        "historicalItemCount": 0,
+        "absorbedExchangeCount": 0,
+        "retainedExchangeCount": 0,
+        "currentEvidenceCount": 0,
+        "materializedObservationCount": 0,
+        "historicalObservationCount": 0,
+        "rejectionCount": 0,
+        "gapCount": 0,
+        "currentDecisionPresent": false,
+        "actionDecisionCount": 0,
+        "currentDecisionEvidenceCount": 0,
+        "priorMatchingSuccessCount": 0
+      },
+      "skills": []
+    },
+    {
+      "seq": 61,
+      "estimatedInputTokens": 64159,
+      "usableInputTokens": 107520,
+      "components": {
+        "systemPrompt": 3713,
+        "toolSchemas": 22704,
+        "runtimeContext": 31352,
+        "userMessages": 41,
+        "assistantText": 149,
+        "assistantReasoning": 0,
+        "assistantToolArguments": 104,
+        "skillResults": 181,
+        "otherToolResults": 0
+      },
+      "diagnostics": {
+        "accounting": "diagnostic_subcomponents_not_additive_to_totals; character_estimates_are_not_provider_usage_or_billing",
+        "currentStateAndProducts": {
+          "characters": 5271,
+          "estimatedTokens": 1318
+        },
+        "currentWorkingSetAndHistoryIndex": {
+          "characters": 7022,
+          "estimatedTokens": 1756
+        },
+        "historicalHints": {
+          "characters": 772,
+          "estimatedTokens": 193
+        },
+        "currentSemanticState": {
+          "characters": 2,
+          "estimatedTokens": 1
+        },
+        "semanticHistoricalHints": {
+          "characters": 2,
+          "estimatedTokens": 1
+        },
+        "exactCurrentEvidence": {
+          "characters": 2,
+          "estimatedTokens": 1
+        },
+        "historyDetails": {
+          "characters": 2,
+          "estimatedTokens": 1
+        },
+        "nativeProtocol": {
+          "messages": 2,
+          "characters": 2981,
+          "reasoningCharacters": 0
+        },
+        "residentHistoryReadCount": 0
+      },
+      "workingSet": {
+        "semanticSource": "committed_events",
+        "observationCount": 1,
+        "reconciledObservationCount": 0,
+        "pendingObservationCount": 1,
+        "projectionMs": 1.5331669999286532,
+        "transport": {
+          "retainedReasons": {
+            "ineligible_exchange": 1
+          },
+          "nativeReasoningCharacters": 0,
+          "nativeToolResultCharacters": 10360,
+          "materializedResultCharacters": 0
+        },
+        "itemCount": 0,
+        "historicalItemCount": 0,
+        "absorbedExchangeCount": 0,
+        "retainedExchangeCount": 1,
+        "currentEvidenceCount": 0,
+        "materializedObservationCount": 0,
+        "historicalObservationCount": 0,
+        "rejectionCount": 0,
+        "gapCount": 0,
+        "currentDecisionPresent": true,
+        "actionDecisionCount": 1,
+        "currentDecisionEvidenceCount": 0,
+        "priorMatchingSuccessCount": 0
+      },
+      "skills": [
+        {
+          "name": "data-analysis",
+          "characters": 10250,
+          "bodySha256": "20fb4f7114f21630066b2e42d13e84f8e3feb8fec7ffbec310a94c028b7e169e"
+        }
+      ]
+    },
+    {
+      "seq": 100,
+      "estimatedInputTokens": 69259,
+      "usableInputTokens": 107520,
+      "components": {
+        "systemPrompt": 3713,
+        "toolSchemas": 22704,
+        "runtimeContext": 33098,
+        "userMessages": 41,
+        "assistantText": 149,
+        "assistantReasoning": 0,
+        "assistantToolArguments": 500,
+        "skillResults": 181,
+        "otherToolResults": 2319
+      },
+      "diagnostics": {
+        "accounting": "diagnostic_subcomponents_not_additive_to_totals; character_estimates_are_not_provider_usage_or_billing",
+        "currentStateAndProducts": {
+          "characters": 9979,
+          "estimatedTokens": 2495
+        },
+        "currentWorkingSetAndHistoryIndex": {
+          "characters": 7754,
+          "estimatedTokens": 1939
+        },
+        "historicalHints": {
+          "characters": 1189,
+          "estimatedTokens": 298
+        },
+        "currentSemanticState": {
+          "characters": 2,
+          "estimatedTokens": 1
+        },
+        "semanticHistoricalHints": {
+          "characters": 2,
+          "estimatedTokens": 1
+        },
+        "exactCurrentEvidence": {
+          "characters": 2,
+          "estimatedTokens": 1
+        },
+        "historyDetails": {
+          "characters": 2,
+          "estimatedTokens": 1
+        },
+        "nativeProtocol": {
+          "messages": 4,
+          "characters": 17658,
+          "reasoningCharacters": 0
+        },
+        "residentHistoryReadCount": 0
+      },
+      "workingSet": {
+        "semanticSource": "committed_events",
+        "observationCount": 2,
+        "reconciledObservationCount": 0,
+        "pendingObservationCount": 1,
+        "projectionMs": 1.5237499997019768,
+        "transport": {
+          "retainedReasons": {
+            "ineligible_exchange": 1,
+            "effect_first_consumption": 1
+          },
+          "nativeReasoningCharacters": 0,
+          "nativeToolResultCharacters": 17290,
+          "materializedResultCharacters": 0
+        },
+        "itemCount": 0,
+        "historicalItemCount": 0,
+        "absorbedExchangeCount": 0,
+        "retainedExchangeCount": 2,
+        "currentEvidenceCount": 0,
+        "materializedObservationCount": 0,
+        "historicalObservationCount": 0,
+        "rejectionCount": 0,
+        "gapCount": 0,
+        "currentDecisionPresent": true,
+        "actionDecisionCount": 1,
+        "currentDecisionEvidenceCount": 0,
+        "priorMatchingSuccessCount": 0
+      },
+      "skills": [
+        {
+          "name": "data-analysis",
+          "characters": 10250,
+          "bodySha256": "20fb4f7114f21630066b2e42d13e84f8e3feb8fec7ffbec310a94c028b7e169e"
+        }
+      ]
+    },
+    {
+      "seq": 132,
+      "estimatedInputTokens": 69223,
+      "usableInputTokens": 107520,
+      "components": {
+        "systemPrompt": 3713,
+        "toolSchemas": 22704,
+        "runtimeContext": 35367,
+        "userMessages": 41,
+        "assistantText": 149,
+        "assistantReasoning": 0,
+        "assistantToolArguments": 221,
+        "skillResults": 181,
+        "otherToolResults": 16
+      },
+      "diagnostics": {
+        "accounting": "diagnostic_subcomponents_not_additive_to_totals; character_estimates_are_not_provider_usage_or_billing",
+        "currentStateAndProducts": {
+          "characters": 10197,
+          "estimatedTokens": 2550
+        },
+        "currentWorkingSetAndHistoryIndex": {
+          "characters": 17181,
+          "estimatedTokens": 4366
+        },
+        "historicalHints": {
+          "characters": 1312,
+          "estimatedTokens": 328
+        },
+        "currentSemanticState": {
+          "characters": 2,
+          "estimatedTokens": 1
+        },
+        "semanticHistoricalHints": {
+          "characters": 2,
+          "estimatedTokens": 1
+        },
+        "exactCurrentEvidence": {
+          "characters": 9278,
+          "estimatedTokens": 2390
+        },
+        "historyDetails": {
+          "characters": 65,
+          "estimatedTokens": 17
+        },
+        "nativeProtocol": {
+          "messages": 4,
+          "characters": 8998,
+          "reasoningCharacters": 0
+        },
+        "residentHistoryReadCount": 1
+      },
+      "workingSet": {
+        "semanticSource": "committed_events",
+        "observationCount": 3,
+        "reconciledObservationCount": 0,
+        "pendingObservationCount": 2,
+        "projectionMs": 4.07591599971056,
+        "transport": {
+          "retainedReasons": {
+            "ineligible_exchange": 2
+          },
+          "nativeReasoningCharacters": 0,
+          "nativeToolResultCharacters": 10421,
+          "materializedResultCharacters": 6829
+        },
+        "itemCount": 0,
+        "historicalItemCount": 0,
+        "absorbedExchangeCount": 1,
+        "retainedExchangeCount": 2,
+        "currentEvidenceCount": 1,
+        "materializedObservationCount": 1,
+        "historicalObservationCount": 0,
+        "rejectionCount": 0,
+        "gapCount": 0,
+        "currentDecisionPresent": true,
+        "actionDecisionCount": 1,
+        "currentDecisionEvidenceCount": 1,
+        "priorMatchingSuccessCount": 0
+      },
+      "skills": [
+        {
+          "name": "data-analysis",
+          "characters": 10250,
+          "bodySha256": "20fb4f7114f21630066b2e42d13e84f8e3feb8fec7ffbec310a94c028b7e169e"
+        }
+      ]
+    },
+    {
+      "seq": 165,
+      "estimatedInputTokens": 75532,
+      "usableInputTokens": 107520,
+      "components": {
+        "systemPrompt": 3713,
+        "toolSchemas": 22704,
+        "runtimeContext": 40248,
+        "userMessages": 41,
+        "assistantText": 149,
+        "assistantReasoning": 0,
+        "assistantToolArguments": 221,
+        "skillResults": 181,
+        "otherToolResults": 16
+      },
+      "diagnostics": {
+        "accounting": "diagnostic_subcomponents_not_additive_to_totals; character_estimates_are_not_provider_usage_or_billing",
+        "currentStateAndProducts": {
+          "characters": 10218,
+          "estimatedTokens": 2555
+        },
+        "currentWorkingSetAndHistoryIndex": {
+          "characters": 34982,
+          "estimatedTokens": 9295
+        },
+        "historicalHints": {
+          "characters": 1312,
+          "estimatedTokens": 328
+        },
+        "currentSemanticState": {
+          "characters": 2,
+          "estimatedTokens": 1
+        },
+        "semanticHistoricalHints": {
+          "characters": 2,
+          "estimatedTokens": 1
+        },
+        "exactCurrentEvidence": {
+          "characters": 25028,
+          "estimatedTokens": 6806
+        },
+        "historyDetails": {
+          "characters": 65,
+          "estimatedTokens": 17
+        },
+        "nativeProtocol": {
+          "messages": 4,
+          "characters": 8998,
+          "reasoningCharacters": 0
+        },
+        "residentHistoryReadCount": 1
+      },
+      "workingSet": {
+        "semanticSource": "committed_events",
+        "observationCount": 4,
+        "reconciledObservationCount": 0,
+        "pendingObservationCount": 2,
+        "projectionMs": 2.365874999202788,
+        "transport": {
+          "retainedReasons": {
+            "ineligible_exchange": 2
+          },
+          "nativeReasoningCharacters": 0,
+          "nativeToolResultCharacters": 10421,
+          "materializedResultCharacters": 19804
+        },
+        "itemCount": 0,
+        "historicalItemCount": 0,
+        "absorbedExchangeCount": 2,
+        "retainedExchangeCount": 2,
+        "currentEvidenceCount": 2,
+        "materializedObservationCount": 2,
+        "historicalObservationCount": 0,
+        "rejectionCount": 0,
+        "gapCount": 0,
+        "currentDecisionPresent": true,
+        "actionDecisionCount": 1,
+        "currentDecisionEvidenceCount": 1,
+        "priorMatchingSuccessCount": 0
+      },
+      "skills": [
+        {
+          "name": "data-analysis",
+          "characters": 10250,
+          "bodySha256": "20fb4f7114f21630066b2e42d13e84f8e3feb8fec7ffbec310a94c028b7e169e"
+        }
+      ]
+    },
+    {
+      "seq": 202,
+      "estimatedInputTokens": 80510,
+      "usableInputTokens": 107520,
+      "components": {
+        "systemPrompt": 3713,
+        "toolSchemas": 22704,
+        "runtimeContext": 41477,
+        "userMessages": 41,
+        "assistantText": 149,
+        "assistantReasoning": 0,
+        "assistantToolArguments": 403,
+        "skillResults": 181,
+        "otherToolResults": 2917
+      },
+      "diagnostics": {
+        "accounting": "diagnostic_subcomponents_not_additive_to_totals; character_estimates_are_not_provider_usage_or_billing",
+        "currentStateAndProducts": {
+          "characters": 10218,
+          "estimatedTokens": 2555
+        },
+        "currentWorkingSetAndHistoryIndex": {
+          "characters": 38303,
+          "estimatedTokens": 10125
+        },
+        "historicalHints": {
+          "characters": 1960,
+          "estimatedTokens": 490
+        },
+        "currentSemanticState": {
+          "characters": 2,
+          "estimatedTokens": 1
+        },
+        "semanticHistoricalHints": {
+          "characters": 2,
+          "estimatedTokens": 1
+        },
+        "exactCurrentEvidence": {
+          "characters": 25028,
+          "estimatedTokens": 6806
+        },
+        "historyDetails": {
+          "characters": 65,
+          "estimatedTokens": 17
+        },
+        "nativeProtocol": {
+          "messages": 6,
+          "characters": 28702,
+          "reasoningCharacters": 0
+        },
+        "residentHistoryReadCount": 1
+      },
+      "workingSet": {
+        "semanticSource": "committed_events",
+        "observationCount": 5,
+        "reconciledObservationCount": 0,
+        "pendingObservationCount": 2,
+        "projectionMs": 7.656833999790251,
+        "transport": {
+          "retainedReasons": {
+            "ineligible_exchange": 2,
+            "evidence_not_transferred": 1
+          },
+          "nativeReasoningCharacters": 0,
+          "nativeToolResultCharacters": 21112,
+          "materializedResultCharacters": 19804
+        },
+        "itemCount": 0,
+        "historicalItemCount": 0,
+        "absorbedExchangeCount": 2,
+        "retainedExchangeCount": 3,
+        "currentEvidenceCount": 2,
+        "materializedObservationCount": 2,
+        "historicalObservationCount": 0,
+        "rejectionCount": 0,
+        "gapCount": 0,
+        "currentDecisionPresent": true,
+        "actionDecisionCount": 1,
+        "currentDecisionEvidenceCount": 1,
+        "priorMatchingSuccessCount": 0
+      },
+      "skills": [
+        {
+          "name": "data-analysis",
+          "characters": 10250,
+          "bodySha256": "20fb4f7114f21630066b2e42d13e84f8e3feb8fec7ffbec310a94c028b7e169e"
+        }
+      ]
+    },
+    {
+      "seq": 266,
+      "estimatedInputTokens": 89749,
+      "usableInputTokens": 107520,
+      "components": {
+        "systemPrompt": 3713,
+        "toolSchemas": 22704,
+        "runtimeContext": 42986,
+        "userMessages": 41,
+        "assistantText": 149,
+        "assistantReasoning": 0,
+        "assistantToolArguments": 930,
+        "skillResults": 181,
+        "otherToolResults": 8913
+      },
+      "diagnostics": {
+        "accounting": "diagnostic_subcomponents_not_additive_to_totals; character_estimates_are_not_provider_usage_or_billing",
+        "currentStateAndProducts": {
+          "characters": 11302,
+          "estimatedTokens": 2826
+        },
+        "currentWorkingSetAndHistoryIndex": {
+          "characters": 40191,
+          "estimatedTokens": 10597
+        },
+        "historicalHints": {
+          "characters": 2919,
+          "estimatedTokens": 730
+        },
+        "currentSemanticState": {
+          "characters": 2,
+          "estimatedTokens": 1
+        },
+        "semanticHistoricalHints": {
+          "characters": 2,
+          "estimatedTokens": 1
+        },
+        "exactCurrentEvidence": {
+          "characters": 25028,
+          "estimatedTokens": 6806
+        },
+        "historyDetails": {
+          "characters": 65,
+          "estimatedTokens": 17
+        },
+        "nativeProtocol": {
+          "messages": 9,
+          "characters": 63650,
+          "reasoningCharacters": 0
+        },
+        "residentHistoryReadCount": 1
+      },
+      "workingSet": {
+        "semanticSource": "committed_events",
+        "observationCount": 7,
+        "reconciledObservationCount": 0,
+        "pendingObservationCount": 4,
+        "projectionMs": 3.658958999440074,
+        "transport": {
+          "retainedReasons": {
+            "ineligible_exchange": 2,
+            "evidence_not_transferred": 1,
+            "effect_first_consumption": 1
+          },
+          "nativeReasoningCharacters": 0,
+          "nativeToolResultCharacters": 40936,
+          "materializedResultCharacters": 19804
+        },
+        "itemCount": 0,
+        "historicalItemCount": 0,
+        "absorbedExchangeCount": 2,
+        "retainedExchangeCount": 4,
+        "currentEvidenceCount": 2,
+        "materializedObservationCount": 2,
+        "historicalObservationCount": 0,
+        "rejectionCount": 0,
+        "gapCount": 0,
+        "currentDecisionPresent": true,
+        "actionDecisionCount": 2,
+        "currentDecisionEvidenceCount": 1,
+        "priorMatchingSuccessCount": 0
+      },
+      "skills": [
+        {
+          "name": "data-analysis",
+          "characters": 10250,
+          "bodySha256": "20fb4f7114f21630066b2e42d13e84f8e3feb8fec7ffbec310a94c028b7e169e"
+        }
+      ]
+    },
+    {
+      "seq": 304,
+      "estimatedInputTokens": 94616,
+      "usableInputTokens": 107520,
+      "components": {
+        "systemPrompt": 3713,
+        "toolSchemas": 22704,
+        "runtimeContext": 42729,
+        "userMessages": 41,
+        "assistantText": 149,
+        "assistantReasoning": 0,
+        "assistantToolArguments": 1216,
+        "skillResults": 181,
+        "otherToolResults": 13188
+      },
+      "diagnostics": {
+        "accounting": "diagnostic_subcomponents_not_additive_to_totals; character_estimates_are_not_provider_usage_or_billing",
+        "currentStateAndProducts": {
+          "characters": 11299,
+          "estimatedTokens": 2825
+        },
+        "currentWorkingSetAndHistoryIndex": {
+          "characters": 39366,
+          "estimatedTokens": 10391
+        },
+        "historicalHints": {
+          "characters": 3483,
+          "estimatedTokens": 871
+        },
+        "currentSemanticState": {
+          "characters": 2,
+          "estimatedTokens": 1
+        },
+        "semanticHistoricalHints": {
+          "characters": 2,
+          "estimatedTokens": 1
+        },
+        "exactCurrentEvidence": {
+          "characters": 25028,
+          "estimatedTokens": 6806
+        },
+        "historyDetails": {
+          "characters": 65,
+          "estimatedTokens": 17
+        },
+        "nativeProtocol": {
+          "messages": 11,
+          "characters": 92145,
+          "reasoningCharacters": 0
+        },
+        "residentHistoryReadCount": 1
+      },
+      "workingSet": {
+        "semanticSource": "committed_events",
+        "observationCount": 8,
+        "reconciledObservationCount": 0,
+        "pendingObservationCount": 4,
+        "projectionMs": 3.2772089997306466,
+        "transport": {
+          "retainedReasons": {
+            "ineligible_exchange": 3,
+            "evidence_not_transferred": 1,
+            "effect_first_consumption": 1
+          },
+          "nativeReasoningCharacters": 0,
+          "nativeToolResultCharacters": 54558,
+          "materializedResultCharacters": 19804
+        },
+        "itemCount": 0,
+        "historicalItemCount": 0,
+        "absorbedExchangeCount": 2,
+        "retainedExchangeCount": 5,
+        "currentEvidenceCount": 2,
+        "materializedObservationCount": 2,
+        "historicalObservationCount": 0,
+        "rejectionCount": 0,
+        "gapCount": 0,
+        "currentDecisionPresent": true,
+        "actionDecisionCount": 1,
+        "currentDecisionEvidenceCount": 1,
+        "priorMatchingSuccessCount": 0
+      },
+      "skills": [
+        {
+          "name": "data-analysis",
+          "characters": 10250,
+          "bodySha256": "20fb4f7114f21630066b2e42d13e84f8e3feb8fec7ffbec310a94c028b7e169e"
+        }
+      ]
+    },
+    {
+      "seq": 345,
+      "estimatedInputTokens": 99924,
+      "usableInputTokens": 107520,
+      "components": {
+        "systemPrompt": 3713,
+        "toolSchemas": 22704,
+        "runtimeContext": 43107,
+        "userMessages": 41,
+        "assistantText": 149,
+        "assistantReasoning": 0,
+        "assistantToolArguments": 1503,
+        "skillResults": 181,
+        "otherToolResults": 17144
+      },
+      "diagnostics": {
+        "accounting": "diagnostic_subcomponents_not_additive_to_totals; character_estimates_are_not_provider_usage_or_billing",
+        "currentStateAndProducts": {
+          "characters": 11284,
+          "estimatedTokens": 2821
+        },
+        "currentWorkingSetAndHistoryIndex": {
+          "characters": 39985,
+          "estimatedTokens": 10546
+        },
+        "historicalHints": {
+          "characters": 3986,
+          "estimatedTokens": 997
+        },
+        "currentSemanticState": {
+          "characters": 2,
+          "estimatedTokens": 1
+        },
+        "semanticHistoricalHints": {
+          "characters": 2,
+          "estimatedTokens": 1
+        },
+        "exactCurrentEvidence": {
+          "characters": 25028,
+          "estimatedTokens": 6806
+        },
+        "historyDetails": {
+          "characters": 65,
+          "estimatedTokens": 17
+        },
+        "nativeProtocol": {
+          "messages": 13,
+          "characters": 120009,
+          "reasoningCharacters": 0
+        },
+        "residentHistoryReadCount": 1
+      },
+      "workingSet": {
+        "semanticSource": "committed_events",
+        "observationCount": 9,
+        "reconciledObservationCount": 0,
+        "pendingObservationCount": 4,
+        "projectionMs": 2.9368750005960464,
+        "transport": {
+          "retainedReasons": {
+            "ineligible_exchange": 3,
+            "evidence_not_transferred": 2,
+            "effect_first_consumption": 1
+          },
+          "nativeReasoningCharacters": 0,
+          "nativeToolResultCharacters": 66498,
+          "materializedResultCharacters": 19804
+        },
+        "itemCount": 0,
+        "historicalItemCount": 0,
+        "absorbedExchangeCount": 2,
+        "retainedExchangeCount": 6,
+        "currentEvidenceCount": 2,
+        "materializedObservationCount": 2,
+        "historicalObservationCount": 0,
+        "rejectionCount": 0,
+        "gapCount": 0,
+        "currentDecisionPresent": true,
+        "actionDecisionCount": 1,
+        "currentDecisionEvidenceCount": 1,
+        "priorMatchingSuccessCount": 0
+      },
+      "skills": [
+        {
+          "name": "data-analysis",
+          "characters": 10250,
+          "bodySha256": "20fb4f7114f21630066b2e42d13e84f8e3feb8fec7ffbec310a94c028b7e169e"
+        }
+      ]
+    }
+  ],
+  "newReads": [
+    {
+      "seq": 381,
+      "toolCallId": "01a24dee7a61b6227688bb4628298c9f",
+      "resultRef": {
+        "schema": "agentloop.resultRef/v1",
+        "resultId": "rr_053dc13a-f864-4714-b1c2-b3b787939e44"
+      },
+      "rawResultCharacters": 9222,
+      "queriesCharacters": 7567,
+      "sourceSha256": "93fa9a568a7460289abb97d3597d0f69255f0ee1f94bc3e75d166c1734d5ac78",
+      "returned": 96,
+      "totalItems": 96,
+      "complete": true,
+      "sourcePointer": "/dataset/rows",
+      "valueCharacters": 7001
+    },
+    {
+      "seq": 384,
+      "toolCallId": "01a24dee727be2353282c53b7b3740b6",
+      "resultRef": {
+        "schema": "agentloop.resultRef/v1",
+        "resultId": "rr_259bb384-a64b-4d78-b2c3-89541f616fb7"
+      },
+      "rawResultCharacters": 9516,
+      "queriesCharacters": 7858,
+      "sourceSha256": "ab0b013a17e25256611af9d4cb56b7b9d3f715f0053841e24624425a7482ed3d",
+      "returned": 96,
+      "totalItems": 96,
+      "complete": true,
+      "sourcePointer": "/dataset/rows",
+      "valueCharacters": 7289
+    }
+  ],
+  "failure": {
+    "retainedTokens": 107670,
+    "usableInputTokens": 107520
+  }
+}

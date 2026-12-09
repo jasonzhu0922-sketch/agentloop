@@ -1,0 +1,32 @@
+{
+  "scope": "Read-only archived candidate through current parser and correction; no execution or supplier call",
+  "runId": "03fa5c18-ad22-4d5b-9ee8-d0bc7319822f",
+  "diagnostics": [
+    {
+      "code": "INVALID_PLAN_FIELD",
+      "stage": "parse",
+      "path": "leaves[1].inputs[0]",
+      "pointer": "/leaves/1/inputs/0",
+      "expected": "an existing input selection from the matching Runtime catalog; replace this selection or remove it. Future leaf output uses dependsOn, never kind=result",
+      "actualType": "object",
+      "allowedPaths": [
+        "leaves[1].inputs[0]"
+      ],
+      "removable": true
+    }
+  ],
+  "dependencies": [
+    {
+      "id": "outcome.1",
+      "dependsOn": []
+    },
+    {
+      "id": "outcome.2",
+      "dependsOn": [
+        "outcome.1"
+      ]
+    }
+  ],
+  "preservedFirstLeaf": true,
+  "preservedDependencies": true
+}

@@ -1,0 +1,4 @@
+Kernel build: passed.
+Kernel, Local Runtime, Desktop and Multi Runtime typechecks: passed.
+Isolated Data Agent typecheck and Data/Report/HR mapped current kernel declarations: passed.
+Package SHA matches package-identity.json; all packaged dist files match current build.

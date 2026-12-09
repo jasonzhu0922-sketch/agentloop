@@ -1,0 +1,26 @@
+{
+  "schema": "agentloop.diagnosisDocumentValidation/v1",
+  "checked_at": "2026-12-06T20:53:25.277818+08:00",
+  "document_sha256": "5f185d371837322679f9ba13205d331d5b7b7482396fbedabf34fa2feacb4a90",
+  "evidence_index_sha256": "a8bbd7d2300280c75114c77bf399388076a4a44ee1cab4f59280efeea3f3009e",
+  "document_characters": 22621,
+  "document_lines": 441,
+  "local_links_checked": 25,
+  "missing_links": [],
+  "source_changes_since_capture": [
+    "/Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/agent-loop.ts",
+    "/Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/recovery-planning.ts",
+    "/Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/work-product-semantics.ts",
+    "/Users/zhujun/coding/agentloop/packages/agentloop/src/planning/recovery-revision.ts"
+  ],
+  "event_counts": [
+    1929,
+    450,
+    951
+  ],
+  "requests_and_usage_arithmetic": "passed",
+  "product_source_modified_by_this_task": false,
+  "new_product_regression_or_live_business_tests_run": false,
+  "scope": "Document, existing evidence and read-only source validation only",
+  "source_change_note": "Original evidence capture remains immutable; later changes belong to ongoing implementation tasks, not this diagnostic task."
+}

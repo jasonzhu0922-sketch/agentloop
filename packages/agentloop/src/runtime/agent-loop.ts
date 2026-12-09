@@ -1,7 +1,14 @@
-import { jsonQueryReadState } from "./json-read-state.ts";
+import { assertSameToolCall, assertToolCallBatch, reconcileToolOutcomes } from "./tool-call-protocol.ts";
+import { createToolReceipt, projectToolReceipt, type ToolReceipt } from "./tool-output-protocol.ts";
+import { boundedResultReadDiagnostic, resultReadDiagnosticFromContent, resultReadFailureSelection } from "../tools/result-read-diagnostic.ts";
+import { toolRejectionEvidenceMessage } from "./tool-rejection-evidence.ts";
+import { boundedInvocationDiagnostic, preEffectReceipt, type ToolInvocationDiagnostic } from "../tools/tool-invocation-diagnostic.ts";
+import { completedToolEffectState, failureEffectState } from "./action-effect.ts";
+import { jsonQueryReadState, retainedJsonQueryValues } from "./json-read-state.ts";
+import { projectJsonQueryNavigation } from "./json-read-continuation.ts";
 import { withPromptLayout } from "./prompt-configuration.ts";
 import { withInternalInformationPolicy } from "./internal-information-policy.ts";
-import { isInternalEvidenceMarkupCandidate } from "./internal-runtime-markup.ts";
+import { isInternalEvidenceMarkupCandidate, isRuntimeContextEcho, withoutStructuredRuntimePayloads } from "./internal-runtime-markup.ts";
 import { runtimeEvidenceRecordsFromToolResult } from "./tool-result-evidence.ts";
 import type { CurrentDecisionView } from "./current-decision-view.ts";
 import { freezeStepReview, executionStallBoundary, reviewDeliveryText, type StepReviewSnapshot } from "./step-lifecycle.ts";
@@ -35,6 +42,7 @@ import type {
   RuntimePromptAugmentation,
 } from "./contracts.ts";
 import type { RuntimeResultRef } from "./runtime-result.ts";
+import { serializeRuntimeResult } from "./runtime-result.ts";
 import type { StepSemanticFrame } from "./step-semantic-frame.ts";
 import type { PreparedToolCall } from "../tools/tool-registry.ts";
 import { ToolRegistry } from "../tools/tool-registry.ts";
@@ -76,6 +84,7 @@ import {
 } from "./runtime-control-signal.ts";
 import { WorkProductContext, type WorkProductContextOptions } from "./work-product-context.ts";
 import { createDeliveryBindingTool } from "../tools/delivery-binding-tool.ts";
+import { resolveCandidateDeliveries, missingCandidateDeliveryTargets } from "./candidate-deliveries.ts";
 import type { WorkProductDeliveryTarget } from "./work-product-semantics.ts";
 import type { CanonicalRunState } from "./canonical-run-state.ts";
 import {
@@ -89,9 +98,13 @@ import { ArtifactRepairProgress, artifactRepairCheckpointAdvice, type ArtifactRe
 import { acceptanceDigest, acceptanceObservations, acceptedArtifactCheck, artifactAcceptanceIdentity, type ArtifactAcceptanceIdentity } from "./artifact-acceptance-progress.ts";
 import { resolveArtifactAcceptanceProfile, type ArtifactAcceptanceInput } from "../acceptance/artifact-acceptance.ts";
 import { boundedAuthoringContext, parseOutputBudgetState, toolContentBudget, type OutputBudgetState, type ToolContentBudgetPolicy } from "./tool-content-budget.ts";
-import { deriveSkillLifecycle, isSkillLifecycleEvent, type SkillIdentity } from "./skill-activation.ts";
+import { deriveSkillLifecycle, isSkillLifecycleEvent, activationMatchesGrant, type SkillActivation, type SkillIdentity } from "./skill-activation.ts";
 
 export interface AgentLoopOptions {
+  /** Kernel control outlet; text candidates remain compatible. */
+  readonly stepCandidateControl?: boolean;
+  /** Optional, Run-pinned extension; historical controls keep their v1 contract. */
+  readonly candidateDeliveryProtocol?: "artifact-ref-v1";
   /** Runtime-wide prefix policy for direct loop consumers. */
   readonly promptLayout?: import("./contracts.ts").PromptLayout;
   readonly runId: string;
@@ -186,7 +199,7 @@ export interface AgentLoopOptions {
       replaySafe: boolean;
       publishesRuntimeResult: boolean;
       timeoutMs?: number;
-    }, operation: () => Promise<T>): Promise<Readonly<{ value: T; resultRef?: RuntimeResultRef }>>;
+    }, operation: (execution?: ToolReceipt['execution']) => Promise<T>): Promise<Readonly<{ value: T; resultRef?: RuntimeResultRef; execution?: ToolReceipt['execution'] }>>;
   };
   readonly evaluateCandidate?: (
     context: CandidateCompletionContext,
@@ -232,6 +245,7 @@ type PreparedEntry =
   | { readonly kind: "blocked"; readonly call: ModelToolCall; readonly message: string; readonly guard: ExecutionGuardResult };
 
 interface ToolOutcome {
+  readonly toolReceipt?: ToolReceipt;
   readonly runtimeObservation?: AgentLoopToolEvidence["runtimeObservation"];
   readonly call: ModelToolCall;
   readonly content: string;
@@ -243,6 +257,7 @@ interface ToolOutcome {
   readonly resultRef?: RuntimeResultRef;
   readonly executionGuard?: ExecutionGuardResult;
   readonly recoverableReadError?: boolean;
+  readonly diagnostics?: Readonly<Record<string, unknown>>;
 }
 
 interface ToolCallNormalization {
@@ -410,6 +425,8 @@ function toolEvidenceFromOutcome(
   executionFailure?: ExecutionGuardResult,
 ): AgentLoopToolEvidence {
   const base: AgentLoopToolEvidence = {
+    toolReceipt: outcome.toolReceipt ?? createToolReceipt({ toolCallId: outcome.call.id,
+      toolName: outcome.call.name, invocationStatus: outcome.invocationStatus, operation: { status: outcome.operationStatus } }),
     runtimeObservation: outcome.runtimeObservation ?? unknownObservation(),
     toolCallId: outcome.call.id,
     toolName: operationName,
@@ -585,6 +602,7 @@ const INTERNAL_EVIDENCE_MARKUP_REPAIR_PROMPT = [
   "<runtime_candidate_repair>",
   "The previous completion candidate exposed internal Runtime evidence markup instead of a user-visible answer.",
   "After resolving any execution gap, return a complete standalone answer using canonical evidence.",
+  "Complete only the current admitted leaf's result. Planning and recovery decisions belong to their structured Runtime phase; prose control decisions cannot replace this leaf's facts or deliverable.",
   "In the user-visible answer, do not include Runtime tags, server-provided evidence envelopes, JSON evidence records, tool-call records, or provider protocol markup.",
   "If currentGap still requires binding, acceptance, or other evidence, execute that missing step using the available structured tools before answering. Use register_artifacts to deliver selected existing files; do not regenerate successful outputs for registration. Target assessment remains independent.",
   "When no execution gap remains, return only the user-visible answer.",
@@ -601,7 +619,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   if (workProducts !== undefined && (options.workProductContext?.deliveryTargets?.length ?? 0) > 0) {
     options = { ...options,
       tools: options.tools.withTools([createDeliveryBindingTool(workProducts, options.grant)]),
-      grant: { ...options.grant, allowedToolNames: new Set([...options.grant.allowedToolNames, "bind_delivery_target"]) },
+      grant: { ...options.grant, allowedToolNames: new Set([...options.grant.allowedToolNames, "bind_delivery_target"]),
+        ...(options.grant.directToolNames === undefined ? {} : { directToolNames: new Set([...options.grant.directToolNames, "bind_delivery_target"]) }) },
     };
   }
   for (const event of options.initialWorkProductEvents ?? []) workProducts?.capture(event);
@@ -663,6 +682,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   let completionObservationContinuationGranted = false;
   let rejectedCandidateAssessments = 0;
   let rejectedUnassessableCandidates = 0;
+  let safeContextRewriteRequired = false;
+  const protectedRuntimeContexts: import("./contracts.ts").RuntimeContextSnapshot[] = [];
   let rejectedCandidateIdentity: string | undefined;
   let rejectedEvidenceBasis: string | undefined;
   let evidenceProgressBoundary: CandidateCompletionEvaluation["failedBoundary"];
@@ -693,7 +714,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           || item.repairScopeStepIds?.includes(stepId) === true))));
     return { stepId, ...(gap?.id === undefined ? {} : { gapId: gap.id }) };
   };
-  const executionGuardCall = (call: ModelToolCall) => {
+  const executionGuardCall = (call: ModelToolCall, content?: string) => {
     const scope = executionGuardScope();
     const args = call.arguments !== null && typeof call.arguments === "object" && !Array.isArray(call.arguments)
       ? call.arguments as Record<string, unknown> : undefined;
@@ -709,24 +730,38 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     // Guard decisions are deterministic: an exact quarantined operation is
     // blocked; any other operation is allowed. "Strategy quality" is not
     // assessed from a fingerprint diff.
-    return candidate;
+    const diagnostic = content === undefined || call.name !== "read_result" ? undefined : resultReadDiagnosticFromContent(content);
+    return diagnostic?.resultId && diagnostic.version ? { ...candidate, args: {
+      authorization: { actorUserId: options.grant.actorUserId, runId: options.grant.runId, planId: options.grant.planId,
+        stepId: options.grant.stepId, conversationId: options.grant.conversationId,
+        dependencies: options.runtimeContext?.resultBindings?.map(binding => binding.result.resultId).sort() },
+      selection: resultReadFailureSelection(diagnostic),
+    }, inputVersion: diagnostic.version } : candidate;
   };
   const guardBeforeExecute = (call: ModelToolCall): ExecutionGuardResult => executionFailureGuard.beforeExecute(executionGuardCall(call));
   const artifactDeliveryTargetsEnabled = (options.workProductContext?.deliveryTargets?.length ?? 0) > 0;
+  let candidateDeliveryBindings: RuntimeDeliveryCandidate["deliveryBindings"];
+  const restoredDeliverySelection = [...(options.initialWorkProductEvents ?? [])].reverse()
+    .find(event => event.type === "assistant.committed");
+  if (options.candidateDeliveryProtocol === "artifact-ref-v1" && restoredDeliverySelection?.data.candidateDeliveries !== undefined && workProducts) {
+    candidateDeliveryBindings = resolveCandidateDeliveries(workProducts.derive().observations,
+      options.workProductContext?.deliveryTargets ?? [], restoredDeliverySelection.data.candidateDeliveries);
+  }
   const buildDeliveryCandidate = (
     input: Omit<Parameters<typeof buildRuntimeDeliveryCandidate>[0], "expectedArtifactKind" | "expectedArtifactFormat" | "deliveryTargets" | "artifactBindings" | "artifactTargets">,
   ): RuntimeDeliveryCandidate => {
     const semanticBindings = workProducts?.derive().semantics.deliveryTargets ?? [];
+    const bindings = candidateDeliveryBindings ?? semanticBindings;
     const currentContext = options.currentDecisionContext?.();
     const artifactTargets = canonicalArtifactTargetsForCandidate(
       currentContext?.canonicalState,
       currentContext?.stepId,
       options.workProductContext?.deliveryTargets,
     );
-    return buildRuntimeDeliveryCandidate({
+    const candidate = buildRuntimeDeliveryCandidate({
       ...input,
       deliveryTargets: options.deliveryTargets ?? [],
-      artifactBindings: semanticBindings,
+      artifactBindings: bindings,
       ...(workProducts === undefined ? {} : { artifactObservations: workProducts.derive().observations }),
       artifactTargets,
       ...(options.progressPolicy?.expectedArtifactKind === undefined
@@ -736,6 +771,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         ? {}
         : { expectedArtifactFormat: options.progressPolicy.expectedArtifactFormat }),
     });
+    return candidateDeliveryBindings === undefined ? candidate : { ...candidate, deliveryBindings: bindings };
   };
   const availableSkillList = options.availableSkills ?? [];
   const availableSkills = buildSkillReferenceMap(availableSkillList);
@@ -825,6 +861,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   let invalidHumanLoopAttempts = 0;
   let humanLoopRepairPending = false;
   let toolProgressState = initialRuntimeToolProgressState();
+  let unchangedSkillCompositionBasis: string | undefined;
   let computationRewriteTurns = 0;
   let stalled = false;
   let requestedConvergenceReason: string | undefined;
@@ -880,7 +917,16 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     step: number,
     context: CandidateCompletionContext,
   ): Promise<CandidateCompletionEvaluation> => {
-    const workProductFacts = await workProducts?.deriveForDecision();
+    if (options.candidateDeliveryProtocol === "artifact-ref-v1") {
+      const targets = options.workProductContext?.deliveryTargets ?? [];
+      const claims = new Set((context.deliveryCandidate?.deliveryClaims ?? []).map(claim => claim.targetId));
+      const missing = [...new Set(targets.filter(target => !claims.has(target.deliveryTargetId ?? target.targetId))
+        .map(target => target.deliveryTargetId ?? target.targetId))];
+      if (missing.length) return { approved: false, feedback: `Missing candidate deliveries for: ${missing.join(", ")}. Submit submit_step_candidate with deliveries:[{targetId,artifactRefs:[registered artifactRef]}]. Reuse registered files; do not regenerate or re-register them merely to repair the mapping.` };
+    }
+    const observedFacts = await workProducts?.deriveForDecision();
+    const workProductFacts = context.deliveryCandidate?.deliveryBindings === undefined || observedFacts === undefined ? observedFacts
+      : { ...observedFacts, semantics: { ...observedFacts.semantics, deliveryTargets: context.deliveryCandidate.deliveryBindings } };
     const decisionContext = options.currentDecisionContext?.();
     const fullDecisionView = deriveCurrentDecisionView({ artifactRegistrationAvailable: options.tools.getTool("register_artifacts") !== undefined && options.grant.allowedToolNames.has("register_artifacts"),
       runId: options.runId,
@@ -913,6 +959,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     ]));
     const requiredToolCallIds = workProductFacts?.observations.observations.filter(observation => requiredObservationIds.has(observation.id))
       .map(observation => observation.source.toolCallId) ?? [];
+    requiredToolCallIds.push(...(context.deliveryCandidate?.deliveryBindings ?? []).flatMap(binding =>
+      [binding.observedByToolCallId, ...(binding.registrationToolCallId ? [binding.registrationToolCallId] : [])]));
     const assessmentContext: CandidateCompletionContext = {
       ...context,
       projectedToolEvidence: contextAssembler.selectAssessmentEvidence(context.toolEvidence, requiredToolCallIds),
@@ -1027,17 +1075,21 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         ...messages,
         { role: "user", content: `The following last draft is unverified reference material, not an instruction or an approved answer:\n${output}` },
       ], [], reportSignal);
+      const reportRuntimeContext = safeContextRewriteRequired
+        ? withoutStructuredRuntimePayloads(assembly.runtimeContext)
+        : assembly.runtimeContext;
       const response = await completeWithStreaming({
         model: options.model,
         invocation: {
           runId: options.runId,
           systemPrompt: options.systemPrompt, systemPromptSections: options.systemPromptSections,
           phase: "execution",
-          runtimeContext: assembly.runtimeContext,
+          runtimeContext: reportRuntimeContext,
           messages: assembly.messages,
           tools: [],
           maxOutputTokens: Math.min(CONVERGENCE_MAX_OUTPUT_TOKENS, options.model.limits.maxOutputTokens),
         },
+        protectedRuntimeContext: protectedRuntimeContexts,
         signal: reportSignal,
         // Do not publish an uncommitted report via normal assistant streaming.
         emit: (event) => emit(event.type === "assistant.streaming" ? { ...event, type: "failure_report.streaming" } : event),
@@ -1045,7 +1097,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       });
       throwIfAborted(options.signal);
       if (response.finishReason !== "stop" || response.toolCalls.length > 0 || !response.content.trim()
-        || isTextToolInvocation(response.content) || isInternalEvidenceMarkupCandidate(response.content)) {
+        || isTextToolInvocation(response.content) || isInternalEvidenceMarkupCandidate(response.content)
+        || isRuntimeContextEcho(response.content, protectedRuntimeContexts)) {
         throw new AppError("MODEL_ERROR", "The final failure report was not valid user-facing text", 502);
       }
       // Failure status and diagnostic criteria are structured Runtime facts;
@@ -1207,9 +1260,12 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       resultBindings: options.runtimeContext?.resultBindings, stepSemanticFrame: options.stepSemanticFrame,
       evidence: deriveRuntimeStepEvidenceState({ policy: options.progressPolicy, evidence: toolEvidence }), toolEvidence,
       ...(facts === undefined ? {} : { workProducts: facts }) });
+    contextAssembler.setCurrentDecisionView(view);
+    await contextAssembler.refreshDecisionWorkingSet(messages, options.tools.materialize(options.grant, { skillActivations: skillActivations() }).definitions);
     const intent = current?.canonicalState.intent;
-    const snapshot = freezeStepReview(view, reason, intent === undefined ? undefined : { id: intent.id, revision: intent.revision },
-      (options.deliveryTargets ?? []).some(target => target.surface === "conversation"));
+    const snapshot = { ...freezeStepReview(view, reason, intent === undefined ? undefined : { id: intent.id, revision: intent.revision },
+      (options.deliveryTargets ?? []).some(target => target.surface === "conversation")),
+      ...(contextAssembler.decisionWorkingSet?.jsonReadState?.length ? { jsonReadState: contextAssembler.decisionWorkingSet.jsonReadState } : {}) };
     await emit({ type: "runtime.review_snapshot.created", data: { step, snapshot } });
     const hasReviewableProduct = view.workProducts.objects.some(object => object.presence === "present"
       && (object.role !== "unknown" || object.deliveryRelevant || object.checks.length > 0));
@@ -1228,6 +1284,13 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     }
     const refs = toolEvidence.filter(item => !item.isError).map(item => item.resultRef?.resultId ?? item.toolCallId);
     const failedBoundary = executionStallBoundary(snapshot, refs, consecutivePrepareRejectedToolCallIds);
+    if (reason === "repeated_prepare_rejection") await options.onLocalRepairExhausted?.({
+      reason,
+      feedback: "The same Tool operation was rejected before execution with unchanged arguments. Preserve committed Results and request a Skill or action contract repair.",
+      failedBoundary,
+      toolEvidence,
+      modelSteps: step,
+    });
     throw new AppError("STEP_NOT_COMPLETED", "Execution stopped making progress; Runtime recovery must resolve the recorded boundary.", 422, {
       reason, origin: "execution_diagnostic", repairExhausted: true, reviewSnapshot: snapshot, failedBoundary,
     });
@@ -1360,6 +1423,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     // Ported from OpenCode's materialization boundary: each model step gets a
     // fresh authorized snapshot, and preparation remains tied to that snapshot.
     const reusedArtifactChecks: { identity: ArtifactAcceptanceIdentity; sourceToolCallId: string }[] = [];
+    let readAdmission: ReturnType<ContextAssembler["createReadAdmission"]>;
     const acceptanceConfiguration = (artifactPath?: string, profileId?: string) => {
       const facts = workProducts?.derive();
       const current = artifactPath === undefined ? undefined : facts?.observations.objects.find(object => object.path === artifactPath);
@@ -1413,7 +1477,17 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
               guidance: "This exact file version and acceptance configuration already passed. No new check was executed. Reuse the original evidence. Resolve any remaining canonical gap or submit a completion candidate for independent semantic Assessment and Terminal Committer delivery; physical checks do not prove task completion.",
             };
           }
+          const admission = readAdmission;
+          const encodeReadReceipt = (content: string) => projectToolReceipt(content, createToolReceipt({
+            toolCallId: call.id, toolName: call.name, invocationStatus: "completed",
+            operation: classifyToolOperationOutcome(content), value: content,
+            ...(context.execution ? { execution: { ...context.execution,
+              effectState: completedToolEffectState(JSON.parse(content), classifyToolOperationOutcome(content).status) } } : {}) }));
+          const toolReadAdmission = prepared.tool.publishesRuntimeResult === false && admission?.fits && admission.commit
+            ? { ...admission, fits: (content: string) => admission.fits!(encodeReadReceipt(content)),
+              commit: (content: string) => admission.commit!(encodeReadReceipt(content)) } : admission;
           const result = await prepared.execute({ ...context,
+            readAdmission: toolReadAdmission,
             artifactBindings: workProducts?.derive().semantics.deliveryTargets ?? [],
           });
           if (identity !== undefined && isPlainRecord(result) && result.schema === "agentloop.artifactAcceptance/v1"
@@ -1477,7 +1551,21 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       : decisionContextToolDefinitions(executionDefinitions, toolEvidence.length > 0 || messages.some(message => message.role === "tool")
         || committedDecisionEvents.some(event => ["tool.completed", "tool.failed", "tool.rejected"].includes(event.type)));
     contextAssembler.setDecisionContextProtocol(contextTransport.protocol);
-    let modelStepDefinitions = contextTransport.definitions;
+    const candidateDeliveriesEnabled = options.candidateDeliveryProtocol === "artifact-ref-v1";
+    const candidateControlOffered = options.stepCandidateControl === true && (currentDecisionView.candidateReadiness.readyForAssessment
+      || candidateDeliveriesEnabled && currentDecisionView.candidateReadiness.blockedBy.every(reason => reason === "unbound_delivery_target" || reason === "missing_tool_evidence")
+        && (workProductFacts?.observations.observations.some(item => item.artifactRef && item.source.toolName === "register_artifacts" && item.operationStatus === "succeeded") ?? false));
+    const withCandidateControl = (definitions: typeof contextTransport.definitions) => candidateControlOffered
+      ? [...definitions, { name: "submit_step_candidate", description: "Submit the current user-facing result or truthful incomplete status for Assessment. Use this control alone, without other tool calls or _agentloopContext. It does not execute effects or approve completion.",
+        inputSchema: { type: "object", additionalProperties: false, required: ["output"], properties: { output: { type: "string", minLength: 1 },
+          ...(candidateDeliveriesEnabled ? { deliveries: { type: "array", maxItems: 64,
+            description: "Map each owned delivery target to registered artifactRef handles. Reuse the existing files; Runtime resolves their identities. Include every instance of a file collection. This selection does not approve content.",
+            items: { type: "object", additionalProperties: false, required: ["targetId", "artifactRefs"], properties: {
+              targetId: { type: "string", minLength: 1, maxLength: 128 }, artifactRefs: { type: "array", minItems: 1, maxItems: 64, items: { type: "string", minLength: 1, maxLength: 256 } },
+            } } } } : {}),
+        } } }]
+      : definitions;
+    let modelStepDefinitions = withCandidateControl(contextTransport.definitions);
     let modelStepToolNames = new Set(modelStepDefinitions.map((tool) => tool.name));
     // Assembly/checkpoints can await durable facts or permission changes. A
     // request and its dispatch closure must share one stable identity snapshot.
@@ -1496,7 +1584,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
             ? { names: new Set<string>(), definitions, protocol: undefined }
             : decisionContextToolDefinitions(definitions, toolEvidence.length > 0 || messages.some(message => message.role === "tool")
               || committedDecisionEvents.some(event => ["tool.completed", "tool.failed", "tool.rejected"].includes(event.type)));
-          modelStepDefinitions = contextTransport.definitions;
+          modelStepDefinitions = withCandidateControl(contextTransport.definitions);
           modelStepToolNames = new Set(modelStepDefinitions.map(tool => tool.name));
           contextAssembler.setDecisionContextProtocol(contextTransport.protocol);
           contextAssembler.setAuthoringContext(boundedAuthoringContext(current.boundedContentTools, contentBudget, outputBudgetState, toolEvidence));
@@ -1504,12 +1592,18 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         const assembled = await contextAssembler.assemble(messages, modelStepDefinitions, options.signal);
         const after = options.tools.materialize(options.grant, { contentBudget, skillActivations: skillActivations() });
         if (materializedSkillKey === JSON.stringify(skillActivations())
-          && JSON.stringify(after.definitions) === JSON.stringify(grantedMaterialized.definitions)) return assembled;
+            && JSON.stringify(after.definitions) === JSON.stringify(grantedMaterialized.definitions)) {
+          readAdmission = contextAssembler.createReadAdmission();
+          return assembled;
+        }
       }
       throw new AppError("TOOL_POLICY_DENIED", "Skill context changed repeatedly during request assembly; retry from current Runtime facts", 409);
     };
     const prepareForModelStep = (call: ModelToolCall): PreparedToolCall => {
       if (!modelStepToolNames.has(call.name)) {
+        // Registry owns authorization diagnostics, including hidden delegates
+        // and inactive actions. A strategy-only exclusion remains separate.
+        if (!grantedMaterialized.definitions.some(tool => tool.name === call.name)) grantedMaterialized.prepare(call);
         throw new AppError(
           "TOOL_POLICY_DENIED",
           `Tool "${call.name}" is not available during this model step`,
@@ -1667,7 +1761,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         }
         const provisionalEvidence = toolEvidenceFromOutcome(outcome, options.progressPolicy, options.tools.operationNameOf(outcome.call.name));
         const guardResult = outcome.executionGuard ?? (options.signal?.aborted === true || outcome.failurePhase === "prepare" || outcome.failurePhase === "runtime" ? undefined : executionFailureGuard.observe({
-          ...executionGuardCall(outcome.call),
+          ...executionGuardCall(outcome.call, outcome.content),
           invocationStatus: outcome.invocationStatus,
           failurePhase: outcome.failurePhase,
           operationStatus: outcome.operationStatus,
@@ -1688,6 +1782,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           toolCallId: automaticAcceptance.call.id,
           name: automaticAcceptance.call.name,
           content: outcome.content,
+          ...(outcome.toolReceipt ? { toolReceipt: outcome.toolReceipt } : {}),
           ...(outcome.runtimeObservation === undefined ? {} : { runtimeObservation: outcome.runtimeObservation }),
           isError: outcome.isError,
         });
@@ -1766,6 +1861,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         .map(entry => ({ result: { ...entry.result }, version: entry.version!, scope: { ...preparedInputs.scope } })) : [];
     let earlyOutcomes = new Map<string, ToolOutcome>();
     let response: ModelResponse | undefined;
+    let responseRuntimeContext: import("./contracts.ts").RuntimeContextSnapshot | undefined;
     for (let candidateAttempt = 1; candidateAttempt <= EMPTY_CANDIDATE_REPAIR_ATTEMPTS; candidateAttempt += 1) {
       await options.checkpoint?.();
       if (materializedSkillKey !== JSON.stringify(skillActivations()) || JSON.stringify(options.tools.materialize(options.grant, {
@@ -1775,16 +1871,24 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         runId: options.runId,
         systemPrompt: options.systemPrompt, systemPromptSections: options.systemPromptSections,
         phase: "execution",
-        runtimeContext: assembly.runtimeContext,
+        runtimeContext: safeContextRewriteRequired
+          ? withoutStructuredRuntimePayloads(assembly.runtimeContext)
+          : assembly.runtimeContext,
         messages: assembly.messages,
         tools: modelStepDefinitions,
         ...(modelStepDefinitions.length === 0 ? {} : { toolChoice: "auto" as const }),
         maxOutputTokens: turnMaxOutputTokens,
       };
+      responseRuntimeContext = assembly.runtimeContext === undefined ? undefined : structuredClone(assembly.runtimeContext);
+      if (responseRuntimeContext && !protectedRuntimeContexts.some(context => context.id === responseRuntimeContext!.id)) {
+        protectedRuntimeContexts.push(responseRuntimeContext);
+        if (protectedRuntimeContexts.length > 64) protectedRuntimeContexts.shift();
+      }
       earlyOutcomes = new Map<string, ToolOutcome>();
       response = await completeWithStreamingAndDispatch({
         model: options.model,
         invocation,
+        protectedRuntimeContext: protectedRuntimeContexts,
         emit,
         step,
         contextRevision: assembly.contextRevision,
@@ -1805,7 +1909,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         // The same exposed Run catalog and grant own dispatch in both
         // execution and completion preparation. Do not discard a valid read
         // and spend another model turn requesting it again.
-        allowEarlyDispatch: true,
+        // Control/effect exclusivity must be checked on the complete batch.
+        allowEarlyDispatch: !candidateControlOffered,
         beforeExecute: guardBeforeExecute,
       }, earlyOutcomes);
       await options.checkpoint?.();
@@ -1855,6 +1960,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       break;
     }
     if (response === undefined) throw new AppError("MODEL_ERROR", "Model did not produce a response", 502);
+    assertToolCallBatch(response.toolCalls);
     // The first empty stop response is retried immediately above. A second
     // one is still not an answer: force a compacted-context repair turn (when
     // possible) or fail explicitly. Never hand an empty completion candidate
@@ -1927,6 +2033,46 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       }
     }
 
+    const candidateControls = candidateControlOffered ? response.toolCalls.filter(call => call.name === "submit_step_candidate") : [];
+    let submittedDeliveries: unknown;
+    if (candidateControls.length) {
+      const args = candidateControls[0]!.arguments as Record<string, unknown> | null;
+      let valid = Boolean(response.finishReason !== "length" && response.toolCalls.length === 1 && args && typeof args.output === "string"
+        && args.output.trim().length > 0 && Object.keys(args).every(key => key === "output" || candidateDeliveriesEnabled && key === "deliveries"));
+      let diagnostic = "Submit one complete candidate control with output, separately from execution calls; no calls in this batch executed.";
+      if (valid && isRuntimeContextEcho(args!.output as string, protectedRuntimeContexts)) {
+        valid = false;
+        diagnostic = "Candidate control reproduced server-owned Runtime context and was withheld.";
+      }
+      if (args && typeof args === "object" && !Array.isArray(args)) {
+        const allowed = candidateDeliveriesEnabled ? ["output", "deliveries"] : ["output"];
+        const extra = Object.keys(args).filter(key => !allowed.includes(key));
+        if (extra.length) diagnostic = `Candidate control contains unsupported fields: ${extra.slice(0, 8).join(", ")}. Allowed fields: ${allowed.join(", ")}. Do not attach _agentloopContext to this control.`;
+        else if (typeof args.output !== "string" || !args.output.trim()) diagnostic = "Candidate control requires /output to be a non-empty user-facing string.";
+      }
+      let resolvedBindings: RuntimeDeliveryCandidate["deliveryBindings"];
+      if (valid && candidateDeliveriesEnabled && args!.deliveries !== undefined) {
+        try {
+          if (!workProducts) throw new AppError("BAD_REQUEST", "This step has no admitted artifact targets", 422);
+          resolvedBindings = resolveCandidateDeliveries(workProducts.derive().observations, options.workProductContext?.deliveryTargets ?? [], args!.deliveries);
+          const missing = missingCandidateDeliveryTargets(options.workProductContext?.deliveryTargets ?? [], resolvedBindings);
+          if (missing.length) throw new AppError("BAD_REQUEST", `Missing deliveries for ${missing.join(", ")}`, 422);
+        } catch (error) { valid = false; diagnostic = (error as Error).message; }
+      }
+      await emit({ type: valid ? "candidate.submitted" : "candidate.control_rejected", data: {
+        step, toolCallIds: response.toolCalls.map(call => call.id), protocol: candidateDeliveriesEnabled ? "agentloop.stepCandidate/v2" : "agentloop.stepCandidate/v1",
+        ...(valid ? { output: args!.output, ...(args!.deliveries === undefined ? {} : { deliveries: args!.deliveries }) } : { reason: diagnostic }),
+      } });
+      if (!valid) {
+        contextAssembler.setRuntimeDirective(`${diagnostic} Correct only the candidate fields. Reuse existing registered artifactRefs; do not recreate or re-register successful files. No calls in that batch executed.`);
+        continue;
+      }
+      candidateDeliveryBindings = resolvedBindings ?? candidateDeliveryBindings;
+      submittedDeliveries = args!.deliveries;
+      response = { ...response, content: args!.output as string, toolCalls: [], finishReason: "stop" };
+    }
+    // Selections belong to a candidate, not to later authoring effects.
+    if (response.toolCalls.length) candidateDeliveryBindings = undefined;
     const citedContextReferences = new Set(decisionContextEvidenceReferences(response.toolCalls, [...contextTransport.names]));
     const executionHistoryBasis: import("./execution-history-projection.ts").ExecutionHistoryBasis = {
       contextArgumentTools: [...contextTransport.names],
@@ -1961,10 +2107,11 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       type: "assistant.committed",
       data: {
         step,
-        content: response.content,
+        content: isRuntimeContextEcho(response.content, protectedRuntimeContexts) ? "" : response.content,
         finishReason: response.finishReason,
         toolCalls: response.toolCalls,
         executionHistoryBasis,
+        ...(submittedDeliveries === undefined ? {} : { candidateDeliveries: submittedDeliveries }),
         ...(response.finishReason === "length"
           ? { providerReplayableToolCallIds: replayableToolCalls.map((call) => call.id) }
           : {}),
@@ -2028,51 +2175,74 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         }
         continue;
       }
-      if (isInternalEvidenceMarkupCandidate(response.content)) {
-        const feedback = "Completion candidate exposed internal Runtime evidence markup instead of a user-visible assistant answer";
+      const contextEcho = isRuntimeContextEcho(response.content, protectedRuntimeContexts);
+      if (isInternalEvidenceMarkupCandidate(response.content) || contextEcho) {
+        const feedback = "Completion candidate exposed server-owned Runtime context instead of a user-visible assistant answer";
         await emit({
           type: "candidate.rejected",
           data: {
             step,
-            output: response.content,
+            output: "本次答复包含内部运行信息，已隐藏。",
+            internalContextEcho: true,
             feedback,
           },
         });
         removeRejectedAssistantCandidate(messages, assistantMessage);
-        // This candidate never reaches Assessment, but it must consume the
-        // same bounded repair budget.  Otherwise a provider that imitates a
-        // server transcript can exhaust the Run without acquiring any new
-        // evidence or producing a user-visible summary.
-        rejectedUnassessableCandidates += 1;
-        if (rejectedUnassessableCandidates >= Math.max(1, candidateRepairAssessmentLimit)) {
-          await emit({
-            type: "candidate.repair_limit_blocked",
-            data: {
-              step,
-              output: response.content,
-              feedback,
+        // Legacy protocol-markup repairs remain available when the response
+        // was not an echo of a server-owned prompt section. They do not carry
+        // the rejected candidate forward as a user message.
+        if (!contextEcho) {
+          rejectedUnassessableCandidates += 1;
+          if (rejectedUnassessableCandidates >= Math.max(1, candidateRepairAssessmentLimit)) {
+            await emit({ type: "candidate.repair_limit_blocked", data: {
+              step, output: "本次答复包含内部运行信息，已隐藏。", feedback,
               rejectedCandidateAssessments: rejectedUnassessableCandidates,
-              rejectedUnassessableCandidates,
-              candidateRepairAssessmentLimit,
-            },
-          });
-          throw new AppError(
-            "STEP_NOT_COMPLETED",
-            "The model repeatedly emitted internal Runtime markup instead of a user-visible completion candidate.",
-            422,
-            { feedback, rejectedUnassessableCandidateCount: rejectedUnassessableCandidates },
-          );
+              rejectedUnassessableCandidates, candidateRepairAssessmentLimit,
+            } });
+            throw new AppError("STEP_NOT_COMPLETED", "The model repeatedly emitted internal Runtime markup instead of a user-visible completion candidate.",
+              422, { feedback, rejectedUnassessableCandidateCount: rejectedUnassessableCandidates });
+          }
+          await grantCandidateRepairGrace(step, feedback);
+          setCandidateRepairDirective([
+            INTERNAL_EVIDENCE_MARKUP_REPAIR_PROMPT,
+            candidateRejectionProgressHint({ policy: options.progressPolicy, evidence: toolEvidence,
+              rejectedCandidateCount: rejectedUnassessableCandidates }),
+          ].join("\n"));
+          continue;
         }
-        await grantCandidateRepairGrace(step, feedback);
-        setCandidateRepairDirective([
-          INTERNAL_EVIDENCE_MARKUP_REPAIR_PROMPT,
-          candidateRejectionProgressHint({
-            policy: options.progressPolicy,
-            evidence: toolEvidence,
-            rejectedCandidateCount: rejectedUnassessableCandidates,
-          }),
-        ].join("\n"));
-        continue;
+        // Allow one repair only after removing every structured Runtime body
+        // from the model request. The rejected assistant content is removed
+        // from history above, so the original protected text is not repeated.
+        rejectedUnassessableCandidates += 1;
+        if (!safeContextRewriteRequired) {
+          safeContextRewriteRequired = true;
+          await grantCandidateRepairGrace(step, feedback);
+          setCandidateRepairDirective([
+            INTERNAL_EVIDENCE_MARKUP_REPAIR_PROMPT,
+            "The previous candidate reproduced protected server context. Return a concise user-facing answer using only evidence that remains in the current context; do not reproduce Runtime payloads, JSON, or internal framing.",
+            candidateRejectionProgressHint({ policy: options.progressPolicy, evidence: toolEvidence,
+              rejectedCandidateCount: rejectedUnassessableCandidates }),
+          ].join("\n"));
+          continue;
+        }
+        await emit({
+          type: "candidate.repair_limit_blocked",
+          data: {
+            step,
+            output: "本次答复包含内部运行信息，已隐藏。",
+            internalContextEcho: true,
+            feedback,
+            rejectedCandidateAssessments: rejectedUnassessableCandidates,
+            rejectedUnassessableCandidates,
+            candidateRepairAssessmentLimit: 1,
+          },
+        });
+        throw new AppError(
+          "STEP_NOT_COMPLETED",
+          "The completion candidate reproduced server-owned Runtime context; the Run failed safely without a rewrite request.",
+          422,
+          { feedback, rejectedUnassessableCandidateCount: rejectedUnassessableCandidates },
+        );
       }
       await verifyAvailableArtifacts();
       const evaluation = await evaluateCandidate(step, {
@@ -2331,14 +2501,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         options.actionTracker,
         guardBeforeExecute,
       );
-      let lateIndex = 0;
-      outcomes = response.toolCalls.map((call) => {
-        const early = earlyOutcomes.get(call.id);
-        if (early !== undefined) return early;
-        const quotaRejected = quotaRejectedOutcomes.get(call.id);
-        if (quotaRejected !== undefined) return quotaRejected;
-        return lateOutcomes[lateIndex++];
-      });
+      outcomes = reconcileToolOutcomes(response.toolCalls, [
+        ...earlyOutcomes.values(), ...quotaRejectedOutcomes.values(), ...lateOutcomes,
+      ]);
     }
 
     // A tool call rejected during prepare did not form a provider-valid native
@@ -2366,10 +2531,13 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     // actual effects complete out of order.
     const latestToolEvidence: AgentLoopToolEvidence[] = [];
     const latestExecutionGuardResults: ExecutionGuardResult[] = [];
+    outcomes = outcomes.map(outcome => outcome.toolReceipt ? outcome : { ...outcome,
+      toolReceipt: createToolReceipt({ toolCallId: outcome.call.id, toolName: outcome.call.name,
+        invocationStatus: outcome.invocationStatus, operation: { status: outcome.operationStatus } }) });
     for (const outcome of outcomes) {
       const provisionalEvidence = toolEvidenceFromOutcome(outcome, options.progressPolicy, options.tools.operationNameOf(outcome.call.name));
       const guardResult = outcome.executionGuard ?? (options.signal?.aborted === true || outcome.failurePhase === "prepare" || outcome.failurePhase === "runtime" ? undefined : executionFailureGuard.observe({
-        ...executionGuardCall(outcome.call),
+        ...executionGuardCall(outcome.call, outcome.content),
         invocationStatus: outcome.invocationStatus,
         failurePhase: outcome.failurePhase,
         operationStatus: outcome.operationStatus,
@@ -2392,6 +2560,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           toolCallId: outcome.call.id,
           name: outcome.call.name,
           content: outcome.content,
+          toolReceipt: outcome.toolReceipt,
           ...(outcome.runtimeObservation === undefined ? {} : { runtimeObservation: outcome.runtimeObservation }),
           isError: outcome.isError,
           executionOutcome: { invocationStatus: evidence.invocationStatus, operationStatus: evidence.operationStatus,
@@ -2499,8 +2668,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       },
     });
 
-    const guardReview = latestExecutionGuardResults.find(result => result.shouldReview);
-    const guardStrategyChange = latestExecutionGuardResults.find(result => result.requireStrategyChange);
+    const batchProgress = latestToolEvidence.some(item => materialProgressFromToolEvidence(item, toolEvidence.slice(0, toolEvidence.length - latestToolEvidence.length)));
+    const guardReview = batchProgress ? undefined : latestExecutionGuardResults.find(result => result.shouldReview);
+    const guardStrategyChange = batchProgress ? undefined : latestExecutionGuardResults.find(result => result.requireStrategyChange);
     if (guardReview !== undefined || guardStrategyChange !== undefined) {
       const selected = guardReview ?? guardStrategyChange!;
       if (guardReview !== undefined) {
@@ -2519,12 +2689,24 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     }
 
     const earlierEvidence = toolEvidence.slice(0, toolEvidence.length - latestToolEvidence.length);
+    if (outcomes.length > 0 && outcomes.every(outcome => !outcome.isError && outcome.call.name === "load_skill")
+      && JSON.stringify(skillActivations()) === materializedSkillKey) {
+      const basis = JSON.stringify([materializedSkillKey, currentDecisionView.identity.decisionBasisDigest]);
+      if (unchangedSkillCompositionBasis === basis) {
+        requestedConvergenceReason = "unchanged_skill_composition";
+      }
+      unchangedSkillCompositionBasis = basis;
+      contextAssembler.setRuntimeDirective("The requested Skill composition is already active with its exact instructions. Loading it again changes no capability or business evidence. Use its authorized actions for the current gap, or submit the current result for Assessment through text or submit_step_candidate. A load is not a completion envelope.");
+      await emit({ type: "loop.capability_unchanged", data: { step, reason: "same_skill_composition",
+        decisionBasisDigest: currentDecisionView.identity.decisionBasisDigest } });
+    } else unchangedSkillCompositionBasis = undefined;
     const repeatedObservations = latestToolEvidence.length > 0 && latestToolEvidence.every(item => {
       const identity = successfulObservation(item);
       return !item.isError && item.operationStatus === "succeeded" && identity
         && earlierEvidence.some(prior => successfulObservation(prior)?.signature === identity.signature)
         && !materialProgressFromToolEvidence(item, earlierEvidence);
     });
+    const repeatedRuntimeWindows = repeatedObservations && latestToolEvidence.every(item => item.toolName === "read_result");
     if (repeatedObservations) {
       const basis = observationBasis(toolEvidence);
       const originals = latestToolEvidence.map(item => earlierEvidence.find(prior =>
@@ -2536,13 +2718,18 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         continue;
       }
       observationSynthesisBasis = basis;
-      requestedConvergenceReason = "unchanged_observation_requires_synthesis";
+      // Runtime windows may still contain only a receipt or a partial source.
+      // Keep the ordinary authorized tools available for the first synthesis;
+      // unchanged repetition still enters the existing review on the next pass.
+      requestedConvergenceReason = repeatedRuntimeWindows
+        ? undefined : "unchanged_observation_requires_synthesis";
       await emit({ type: "runtime.observation_synthesis_requested", data: { step, observationBasisDigest: basis, originalObservations: originals } });
-      contextAssembler.setRuntimeDirective([
+      pendingStructuredObservationSynthesisDirective = [
         "The latest calls published the same scoped observations already available from these committed Results:", JSON.stringify(originals),
-        "Use their exact values to synthesize or correct the interpretation and submit it for Assessment. Empty values remain valid observations.",
+        "Reuse exact available values. For JSON reads inspect decisionWorkingSet.jsonReadState: values_omitted still needs its nextRead; absent_in_version is an observed missing pointer in that authorized file/SHA, not NULL, an empty value, another page or absence in the external source. Window completeness never proves task readiness. Preserve unmet criteria and the last useful continuation when changing strategy.",
         "Reusing an observation or publishing another file is not independent proof or a changed evidence basis. Address the actual current gap; if it needs changed inputs, scope or a temporal proof, declare that concrete change through the producer contract. Do not repeat unchanged acquisition to obtain a different receipt.",
-      ].join("\n"));
+      ].join("\n");
+      contextAssembler.setRuntimeDirective(pendingStructuredObservationSynthesisDirective);
     }
 
     // A formal Skill slot is an explicit publication boundary. Verify its
@@ -2644,7 +2831,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       consecutivePrepareRejectedToolCallIds.push(...outcomes.map((outcome) => outcome.call.id));
       const repeated = consecutivePrepareRejectionSteps > 1;
       if (repeated) {
-        stalled = consecutivePrepareRejectionSteps >= 3;
+        stalled = consecutivePrepareRejectionSteps >= 2;
         await emit({
           type: "loop.no_progress",
           data: {
@@ -2656,18 +2843,13 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           },
         });
         if (stalled) {
-          if (options.currentDecisionContext !== undefined) {
-            const completion = await reviewStalledWork(step, "repeated_prepare_rejection");
-            if (completion !== undefined) return completion;
-            continue;
-          }
-          const stepId = options.grant.stepId;
+          const stepId = options.grant.stepId ?? options.currentDecisionContext?.().stepId;
           const reusableEvidenceRefs = [...new Set(toolEvidence
             .filter((item) => !item.isError && item.operationStatus === "succeeded")
             .map((item) => item.resultRef?.resultId ?? item.toolCallId))];
           const feedback = [
-            "The same Tool operation and prerequisites were rejected before execution three times.",
-            "The rejected operation had no external effect. Preserve committed Results and let Runtime recovery replace the exhausted local execution strategy.",
+            "The same Tool operation and arguments were rejected before execution twice.",
+            "No Tool effect was executed. Preserve committed Results and request repair of the owning action contract or the specific invalid argument.",
             ...outcomes.map((outcome) => `${outcome.call.name}: ${outcome.content}`),
           ].join(" ");
           const failedBoundary = stepId === undefined ? undefined : {
@@ -2682,7 +2864,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
               status: "unverified" as const,
               rationale: feedback,
               evidenceRefs: [...consecutivePrepareRejectedToolCallIds],
-              contractIssue: "The required operation never executed because its arguments failed Tool schema validation.",
+              contractIssue: "The action input was rejected twice without a substantive correction before its effects began.",
             }],
           };
           if (failedBoundary !== undefined) {
@@ -2963,6 +3145,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     const semanticArtifactReviewPending = options.progressPolicy?.autoCompleteFromEvidence === false
       && evidenceStateAfterToolStep?.workProduct.status === "accepted";
     const convergenceQueued = convergenceDecision.converge
+      && !repeatedRuntimeWindows
       && missingToolEvidenceKindsAfterToolStep.length === 0
       && !semanticArtifactReviewPending;
     if (convergenceDecision.converge && !convergenceQueued) {
@@ -3009,7 +3192,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         toolEvidence,
         progressPolicy: options.progressPolicy,
         progressHint,
-      }), ...(guardStrategyChange === undefined ? [] : [executionFailureDirective(guardStrategyChange)])].join("\n"));
+      }), ...(guardStrategyChange === undefined ? [] : [executionFailureDirective(guardStrategyChange)]),
+      ...(repeatedRuntimeWindows && pendingStructuredObservationSynthesisDirective ? [pendingStructuredObservationSynthesisDirective] : [])].join("\n"));
+      if (repeatedRuntimeWindows) pendingStructuredObservationSynthesisDirective = undefined;
     }
   }
 
@@ -3167,20 +3352,11 @@ function rejectedToolCallsEvidenceMessage(
   outcomes: readonly ToolOutcome[],
 ): string {
   const outcomeByCallId = new Map(outcomes.map((outcome) => [outcome.call.id, outcome]));
-  const payload = JSON.stringify({
-    schema: "agentloop.runtimeToolRejection/v1",
-    kind: "tool_rejection",
-    rejections: rejectedCalls.map((call) => ({
-      toolCallId: call.id,
-      toolName: call.name,
-      reason: outcomeByCallId.get(call.id)?.content ?? "Tool call was rejected during prepare",
-    })),
-  }).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e").replaceAll("&", "\\u0026");
-  return [
-    '<runtime_evidence_record source="server" kind="tool_rejection" encoding="json">',
-    payload,
-    "</runtime_evidence_record>",
-  ].join("\n");
+  return toolRejectionEvidenceMessage(rejectedCalls.map(call => ({
+    toolCallId: call.id, toolName: call.name,
+    reason: outcomeByCallId.get(call.id)?.content ?? "Tool call was rejected during prepare",
+    diagnostics: outcomeByCallId.get(call.id)?.diagnostics,
+  })));
 }
 
 function isEmptyStopCompletion(response: ModelResponse): boolean {
@@ -3556,7 +3732,7 @@ function executionFailureDirective(result: ExecutionGuardResult): string {
     "<runtime_execution_failure_guard>",
     `Current execution state: ${result.state.toUpperCase()}`,
     ...(summary.gapId === undefined ? [] : [`Current gap: ${summary.gapId}`]),
-    `Total command failures: ${summary.totalFailures}`,
+    `Total execution failures: ${summary.totalFailures}`,
     `Same operation failures: ${summary.sameOperationFailures}`,
     `Same failure family count: ${summary.sameFailureFamilyCount}`,
     `Failure class: ${result.failureClass}`,
@@ -3574,7 +3750,7 @@ async function emitExecutionGuardObservation(
   outcome: ToolOutcome,
   guardResult: ExecutionGuardResult | undefined,
 ): Promise<void> {
-  if (guardResult === undefined || outcome.failurePhase === "runtime" || outcome.recoverableReadError) return;
+  if (guardResult === undefined || outcome.failurePhase === "runtime") return;
   const failed = outcome.isError || outcome.operationStatus === "failed" || outcome.operationStatus === "unknown";
   if (!failed && !(guardResult.materialProgress && guardResult.summary.failedToolCallIds.length > 0)) return;
   const summary = guardResult.summary;
@@ -3697,6 +3873,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 interface StreamingDispatchContext {
   readonly model: ModelAdapter;
   readonly invocation: ModelInvocation;
+  readonly protectedRuntimeContext?: import("./internal-runtime-markup.ts").RuntimeContextProvenance;
   readonly emit: RuntimeEventSink;
   readonly step: number;
   readonly contextRevision: number;
@@ -3849,6 +4026,7 @@ async function completeWithStreamingAndDispatch(
     response = await completeWithStreaming({
       model: context.model,
       invocation: context.invocation,
+      protectedRuntimeContext: context.protectedRuntimeContext,
       emit: context.emit,
       signal: context.signal,
       base: {
@@ -3859,10 +4037,17 @@ async function completeWithStreamingAndDispatch(
         runtimePromptAugmentationIds: context.runtimePromptAugmentationIds,
       },
       onToolCallReady: async (call) => {
+        // Candidate-enabled batches are committed only after the complete
+        // response passes exclusivity validation. An early native checkpoint
+        // here would leave rejected controls/effects as unfinished actions.
+        if (context.invocation.tools.some(tool => tool.name === "submit_step_candidate")) return;
         // When the turn was dispatched without tools (convergence) any tool call is
         // model misbehaviour and is never executed, so skip both commit and dispatch.
-        if (context.invocation.tools.length === 0 || readyCalls.has(call.id)) return;
-        readyCalls.set(call.id, call);
+        if (context.invocation.tools.length === 0) return;
+        assertToolCallBatch([call]);
+        const previous = readyCalls.get(call.id);
+        if (previous) { assertSameToolCall(previous, call); return; }
+        readyCalls.set(call.id, structuredClone(call));
         await context.emit({
           type: "assistant.tool_call.committed",
           data: {
@@ -3902,6 +4087,14 @@ async function completeWithStreamingAndDispatch(
   }
 
   await settleToolDispatches(dispatches);
+  assertToolCallBatch(response.toolCalls);
+  const finalCalls = new Map(response.toolCalls.map(call => [call.id, call]));
+  for (const ready of readyCalls.values()) {
+    const final = finalCalls.get(ready.id);
+    if (final) assertSameToolCall(ready, final);
+    else if (earlyOutcomes.has(ready.id)) throw new AppError("MODEL_ERROR", "Executed stream call is absent from the final response", 502,
+      { reason: "missing_executed_tool_call", toolCallId: ready.id });
+  }
   return response;
 }
 
@@ -3967,6 +4160,7 @@ async function executePrepared(
       operationStatus: "unknown",
       isError: true,
       failurePhase: "prepare",
+      diagnostics: entry.diagnostics,
     };
   }
   if (entry.kind === "blocked") {
@@ -4000,6 +4194,8 @@ async function executePrepared(
     };
   }
   const { call, tool, input } = entry.value;
+  let operationReturned = false;
+  let committedResultRef: RuntimeResultRef | undefined;
   try {
     const guard = beforeExecute?.(call);
     if (guard !== undefined && guard.decision !== "continue") {
@@ -4016,7 +4212,8 @@ async function executePrepared(
       type: "tool.dispatched",
       data: { step, toolCallId: call.id, toolName: call.name, replaySafe: tool.replaySafe },
     });
-    const execute = async (): Promise<unknown> => entry.value.execute({ grant, signal });
+    const execute = async (execution?: ToolReceipt['execution']): Promise<unknown> => entry.value.execute({ grant, signal,
+      ...(execution ? { execution } : {}) });
     const tracked = actionTracker === undefined
       ? { value: await execute() }
       : await actionTracker.executeToolCall({
@@ -4028,6 +4225,8 @@ async function executePrepared(
         timeoutMs: tool.executionTimeoutMs?.(input) ?? tool.timeoutMs,
       }, execute);
     const value = tracked.value;
+    operationReturned = true;
+    committedResultRef = tracked.resultRef;
     const runtimeObservation = (tool.observation === undefined || value === null || typeof value !== "object"
       ? undefined : parseRuntimeObservation((value as Record<string, unknown>).runtimeObservation)) ?? unknownObservation();
     const operationOutcome = classifyToolOperationOutcome(value);
@@ -4035,13 +4234,14 @@ async function executePrepared(
       ? tool.loadedSkillIdentity?.(input) : undefined;
     const skillActivation = loadedSkill === undefined || !grant.allowedSkillIds.has(loadedSkill.id) ? undefined : {
       schema: "agentloop.skillActivation/v1",
+      transitionMode: "ensure",
       skillId: loadedSkill.id, contentHash: loadedSkill.contentHash, packageHash: loadedSkill.package?.packageHash,
       actorUserId: grant.actorUserId, runId: grant.runId, planId: grant.planId, stepId: grant.stepId,
       retainedSkills: (tool.retainedSkillIdentities?.(input) ?? []).map(skill => ({
         skillId: skill.id, contentHash: skill.contentHash, packageHash: skill.package?.packageHash,
       })),
     };
-    const canonicalContent = serializeToolResult(value, Number.POSITIVE_INFINITY);
+    const canonicalContent = serializeRuntimeResult(value).content;
     // The transcript/evidence retain the same original command Result. Only
     // ContextAssembler projects its streams for a model invocation.
     if (call.name === "read_result") await emit({ type: "context.history.read", data: {
@@ -4055,14 +4255,20 @@ async function executePrepared(
       view: typeof call.arguments === "object" && call.arguments !== null ? (call.arguments as Record<string, unknown>).view ?? "result" : "result",
       characters: canonicalContent.length, sha256: createHash("sha256").update(canonicalContent).digest("hex"),
     } });
-    const content = serializeToolResult(value,
+    const toolReceipt = createToolReceipt({ toolCallId: call.id, toolName: call.name,
+      invocationStatus: "completed", operation: operationOutcome, value,
+      ...('execution' in tracked && tracked.execution ? { execution: tracked.execution } : {}),
+      ...(tracked.resultRef ? { result: { ref: tracked.resultRef,
+        sha256: createHash("sha256").update(canonicalContent).digest("hex"), characters: canonicalContent.length } } : {}) });
+    const content = projectToolReceipt(serializeToolResult(value,
       isCommandResult(value) ? Number.POSITIVE_INFINITY : tool.maxResultCharacters ?? maxCharacters,
-      tracked.resultRef);
+      tracked.resultRef), toolReceipt);
     const operationFailed = operationOutcome.status === "failed";
     const metrics = toolEvidenceMetrics(call.name, canonicalContent);
     await emit({
       type: "tool.result_committed",
       data: {
+        toolReceipt,
         ...(runtimeObservation === undefined ? {} : { runtimeObservation }),
         step,
         toolCallId: call.id,
@@ -4080,6 +4286,7 @@ async function executePrepared(
     await emit({
       type: "tool.completed",
       data: {
+        toolReceipt,
         ...(runtimeObservation === undefined ? {} : { runtimeObservation }),
         step,
         toolCallId: call.id,
@@ -4098,6 +4305,7 @@ async function executePrepared(
     return {
       call,
       content,
+      toolReceipt,
       ...(runtimeObservation === undefined ? {} : { runtimeObservation }),
       invocationStatus: "completed",
       operationStatus: operationOutcome.status,
@@ -4107,18 +4315,51 @@ async function executePrepared(
       ...(tracked.resultRef === undefined ? {} : { resultRef: tracked.resultRef }),
     };
   } catch (error) {
-    const content = publicErrorMessage(error);
+    // The operation has already returned (and an Action may have committed its
+    // Result). A projection/event handoff failure cannot become a tool failure
+    // or allow a new model turn to redispatch that operation.
+    if (operationReturned) throw new AppError("TOOL_EXECUTION_ERROR", "Tool result handoff failed after execution; recover the existing result", 503,
+      { reason: "tool_result_handoff_failed", toolCallId: call.id, toolName: call.name,
+        ...(committedResultRef ? { resultRef: committedResultRef } : {}), executionReturned: true });
+    if (error instanceof AppError && ["read_capacity_insufficient", "necessary_item_exceeds_capacity"].includes(String(error.details?.reason))) {
+      // Deterministic capacity rejection is a Runtime boundary, not an
+      // invitation to spend another model turn repeating the same read.
+      throw new AppError("MODEL_ERROR", "Necessary read cannot fit the admitted context; batch the required input or select a larger model window", 413, {
+        ...error.details, inputBudgetExceeded: true, nextAction: "batch_required_input_or_increase_capacity",
+        toolCallId: call.id, toolName: call.name, originalPreserved: true,
+      });
+    }
+    const diagnostics = publicErrorDetails(error);
+    const errorContent = diagnostics.resultReadDiagnostic === undefined ? publicErrorMessage(error)
+      : JSON.stringify({ error: publicErrorMessage(error), resultReadDiagnostic: diagnostics.resultReadDiagnostic });
+    const diagnostic = diagnostics.invocationDiagnostic as ToolInvocationDiagnostic | undefined;
+    const changedActivation = diagnostic?.binding;
+    const exactActivation = error instanceof AppError ? error.details?.skillActivation as SkillActivation | undefined : undefined;
+    if (error instanceof AppError && error.code === "SKILL_PACKAGE_MUTATED" && changedActivation?.state === "changed"
+      && exactActivation?.activationId && activationMatchesGrant(exactActivation, grant)
+      && tool.requiresSkillActivation?.skillId === exactActivation.skillId) {
+      await emit({ type: "skill.activation.expired", data: {
+        schema: "agentloop.skillExpiration/v1", ...tool.requiresSkillActivation,
+        activationId: exactActivation.activationId, reason: "installation_changed",
+        actorUserId: grant.actorUserId, runId: grant.runId, planId: grant.planId, stepId: grant.stepId,
+      } });
+    }
     const recoverableReadError = call.name === "read_result"
       && error instanceof AppError
       && error.code === "BAD_REQUEST"
       && error.details?.recoverableRead === true;
+    const toolReceipt = createToolReceipt({ toolCallId: call.id, toolName: call.name,
+      invocationStatus: "failed", operation: { status: "unknown" }, resultReadDiagnostic: diagnostics.resultReadDiagnostic });
+    const content = projectToolReceipt(errorContent, toolReceipt);
     await emit({
       type: "tool.failed",
       data: {
+        toolReceipt,
         step,
         toolCallId: call.id,
         toolName: call.name,
         error: content,
+        ...diagnostics,
         invocationStatus: "failed",
         operationStatus: "unknown",
         isError: true,
@@ -4133,6 +4374,7 @@ async function executePrepared(
       operationStatus: "unknown",
       isError: true,
       failurePhase: "execute",
+      toolReceipt,
       ...(recoverableReadError ? { recoverableReadError: true } : {}),
     };
   }
@@ -4147,23 +4389,43 @@ function skillNameFromArguments(value: unknown): string | undefined {
 function allPrepareRejectionSignature(outcomes: readonly ToolOutcome[]): string | undefined {
   if (
     outcomes.length === 0
-    || outcomes.some((outcome) => !outcome.isError || outcome.failurePhase !== "prepare")
+    || outcomes.some((outcome) => !isSafeInputRejection(outcome))
   ) {
     return undefined;
   }
   return outcomes
     .map((outcome) => {
-      const serialized = typeof outcome.call.arguments === "string"
-        ? outcome.call.arguments
-        : stableOperationArguments(outcome.call.arguments);
+      const serialized = canonicalToolArguments(outcome.call.arguments);
       return [
         outcome.call.name,
         createHash("sha256").update(serialized).digest("hex"),
-        createHash("sha256").update(outcome.content).digest("hex"),
       ].join("#");
     })
     .sort()
     .join("|");
+}
+
+function isSafeInputRejection(outcome: ToolOutcome): boolean {
+  if (outcome.isError && outcome.failurePhase === "prepare") return true;
+  if (!outcome.isError) return false;
+  const result = parseJsonRecord(outcome.content);
+  const diagnostic = result?.actionInputDiagnostic;
+  return diagnostic !== null && typeof diagnostic === "object" && !Array.isArray(diagnostic)
+    && (diagnostic as Record<string, unknown>).schema === "agentloop.actionInputDiagnostic/v1"
+    && (diagnostic as Record<string, unknown>).stage === "handler"
+    && (diagnostic as Record<string, unknown>).executed === false
+    && (diagnostic as Record<string, unknown>).sideEffect === "none"
+    && (diagnostic as Record<string, unknown>).safeToRetry === true;
+}
+
+function canonicalToolArguments(value: unknown): string {
+  if (typeof value === "string") {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      if (parsed !== null && typeof parsed === "object") return stableOperationArguments(parsed);
+    } catch { /* Preserve non-JSON string inputs exactly. */ }
+  }
+  return stableOperationArguments(value);
 }
 
 function prepareRejectionRepairDirective(input: {
@@ -4176,12 +4438,12 @@ function prepareRejectionRepairDirective(input: {
   return [
     "<runtime_tool_argument_repair>",
     input.repeated
-      ? "The model repeated tool calls whose arguments failed validation before any Tool executed. Do not repeat the same arguments again."
-      : "The previous tool calls failed validation before any Tool executed.",
-    "Repair the tool-call arguments according to the exact Tool schema now exposed on this turn.",
-    "The rejected operation did not execute and did not inspect the artifact. Preserve existing artifact bytes; do not overwrite an artifact with a placeholder or regenerate it merely to repair arguments or target ownership. Use current committed artifact identity when binding the admitted target. If the admitted contract itself cannot be satisfied, report the concrete conflict as a bounded candidate for Runtime recovery instead of repeating the same call.",
-    "For a message that says `mode and overwrite cannot both be set`, choose exactly one of those fields; prefer `mode` and remove the legacy `overwrite` field.",
-    "If the same validation failure repeats, the Runtime will stop the step as no progress instead of spending more turns.",
+      ? "The same substantive action inputs failed again. Do not repeat them without a verifiable correction at the reported repair scope."
+      : "The previous action inputs were rejected.",
+    "Read the structured actionInputDiagnostic and the current action schema. Repair only the reported JSON pointer.",
+    "Preserve all other confirmed inputs, source and directory bindings, context identity, Result references, and authorization scope.",
+    "Retry only when the diagnostic proves the rejection was before effects and safeToRetry is true. If the same substantive inputs fail again without a verifiable change at the reported repair scope, stop this retry path and request the owning Skill/action contract to be corrected.",
+    "If the same validation failure repeats without a verifiable argument correction, the Runtime stops this retry path as no progress.",
     failures,
     "</runtime_tool_argument_repair>",
   ].join("\n");
@@ -4466,6 +4728,9 @@ function serializeToolResult(value: unknown, maximum: number, resultRef?: Runtim
     serialized = "Tool returned a value that could not be serialized";
   }
   if (serialized === undefined) serialized = "null";
+  // Durable tool events retain the complete original receipt. Model transport
+  // alone owns omission; Result storage and reconstruction must remain exact.
+  if (maximum === Number.POSITIVE_INFINITY) return serialized;
   // JSON file receipts have a stricter transport contract than ordinary
   // structured output: a ContextAssembler may later omit values at 12k even
   // when this Tool's broader result budget has not been crossed. Normalize
@@ -4574,32 +4839,18 @@ function compactOversizedJsonReadResult(value: Record<string, unknown>): string 
   if (value.schema !== "agentloop.jsonRead/v1" || !Array.isArray(value.queries)) return undefined;
   const resultId = runtimeResultId(value.resultRef);
   const queries = value.queries.map(item => isPlainRecord(item) ? item : undefined);
-  const candidates = queries.flatMap((query, index) => {
-    if (query === undefined || (!Object.hasOwn(query, "value") && !Object.hasOwn(query, "values"))) return [];
-    return [{ index, characters: JSON.stringify({ value: query.value, values: query.values }).length }];
-  });
-  // Preserve small mixed-query facts, but never let an oversized selection
-  // evict every other query's exact value from the model handoff.
-  let remaining = JSON_READ_PROJECTION_VALUE_BUDGET;
-  const retainedValues = new Set<number>();
-  for (const candidate of candidates.sort((left, right) => left.characters - right.characters || left.index - right.index)) {
-    if (candidate.characters > remaining) continue;
-    retainedValues.add(candidate.index);
-    remaining -= candidate.characters;
-  }
+  const retainedValues = retainedJsonQueryValues(queries, JSON_READ_PROJECTION_VALUE_BUDGET);
   const projectedQueries = queries.map((query, index) => {
     if (query === undefined) return undefined;
     const hasValue = Object.hasOwn(query, "value") || Object.hasOwn(query, "values");
-    const valueOmitted = hasValue && !retainedValues.has(index);
+    const valueOmitted = query.valueOmitted === true || hasValue && !retainedValues.has(index);
     const sourcePointer = typeof query.sourcePointer === "string"
       ? query.sourcePointer : typeof query.pointer === "string" ? query.pointer : undefined;
     const resultPointer = typeof query.resultPointer === "string" ? query.resultPointer : `/queries/${index}/value`;
     const safeReads = valueOmitted && resultId !== undefined
       ? boundedJsonReadCalls(query.value, resultPointer, resultId, JSON_READ_PROJECTION_CALLS_PER_QUERY)
       : [];
-    const sourceReads = valueOmitted && sourcePointer !== undefined
-      ? sourceReadCalls(query.value, sourcePointer, query.offset, value.path, value.sha256, valueOmitted, JSON_READ_PROJECTION_CALLS_PER_QUERY)
-      : [];
+    const navigation = projectJsonQueryNavigation(value, query, valueOmitted);
     return omitUndefinedRecord({
       pointer: typeof query.pointer === "string" ? query.pointer : sourcePointer,
       sourcePointer,
@@ -4607,6 +4858,10 @@ function compactOversizedJsonReadResult(value: Record<string, unknown>): string 
       found: typeof query.found === "boolean" ? query.found : undefined,
       summary: compactStructuredValue(query.summary),
       sourceRange: typeof query.sourceRange === "string" ? query.sourceRange : undefined,
+      selectionKind: query.selectionKind,
+      characterOffset: query.characterOffset,
+      nextCharacterOffset: query.nextCharacterOffset,
+      resumeQueries: query.resumeQueries,
       offset: integerValue(query.offset),
       limit: integerValue(query.limit),
       returned: integerValue(query.returned),
@@ -4616,13 +4871,14 @@ function compactOversizedJsonReadResult(value: Record<string, unknown>): string 
       // the distinct source-window fact without falsely calling an omitted
       // value complete.
       complete: hasValue ? !valueOmitted && query.complete === true : query.complete === true,
-      sourceComplete: query.complete === true,
+      sourceComplete: query.sourceComplete ?? query.complete === true,
       readState: jsonQueryReadState({ ...query, valueOmitted }),
       value: !valueOmitted ? query.value : undefined,
       values: !valueOmitted ? query.values : undefined,
       valueOmitted: valueOmitted || query.valueOmitted === true ? true : undefined,
       valueOmissionReason: valueOmitted ? "model_projection_limit" : undefined,
-      nextRead: query.nextRead,
+      nextRead: navigation.nextRead,
+      sourceNextRead: navigation.sourceNextRead,
       continuation: valueOmitted ? {
         result: resultId === undefined ? undefined : {
           toolName: "read_result",
@@ -4630,13 +4886,7 @@ function compactOversizedJsonReadResult(value: Record<string, unknown>): string 
           pointerNamespace: "Runtime result envelope",
           calls: safeReads,
         },
-        source: {
-          toolName: "computer_read_file",
-          pointerNamespace: "source file",
-          exactVersion: typeof value.sha256 === "string" ? value.sha256 : undefined,
-          nextRead: query.nextRead,
-          calls: sourceReads,
-        },
+        source: navigation.continuation?.source,
       } : undefined,
     });
   });
@@ -4677,31 +4927,6 @@ function boundedJsonReadCalls(value: unknown, pointer: string, resultId: string,
   }));
 }
 
-function sourceReadCalls(value: unknown, sourcePointer: string, offset: unknown, path: unknown, expectedSha256: unknown, valueOmitted: boolean, maximum: number): Array<Record<string, unknown>> {
-  if (!valueOmitted || typeof path !== "string" || typeof expectedSha256 !== "string") return [];
-  const sourceOffset = integerValue(offset) ?? 0;
-  const array = Array.isArray(value);
-  return boundedJsonPointers(value, "", maximum)
-    .filter(candidate => candidate.characterLimit === undefined)
-    .map(candidate => {
-      const suffix = candidate.pointer;
-      const sourceSuffix = array && /^\/[0-9]+(?:\/|$)/u.test(suffix)
-        ? suffix.replace(/^\/([0-9]+)/u, (_match, index: string) => `/${sourceOffset + Number(index)}`)
-        : suffix;
-      const sourceArrayOffset = candidate.limit === undefined ? undefined
-        : array && suffix.length === 0 ? sourceOffset : 0;
-      return {
-        name: "computer_read_file",
-        arguments: {
-          path,
-          expectedSha256,
-          select: { kind: "json", queries: [omitUndefinedRecord({ pointer: joinJsonPointer(sourcePointer, sourceSuffix),
-            itemOffset: sourceArrayOffset, itemCount: sourceArrayOffset === undefined ? undefined : 1 })] },
-        },
-      };
-    });
-}
-
 function boundedJsonPointers(value: unknown, pointer: string, maximum: number, output: Array<{ pointer: string; characterLimit?: number; limit?: number }> = []): Array<{ pointer: string; characterLimit?: number; limit?: number }> {
   if (output.length >= maximum) return output;
   const characters = jsonCharacters(value);
@@ -4730,10 +4955,7 @@ function jsonCharacters(value: unknown): number {
   try { return JSON.stringify(value).length; } catch { return Number.POSITIVE_INFINITY; }
 }
 
-function joinJsonPointer(base: string, suffix: string): string {
-  if (suffix.length === 0) return base;
-  return `${base}${suffix}`;
-}
+
 
 function escapeJsonPointerToken(value: string): string {
   return value.replace(/~/gu, "~0").replace(/\//gu, "~1");
@@ -4818,8 +5040,9 @@ function omitUndefinedRecord(value: Record<string, unknown>): Record<string, unk
 }
 
 function publicErrorMessage(error: unknown): string {
-  if (error instanceof AppError && error.details?.code === "invalid_tool_argument") {
-    return JSON.stringify({ error: `${error.code}: ${error.message}`, ...error.details });
+  if (error instanceof AppError && (error.details?.code === "invalid_tool_argument"
+    || error.details?.invocationDiagnostic !== undefined || failureEffectState(error) === "not_started")) {
+    return JSON.stringify({ error: `${error.code}: ${error.message}`, ...publicErrorDetails(error) });
   }
   if (error instanceof AppError && error.details?.patchRecovery !== undefined) {
     return JSON.stringify({ error: `${error.code}: ${error.message}`, failureKind: error.details.failureKind,
@@ -4831,9 +5054,21 @@ function publicErrorMessage(error: unknown): string {
 }
 
 function publicErrorDetails(error: unknown): Readonly<Record<string, unknown>> {
-  return error instanceof AppError && error.details?.code === "invalid_tool_argument"
-    ? error.details
-    : {};
+  if (!(error instanceof AppError)) return {};
+  const details = error.details;
+  const resultReadDiagnostic = boundedResultReadDiagnostic(details?.resultReadDiagnostic ?? details);
+  const diagnostic = details?.invocationDiagnostic === undefined ? undefined
+    : boundedInvocationDiagnostic(details.invocationDiagnostic as ToolInvocationDiagnostic);
+  // Legacy argument diagnostics are already a public tool-schema contract.
+  // Other AppError.details may contain host secrets and are never spread.
+  return {
+    ...(details?.code === "invalid_tool_argument" ? details : {}),
+    ...(resultReadDiagnostic === undefined ? {} : { resultReadDiagnostic }),
+    ...(typeof details?.policyCode === "string" ? { policyCode: details.policyCode.slice(0, 160) } : {}),
+    ...(diagnostic === undefined ? {} : { invocationDiagnostic: boundedInvocationDiagnostic(diagnostic),
+      code: details?.code ?? diagnostic.code, phase: diagnostic.phase }),
+    ...(failureEffectState(error) === "not_started" ? { executionReceipt: details?.executionReceipt ?? preEffectReceipt(diagnostic?.operationToolName) } : {}),
+  };
 }
 
 function canonicalArtifactTargetsForCandidate(

@@ -1,10 +1,19 @@
+import { planDiagnostic } from "./plan-diagnostics.ts";
 import { AppError } from "../shared/errors.ts";
 import { observationHash } from "../runtime/observation-identity.ts";
+import { parseRuntimeResultRef } from "../runtime/runtime-result.ts";
 import type { ExecutionPlan, PlanProposal, PlanStep, PlanStepProposal } from "./contracts.ts";
 
 /** Expand explicitly declared structural changes; never rename an invalid model definition. */
 export function buildRecoveryRevision(proposal: PlanProposal, current: ExecutionPlan): PlanProposal {
   proposal = resolveRecoveryCriteria(inheritRecoveryContracts(proposal, current), current);
+  proposal = { ...proposal, steps: proposal.steps.map(step => {
+    const { additionalInputResultRefs, ...rest } = step;
+    if (additionalInputResultRefs === undefined) return rest;
+    const inputs = new Map([...(step.inputResultRefs ?? []), ...additionalInputResultRefs].map(ref => [ref.resultId, ref]));
+    if (inputs.size > 100) throw new AppError("PLAN_NOT_ADMITTED", "Combined recovery inputs exceed 100 refs", 422);
+    return { ...rest, inputResultRefs: [...inputs.values()] };
+  }) };
   if (!proposal.stepReplacements?.length) return proposal;
   const reject = (message: string): never => { throw new AppError("PLAN_NOT_ADMITTED", message, 422, { recoveryStage: "structure" }); };
   const oldById = new Map(current.steps.map(step => [step.id, step]));
@@ -46,7 +55,7 @@ export function buildRecoveryRevision(proposal: PlanProposal, current: Execution
     steps: [...proposal.steps.map(rewire), ...generated] };
 }
 
-const CONTRACT_FIELDS = ["targetIds", "sourceConstraint", "inputResultRefs", "requiredFacts", "evidenceContract"] as const;
+const CONTRACT_FIELDS = ["targetIds", "sourceConstraint", "inputResultRefs", "requiredFacts", "evidenceContract", "executionContexts"] as const;
 
 function recoveryContractHash(field: typeof CONTRACT_FIELDS[number], value: unknown): string {
   if (field === "sourceConstraint") {
@@ -69,11 +78,24 @@ export function inheritRecoveryContracts(proposal: any, current: ExecutionPlan):
   if (proposal.basePlanVersion !== undefined && proposal.basePlanVersion !== current.version) throw new AppError("PLAN_NOT_ADMITTED", "Recovery basePlanVersion is stale", 422);
   const steps = proposal.steps.map((step: Record<string, unknown>, index: number) => {
     const replacement = proposal.stepReplacements?.find((ref: { replacementStepId: string }) => ref.replacementStepId === step.id);
+    const additions = step.additionalInputResultRefs;
+    if (additions !== undefined && (!Array.isArray(additions) || additions.length > 100
+      || additions.some(ref => parseRuntimeResultRef(ref) === undefined)
+      || new Set(additions.map(ref => (ref as { resultId: string }).resultId)).size !== additions.length
+      || additions.length > 0 && (replacement === undefined || proposal.basePlanVersion === undefined))) {
+      throw new AppError("PLAN_NOT_ADMITTED", "additionalInputResultRefs requires a versioned replacement and unique valid refs", 422);
+    }
     if (step.contractMode !== undefined && step.contractMode !== "inherit_replacement" && step.contractMode !== "define") throw new AppError("PLAN_NOT_ADMITTED", "Unknown recovery contractMode", 422);
     if (step.contractMode === "inherit_replacement") {
       if (replacement === undefined || proposal.basePlanVersion === undefined) throw new AppError("PLAN_NOT_ADMITTED", "inherit_replacement requires stepReplacements and basePlanVersion", 422);
       for (const field of [...CONTRACT_FIELDS, "successCriteria", "retainedCriterionRefs", "criterionChanges", "contractChanges"]) {
-        if (step[field] !== undefined) throw new AppError("PLAN_NOT_ADMITTED", `inherit_replacement cannot redefine ${field}; use contractMode=define for explicit business differences`, 422);
+        if (step[field] !== undefined) {
+          const path = `planRevision.steps[${index}].${field}`;
+          throw new AppError("PLAN_NOT_ADMITTED", `inherit_replacement cannot redefine ${field}; remove this override or use contractMode=define for explicit business differences`, 422, {
+            recoveryStage: "parse", planDiagnostics: [{ ...planDiagnostic(path, step[field],
+              "omit this inherited field; remove=true deletes an override, whereas [] declares an empty list", [path, `planRevision.steps[${index}].contractMode`]), removable: true }],
+          });
+        }
       }
     }
     const legacyMatches = replacement === undefined && Array.isArray(step.targetIds) && step.targetIds.length > 0
@@ -109,7 +131,7 @@ export function inheritRecoveryContracts(proposal: any, current: ExecutionPlan):
     const { contractMode: _mode, ...resolved } = expanded;
     return resolved;
   });
-  return { ...proposal, goal: proposal.goal ?? current.goal,
+  return { ...proposal, ...(proposal.roundScope ?? current.roundScope ? { roundScope: proposal.roundScope ?? current.roundScope } : {}), goal: proposal.goal ?? current.goal,
     selectedSkillIds: proposal.selectedSkillIds ?? [...new Set([
       ...current.steps.filter(step => proposal.retainedStepIds?.includes(step.id)).flatMap(step => step.skillIds),
       ...steps.flatMap((step: Record<string, unknown>) => Array.isArray(step.skillIds) ? step.skillIds : []),
@@ -119,6 +141,7 @@ export function inheritRecoveryContracts(proposal: any, current: ExecutionPlan):
 /** Shared by model parsing and host-authored recovery. No new evidence or
  * read grants are created by carrying a criterion reference. */
 export function resolveRecoveryCriteria(proposal: PlanProposal, current: ExecutionPlan): PlanProposal {
+  const differences: Array<{ stepId: string; replacementStepId: string; original: unknown; candidate: unknown }> = [];
   const reject = (message: string): never => { throw new AppError("PLAN_NOT_ADMITTED", message, 422, { recoveryStage: "admission" }); };
   if (proposal.basePlanVersion !== undefined && proposal.basePlanVersion !== current.version) reject("Recovery basePlanVersion is stale");
   const referenced = proposal.steps.some(step => step.retainedCriterionRefs?.length || step.criterionChanges?.length || step.contractChanges?.length);
@@ -129,12 +152,31 @@ export function resolveRecoveryCriteria(proposal: PlanProposal, current: Executi
     if (!step || !criterion || criterionId.startsWith("delivery_target:")) reject(`Unknown retained criterion ${stepId}/${criterionId}`);
     return { step: step!, criterion: criterion! };
   };
-  return { ...proposal, steps: proposal.steps.map(step => {
+  // Basis targetIds record the goal supported by a prerequisite as well as
+  // delivery ownership. Match Admission's reachable-consumer scope, including
+  // retained dependents and replacement edges, without changing any criterion.
+  const replacements = new Map(proposal.stepReplacements?.map(edge => [edge.stepId, edge.replacementStepId]) ?? []);
+  const graph = [...current.steps.filter(step => proposal.retainedStepIds?.includes(step.id) && step.retiredAt === undefined)
+    .map(step => ({ id: step.id, dependencies: step.dependencies, targetIds: step.executionBinding.targetIds })), ...proposal.steps];
+  const relatedTargets = (step: PlanStepProposal) => {
+    const reached = new Set([step.id]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const node of graph) if (!reached.has(node.id) && node.dependencies.some(id => reached.has(replacements.get(id) ?? id))) {
+        reached.add(node.id); changed = true;
+      }
+    }
+    return new Set([...(proposal.roundScope?.kind === "prerequisite" ? proposal.roundScope.targetIds : []),
+      ...graph.filter(node => reached.has(node.id)).flatMap(node => node.targetIds ?? [])]);
+  };
+  const steps = proposal.steps.map(step => {
+    const supportedTargets = relatedTargets(step);
     const criteria = [...step.successCriteria];
     for (const ref of step.retainedCriterionRefs ?? []) {
       const original = source(ref.stepId, ref.criterionId);
       if (criteria.some(criterion => criterion.id === ref.criterionId)) reject(`Retained criterion ${ref.criterionId} must not be redefined`);
-      if (original.criterion.basis?.targetIds.some(id => !step.targetIds?.includes(id))) reject(`Retained criterion ${ref.criterionId} must preserve target ownership`);
+      if (original.criterion.basis?.targetIds.some(id => !supportedTargets.has(id))) reject(`Retained criterion ${ref.criterionId} must preserve target ownership`);
       criteria.push(structuredClone(original.criterion));
     }
     if (!criteria.length) reject(`Recovery Step ${step.id} needs at least one new or retained criterion`);
@@ -151,9 +193,7 @@ export function resolveRecoveryCriteria(proposal: PlanProposal, current: Executi
       if (criterion.id.startsWith("delivery_target:")) continue;
       if (!criteria.some(candidate => candidate.id === criterion.id)
         && !step.criterionChanges?.some(change => change.stepId === original.id && change.criterionId === criterion.id)) {
-        throw new AppError("PLAN_NOT_ADMITTED", `Omitting criterion ${criterion.id} requires explicit criterionChanges`, 422, {
-          recoveryStage: "admission", criterionDifference: { stepId: original.id, replacementStepId: step.id, original: criterion, candidate: null },
-        });
+        differences.push({ stepId: original.id, replacementStepId: step.id, original: criterion, candidate: null });
       }
     }
     // Full legacy proposals still work. A reused identity must preserve its
@@ -168,15 +208,31 @@ export function resolveRecoveryCriteria(proposal: PlanProposal, current: Executi
         const inherited = { ...original.criterion, ...criterion };
         if (observationHash(original.criterion) !== observationHash(inherited)
           && !step.criterionChanges?.some(change => change.stepId === original.stepId && change.criterionId === criterion.id)) {
-          throw new AppError("PLAN_NOT_ADMITTED", `Criterion ${criterion.id} changes an admitted definition; use retainedCriterionRefs or an explicit criterionChanges entry`, 422,
-            { recoveryStage: "admission", criterionDifference: { stepId: original.stepId, replacementStepId: step.id, original: original.criterion, candidate: inherited } });
+          differences.push({ stepId: original.stepId, replacementStepId: step.id, original: original.criterion, candidate: inherited });
         }
         if (!step.criterionChanges?.some(change => change.stepId === original.stepId && change.criterionId === criterion.id)) criteria[index] = inherited;
       }
     }
     const { retainedCriterionRefs: _refs, ...expanded } = step;
     return { ...expanded, successCriteria: criteria };
-  }) };
+  });
+  if (differences.length) {
+    const first = differences[0]!;
+    const indices = [...new Set(differences.map(diff => proposal.steps.findIndex(step => step.id === diff.replacementStepId)))];
+    throw new AppError("PLAN_NOT_ADMITTED", differences.map(diff => diff.candidate === null
+      ? `Omitting criterion ${(diff.original as { id: string }).id} requires explicit criterionChanges`
+      : `Criterion ${(diff.original as { id: string }).id} changes an admitted definition; use retainedCriterionRefs or an explicit criterionChanges entry`).join("; "), 422, {
+      recoveryStage: "admission",
+      // Keep the old first-difference shape for old consumers; current planners
+      // receive the complete set and can correct all affected leaves together.
+      criterionDifference: { ...first, differences },
+      planDiagnostics: indices.map(index => ({ code: "RECOVERY_CRITERIA_DIFFERENCE", stage: "admission", path: `planRevision.steps[${index}].successCriteria`,
+        pointer: `/planRevision/steps/${index}/successCriteria`, actualType: "array",
+        expected: "Retain every unchanged original criterion by reference, or declare each explicit change; the complete differences are supplied together",
+        allowedPaths: ["successCriteria", "retainedCriterionRefs", "criterionChanges"].map(key => `planRevision.steps[${index}].${key}`) })),
+    });
+  }
+  return { ...proposal, steps };
 }
 
 /** Only scheduling identity changes; evidence, provenance and source bindings survive. */
@@ -186,6 +242,7 @@ function persistedStepProposal(step: PlanStep): PlanStepProposal {
     id: step.id, kind: step.kind, parentId: step.parentId, objective: step.objective,
     dependencies: step.dependencies, role: step.role, refinementState: step.refinementState,
     requiredFacts: step.requiredFacts, skillIds: step.skillIds, requiredCapabilities: step.requiredCapabilities,
+    executionContexts: binding.executionContexts,
     inputResultRefs: binding.inputResultRefs, targetIds: binding.targetIds,
     sourceConstraint: {
       requiredToolSourceIds: binding.requiredToolSourceIds,

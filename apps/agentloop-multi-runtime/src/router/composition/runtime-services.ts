@@ -90,9 +90,7 @@ export function createRuntimeServices(input: {
       if (!input.models) throw new PlatformError("model_catalog_not_configured", 503);
       if (deployment) {
         if (canonicalJson({ ...executionScope(deployment), runtimeId: deployment.runtimeId, protocolVersion: 2 }) !== canonicalJson(value.binding)) throw new PlatformError("deployment_binding_denied", 403);
-        const release = await registry.release(deployment.agentId, deployment.releaseId);
-        if (!release.modelCatalogRevision || value.revision !== undefined && value.revision !== release.modelCatalogRevision) throw new PlatformError("release_model_revision_required", 403);
-        return input.models.forHost(release.modelCatalogRevision, deployment.modelKeys);
+        return input.models.forHost(value.revision);
       }
       if (!input.legacyRuntimeIds?.includes(value.runtimeId)) throw new PlatformError("runtime_identity_denied", 403);
       return input.models.forHost(value.revision);
@@ -134,5 +132,22 @@ export function createRuntimeServices(input: {
     const text = await response.text(); if (text.length > 64000) throw new Error("integration_probe_response_oversize");
     return JSON.parse(text) as IntegrationProbeResult;
   }
-  return { endpoint, api, probeIntegration };
+  async function agentCapabilities(node: AdminRuntimeNode): Promise<unknown> {
+    const deployment = deployments.find(value => value.runtimeId === node.id);
+    if (!deployment && (!legacyGeneral || !input.legacyRuntimeIds?.includes(node.id))) throw new PlatformError("runtime_identity_denied", 403);
+    const token = deployment ? environment[deployment.serviceTokenEnv] : dispatchToken;
+    if (!token || token.length < 16) throw new PlatformError("service_identity_unavailable", 503);
+    const response = await fetch(new URL("/v1/agent-capabilities", deployment?.endpoint ?? node.endpoint), {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(5000),
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify(deployment ? { binding: { ...executionScope(deployment), runtimeId: deployment.runtimeId, protocolVersion: 2 } } : {}),
+    });
+    if (!response.ok) throw new Error("agent_capabilities_unavailable");
+    // Bound the streamed response before buffering, including on Hosts running an older protocol.
+    let size = 0; const chunks: Uint8Array[] = [];
+    if (!response.body) throw new Error("agent_capabilities_unavailable");
+    for await (const chunk of response.body) { size += chunk.byteLength; if (size > 4_000_000) throw new Error("agent_capabilities_oversize"); chunks.push(chunk); }
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  }
+  return { endpoint, api, probeIntegration, agentCapabilities };
 }

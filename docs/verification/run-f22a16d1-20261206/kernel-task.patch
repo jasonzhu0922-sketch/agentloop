@@ -1,0 +1,415 @@
+--- a/packages/agentloop/src/runtime/run-service.ts
++++ b/packages/agentloop/src/runtime/run-service.ts
+@@ -1,14 +1,15 @@
++import { deliveryTargetSelectionIds } from "./delivery-target-selection.ts";
+ import { planningCheckpointFromEvents } from "../planning/planning-checkpoint.ts";
+-import { appendDynamicPromptSection } from "./prompt-sections.ts";
++import { appendDynamicPromptSection, renderPromptBlocks } from "./prompt-sections.ts";
+ import { recoverySkillLoads } from "./skill-activation.ts";
+-import { readPlanDiagnostics, planDiagnostic } from "../planning/plan-diagnostics.ts";
++import { readPlanDiagnostics, planDiagnostic, applyPlanFieldEdits, type PlanDiagnostic } from "../planning/plan-diagnostics.ts";
+ import { proposeTemporalScopeRevision, temporalReassessmentStepIds } from "./canonical-run-state.ts";
+ import { assertPromptLayout, withPromptLayout } from "./prompt-configuration.ts";
+ import { INTERNAL_INFORMATION_POLICY } from "./internal-information-policy.ts";
+ import { publicDeliveryText } from "./internal-runtime-markup.ts";
+ import { estimateModelInputTokens } from "./model-input-budget.ts";
+ import { observationHash } from "./observation-identity.ts";
+-import { resolverRepairMessages } from "./resolver-repair.ts";
++import { resolverRepairMessages, RESOLVER_CORRECTION_TOOL, resolverCheckpointFromEvents, type ResolverCheckpoint } from "./resolver-repair.ts";
+ import { assessmentArtifactFacts } from "./artifact-reference.ts";
+ import { AssessmentCheckpoints, ASSESSMENT_INCOMPLETE, type AssessmentCheckpoint, type IncompleteAssessment } from "./assessment-checkpoint.ts";
+ import { ArtifactRegistrationService } from "./artifact-registration.ts";
+@@ -248,7 +249,7 @@
+ } from "./canonical-run-state.ts";
+ import { CanonicalRunStateRepository } from "./canonical-run-state-repository.ts";
+ import type { AgentLoopMemoryPlugin, CurrentTurnMemoryCommitState, ExplicitMemoryCommitResult, InteractionMemoryProjection, MemoryIntentCandidate, PlanningMemoryProjection } from "./memory-plugin.ts";
+-import { assertNoInferredCalendarDates, createRuntimeClock, parseRecurringTimeCondition, parseResolvedTemporalScope, resolveTemporalScope, withRuntimeClock, type RuntimeClock, type ResolvedTemporalScope, type RecurringTimeCondition, TEMPORAL_SCOPE_SPEC_SCHEMA } from "./runtime-clock.ts";
++import { TemporalScopeFieldError, assertNoInferredCalendarDates, createRuntimeClock, parseRecurringTimeCondition, parseResolvedTemporalScope, resolveTemporalScope, withRuntimeClock, type RuntimeClock, type ResolvedTemporalScope, type RecurringTimeCondition, TEMPORAL_SCOPE_SPEC_SCHEMA } from "./runtime-clock.ts";
+ import { temporalEvidenceGap } from "./temporal-evidence.ts";
+ import { CONVERSATION_TASK_INTENT_SCHEMA, parseConversationTaskIntent } from "./conversation-task-intent.ts";
+ import { decideRoundProgress } from "./round-progress.ts";
+@@ -2651,6 +2652,7 @@
+               runtimeClock,
+             },
+             runController.signal,
++            resumePlanning === undefined ? [] : await this.runtimeEvents(runId),
+           );
+         } catch (error) {
+           if (error instanceof AppError && error.code === "PLANNING_ERROR") {
+@@ -4104,11 +4106,12 @@
+         activeStep.executionBinding.requiredVisibleDirectoryIds,
+       );
+       const stepSources = uploadedSourcesForStep(input.sources, activeStep.executionBinding.requiredUploadedSourceIds);
++      const stepDeliverySelectionIds = deliveryTargetSelectionIds((activeStep.executionBinding.artifactTargets ?? []).map(target => ({ ...target, targetId: target.id })));
+       const actionTools = input.rootGrant.allowedToolNames.has("computer_run_command") ? createSkillActionTools({
+         commandTool: input.registry.getTool("computer_run_command"),
+         skills: stepSkills,
+         manifests: skillManifests,
+-        deliveryTargetIds: (activeStep.executionBinding.artifactTargets ?? []).map(target => target.id),
++        deliveryTargetIds: stepDeliverySelectionIds,
+         scope: { actorUserId: input.actorUserId, runId: input.runId, planId: plan.id, stepId: activeStep.id },
+       }) : [];
+       for (const root of skillExecutionRoots) {
+@@ -4130,7 +4133,7 @@
+         skillExecutionRoots,
+         resolvedOperationBindings,
+         workflowEvidenceBindings,
+-        artifactTargetIds: (activeStep.executionBinding.artifactTargets ?? []).map((target) => target.id),
++        artifactTargetIds: stepDeliverySelectionIds,
+         evaluationContract: activeStep.executionBinding.evaluationContract,
+         executionContexts: activeStep.executionBinding.executionContexts,
+         allowedToolNames: [...stepAllowedToolNames, ...actionTools.map(tool => tool.name)],
+@@ -4336,7 +4339,7 @@
+             storeSnapshot: (content: string) => new ComputerExecutor(input.rootGrant.workspaceRoot ?? this.workspaceRoot).storeContentReference(content),
+           },
+           onWorkProductDeliveryTargets: async (bindings, observations, selectedTargetIds) => {
+-            const admittedTargetIds = new Set((activeStep.executionBinding.artifactTargets ?? []).map((target) => target.id));
++            const admittedTargetIds = new Set(stepDeliverySelectionIds);
+             const unbound = observations.observations.filter((observation) => observation.operationStatus === "succeeded"
+               && (observation.kind === "created" || observation.kind === "modified")
+               && ((observation.deliveryTargetId !== undefined && !admittedTargetIds.has(observation.deliveryTargetId))
+@@ -10235,9 +10238,24 @@
+   conversationHistory: readonly ModelMessage[] | undefined,
+   context: ConversationIntentExternalContext,
+   signal?: AbortSignal,
++  priorEvents: readonly StoredRunEvent[] = [],
+ ): Promise<ConversationTurnResolution> {
+   await emit({ type: "conversation.turn.resolution_started", data: { maxAttempts: CONVERSATION_TURN_RESOLUTION_ATTEMPTS } });
+   const runtimeContextId = `conversation-turn-context:${randomUUID()}`;
++  // Authority/catalog or evidence changes require a fresh proposal. Ephemeral
++  // capability snapshot identities do not change the underlying resolver basis.
++  const { runtimeCapabilitySnapshots: _snapshots, ...basisContext } = context;
++  const resolverBasis = observationHash({ input, conversationHistory, context: basisContext });
++  let draft: ResolverCheckpoint | undefined = resolverCheckpointFromEvents(priorEvents, resolverBasis);
++  let candidateRevision = draft?.revision ?? 0;
++  if (draft !== undefined) {
++    const parsed = parseConversationTurnResolution({ content: "", finishReason: "tool_calls", toolCalls: [{
++      id: "saved-intent", name: CONVERSATION_TURN_TOOL_NAME, arguments: draft.candidate,
++    }] }, context, input);
++    // Recompute diagnostics with the current parser; never trust saved paths.
++    draft = !parsed.valid && parsed.fieldDiagnostics?.length
++      ? { ...draft, diagnostics: parsed.fieldDiagnostics } : undefined;
++  }
+   let repairFeedback: string | undefined;
+   const repairMessages: ModelMessage[] = [];
+   const retainRepairFeedback = (feedback: string, response: ModelResponse) => {
+@@ -10264,28 +10282,59 @@
+   for (let attempt = 1; attempt <= CONVERSATION_TURN_RESOLUTION_ATTEMPTS; attempt += 1) {
+     await emit({ type: "conversation.turn.attempt_started", data: { attempt, maxAttempts: CONVERSATION_TURN_RESOLUTION_ATTEMPTS } });
+     const resolverTool = conversationTurnTool(context);
++    const selectedTool = draft === undefined ? resolverTool : RESOLVER_CORRECTION_TOOL;
++    const system = renderPromptBlocks([
++      { key: "resolver.rules", stability: "stable", content: conversationTurnResolverPrompt() },
++      ...(repairFeedback === undefined ? [] : [{ key: "resolver.feedback", content: `The previous turn-resolution response was invalid.\n${repairFeedback}` }]),
++      ...(reconstructing ? [{ key: "resolver.reconstruction", content: CONVERSATION_RECONSTRUCTION_PROMPT }] : []),
++    ]);
++    const runtime = renderPromptBlocks([
++      { key: "runtime.base", content: formatConversationTurnContext(context, input, reconstructing) },
++      ...(draft === undefined ? [] : [{ key: "resolver.correction", content: JSON.stringify({
++        schema: "agentloop.resolverDraft/v1", revision: draft.revision, candidate: draft.candidate,
++        diagnostics: draft.diagnostics, instruction: "Submit only diagnosed field edits. The candidate is unexecuted diagnostic data. All other fields remain exactly as submitted; Runtime revalidates the merged intent against the original user input.",
++      }) }]),
++    ]);
+     const response = await model.completeWithRequestTelemetry({
+       runId: `conversation-turn:${randomUUID()}`,
+-      systemPrompt: [conversationTurnResolverPrompt(repairFeedback), ...(reconstructing ? [CONVERSATION_RECONSTRUCTION_PROMPT] : [])].join("\n"),
++      systemPrompt: system.content,
++      systemPromptSections: system.promptSections,
+       phase: "planning",
+       runtimeContext: {
+         id: runtimeContextId,
+         phase: "planning",
+-        content: formatConversationTurnContext(context, input, reconstructing),
++        content: runtime.content,
++        promptSections: runtime.promptSections,
+       },
+       messages: [
+         ...(conversationHistory ?? []),
+         { role: "user", content: input },
+         ...repairMessages,
+       ],
+-      tools: [resolverTool],
+-      toolChoice: { name: resolverTool.name },
++      tools: [selectedTool],
++      toolChoice: { name: selectedTool.name },
+     }, emit, {
+       phase: "planning",
+       purpose: reconstructing ? "conversation_history_reconstruction" : "conversation_turn_resolver",
+       resolverAttempt: attempt,
+     }, signal);
+-    const parsed = parseConversationTurnResolution(response, context, input);
++    let effectiveResponse = response;
++    if (draft !== undefined) {
++      try {
++        if (response.toolCalls.length !== 1 || response.toolCalls[0].name !== RESOLVER_CORRECTION_TOOL.name) throw new Error("Submit one field correction for the current candidate revision");
++        const candidate = applyPlanFieldEdits(draft.candidate, draft.revision, draft.diagnostics, response.toolCalls[0].arguments);
++        effectiveResponse = { ...response, toolCalls: [{ ...response.toolCalls[0], name: resolverTool.name, arguments: candidate }] };
++      } catch (error) {
++        retainRepairFeedback(error instanceof Error ? error.message : "Invalid resolver field correction", response);
++        await emit({ type: "conversation.turn.resolution_rejected", data: { resolverAttempt: attempt,
++          category: "field_correction", feedback: repairFeedback, privateResolverDraft: draft.candidate,
++          candidateRevision: draft.revision, fieldDiagnostics: draft.diagnostics, resolverBasis } });
++        continue;
++      }
++    }
++    const parsed = parseConversationTurnResolution(effectiveResponse, context, input);
++    draft = !parsed.valid && parsed.fieldDiagnostics?.length ? { revision: ++candidateRevision, basis: resolverBasis,
++      candidate: effectiveResponse.toolCalls[0].arguments, diagnostics: parsed.fieldDiagnostics } : undefined;
+     lastFailureWasBinding = !parsed.valid && parsed.bindingFailure === true;
+     if (!parsed.valid) {
+       semanticFeedback = undefined;
+@@ -10357,6 +10406,8 @@
+       data: {
+         resolverAttempt: attempt,
+         category: "shape_contract",
++        ...(draft === undefined ? {} : { privateResolverDraft: draft.candidate, candidateRevision: draft.revision,
++          fieldDiagnostics: draft.diagnostics, resolverBasis }),
+         ...(parsed.bindingFailure ? { boundary: "prior_work_binding" } : {}),
+         feedback: repairFeedback,
+         ...conversationTurnResolutionAttemptSummary(response, input),
+@@ -10890,7 +10941,7 @@
+   return rank[right] > rank[left] ? right : left;
+ }
+ 
+-function conversationTurnResolverPrompt(repairFeedback: string | undefined): string {
++function conversationTurnResolverPrompt(): string {
+   return [
+       INTERNAL_INFORMATION_POLICY,
+       "Resolve the latest user turn against the full conversation transcript and canonical prior-Run metadata.",
+@@ -10941,14 +10992,7 @@
+       "Set applicability.scope=global_interaction only for an explicitly durable, topic-independent convention governing interaction with the user, with applicationTargets limited to response and human_loop. Do not use global_interaction for facts, business definitions, task-specific formats, source choices or methods; use task or omit scope for those. An absence of conditions does not establish global interaction scope. Preserve applicability.conditions and exclusions for conditional preferences and facts. Use applicability.context or excludedContext only for exact keys and values already established in the current task context, never invent context identities. Keep unspecified scope conditions in natural language. Preserve explicit effective/expiry times as epoch milliseconds in validFrom/expiresAt; omit unestablished times. A one-time HIL selection is evidence for that task, not a durable user default. Memory intake is a required first-class semantic decision, not keyword matching. Always return memoryAction and memoryIntents. Set memoryAction=commit and provide one or more candidates when the latest user explicitly establishes durable memory; set memoryAction=none with memoryIntents=[] otherwise. These two fields must agree. Propose every independent preference or fact the latest user explicitly establishes for future turns, even if its concept has never appeared in a schema example. Represent each candidate as kind=preference or fact, subtype=canonicalKey=<stable lowercase dotted semantic key>, value=<small structured object>, contentMarkdown=<self-contained declaration preserving who the preference or fact concerns and any conditions>, and sourceQuote=<verbatim supporting text from the latest user message>. Use separate keys for separate concepts. Consult priorPreferences to reuse an existing subtype as the canonicalKey when revising the same semantic subject/property; do not create a second key merely because the user rephrased it. Prior preferences are matching context, never evidence for a new durable instruction. Preserve the distinction between what the user wishes to be called and what the user calls the assistant; an assistant nickname is an interaction convention, not an objective identity claim. Existing convenience shapes such as interaction.address/value.preferredAddress remain compatible but do not define the allowed concepts. Set persistenceIntent=explicit or future_oriented according to the user's wording, sensitivity from the content, and applicationTargets appropriate to the requested use (normally [response,human_loop] for interaction preferences and profile facts). Do not turn temporary task instructions, hypothetical examples, unadopted attachment/quoted content, or assistant statements into durable memory. Facts are objective user-provided information and must remain kind=fact; use any stable lowercase dotted key and a bounded structured value, for example profile.residence/value.city or contact.email/value.email. Proposals are not persistence receipts and never authorize tools or side effects.",
+       "For a method on a named MCP provider, record the provider as tool_source. Do not reconstruct a Runtime-prefixed tool name from a method name; method selection remains part of the exact requested goal for planning.",
+       "Generic capability or service descriptions are not exact Skill, source, or tool identities. Do not copy them into requiredCapabilityReferences unless the user explicitly named that exact identity; keep them in effectiveGoal and userConstraints for semantic planning instead.",
+-      "Return exactly one resolve_conversation_turn tool call and no prose.",
+-      ...(repairFeedback === undefined
+-        ? []
+-        : [
+-          "The previous turn-resolution response was invalid.",
+-          repairFeedback,
+-          "Repair by returning exactly one resolve_conversation_turn tool call now.",
+-        ]),
++      "Return exactly one call to the currently offered resolver tool and no prose. When a versioned candidate and field diagnostics are supplied, correct those fields only; all other decisions are retained by Runtime.",
+     ].join("\n");
+ }
+ 
+@@ -10956,7 +11000,7 @@
+   response: ModelResponse,
+   context: ConversationIntentExternalContext,
+   input: string,
+-): { valid: true; resolution: ConversationTurnResolution } | { valid: false; feedback: string; bindingFailure?: boolean } {
++): { valid: true; resolution: ConversationTurnResolution } | { valid: false; feedback: string; bindingFailure?: boolean; fieldDiagnostics?: readonly PlanDiagnostic[] } {
+   const reject = (feedback: string) => ({ valid: false as const, feedback });
+   const rejectBinding = (feedback: string) => ({ ...reject(feedback), bindingFailure: true });
+   const workset = context.conversationWorkingSet;
+@@ -10976,6 +11020,7 @@
+   const sourceBinding = parseConversationSourceBinding(argumentsRecord.sourceBinding, context.visibleDirectories);
+   const requiredCapabilityReferences = parseRequiredCapabilityReferences(argumentsRecord.requiredCapabilityReferences, input);
+   const groundingFailures: string[] = [];
++  const fieldDiagnostics: PlanDiagnostic[] = [];
+   if (requiredCapabilityReferences === undefined) {
+     groundingFailures.push("requiredCapabilityReferences must be an array of at most 32 {kind, reference} entries. kind must be skill, tool_source, or tool; reference must be a non-empty string of at most 200 characters copied exactly from the latest user request. Do not infer mandatory capabilities from output formats or the available catalog; use [] when none were explicitly named.");
+   }
+@@ -11119,11 +11164,17 @@
+         } else if (originalScope !== undefined) temporalScope = originalScope;
+       }
+     }
+-    catch (error) { groundingFailures.push(`temporalScope: ${error instanceof Error ? error.message : "Invalid temporalScope"}. temporalScope is for one continuous interval; put recurring conditions in recurringTime and omit temporalScope if no continuous interval was requested.`); }
++    catch (error) {
++      if (error instanceof TemporalScopeFieldError) fieldDiagnostics.push(...error.diagnostics);
++      groundingFailures.push(`temporalScope: ${error instanceof Error ? error.message : "Invalid temporalScope"}. temporalScope is for one continuous interval; put recurring conditions in recurringTime and omit temporalScope if no continuous interval was requested.`);
++    }
+   }
+   const recurringTime = argumentsRecord.recurringTime === undefined ? lineage?.recurringTime : parseRecurringTimeCondition(argumentsRecord.recurringTime, temporalUserInputs);
+   if (argumentsRecord.recurringTime !== undefined && recurringTime === undefined) groundingFailures.push("recurringTime must contain only kind=recurring and expression quoting one contiguous current or selected prior user input exactly. Do not infer clock boundaries.");
+-  if (groundingFailures.length > 0 || requiredCapabilityReferences === undefined) return reject(groundingFailures.join("\n"));
++  if (groundingFailures.length > 0 || requiredCapabilityReferences === undefined) return {
++    ...reject(groundingFailures.join("\n")),
++    ...(fieldDiagnostics.length === groundingFailures.length && requiredCapabilityReferences !== undefined ? { fieldDiagnostics } : {}),
++  };
+   const evidenceDemand = conversationEvidenceDemandForStrategy(evidenceStrategy);
+   if (!isConversationSourceBindingConsistent(evidenceStrategy, sourceBinding)) {
+     if (evidenceStrategy === "bound_visible_sources" && sourceBinding.mode === "none" && context.sources.length > 0) {
+--- a/packages/agentloop/src/runtime/work-product-semantics.ts
++++ b/packages/agentloop/src/runtime/work-product-semantics.ts
+@@ -1,5 +1,6 @@
+ import { createHash } from "node:crypto";
+ import type { WorkProductObservationState } from "./work-product-observations.ts";
++import { resolveDeliveryTargetFileSet } from "./delivery-target-selection.ts";
+ import { artifactMatchesExpectedTarget } from "./tool-progress-policy.ts";
+ 
+ export type WorkProductRole = "input" | "generator" | "experiment" | "candidate" | "unknown";
+@@ -157,7 +158,10 @@
+             return version?.sha256 === undefined || (version.bytes ?? 0) <= 0 || observed === undefined
+               || observed.operationStatus !== "succeeded" || observed.source.seq > event.throughSeq!;
+           })) { reject(index, "unobserved_artifact_set"); continue; }
+-        if (!text(value.targetId, 128) || !admittedTargets.has(value.targetId)) { reject(index, "unknown_delivery_target"); continue; }
++        if (!text(value.targetId, 128)) { reject(index, "unknown_delivery_target"); continue; }
++        const selection = resolveDeliveryTargetFileSet(input.deliveryTargets ?? [], value.targetId, members.map(member => member!.path as string));
++        if (selection.length === 0) { reject(index, "unknown_delivery_target"); continue; }
++        if (selection.some(item => item.paths.length === 0)) { reject(index, "incomplete_delivery_target_set"); continue; }
+         // Binding a delivery target without an immutable artifact identity would
+         // merely recreate the old path/extension ambiguity.
+         if (version.bytes === undefined || version.bytes <= 0 || version.sha256 === undefined) {
+@@ -210,21 +214,22 @@
+   const selections = deriveReceiptSelections({ facts, goalId, targets: input.deliveryTargets ?? [] });
+   for (const item of active.values()) {
+     if (item.kind !== "delivery_target") continue;
+-    const target = admittedTargets.get(item.targetId!)!;
+     const members = item.artifacts ?? [{ path: item.path, versionId: item.versionId }];
+-    const bindings = members.flatMap((member): WorkProductDeliveryBinding[] => {
+-      const object = facts.objects.find((candidate) => candidate.path === member.path);
+-      const version = object?.versions.find((candidate) => candidate.id === member.versionId);
+-      const observation = facts.observations.find((candidate) => candidate.id === version?.observationIds[0]);
+-      if (version?.bytes === undefined || version.sha256 === undefined || observation === undefined) return [];
+-      return [{ targetId: target.targetId, deliveryTargetId: target.deliveryTargetId ?? target.targetId,
+-        path: member.path, versionId: member.versionId, bytes: version.bytes, sha256: version.sha256,
+-        declarationId: item.id, observedByToolCallId: observation.source.toolCallId, bindingAuthority: "model" }];
+-    });
+-    const seq = item.source.throughSeq!;
+-    const previous = selections.get(target.targetId);
+-    // A declaration after a committed receipt at throughSeq is a newer explicit selection.
+-    if (previous === undefined || previous.throughSeq <= seq) selections.set(target.targetId, { targetId: target.targetId, throughSeq: seq, bindings });
++    for (const { target, paths } of resolveDeliveryTargetFileSet(input.deliveryTargets ?? [], item.targetId!, members.map(member => member.path))) {
++      const bindings = members.filter(member => paths.includes(member.path)).flatMap((member): WorkProductDeliveryBinding[] => {
++        const object = facts.objects.find((candidate) => candidate.path === member.path);
++        const version = object?.versions.find((candidate) => candidate.id === member.versionId);
++        const observation = facts.observations.find((candidate) => candidate.id === version?.observationIds[0]);
++        if (version?.bytes === undefined || version.sha256 === undefined || observation === undefined) return [];
++        return [{ targetId: target.targetId, deliveryTargetId: target.deliveryTargetId ?? target.targetId,
++          path: member.path, versionId: member.versionId, bytes: version.bytes, sha256: version.sha256,
++          declarationId: item.id, observedByToolCallId: observation.source.toolCallId, bindingAuthority: "model" }];
++      });
++      const seq = item.source.throughSeq!;
++      const previous = selections.get(target.targetId);
++      // A declaration after a committed receipt at throughSeq is a newer explicit selection.
++      if (previous === undefined || previous.throughSeq <= seq) selections.set(target.targetId, { targetId: target.targetId, throughSeq: seq, bindings });
++    }
+   }
+   const selected = [...selections.values()];
+   const owners = new Map<string, Set<string>>();
+@@ -285,23 +290,59 @@
+   readonly targets: readonly WorkProductDeliveryTarget[];
+ }): Map<string, WorkProductDeliverySelection> {
+   const selected = new Map<string, WorkProductDeliverySelection>();
++  const resolved = new Map<string, Map<string, string>>();
++  const registeredGroups = new Map<string, Map<string, WorkProductObservationState["observations"][number]>>();
+   for (const operation of input.facts.operations) {
+-    if (operation.status !== "succeeded" || operation.outputBindings === undefined) continue;
+-    for (const target of input.targets) {
+-      const paths = operation.outputBindings.filter((binding) => binding.targetId === target.targetId).map((binding) => binding.path);
+-      if (paths.length > 0) selected.set(target.targetId, {
+-        targetId: target.targetId, throughSeq: operation.source.seq, bindings: [], selectedPaths: paths,
+-      });
++    if (operation.status !== "succeeded") continue;
++    const requested = new Map<string, string[]>();
++    if (operation.outputBindings !== undefined) {
++      for (const binding of operation.outputBindings) requested.set(binding.targetId,
++        [...(requested.get(binding.targetId) ?? []), binding.path]);
++    }
++    // Registration explicitly selects user files. Ambiguity is between logical
++    // deliveries, not between the instances of one requested file collection.
++    if (operation.source.toolName === "register_artifacts") {
++      for (const observation of input.facts.observations.filter(item => item.source.toolCallId === operation.source.toolCallId)) {
++        const compatible = input.targets.filter(target => artifactMatchesExpectedTarget({ path: observation.path }, target.kind, target.format));
++        const groups = [...new Set(compatible.map(target => target.deliveryTargetId ?? target.targetId))];
++        if (groups.length !== 1) continue;
++        const groupId = groups[0]!;
++        if (input.targets.filter(target => (target.deliveryTargetId ?? target.targetId) === groupId).length > 1) {
++          // Registration publishes snapshots independently, possibly in several
++          // calls. It is not an atomic replacement instruction for a target.
++          const members = registeredGroups.get(groupId) ?? new Map();
++          members.set(observation.path, observation);
++          registeredGroups.set(groupId, members);
++        } else requested.set(groupId, [...(requested.get(groupId) ?? []), observation.path]);
++      }
++    }
++    const assignments = new Map<string, string>();
++    resolved.set(operation.source.toolCallId, assignments);
++    const selections = [...requested].flatMap(([id, paths]) => resolveDeliveryTargetFileSet(input.targets, id, paths));
++    const conflicting = new Set(selections.filter((item, index) => selections.some((other, otherIndex) =>
++      index !== otherIndex && other.target.targetId === item.target.targetId)).map(item => item.target.targetId));
++    for (const { target, paths } of selections) {
++      const selectedPaths = conflicting.has(target.targetId) ? [] : paths;
++      selected.set(target.targetId, { targetId: target.targetId, throughSeq: operation.source.seq, bindings: [], selectedPaths });
++      for (const path of selectedPaths) assignments.set(path, target.targetId);
++    }
++  }
++  for (const [groupId, members] of registeredGroups) {
++    const selections = resolveDeliveryTargetFileSet(input.targets, groupId, [...members.keys()]);
++    if (selections.some(selection => selection.paths.length === 0)) continue;
++    for (const { target, paths } of selections) {
++      const observation = members.get(paths[0]!)!;
++      const previous = selected.get(target.targetId);
++      if (previous !== undefined && previous.throughSeq > observation.source.seq) continue;
++      selected.set(target.targetId, { targetId: target.targetId, throughSeq: observation.source.seq, bindings: [], selectedPaths: paths });
++      resolved.get(observation.source.toolCallId)!.set(observation.path, target.targetId);
+     }
+   }
+   // Select from ALL committed incarnations first, then validate currentness.
+   // Filtering to present files first would resurrect an old version after deletion.
+   for (const original of input.facts.observations) {
+-    // Registration is an explicit user-file selection. It may supply evidence
+-    // to one unambiguous admitted target; it never accepts that target.
+-    const compatible = original.source.toolName === "register_artifacts"
+-      ? input.targets.filter(target => artifactMatchesExpectedTarget({ path: original.path }, target.kind, target.format)) : [];
+-    const observation = compatible.length === 1 ? { ...original, deliveryTargetId: compatible[0]!.targetId } : original;
++    const assigned = resolved.get(original.source.toolCallId)?.get(original.path);
++    const observation = assigned === undefined ? original : { ...original, deliveryTargetId: assigned };
+     if (observation.operationStatus !== "succeeded" || observation.deliveryTargetId === undefined
+       || !((observation.basis === "receipt" && (DELIVERY_RECEIPT_TOOLS.has(observation.source.toolName) || ["computer_run_command", "bind_delivery_target", "register_artifacts"].includes(observation.source.toolName)))
+         || (observation.basis === "file_change" && observation.source.toolName === "computer_run_command"))) continue;
+--- a/packages/agentloop/src/tools/delivery-binding-tool.ts
++++ b/packages/agentloop/src/tools/delivery-binding-tool.ts
+@@ -2,6 +2,7 @@
+ import type { CapabilityGrant } from "../runtime/contracts.ts";
+ import type { WorkProductContext } from "../runtime/work-product-context.ts";
+ import { artifactMatchesExpectedTarget } from "../runtime/tool-progress-policy.ts";
++import { resolveDeliveryTargetFileSet } from "../runtime/delivery-target-selection.ts";
+ import { validateSkillInput } from "../skills/skill-input-schema.ts";
+ import { badRequest, forbidden } from "../shared/errors.ts";
+ import type { RuntimeTool } from "./tool-registry.ts";
+@@ -33,9 +34,10 @@
+       if (!bound(grant)) throw forbidden("Delivery selection is outside the current execution scope");
+       const selection = value as { targetId: string; artifacts: { path: string; versionId: string }[] };
+       const facts = products.derive();
+-      const target = facts.admittedDeliveryTargets?.find(target => target.targetId === selection.targetId);
+-      if (!grant.artifactTargetIds?.includes(selection.targetId)
+-        || target === undefined) throw forbidden("Delivery target is not admitted");
++      const targets = resolveDeliveryTargetFileSet(facts.admittedDeliveryTargets ?? [], selection.targetId, selection.artifacts.map(member => member.path));
++      if (!(grant.artifactTargetIds?.includes(selection.targetId) || targets.length > 0 && targets.every(item => grant.artifactTargetIds?.includes(item.target.targetId)))
++        || targets.length === 0) throw forbidden("Delivery target is not admitted");
++      if (targets.some(target => target.paths.length === 0)) throw badRequest("Select the complete admitted delivery file set");
+       if (new Set(selection.artifacts.map(member => member.path)).size !== selection.artifacts.length) throw badRequest("Delivery file set contains duplicate paths");
+       const selectedPaths = new Set(selection.artifacts.map(member => member.path));
+       const latestSets = new Map<string, readonly string[]>();
+@@ -46,6 +48,7 @@
+         throw badRequest("Select every member of the declared formal output slot", { paths: latestSets.get(path) });
+       }
+       const artifacts = selection.artifacts.map(member => {
++        const target = targets.find(target => target.paths.includes(member.path))!.target;
+         const object = facts.observations.objects.find(object => object.path === member.path);
+         const version = object?.versions.find(version => version.id === member.versionId);
+         const origin = facts.observations.observations.find(observation => observation.id === version?.observationIds[0]);
+--- /dev/null
++++ b/packages/agentloop/src/runtime/delivery-target-selection.ts
+@@ -0,0 +1,20 @@
++import type { WorkProductDeliveryTarget } from "./work-product-semantics.ts";
++
++/** Both IDs are Runtime-owned: a logical delivery and its admitted instances. */
++export function deliveryTargetSelectionIds(targets: readonly { readonly targetId: string; readonly deliveryTargetId?: string }[]): string[] {
++  return [...new Set(targets.flatMap(target => [target.targetId, target.deliveryTargetId ?? target.targetId]))];
++}
++
++/** Resolve an atomic file set, never infer a target from a filename or create instances. */
++export function resolveDeliveryTargetFileSet(targets: readonly WorkProductDeliveryTarget[], targetId: string,
++  paths: readonly string[]): { target: WorkProductDeliveryTarget; paths: readonly string[] }[] {
++  const exact = targets.find(target => target.targetId === targetId);
++  if (exact !== undefined) return [{ target: exact, paths }];
++  const instances = targets.filter(target => target.deliveryTargetId === targetId);
++  if (instances.length === 0) return [];
++  // Instance order comes from the admitted Plan; path order is canonical so
++  // duplicate receipts and harmless reordering cannot exchange instance IDs.
++  const uniquePaths = [...new Set(paths)].sort();
++  const complete = uniquePaths.length === paths.length && paths.length === instances.length;
++  return instances.map((target, index) => ({ target, paths: complete ? [uniquePaths[index]!] : [] }));
++}

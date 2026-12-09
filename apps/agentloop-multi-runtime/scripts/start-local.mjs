@@ -10,13 +10,64 @@ import { runtimeHostPaths, assertRuntimeHistoryConfiguration } from "./local-dep
 import { colorizeTerminalLogLabel } from "@zhujun/agentloop";
 import { ensureLocalRuntimeTools, localRuntimeHostEnvironment } from "./local-runtime-tools.mjs";
 import { localServiceEnvironment } from "./local-service-environment.mjs";
+import { loadLocalLaunchEnvironment } from "./local-launch-environment.mjs";
+import { loadAgentHostConfig } from "../src/platform/deployment-config.ts";
+import { packageReportAgent } from "./package-report-agent.ts";
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+loadLocalLaunchEnvironment(appRoot);
+const tempRoot = await mkdtemp(join(tmpdir(), "agentloop-multi-runtime-"));
 const runtimeCount = parseRuntimeCount(process.argv.slice(2));
 const routerPort = positiveInteger(process.env.PORT, 8788);
 const webPort = positiveInteger(process.env.WEB_PORT, 5174);
 const runtimePort = positiveInteger(process.env.RUNTIME_BASE_PORT, 8791);
 const runtimeHost = process.env.RUNTIME_HOST ?? "127.0.0.1";
+// Trusted deployment paths only; each business module runs in its own ordinary Host.
+let extraHostPaths = JSON.parse(process.env.AGENT_HOST_CONFIG_PATHS ?? "[]");
+if (!Array.isArray(extraHostPaths) || extraHostPaths.some(path => typeof path !== "string")) throw new Error("AGENT_HOST_CONFIG_PATHS must be a JSON path array");
+let localPlatformConfigPath = process.env.AGENT_PLATFORM_CONFIG_PATH;
+let refreshLocalLatestReportAgent = false;
+const reportHostRows = extraHostPaths.map(path => ({ sourcePath: resolve(appRoot, path), raw: JSON.parse(readFileSync(resolve(appRoot, path), "utf8")) }))
+  .filter(item => item.raw?.deployment?.agentId === "report-agent");
+if (reportHostRows.length) {
+  const platformSource = resolve(appRoot, localPlatformConfigPath ?? "");
+  if (!localPlatformConfigPath || !existsSync(platformSource)) throw new Error("Local latest Report Agent requires AGENT_PLATFORM_CONFIG_PATH");
+  const platform = JSON.parse(readFileSync(platformSource, "utf8"));
+  // Keep the immutable snapshot under the workspace so its module.mjs can
+  // resolve this installation's node_modules through normal Node lookup.
+  const packageRoot = join(appRoot, "data/report-agent/releases", `local-latest-${new Date().toISOString().replace(/[-:.TZ]/g, "")}-${process.pid}`);
+  await mkdir(dirname(packageRoot), { recursive: true });
+  const packaged = await packageReportAgent(packageRoot);
+  const nextHosts = [];
+  for (const [index, item] of reportHostRows.entries()) {
+    const config = item.raw;
+    const release = platform.releases.find(value => value.agentId === "report-agent" && value.releaseId === config.release?.releaseId);
+    const deployment = platform.deployments.find(value => value.agentId === "report-agent" && value.runtimeId === config.deployment?.runtimeId);
+    if (!release || !deployment || deployment.releaseId !== release.releaseId || config.deployment.releaseId !== release.releaseId) {
+      throw new Error("Local latest Report Agent host, deployment, and release must share an existing releaseId");
+    }
+    const refreshedRelease = { ...release, module: { ...release.module, sha256: packaged.inventorySha256 }, skills: packaged.inventorySha256 };
+    Object.assign(config, { release: refreshedRelease, modulePath: join(packageRoot, "module-inventory.json") });
+    platform.releases = platform.releases.map(value => value.agentId === "report-agent" && value.releaseId === release.releaseId ? refreshedRelease : value);
+    const configPath = join(tempRoot, `report-host-${index}.json`);
+    await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+    nextHosts.push(configPath);
+  }
+  const platformConfigPath = join(tempRoot, "platform-latest-report-agent.json");
+  await writeFile(platformConfigPath, `${JSON.stringify(platform, null, 2)}\n`, { mode: 0o600 });
+  localPlatformConfigPath = platformConfigPath;
+  extraHostPaths = nextHosts;
+  refreshLocalLatestReportAgent = true;
+  process.stdout.write(`Packaged latest Report Agent source for this launch (${packaged.inventorySha256}).\n`);
+}
+const extraHosts = await Promise.all(extraHostPaths.map(async path => {
+  const configPath = path.startsWith(tempRoot) ? path : resolve(appRoot, path);
+  const raw = JSON.parse(readFileSync(configPath, "utf8"));
+  const config = await loadAgentHostConfig(configPath, raw.deployment?.runtimeId);
+  const endpoint = new URL(config.deployment.endpoint);
+  if (endpoint.hostname !== runtimeHost || endpoint.protocol !== "http:" || !endpoint.port) throw new Error("Local Agent Host endpoint must match RUNTIME_HOST and use an explicit HTTP port");
+  return { ...config, configPath, port: positiveInteger(endpoint.port), environment: raw.environment ?? {} };
+}));
 const routerHost = process.env.HOST ?? "127.0.0.1";
 const publicRouterHost = process.env.PUBLIC_HOST ?? (routerHost === "0.0.0.0" ? "127.0.0.1" : routerHost);
 const publicRouterUrl = process.env.ROUTER_URL ?? `http://${publicRouterHost}:${routerPort}`;
@@ -92,6 +143,7 @@ try {
       host: runtimeHost,
       port: runtimePort + index,
     })),
+    ...extraHosts.map(item => ({ label: `Runtime Host ${item.deployment.runtimeId}`, host: runtimeHost, port: item.port })),
   ]);
 } catch (error) {
   process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
@@ -99,7 +151,6 @@ try {
 }
 await mkdir(dirname(sharedStateDatabasePath), { recursive: true });
 await mkdir(sharedWorkspaceRoot, { recursive: true });
-const tempRoot = await mkdtemp(join(tmpdir(), "agentloop-multi-runtime-"));
 const configPath = join(tempRoot, "runtimes.json");
 const config = {
   schema: "agentloop.multiRuntimeConfig/v1",
@@ -152,6 +203,8 @@ children.push(start("router", "src/router/main.ts", {
   // conversation-relative paths. Passing the mount only to Hosts makes
   // execution succeed while every artifact list/read fails at the Router.
   RUNTIME_WORKSPACE_ROOT: sharedWorkspaceRoot,
+  ...(localPlatformConfigPath === undefined ? {} : { AGENT_PLATFORM_CONFIG_PATH: localPlatformConfigPath }),
+  ...(refreshLocalLatestReportAgent ? { AGENTLOOP_LOCAL_LATEST_REPORT_AGENT: "1" } : {}),
   AGENTLOOP_STATE_DRIVER: process.env.AGENTLOOP_STATE_DRIVER ?? "sqlite",
   AGENTLOOP_STATE_SQLITE_PATH: sharedStateDatabasePath,
 }, localEnvFiles));
@@ -184,6 +237,26 @@ for (let index = 0; index < runtimeCount; index += 1) {
     WORKSPACE_ROOT: sharedWorkspaceRoot,
   }, providerEnvFiles));
 }
+for (const item of extraHosts) {
+  const runtimeId = item.deployment.runtimeId;
+  const hostPaths = runtimeHostPaths(appRoot, runtimeId);
+  await mkdir(dirname(hostPaths.DATABASE_PATH), { recursive: true });
+  await mkdir(dirname(hostPaths.RUNTIME_CATALOGUE_FILE), { recursive: true });
+  await mkdir(hostPaths.SKILL_PACKAGE_STORE_ROOT, { recursive: true });
+  await mkdir(hostPaths.RUNTIME_ARCHIVE_ROOT, { recursive: true });
+  const token = process.env[item.deployment.serviceTokenEnv] ?? providerEnvironment[item.deployment.serviceTokenEnv];
+  if (!token || token.length < 16) throw new Error(`Missing service identity for ${runtimeId}`);
+  children.push(start(`runtime-${runtimeId}`, "src/runtime-host/main.ts", {
+    ...common, ...item.environment, HOST: runtimeHost, PORT: String(item.port), RUNTIME_ID: runtimeId,
+    PATH: [item.moduleConfig?.python ? dirname(item.moduleConfig.python) : "", common.PATH].filter(Boolean).join(":"),
+    ...hostPaths,
+    AGENT_HOST_CONFIG_PATH: item.configPath, ROUTER_URL: publicRouterUrl,
+    RUNTIME_DISPATCH_TOKEN: token,
+    WORKSPACE_ROOT: resolve(appRoot, `data/${runtimeId}/workspace`),
+    AGENTLOOP_RUNTIME_REDIS_NAMESPACE: `agentloop-runtime-state:${runtimeId}`,
+    PLATFORM_MODEL_CATALOG_ENABLED: "1",
+  }, providerEnvFiles));
+}
 children.push(start("web", "web/server.mjs", {
   ...common,
   HOST: routerHost,
@@ -199,7 +272,7 @@ children.push(start("web", "web/server.mjs", {
   RUNTIME_CONTROL_DEV_ENVIRONMENT: providerEnvFile,
 }));
 
-process.stdout.write(`Starting multi-runtime locally with ${runtimeCount} Runtime Host(s).\n`);
+process.stdout.write(`Starting multi-runtime locally with ${runtimeCount + extraHosts.length} Runtime Host(s).\n`);
 process.stdout.write(`Router: http://${routerHost}:${routerPort}; Web: http://${routerHost}:${webPort}\n`);
 process.stdout.write(`Shared workspace: ${sharedWorkspaceRoot}; shared state: ${sharedStateDatabasePath}\n`);
 

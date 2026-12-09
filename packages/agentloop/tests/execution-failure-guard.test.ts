@@ -35,10 +35,10 @@ test("classifies execution failures without treating prepare rejection or cancel
   assert.equal(classifyExecutionFailure({ operationStatus: "failed", exitCode: null, signal: "SIGTERM", failurePhase: "operation" }), "terminated");
   assert.equal(classifyExecutionFailure({ operationStatus: "unknown", failurePhase: "prepare" }), undefined);
   assert.equal(classifyExecutionFailure({ operationStatus: "failed", reason: "cancelled", userCancelled: true }), undefined);
-  assert.equal(classifyExecutionFailure({ operationStatus: "unknown", failurePhase: "execute", recoverableRead: true }), undefined);
+  assert.equal(classifyExecutionFailure({ operationStatus: "unknown", failurePhase: "execute", recoverableRead: true }), "execution_error");
 });
 
-test("a structured read_result correction remains visible without consuming the shared failure budget", () => {
+test("a structured read_result correction gets a bounded repair opportunity and participates in failure accounting", () => {
   const guard = new ExecutionFailureGuard();
   const result = guard.observe({
     ...call({ toolName: "read_result", toolCallId: "correct-pointer" }),
@@ -47,7 +47,7 @@ test("a structured read_result correction remains visible without consuming the 
     recoverableRead: true,
     result: "BAD_REQUEST: sourcePointer; use suggestedRead",
   });
-  assert.equal(result.summary.totalFailures, 0);
+  assert.equal(result.summary.totalFailures, 1);
   assert.equal(result.state, "closed");
   assert.equal(result.shouldRecover, false);
 });

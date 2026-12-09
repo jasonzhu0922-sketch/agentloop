@@ -1,0 +1,15 @@
+✔ all eight HR skills are discoverable and every package passes actual kernel validation (46.654584ms)
+✔ source identity input rejects forged shapes and duplicates (0.232292ms)
+HR Agent HTTP failure: 请上传 PDF、DOCX、TXT、XLSX 或 JSON，文件名不能包含路径
+HR Agent HTTP failure: 请上传 PDF、DOCX、TXT、XLSX 或 JSON，文件名不能包含路径
+HR Agent HTTP failure: 不能上传空文件
+HR Agent HTTP failure: 尚未分配可用人事能力
+✔ real HTTP upload uses authenticated source intake and rejects cross-owner Run binding before model invocation (1031.622041ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1488.434375

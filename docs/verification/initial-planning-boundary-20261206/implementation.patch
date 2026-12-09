@@ -1,0 +1,373 @@
+--- before/src/planning/contracts.ts
++++ candidate/src/planning/contracts.ts
+@@ -834,6 +834,10 @@
+ }
+ 
+ export interface Planner {
++  /** Optional stable Host identity for resuming technical correction across reopen. */
++  readonly identity?: { readonly id: string; readonly version: string; readonly kind: "deterministic" | "model" };
++  /** Correct an unadmitted candidate. This is initial planning, never Plan revision. */
++  repair?(task: TaskSpec, failure: import("./initial-planning.ts").InitialPlanningFailure, signal?: AbortSignal, emit?: RuntimeEventSink): Promise<PlanProposal>;
+   plan(task: TaskSpec, signal?: AbortSignal, emit?: RuntimeEventSink): Promise<PlanProposal>;
+ }
+ 
+--- before/src/planning/planner.ts
++++ candidate/src/planning/planner.ts
+@@ -1,8 +1,9 @@
+ import { planningBasisDigest, planCandidateProgressKey } from "./planning-checkpoint.ts";
++import { InitialPlanCompilationError, type InitialPlanningFailure } from "./initial-planning.ts";
+ import { planningCanonicalView, planningUserAuthority, planningProfileView } from "./decision-view.ts";
+ import { parseHostExecutionContexts } from "./execution-context.ts";
+ import { expandPlanDraft, PLAN_DRAFT_TOOL, PLAN_DRAFT_FACT_FIELDS, type PlanDraft } from "./plan-draft.ts";
+-import { readPlanDiagnostics, PLAN_FIELD_CORRECTION_TOOL, applyPlanFieldEdits, type PlanDiagnostic } from "./plan-diagnostics.ts";
++import { readPlanDiagnostics, planDiagnostic, PLAN_FIELD_CORRECTION_TOOL, applyPlanFieldEdits, type PlanDiagnostic } from "./plan-diagnostics.ts";
+ import { observationHash } from "../runtime/observation-identity.ts";
+ import { renderPromptBlocks } from "../runtime/prompt-sections.ts";
+ import { AppError, badRequest } from "../shared/errors.ts";
+@@ -121,12 +122,18 @@
+ const PLANNING_MAX_OUTPUT_TOKENS = 8_192;
+ 
+ export class ModelPlanner implements Planner {
++  readonly identity = { id: "agentloop.model-planner", version: "1", kind: "model" as const };
+   private readonly model: ModelAdapter;
+   private readonly maxPlanningTurns: number;
+ 
+   constructor(model: ModelAdapter, options: ModelPlannerOptions = {}) {
+     this.model = model;
+     this.maxPlanningTurns = planningTurnLimit(options.maxPlanningTurns);
++  }
++
++  async repair(task: TaskSpec, failure: InitialPlanningFailure, signal?: AbortSignal, emit?: RuntimeEventSink): Promise<PlanProposal> {
++    return this.plan({ ...task, planningCheckpoint: { schema: "agentloop.planningCheckpoint/v1", basisDigest: planningBasisDigest(task),
++      revision: failure.attempt, candidate: failure.draft ?? failure.proposal, diagnostics: failure.diagnostics, feedback: failure.feedback } }, signal, emit);
+   }
+ 
+   async plan(task: TaskSpec, signal?: AbortSignal, emit?: RuntimeEventSink): Promise<PlanProposal> {
+@@ -1687,6 +1694,7 @@
+       required: topology,
+     })}`,
+     422,
++    { planningTopology: { receivedShape: proposal.shape, missingRoles, missingDependencies, required: topology } },
+   );
+ }
+ 
+@@ -2726,10 +2734,21 @@
+ 
+ /** Compile a deterministic or model-authored semantic draft. Admission still checks authorization and coverage. */
+ export function compilePlanDraft(draft: PlanDraft, task: TaskSpec): PlanProposal {
++  try {
+   const proposal = normalizeOutcomePlanProposal(bindRequiredSkillCompanions(
+     parseOutcomePlanProposal({ id: "host-draft", name: PLAN_DRAFT_TOOL.name, arguments: draft }, task), task.availableSkills), task);
+   assertInitialOutcomePlanShape(proposal, task);
+   return proposal;
++  } catch (error) {
++    if (error instanceof AppError && ["PLANNING_ERROR", "PLAN_NOT_ADMITTED", "BAD_REQUEST"].includes(error.code)) {
++      const diagnosticError = error.details?.planningTopology === undefined ? error : new AppError(error.code, error.message, error.status, {
++        ...error.details, planDiagnostics: [planDiagnostic("leaves", draft.leaves, JSON.stringify(error.details.planningTopology)),
++          ...(draft.shape === undefined ? [] : [planDiagnostic("shape", draft.shape, "the required topology shape")])],
++      });
++      throw new InitialPlanCompilationError(diagnosticError, draft, task);
++    }
++    throw error;
++  }
+ }
+ 
+ function parseDraftResultRefs(value: unknown) {
+--- before/src/runtime/run-service.ts
++++ candidate/src/runtime/run-service.ts
+@@ -1,5 +1,6 @@
+ import { deliveryTargetSelectionIds } from "./delivery-target-selection.ts";
+ import { planningCheckpointFromEvents } from "../planning/planning-checkpoint.ts";
++import { InitialPlanning } from "../planning/initial-planning.ts";
+ import { appendDynamicPromptSection, renderPromptBlocks } from "./prompt-sections.ts";
+ import { recoverySkillLoads } from "./skill-activation.ts";
+ import { readPlanDiagnostics, planDiagnostic, applyPlanFieldEdits, type PlanDiagnostic } from "../planning/plan-diagnostics.ts";
+@@ -1677,6 +1678,25 @@
+       return this.recoveryForRun(actorUserId, runId);
+     }
+ 
++    const currentRound = (await this.rounds.list(runId)).at(-1);
++    const existingPlan = currentRound?.status === "planning" && currentRound.planId === undefined
++      ? undefined : await optionalPlanByRun(this.plans, runId);
++    if (existingPlan === undefined) {
++      // No execution graph has been admitted. Continue the saved initial
++      // planning transaction, not the Step/Plan revision decision protocol.
++      if (action.planId !== undefined || action.stepId !== undefined || (await this.unresolvedUnsafeEffects(runId, undefined)).length) {
++        throw new AppError("CONFLICT", "Initial planning cannot replay an Action with unresolved execution effects", 409);
++      }
++      await this.planningRecovery.resumeInterrupted(runId, this.clock());
++      await this.appendRunEvent(runId, { type: "planning.initial.recovery_routed", data: { actionId: action.id,
++        boundary: "initial_plan", admittedPlan: false } });
++      // advanceRecovery owns the current execution lock. The existing
++      // continuation waits for its release before taking the planning lease.
++      this.trackRunContinuation(runId, this.resumePlanningRun(actorUserId, runId).catch(async error => {
++        await this.appendRunEvent(runId, { type: "planning.resume_failed", data: { code: error instanceof AppError ? error.code : "INTERNAL_ERROR" } });
++      }));
++      return this.recoveryForRun(actorUserId, runId);
++    }
+     const actionScope = { planId: action.planId, stepId: action.stepId };
+     const model = new ActionTrackedModel(
+       this.modelFactory(this.retryReporter(runId), run.modelKey),
+@@ -1687,12 +1707,7 @@
+       (await this.canonicalStates.getOptional(runId))?.intent.turnResolution?.temporalScope,
+       (await this.canonicalStates.getOptional(runId))?.intent.turnResolution?.recurringTime,
+     );
+-    let currentPlan: ExecutionPlan | undefined;
+-    try {
+-      currentPlan = await this.plans.getByRun(runId);
+-    } catch (error) {
+-      if (!(error instanceof AppError) || error.code !== "NOT_FOUND") throw error;
+-    }
++    const currentPlan = existingPlan;
+     const events = await this.events(actorUserId, runId);
+     const userResponses = await this.recovery.userResponses(runId);
+     const canonicalState = await this.canonicalStates.get(runId);
+@@ -3074,7 +3089,9 @@
+         emit,
+       });
+       const planner = this.plannerFactory(model);
+-      const proposalFromPlanner = async (): Promise<PlanProposal> => planner.plan({
++      const initialPlanning = new InitialPlanning(planner, resumePlanning === undefined ? [] : await this.runtimeEvents(runId));
++      let initialTask!: TaskSpec;
++      const proposalFromPlanner = async (): Promise<PlanProposal> => initialPlanning.propose(initialTask = {
+         ...planningTask,
+         userAuthority: await this.userAuthority(runId, planningTask.canonicalState),
+         ...(resumePlanning === undefined ? {} : { planningCheckpoint: planningCheckpointFromEvents(await this.runtimeEvents(runId)) }),
+@@ -3159,7 +3176,12 @@
+               errorCode: error instanceof AppError ? error.code : "PLAN_NOT_ADMITTED",
+               errorMessage: error instanceof Error ? error.message : "Plan was not admitted",
+             }, emit);
+-            if (planningExtensionResolution.proposal === undefined) throw error;
++            if (planningExtensionResolution.proposal === undefined) {
++              if (!(error instanceof AppError) || !["PLAN_NOT_ADMITTED", "PLANNING_ERROR"].includes(error.code)) throw error;
++              proposal = bindRequiredSkillCompanions(await initialPlanning.reject(initialTask, proposal, error, runController.signal, emit), privateSkills);
++              proposalSource = undefined;
++              continue;
++            }
+             await emit({
+               type: "planning.extension.plan_admission_failed",
+               data: {
+@@ -3332,7 +3354,8 @@
+       if ((await this.runs.get(runId))?.status === "running") {
+         if (appError.code === "HUMAN_LOOP_REQUIRED" && appError.details?.inputMessageId !== undefined) return this.get(actorUserId, runId);
+         const isNextRoundPlanning = resumePlanning?.context.priorRoundResult !== undefined;
+-        if (planId === undefined && (appError.code === "PLANNING_ERROR" || appError.code === "PLAN_NOT_ADMITTED")
++        if (planId === undefined && appError.details?.initialPlanningTechnicalFailure !== true
++          && (appError.code === "PLANNING_ERROR" || appError.code === "PLAN_NOT_ADMITTED")
+           && (resumePlanning === undefined || isNextRoundPlanning)) {
+           const recovery = await this.planningRecovery.get(runId);
+           const phase = await this.canonicalStates.getOptional(runId) === undefined ? "intent" : "plan";
+--- before/src/runtime/recovery-planning.ts
++++ candidate/src/runtime/recovery-planning.ts
+@@ -323,8 +323,9 @@
+       "You cannot execute tools, declare completion, or alter recovery facts.",
+       "decisionWorkingSet.actionHistory separates beforeExecution interpretations from afterExecution outcomes. Its remaining text is historical, not the current backlog. Use the canonical gap and currentDecisionView for current needs, then inspect actual evidence and effects. A successful operation does not prove the purpose, and an absent receipt or unknown effect never permits replay.",
+       USER_AUTHORITY_INSTRUCTION,
+-      "For assessment_failed_boundary, choose revise_plan, ask_user or fail. resume_step is reserved for interrupted execution and cannot restart an exhausted candidate loop.",
++      ...(input.plan === undefined ? [] : ["For assessment_failed_boundary, choose revise_plan, ask_user or fail. resume_step is reserved for interrupted execution and cannot restart an exhausted candidate loop."]),
+       "Choose exactly one structured recovery decision. replayPolicy=unsafe never permits resume_step.",
++      ...(input.plan === undefined ? ["No persisted Plan exists. Step resume and Plan revision are unavailable. Initial draft correction belongs to the original initial Planner/compiler/admission path, never a fabricated Plan or base version. In this decision protocol only a concrete missing user input or a terminal technical failure is expressible."] : [
+       "For revise_plan submit basePlanVersion=currentPlan.version, retainedStepIds, stepReplacements and new steps with the changed execution strategy. Omit unchanged goal and selectedSkillIds; Runtime derives them. New necessary work and full replacement graphs remain supported.",
+       "Existing Step definitions are immutable. When replacing the failed boundary, never reuse its Step id with a changed objective, dependencies, bindings, criteria or ownership: create a new repair leaf id (for example <failedStepId>.repair.<version>), omit the old failed Step so Runtime retires it, and rewire dependents to the new id. Unchanged Steps may keep their ids.",
+       "Each new Step id must occur exactly once across steps, must differ from all persisted Step ids, and cannot also appear in retainedStepIds. Submit only actual remaining work; never add filler Steps to pad the array. If two Steps share an id, either remove a redundant definition or give distinct necessary work distinct new ids and update its references. Preserve every real obligation, Result input, source binding and canonical target ownership. Runtime will not infer which colliding definition you meant.",
+@@ -341,16 +342,18 @@
+       "Before authoring a revision, use recoveryGraphContract.criterionSources as the exact reference inventory. Prefer inherit_replacement for one technical replacement; omit unchanged business fields entirely. For a split or explicit definition, assign every still-applicable criterion to its correct owning leaf by reference. Correct the complete supplied difference set together; optional list fields are omitted or arrays, never null.",
+       "Within every revised Step, each success criterion id must appear exactly once. Copy each existing criterion at most once; do not duplicate a criterion while adding or preserving a delivery condition. Runtime derives delivery_target:<targetId> criteria from targetIds, so never submit those criteria in successCriteria.",
+       "currentPlan is read-only context. Its projected successCriteria and requiredFacts help design new replacement Steps; they are not a lossless representation for resubmitting an existing Step. runtimeDerivedSuccessCriteria preserves observed Runtime obligations for review; never copy that field or its entries into planRevision. Retained Step definitions are loaded by Runtime; canonical targets and targetIds regenerate delivery obligations only for new Steps.",
++      ]),
+       "Use failedBoundary.unmetCriteria to identify the actual result gap and any contractIssue. Choose a continuation that can change that cause, considering previously attempted strategies, available capabilities and the remaining gap budget in runtimeContext. A locally stalled turn does not prove global exhaustion. Never repeat unchanged work or weaken an explicit user requirement to obtain approval.",
+       "Goal incompleteness is not a reason to continue by itself. Use failedBoundary.repairPrerequisite and committed results, including failed operations, to separate answer correction, a necessary new observation and a blocked prerequisite. For any continuation, explain in rationale the gap, the proposed action, what new observation or changed condition makes it useful, and the stopping condition within the remaining budget. A low-cost probe may resolve uncertainty even if it fails; repeating a known failure through another operation sharing the same prerequisite does not create an alternative. Consider only authorized paths that preserve the user's source and result constraints. If no useful path exists, choose fail; use ask_user only when a concrete consumable input is needed.",
+       "Evidence concerns distinguish observations from unverified hypotheses. Do not elevate a suggested explanation or action into a proven cause. Reuse references only for the properties they support; a contradiction can affect several results sharing a premise, and repeated results do not independently verify that premise. Bind the relevant evidence for inspection in the repair instead of assuming it proves the requested result.",
+       "Read persistedEvidenceTimeline in ascending seq order. A later write, validation or successful read changes only later state and cannot prove that an earlier failed action had the same prerequisite. When a prerequisite appears only after the failure, repair from the now-available state instead of inventing a path, alias or content defect.",
+       "Do not ask the user to authorize a Plan revision, confirm whether a recorded Action had an effect, or accept a candidate as evidence that it meets a result criterion. Those are Runtime recovery and assessment obligations. Use ask_user only for a concrete, missing input that only the user can supply and that an execution continuation will consume; a missing capability to observe or verify the requested result is not such an input. When the available capabilities cannot change or verify a remaining result gap, choose fail and retain the stage artifact and its evidence.",
+     ].join("\n");
+-    const identityDraft = duplicateIdentityDraft(input);
+-    const fieldCorrection = identityDraft === undefined ? recoveryFieldCorrection(input) : undefined;
++    const identityDraft = input.plan === undefined ? undefined : duplicateIdentityDraft(input);
++    const fieldCorrection = input.plan !== undefined && identityDraft === undefined ? recoveryFieldCorrection(input) : undefined;
++    const stateDecisionTool = input.plan === undefined ? { ...SUBMIT_RECOVERY_DECISION_TOOL, inputSchema: recoveryDecisionSchema(false) } : SUBMIT_RECOVERY_DECISION_TOOL;
+     const submissionTool = identityDraft !== undefined ? SUBMIT_RECOVERY_GRAPH_CORRECTION_TOOL
+-      : fieldCorrection !== undefined ? SUBMIT_RECOVERY_FIELD_CORRECTION_TOOL : SUBMIT_RECOVERY_DECISION_TOOL;
++      : fieldCorrection !== undefined ? SUBMIT_RECOVERY_FIELD_CORRECTION_TOOL : stateDecisionTool;
+     const context = recoveryRuntimeContext(input, fieldCorrection?.allowedEdits);
+     const invocation = {
+       runId: input.runId,
+@@ -449,6 +452,9 @@
+     }
+     if (!Number.isSafeInteger(value.expectedActionRevision) || (value.expectedActionRevision as number) < 1) {
+       throw badRequest("expectedActionRevision must be a positive integer");
++    }
++    if (currentPlan === undefined && (decision === "revise_plan" || decision === "resume_step" || value.planRevision !== undefined)) {
++      throw badRequest("No admitted Plan exists; use the initial planning compiler and admission path", { recoveryBoundary: "initial_plan" });
+     }
+     const planRevision = value.planRevision === undefined ? undefined : parsePlanProposal(value.planRevision, canonicalState, currentPlan, trusted);
+     const question = value.question === undefined ? undefined : requireString(value.question, "question", { max: 8_000 });
+@@ -936,7 +942,7 @@
+   throw badRequest("criterion verification is invalid");
+ }
+ 
+-function recoveryDecisionSchema(): Record<string, unknown> {
++function recoveryDecisionSchema(hasPlan = true): Record<string, unknown> {
+   const commonProperties = {
+     actionId: { type: "string" },
+     expectedActionRevision: { type: "integer", minimum: 1 },
+@@ -961,13 +967,12 @@
+     additionalProperties: false,
+     properties: {
+       ...commonProperties,
+-      decision: { type: "string", enum: ["resume_step", "revise_plan", "ask_user", "fail"] },
+-      planRevision,
++      decision: { type: "string", enum: hasPlan ? ["resume_step", "revise_plan", "ask_user", "fail"] : ["ask_user", "fail"] },
++      ...(hasPlan ? { planRevision } : {}),
+       question,
+     },
+     oneOf: [
+-      variant("resume_step"),
+-      variant("revise_plan", { planRevision }, ["planRevision"]),
++      ...(hasPlan ? [variant("resume_step"), variant("revise_plan", { planRevision }, ["planRevision"])] : []),
+       variant("ask_user", { question }, ["question"]),
+       variant("fail"),
+     ],
+--- before/src/runtime/planning-recovery-repository.ts
++++ candidate/src/runtime/planning-recovery-repository.ts
+@@ -66,6 +66,13 @@
+       row => ({ state: "resuming", resume_attempts: row.resume_attempts + 1 }), "Planning recovery is no longer actionable", true);
+   }
+ 
++  /** Resume interrupted pre-admission work without granting extra budget or
++   * bypassing an outstanding user decision. The original context stays exact. */
++  async resumeInterrupted(runId: string, now: number): Promise<void> {
++    await this.change(runId, now, row => row.state === "prepared" || row.state === "resuming",
++      { state: "resuming" }, "Initial planning is not available for automatic continuation", true);
++  }
++
+   async finish(runId: string, state: "completed" | "cancelled", now: number): Promise<void> {
+     await this.change(runId, now, row => ["prepared", "waiting", "resuming"].includes(row.state), { state });
+   }
+--- before/src/runtime/runtime-event-query-service.ts
++++ candidate/src/runtime/runtime-event-query-service.ts
+@@ -57,7 +57,7 @@
+ 
+ export function publicRunEvent(event: StoredRunEvent): StoredRunEvent {
+   const { privateReasoningContent: _privateReasoningContent, privatePlanDraft: _privatePlanDraft,
+-    privateResolverDraft: _privateResolverDraft, ...publicData } = event.data;
++    privateResolverDraft: _privateResolverDraft, privateInitialPlanningFailure: _privateInitialPlanningFailure, ...publicData } = event.data;
+   const data: Record<string, unknown> = publicData;
+   for (const key of ["output", "partialOutput", "candidateOutput"] as const) {
+     if (typeof data[key] === "string") data[key] = publicDeliveryText(data[key]);
+--- before/src/index.ts
++++ candidate/src/index.ts
+@@ -409,6 +409,7 @@
+ export type { PlanDraft } from "./planning/plan-draft.ts";
+ export type { PlanningCheckpoint } from "./planning/planning-checkpoint.ts";
+ export type { PlanDiagnostic } from "./planning/plan-diagnostics.ts";
++export type { InitialPlanningFailure } from "./planning/initial-planning.ts";
+ export type { HostExecutionContext } from "./planning/execution-context.ts";
+ export { parseHostExecutionContexts } from "./planning/execution-context.ts";
+ export { buildRecoveryRevision } from "./planning/recovery-revision.ts";
+--- /dev/null
++++ candidate/src/planning/initial-planning.ts
+@@ -0,0 +1,103 @@
++import { AppError } from "../shared/errors.ts";
++import type { Planner, PlanProposal, TaskSpec } from "./contracts.ts";
++import type { RuntimeEventSink } from "../runtime/contracts.ts";
++import { planningBasisDigest, planCandidateProgressKey } from "./planning-checkpoint.ts";
++import { readPlanDiagnostics, type PlanDiagnostic } from "./plan-diagnostics.ts";
++
++/** Compiler-owned candidate, kept out of public error.details. */
++export class InitialPlanCompilationError extends AppError {
++  readonly draft: unknown;
++  readonly executionContexts?: TaskSpec["executionContexts"];
++  constructor(error: AppError, draft: unknown, task: TaskSpec) {
++    super(error.code, error.message, error.status, { ...error.details, initialPlanningCompiler: "planDraft/v1" });
++    this.draft = draft;
++    this.executionContexts = task.executionContexts;
++  }
++}
++
++export interface InitialPlanningFailure {
++  readonly schema: "agentloop.initialPlanningFailure/v1";
++  readonly basisDigest: string;
++  readonly plannerIdentity?: Planner["identity"];
++  readonly attempt: number;
++  readonly code: AppError["code"];
++  readonly feedback: string;
++  readonly diagnostics: readonly PlanDiagnostic[];
++  readonly draft?: unknown;
++  readonly proposal?: PlanProposal;
++  readonly executionContexts?: TaskSpec["executionContexts"];
++}
++
++/** The existing event ledger owns unadmitted attempts; no placeholder Plan. */
++export class InitialPlanning {
++  private failure?: InitialPlanningFailure;
++  private readonly seen = new Set<string>();
++  private readonly planner: Planner;
++  constructor(planner: Planner, events: readonly { type: string; data: Readonly<Record<string, unknown>> }[]) {
++    this.planner = planner;
++    for (const event of [...events].reverse()) {
++      if (event.type === "plan.admitted") break;
++      if (event.type !== "planning.initial.rejected") continue;
++      const saved = event.data.privateInitialPlanningFailure as InitialPlanningFailure | undefined;
++      if (saved?.schema === "agentloop.initialPlanningFailure/v1") { this.failure = saved; break; }
++    }
++  }
++
++  async propose(task: TaskSpec, signal?: AbortSignal, emit?: RuntimeEventSink): Promise<PlanProposal> {
++    const saved = this.failure;
++    // Only an explicit, unchanged Host version can reuse a private Host draft.
++    const same = saved?.basisDigest === planningBasisDigest(task) && this.planner.identity !== undefined
++      && planCandidateProgressKey(saved.plannerIdentity) === planCandidateProgressKey(this.planner.identity);
++    if (same) this.seen.add(this.signature(saved));
++    else this.failure = undefined;
++    return this.request(task, same ? saved : undefined, signal, emit);
++  }
++
++  async reject(task: TaskSpec, proposal: PlanProposal, error: AppError, signal?: AbortSignal, emit?: RuntimeEventSink): Promise<PlanProposal> {
++    return this.request(task, await this.record(task, error, proposal, emit), signal, emit);
++  }
++
++  private async record(task: TaskSpec, error: AppError, proposal: PlanProposal | undefined, emit?: RuntimeEventSink) {
++    const failure: InitialPlanningFailure = { schema: "agentloop.initialPlanningFailure/v1", basisDigest: planningBasisDigest(task),
++      plannerIdentity: this.planner.identity, attempt: this.failure?.basisDigest === planningBasisDigest(task) ? this.failure.attempt + 1 : 1,
++      code: error.code, feedback: error.message, diagnostics: readPlanDiagnostics(error.details) ?? [],
++      ...(error instanceof InitialPlanCompilationError ? { draft: structuredClone(error.draft), executionContexts: structuredClone(error.executionContexts) } : {}),
++      ...(proposal === undefined ? {} : { proposal: structuredClone(proposal) }) };
++    const signature = this.signature(failure);
++    const repeated = this.seen.has(signature);
++    this.seen.add(signature); this.failure = failure;
++    await emit?.({ type: "planning.initial.rejected", data: { phase: "initial_plan", code: error.code, feedback: error.message,
++      diagnostics: failure.diagnostics, attempt: failure.attempt, repeated, privateInitialPlanningFailure: failure } });
++    if (repeated || failure.attempt >= 3) throw this.technical(failure, repeated ? "no_progress" : "correction_budget");
++    return failure;
++  }
++
++  private signature(failure: InitialPlanningFailure): string {
++    return planCandidateProgressKey({ basis: failure.basisDigest, planner: failure.plannerIdentity, contexts: failure.executionContexts,
++      code: failure.code, feedback: failure.feedback, diagnostics: failure.diagnostics, candidate: failure.draft ?? failure.proposal });
++  }
++
++  private technical(failure: InitialPlanningFailure, reason: string): AppError {
++    return new AppError(failure.code, failure.feedback, 422, { initialPlanningTechnicalFailure: true,
++      initialPlanningReason: reason, planDiagnostics: failure.diagnostics, plannerIdentity: failure.plannerIdentity });
++  }
++
++  private async request(task: TaskSpec, initial: InitialPlanningFailure | undefined, signal?: AbortSignal, emit?: RuntimeEventSink): Promise<PlanProposal> {
++    let failure = initial;
++    for (;;) {
++      if (failure && failure.attempt >= 3) throw this.technical(failure, "correction_budget");
++      if (failure && !this.planner.repair) throw this.technical(failure, "planner_has_no_correction_path");
++      if (failure) await emit?.({ type: "planning.initial.correction_started", data: { attempt: failure.attempt,
++        phase: "initial_plan", plannerIdentity: this.planner.identity } });
++      try {
++        return failure ? await this.planner.repair!({ ...task, executionContexts: task.executionContexts ?? failure.executionContexts }, failure, signal, emit) : await this.planner.plan(task, signal, emit);
++      } catch (error) {
++        // Transport, authorization, cancellation and genuine HIL retain their
++        // existing lifecycle. Only compiler/corrector shape failures belong here.
++        if (!(error instanceof AppError) || !["PLANNING_ERROR", "PLAN_NOT_ADMITTED", "BAD_REQUEST"].includes(error.code)
++          || !(error instanceof InitialPlanCompilationError) && failure === undefined && this.planner.identity?.kind !== "deterministic") throw error;
++        failure = await this.record(task, error, undefined, emit);
++      }
++    }
++  }
++}

@@ -64,6 +64,16 @@ test('readable progress stays ordered while each tool updates in place and techn
   assert.match(html, /data-event-seq="7"[^>]*>[\s\S]*#7[\s\S]*runtime capability_snapshot created/);
 });
 
+test('process prose trims boundary blank lines without changing paragraphs or persisted events', () => {
+  for (const type of ['assistant.streaming', 'assistant.committed']) {
+    const turn = createTurn(run());
+    const content = '\n\n先检查资料\n\n保留正文分段\r\n\r\n';
+    updateTurn(turn, run(), [event(1, type, { content }), event(2, 'tool.dispatched', { toolCallId: 'a', toolName: 'read_file' })]);
+    assert.match(renderAssistant(turn), /<div class="process-text">先检查资料<br><br>保留正文分段<\/div><details class="process-tool-group"/);
+    assert.equal(turn.events[0].data.content, content);
+  }
+});
+
 test('consecutive progress events share one line and stay separated by visible content', () => {
   const turn = createTurn(run());
   const events = [event(1, 'model.request.started', { purpose: 'conversation_turn_resolver' }), event(2, 'runtime.capability_snapshot.created'), event(3, 'planning.started'), event(4, 'plan.admitted'), event(5, 'plan.step.started'), event(6, 'assistant.committed', { content: '开始检查' }), event(7, 'model.request.started'), event(8, 'model.request.started', { phase: 'assessment' }), event(9, 'tool.dispatched', { toolCallId: 'a', toolName: 'read_file' }), event(10, 'model.request.started')];
@@ -86,6 +96,77 @@ test('adjacent tool events form collapsed, expandable groups without crossing vi
   assert.match(html, /data-tool-group="6"><summary>/);
   assert.ok(html.indexOf('结果：已完成') < html.indexOf('继续分析'));
   assert.match(renderAssistant(turn, { tools: { 1: true } }), /data-tool-group="1" open>/);
+});
+
+test('collapsed tool summary follows live lifecycle updates and retains its expansion key', () => {
+  const turn = createTurn(run());
+  const summary = () => renderAssistant(turn).match(/data-tool-group="1"[^>]*><summary>(.*?)<\/summary>/)![1]!;
+  updateTurn(turn, run(), [event(1, 'tool.planned', { toolCallId: 'a', toolName: 'amap_route' })]);
+  assert.match(summary(), /process-tool-activity queued/);
+  assert.match(summary(), /待执行[\s\S]*amap_route/);
+  updateTurn(turn, run(), [event(2, 'tool.dispatched', { toolCallId: 'a' })]);
+  assert.match(summary(), /process-tool-activity running/);
+  assert.match(summary(), /执行中[\s\S]*amap_route/);
+  updateTurn(turn, run(), [event(3, 'tool.completed', { toolCallId: 'a' }), event(4, 'tool.dispatched', { toolCallId: 'b', toolName: 'read_file' })]);
+  assert.match(summary(), /执行中[\s\S]*read_file/);
+  assert.doesNotMatch(summary(), /amap_route/);
+  assert.match(summary(), /工具调用 · 2 次/);
+  assert.match(renderAssistant(turn, { tools: { 1: true } }), /data-tool-group="1" open>/);
+  updateTurn(turn, run(), [event(5, 'tool.completed', { toolCallId: 'b', isError: true })]);
+  assert.match(summary(), /process-tool-activity failed/);
+  assert.match(summary(), /失败[\s\S]*read_file/);
+  assert.doesNotMatch(summary(), /process-tool-activity running/);
+});
+
+test('parallel tool summary prioritizes newest running call over newer completions and queued work', () => {
+  const turn = createTurn(run());
+  updateTurn(turn, run(), [event(1, 'tool.dispatched', { toolCallId: 'a', toolName: 'route_a' }), event(2, 'tool.dispatched', { toolCallId: 'b', toolName: 'route_b' }), event(3, 'tool.planned', { toolCallId: 'c', toolName: 'route_c' })]);
+  const summary = () => renderAssistant(turn).match(/data-tool-group="1"[^>]*><summary>(.*?)<\/summary>/)![1]!;
+  assert.match(summary(), /执行中（2 项）[\s\S]*route_b/);
+  updateTurn(turn, run(), [event(4, 'tool.completed', { toolCallId: 'b' })]);
+  assert.match(summary(), /执行中[\s\S]*route_a/);
+  assert.doesNotMatch(summary(), /route_b|route_c/);
+  updateTurn(turn, run(), [event(5, 'tool.completed', { toolCallId: 'a' })]);
+  assert.match(summary(), /待执行[\s\S]*route_c/);
+});
+
+test('Desktop renders the tool purpose before and after replay without exposing the decision envelope', () => {
+  const events = [
+    event(1, 'assistant.tool_call.committed', { toolCallId: 'pdf', name: 'computer_run_command', arguments: { command: 'python3', args: ['merge.py'], _agentloopContext: { decision: { purpose: '合并两份 PDF', progress: 'private-progress', remaining: 'private-remaining' } } } }),
+    event(2, 'tool.planned', { toolCallId: 'pdf', toolName: 'computer_run_command', arguments: { command: 'python3', args: ['merge.py'] } }),
+    event(3, 'tool.dispatched', { toolCallId: 'pdf' }),
+  ];
+  for (const replayed of [events, JSON.parse(JSON.stringify(events))]) {
+    const turn = createTurn(run());
+    updateTurn(turn, turn.run, replayed);
+    const live = renderAssistant(turn);
+    assert.match(live, /process-tool-activity running[\s\S]*执行中[\s\S]*合并两份 PDF/);
+    assert.match(live, /process-tool-title[^>]*>合并两份 PDF<\/span>/);
+    assert.match(live, /computer_run_command/);
+    assert.match(live, /\$ python3 merge.py/);
+    assert.doesNotMatch(live, /private-progress|private-remaining|_agentloopContext/);
+    updateTurn(turn, run('failed'), [event(4, 'tool.failed', { toolCallId: 'pdf', error: '无法读取输入' })]);
+    const failed = renderAssistant(turn, { process: true });
+    assert.match(failed, /process-tool-activity failed[\s\S]*失败[\s\S]*合并两份 PDF/);
+    assert.match(failed, /无法读取输入/);
+    assert.doesNotMatch(failed, /process-tool-activity completed/);
+  }
+});
+
+test('terminal and replayed tool summaries never imply ongoing execution or manufacture success', () => {
+  for (const status of ['cancelled', 'failed', 'completed']) {
+    const turn = createTurn(run(status));
+    updateTurn(turn, turn.run, [event(1, 'tool.dispatched', { toolCallId: 'a', toolName: '<route>' })]);
+    const html = renderAssistant(turn, { process: true });
+    const summary = html.match(/data-tool-group="1"[^>]*><summary>(.*?)<\/summary>/)![1]!;
+    assert.doesNotMatch(summary, /process-tool-activity running|process-tool-activity completed|<route>/);
+    assert.match(summary, /&lt;route&gt;/);
+    assert.match(summary, status === 'cancelled' ? /已取消/ : /未确认完成/);
+  }
+  const turn = createTurn(run('completed'));
+  const events = [event(1, 'tool.completed', { toolCallId: 'a', toolName: 'first' }), event(2, 'tool.completed', { toolCallId: 'b', toolName: 'last' }), event(3, 'tool.completed', { toolCallId: 'a' })];
+  updateTurn(turn, turn.run, JSON.parse(JSON.stringify(events)));
+  assert.match(renderAssistant(turn, { process: true }), /process-tool-activity completed[\s\S]*已完成[\s\S]*title="first"/);
 });
 
 test('accepted steer stays at its event position and remains visible when the process is collapsed', () => {
@@ -124,7 +205,7 @@ test('routine execution updates between tool calls stay inside one ordered group
   assert.equal((html.match(/class="process-tool-group"/g) || []).length, 3);
   assert.match(html, /工具调用 · 3 次/);
   const first = html.slice(html.indexOf('data-tool-group="2"'), html.indexOf('检查完成'));
-  assert.ok(first.indexOf('read_file') < first.indexOf('read_result') && first.indexOf('read_result') < first.indexOf('write_file'));
+  assert.ok(first.indexOf('data-tool-call="a"') < first.indexOf('data-tool-call="b"') && first.indexOf('data-tool-call="b"') < first.indexOf('data-tool-call="c"'));
   assert.doesNotMatch(html, /正在执行当前步骤/);
   assert.match(html, /正在核验当前结果/);
   assert.equal(turn.events.length, 10);

@@ -1,0 +1,34 @@
+✔ stream artifact remains readable before terminal SQL projection and before archive projection (7.379083ms)
+✔ partial archive projection keeps remaining stream identities usable (0.865208ms)
+✔ archive corruption, version ambiguity and descriptor conflicts never use live content (2.972958ms)
+✔ pending artifacts require an owner-scoped Run and exact artifact identity (0.654042ms)
+✔ completed history row without artifact descriptors must not return Artifact 404 (0.405791ms)
+✔ SQL/history view preserves archives with query order reversed=false (37.244791ms)
+✔ SQL/history view preserves archives with query order reversed=true (20.814542ms)
+✔ references cannot upgrade or mutate archives; archive contradictions are explicit and deterministic (6.107084ms)
+✔ new step history emits references with separate identities for hash versions (0.241625ms)
+✔ invalid archive delivery state is diagnosed, and archive-looking step references never become deliveries (0.483042ms)
+✔ same SQL object ID in reference and archive kinds cannot select a winner by query concatenation (0.930667ms)
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report (1617.738583ms)
+✔ real Kernel delivery, HIL, idempotency and restart: banned-supplier-report (867.145167ms)
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report catalog and Chinese report filename (725.330292ms)
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report catalog and Chinese report filename typed actions (745.184875ms)
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report catalog and Chinese report filename typed actions existing-file recovery (790.663417ms)
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report catalog and Chinese report filename typed actions authenticated operator (1350.469042ms)
+✔ report planning context exposes domain workflow without granting execution (1.272625ms)
+✔ report planning context follows the authorized Skill catalog (0.068375ms)
+✔ directory Skill is a reusable source provider, not a report producer (0.05275ms)
+✔ mixed report Skills are not promoted to separate source prerequisites (0.058041ms)
+✔ planning contracts are bounded and Skill-owned (0.041666ms)
+✔ report plan seed preserves canonical facts and minimal workflow (0.120417ms)
+✔ resolver model receives report-specific planning contract (0.1615ms)
+✔ report Skill catalog discovers future packages without a host code change (16.069625ms)
+✔ assignable local extensions exclude Kernel skills, private skills and identity lookalikes (0.252667ms)
+ℹ tests 26
+ℹ suites 0
+ℹ pass 26
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 6873.586083

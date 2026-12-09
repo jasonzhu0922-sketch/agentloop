@@ -1,0 +1,198 @@
+{
+  "scope": "Saved-evidence targeted recovery failure; no SQL, consumer install or restart",
+  "model": {
+    "key": "model-3eba18f1",
+    "providerModel": "DeepSeek-V4-flash-GC",
+    "limits": {
+      "contextWindowTokens": 128000,
+      "maxOutputTokens": 16384
+    },
+    "promptLayout": "history-prefix-v1",
+    "configuration": "original consumer model document and environment; credentials omitted",
+    "boundary": "targeted read recovery only; same saved directory/data and model settings; narrower read-only tools and task context than original full business Run"
+  },
+  "elapsedMs": 34123,
+  "modelTurns": 5,
+  "visibleSavedRows": 0,
+  "filePages": 0,
+  "error": {
+    "code": "STEP_NOT_COMPLETED",
+    "message": "Execution stopped making progress; Runtime recovery must resolve the recorded boundary."
+  },
+  "responses": [
+    {
+      "usage": {
+        "inputTokens": 10708,
+        "outputTokens": 92,
+        "cacheReadInputTokens": 10240,
+        "inputTokensNoCache": 468
+      },
+      "finishReason": "tool_calls",
+      "toolCalls": [
+        {
+          "name": "read_result",
+          "arguments": {
+            "resultId": "rr_e17b276a-4725-48cd-a696-c802cdb7aba4",
+            "pointer": "/content/0/text",
+            "characterOffset": 0,
+            "characterLimit": 12000
+          }
+        }
+      ],
+      "output": ""
+    },
+    {
+      "usage": {
+        "inputTokens": 16341,
+        "outputTokens": 93,
+        "cacheReadInputTokens": 4096,
+        "inputTokensNoCache": 12245
+      },
+      "finishReason": "tool_calls",
+      "toolCalls": [
+        {
+          "name": "read_result",
+          "arguments": {
+            "resultId": "rr_e17b276a-4725-48cd-a696-c802cdb7aba4",
+            "pointer": "/content/0/text",
+            "characterOffset": 12000,
+            "characterLimit": 12000
+          }
+        }
+      ],
+      "output": ""
+    },
+    {
+      "usage": {
+        "inputTokens": 17834,
+        "outputTokens": 93,
+        "cacheReadInputTokens": 12288,
+        "inputTokensNoCache": 5546
+      },
+      "finishReason": "tool_calls",
+      "toolCalls": [
+        {
+          "name": "read_result",
+          "arguments": {
+            "resultId": "rr_e17b276a-4725-48cd-a696-c802cdb7aba4",
+            "pointer": "/content/0/text",
+            "characterOffset": 12000,
+            "characterLimit": 12000
+          }
+        }
+      ],
+      "output": ""
+    },
+    {
+      "usage": {
+        "inputTokens": 19478,
+        "outputTokens": 92,
+        "cacheReadInputTokens": 12288,
+        "inputTokensNoCache": 7190
+      },
+      "finishReason": "tool_calls",
+      "toolCalls": [
+        {
+          "name": "read_result",
+          "arguments": {
+            "resultId": "rr_e17b276a-4725-48cd-a696-c802cdb7aba4",
+            "pointer": "/content/0/text",
+            "characterOffset": 0,
+            "characterLimit": 12000
+          }
+        }
+      ],
+      "output": ""
+    },
+    {
+      "usage": {
+        "inputTokens": 23125,
+        "outputTokens": 546,
+        "cacheReadInputTokens": 4096,
+        "inputTokensNoCache": 19029
+      },
+      "finishReason": "stop",
+      "toolCalls": [],
+      "output": "The execution loop has ended with an error, and this is the final reporting turn. No further tool calls are allowed.\n\nBased on the evidence I have, here is the status:\n\n**What was accomplished:** A saved SQL query result was successfully located and partially read. The query (`query_9239f9bf4ee14c0ebbcace8b5d73817e`) executed successfully and returned 96 rows with columns `line_name`, `plan_month`, `planned_qty`, `qualified_qty`. The query objective was to show planned and qualified production quantities by production line and month for the recent year (2025-12-08 to 2026-12-08).\n\n**What was not completed:** The actual row data (the 96 rows) was never read. The result file is 55,255 bytes, and the read attempts only retrieved the metadata portion (schema, query observation, plan verification, semantic receipt). The `/content/0/text` pointer was read twice (offsets 0–12000 and 12000–12911), but the content retrieved was the JSON metadata envelope, not the dataset rows. The `next_read` instruction pointed to reading `/dataset/rows` from the saved file, but that read was never executed.\n\n**Remaining gap:** The actual data rows — the planned and qualified production quantities per line per month — were never consumed. Without them, no trend analysis or answer can be provided.\n\n**Why it stopped:** The loop ended due to a budget/progress failure before the dataset rows were read. The initial read of `/content` failed because the array item exceeded the model window, and the subsequent string reads of `/content/0/text` returned the metadata envelope rather than the row data. The correct path to the rows (`/dataset/rows` via `computer_read_file` on the saved JSON file) was identified in the `next_read` field but not executed.\n\n**What remains to be done:** Read the saved file at `semantic-mcp/7cafd91f-6f4b-45f5-9b20-42a5766924b4/8d91fbe3-c416-4c76-9ef5-da51c068555a.json` (SHA-256 `ef74848a725fa63af21d8425c4190322faa1e1b71f57614beb1dac1e06a236f8`), selecting `/dataset/rows` with an item count of 50, then continue with the remaining rows. Only after the row data is consumed can the trend analysis be produced."
+    }
+  ],
+  "toolEvents": [
+    {
+      "type": "tool.failed",
+      "toolName": "read_result",
+      "error": "{\"error\":\"BAD_REQUEST: Selected Runtime result /content is a array whose serialized value is 14050 characters, above the 12000-character model window. An individual array item exceeds the window; reducing limit cannot split that item. Select its children or page a string child. characterLimit applies only when the selected value is a string.\",\"resultReadDiagnostic\":{\"schema\":\"agentloop.resultReadDiagnostic/v1\",\"namespace\":\"runtime_result_envelope\",\"resultId\":\"rr_e17b276a-4725-48cd-a696-c802cdb7aba4\",\"version\":\"519262739bfbd486160d633b4d76e56dae94bde31108baaa3339efbbbbe5b6ed\",\"view\":\"result\",\"pointer\":\"/content\",\"blockingPointer\":\"/content/0\",\"reason\":\"array_item_too_large\",\"selectedType\":\"array\",\"selectedCharacters\":14050,\"maximumCharacters\":12000,\"offset\":0,\"selectedItems\":1,\"omittedChildPointers\":0,\"repair\":\"An individual array item exceeds the window; reducing limit cannot split that item. Select its children or page a string child. characterLimit applies only when the selected value is a string.\",\"childPointers\":[\"/content/0\"],\"children\":[{\"pointer\":\"/content/0\",\"selectedType\":\"object\",\"selectedCharacters\":14048}],\"suggestedRead\":{\"name\":\"read_result\",\"arguments\":{\"resultId\":\"rr_e17b276a-4725-48cd-a696-c802cdb7aba4\",\"pointer\":\"/content/0/text\",\"characterOffset\":0,\"characterLimit\":12000}},\"recoverableRead\":true}}",
+      "diagnostic": {
+        "schema": "agentloop.resultReadDiagnostic/v1",
+        "namespace": "runtime_result_envelope",
+        "resultId": "rr_e17b276a-4725-48cd-a696-c802cdb7aba4",
+        "version": "519262739bfbd486160d633b4d76e56dae94bde31108baaa3339efbbbbe5b6ed",
+        "view": "result",
+        "pointer": "/content",
+        "blockingPointer": "/content/0",
+        "reason": "array_item_too_large",
+        "selectedType": "array",
+        "selectedCharacters": 14050,
+        "maximumCharacters": 12000,
+        "offset": 0,
+        "selectedItems": 1,
+        "omittedChildPointers": 0,
+        "repair": "An individual array item exceeds the window; reducing limit cannot split that item. Select its children or page a string child. characterLimit applies only when the selected value is a string.",
+        "childPointers": [
+          "/content/0"
+        ],
+        "children": [
+          {
+            "pointer": "/content/0",
+            "selectedType": "object",
+            "selectedCharacters": 14048
+          }
+        ],
+        "suggestedRead": {
+          "name": "read_result",
+          "arguments": {
+            "resultId": "rr_e17b276a-4725-48cd-a696-c802cdb7aba4",
+            "pointer": "/content/0/text",
+            "characterOffset": 0,
+            "characterLimit": 12000
+          }
+        },
+        "recoverableRead": true
+      },
+      "toolCallId": "read-1"
+    },
+    {
+      "type": "execution.failure_observed",
+      "toolName": "read_result",
+      "toolCallId": "read-1"
+    },
+    {
+      "type": "tool.completed",
+      "toolName": "read_result",
+      "toolCallId": "01a2543a92663340d7c89be0ddb05e62"
+    },
+    {
+      "type": "tool.completed",
+      "toolName": "read_result",
+      "toolCallId": "01a2543a9dce4889c98ea9d1e5bd964e"
+    },
+    {
+      "type": "tool.completed",
+      "toolName": "read_result",
+      "toolCallId": "01a2543abd986d760075f92114906c7e"
+    },
+    {
+      "type": "tool.completed",
+      "toolName": "read_result",
+      "toolCallId": "01a2543ac8010aa7ab0c4cfa2793cf4f"
+    }
+  ],
+  "candidateSha256": "7448c656fda74be9a8b941f66fb0d0e34eda7655c64bc3744e3ef1359bdf23d7",
+  "providerUsageTotal": {
+    "inputTokens": 87486,
+    "outputTokens": 916,
+    "cacheReadInputTokens": 43008,
+    "inputTokensNoCache": 44478
+  },
+  "usageDetailCoverage": "5/5",
+  "acceptance": "FAILED: zero dataset rows consumed; bounded review is not evidence completeness"
+}

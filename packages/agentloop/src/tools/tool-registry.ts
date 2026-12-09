@@ -5,14 +5,34 @@ import type {
   ModelToolDefinition,
 } from "../runtime/contracts.ts";
 import { AppError, badRequest, forbidden } from "../shared/errors.ts";
-import { markActionFailedBeforeEffect } from "../runtime/action-effect.ts";
+import { markActionFailedBeforeEffect, failureEffectState } from "../runtime/action-effect.ts";
 import type { RuntimeDecisionCommit } from "../runtime/decision-ledger.ts";
+import { boundedInvocationDiagnostic, invocationDenied, notStartedReceipt, preEffectReceipt, type ToolInvocationDiagnostic } from "./tool-invocation-diagnostic.ts";
 import type { ToolExecutionPlugin } from "./tool-execution-plugin.ts";
 import { projectBoundedToolDefinition, type BoundedToolContent, type ToolContentBudget } from "../runtime/tool-content-budget.ts";
 import { activationMatchesGrant, type SkillActivation, type SkillIdentity } from "../runtime/skill-activation.ts";
 import { executeWithObservation, type ToolObservationAdapter, type ObservationDependency, type ObservationInputReference } from "../runtime/observation-identity.ts";
 
+const delegatedInvocations = new WeakMap<ToolExecutionContext, { identity: NonNullable<RuntimeTool["skillActionIdentity"]>; validate: () => Promise<void> }>();
+/** Read-only provenance. Model input and serialized context fields cannot mint a delegation. */
+export function delegatedSkillAction(context: ToolExecutionContext): RuntimeTool["skillActionIdentity"] {
+  return delegatedInvocations.get(context)?.identity;
+}
+
+/** Called by the original executor immediately before process/Host dispatch. */
+export async function revalidateDelegatedSkillAction(context: ToolExecutionContext): Promise<void> {
+  await delegatedInvocations.get(context)?.validate();
+}
+
 export interface ToolExecutionContext {
+  /** Existing Runtime Action identity, supplied only by the host tracker. */
+  readonly execution?: import('../runtime/tool-output-protocol.ts').ToolReceipt['execution'];
+  /** Runtime-owned shared batch input capacity; never a model argument/grant. */
+  readonly readAdmission?: {
+    take(requestedCharacters: number): number;
+    fits?(serializedReceipt: string): boolean;
+    commit?(serializedReceipt: string): boolean;
+  };
   readonly grant: CapabilityGrant;
   readonly signal?: AbortSignal;
   /** Current Runtime-selected file realizations, resolved immediately before execution. */
@@ -77,6 +97,10 @@ export interface RuntimeTool<TInput = unknown> {
   retainedSkillIdentities?(input: TInput): readonly SkillIdentity[];
   /** An alternate typed interface to this same registered operation, with the same parsed input. */
   readonly executionDelegate?: RuntimeTool<unknown>;
+  /** Trusted registration metadata, never parsed from model arguments. */
+  readonly skillActionIdentity?: { readonly skillId: string; readonly packageHash: string; readonly executorId: string; readonly actionId: string };
+  /** Source contract version for diagnostics; does not alter the provider schema. */
+  readonly schemaVersion?: string;
   /** May narrow an already-granted Tool to its immutable resource/scope binding. */
   isAvailableInGrant?(grant: CapabilityGrant): boolean;
   readonly description: string;
@@ -188,13 +212,22 @@ export class ToolRegistry {
     options: { readonly decisionLedger?: readonly RuntimeDecisionCommit[]; readonly contentBudget?: ToolContentBudget; readonly skillActivations?: readonly SkillActivation[];
       readonly currentSkillActivations?: () => readonly SkillActivation[] } = {},
   ): MaterializedTools {
-    const visible = [...this.tools.values()].filter((tool) => grant.allowedToolNames.has(tool.name)
-      && (tool.executionDelegate === undefined || grant.allowedToolNames.has(tool.executionDelegate.name))
-      && (tool.requiresSkillActivation === undefined || options.skillActivations?.some(activation =>
-        activationMatchesGrant(activation, grant) && activation.skillId === tool.requiresSkillActivation!.skillId
+    const available = (tool: RuntimeTool<unknown>, scope: CapabilityGrant, activations: readonly SkillActivation[] | undefined) =>
+      scope.allowedToolNames.has(tool.name)
+      && (tool.executionDelegate === undefined || scope.allowedToolNames.has(tool.executionDelegate.name))
+      && (tool.requiresSkillActivation === undefined || activations?.some(activation =>
+        activationMatchesGrant(activation, scope) && activation.skillId === tool.requiresSkillActivation!.skillId
         && activation.contentHash === tool.requiresSkillActivation!.contentHash
         && activation.packageHash === tool.requiresSkillActivation!.packageHash) === true)
-      && (tool.isAvailableInGrant?.(grant) ?? true));
+      && (tool.isAvailableInGrant?.(scope) ?? true);
+    const authorized = [...this.tools.values()].filter(tool => available(tool, grant, options.skillActivations));
+    const visible = authorized.filter(tool => grant.directToolNames?.has(tool.name) !== false);
+    const candidatesFor = (skillId?: string, scope = grant) => visible.filter(tool => tool.skillActionIdentity
+      && (skillId === undefined || tool.skillActionIdentity.skillId === skillId)
+      && scope.directToolNames?.has(tool.name) !== false
+      && available(tool, scope, options.currentSkillActivations?.() ?? options.skillActivations))
+      .slice(0, 8).map(tool => ({ toolName: tool.name, skillId: tool.skillActionIdentity!.skillId,
+        executorId: tool.skillActionIdentity!.executorId, actionId: tool.skillActionIdentity!.actionId }));
     const byName = new Map(visible.map((tool) => [tool.name, tool]));
     const preparedContentTargets = new Set<string>();
     const definitionFor = (tool: RuntimeTool<unknown>): ModelToolDefinition => {
@@ -210,7 +243,28 @@ export class ToolRegistry {
         .map(definitionFor),
       prepare: (call) => {
         const tool = byName.get(call.name);
-        if (tool === undefined) throw forbidden(`Tool "${call.name}" is not available in this run`);
+        if (tool === undefined) {
+          const registered = this.tools.get(call.name);
+          const hidden = authorized.some(tool => tool.name === call.name);
+          const required = registered?.requiresSkillActivation;
+          const root = required && grant.skillExecutionRoots.find(root => root.skillId === required.skillId);
+          const hostAllowed = grant.allowedToolNames.has(call.name)
+            && (registered?.executionDelegate === undefined || grant.allowedToolNames.has(registered.executionDelegate.name));
+          const changed = required && root?.packageHash !== undefined && root.packageHash !== required.packageHash;
+          const unbound = registered?.isAvailableInGrant?.(grant) === false;
+          const code = hidden ? "direct_invocation_not_allowed" : !hostAllowed ? "tool_not_authorized"
+            : changed ? "skill_package_changed" : unbound ? "skill_binding_unbound" : required ? "skill_binding_inactive" : "tool_not_authorized";
+          const candidates = hidden ? candidatesFor() : [];
+          throw invocationDenied(hidden ? "This interface is delegated-only; use a current named Skill action and its native schema. The original task and inputs remain valid."
+            : `Tool "${call.name}" is not available in this run`, {
+            code, phase: "prepare", toolName: call.name, operationToolName: registered?.executionDelegate?.name ?? call.name,
+            ...(required ? { binding: { state: !hostAllowed || unbound ? "unbound" : changed ? "changed" : "inactive",
+              skillId: required.skillId, packageHash: required.packageHash } } : {}),
+            ...(hidden ? { candidates,
+              binding: { state: candidates.length ? "active" : "inactive" },
+            } : {}),
+          });
+        }
         let input: unknown;
         try {
           input = tool.parse(call.arguments);
@@ -226,6 +280,13 @@ export class ToolRegistry {
               reason: "Use computer_read_file with select.kind=json for structured JSON artifacts",
             });
           }
+          if (tool.skillActionIdentity && details) Object.assign(details, {
+            invocationDiagnostic: boundedInvocationDiagnostic({ code: "action_arguments_invalid", phase: "prepare",
+              toolName: tool.name, operationToolName: tool.executionDelegate?.name ?? tool.name,
+              ...(typeof details.path === "string" ? { field: details.path } : {}),
+              binding: { state: "active", ...tool.skillActionIdentity },
+            }), executionReceipt: notStartedReceipt,
+          });
           if (error instanceof Error) throw badRequest(`Invalid arguments for ${call.name}: ${error.message}`, details);
           throw badRequest(`Invalid arguments for ${call.name}`, details);
         }
@@ -255,11 +316,15 @@ export class ToolRegistry {
             preparedContentTargets.add(key);
           }
         }
-        const execute = async (context: ToolExecutionContext): Promise<unknown> => {
+        const execute = async (suppliedContext: ToolExecutionContext): Promise<unknown> => {
+          const context: ToolExecutionContext = { ...suppliedContext };
           const assertCurrentActivation = (): void => {
-            if (!context.grant.allowedToolNames.has(tool.name)
+            if (context.grant.directToolNames?.has(tool.name) === false || !context.grant.allowedToolNames.has(tool.name)
               || tool.executionDelegate && !context.grant.allowedToolNames.has(operation.name)
-              || tool.isAvailableInGrant?.(context.grant) === false) throw forbidden(`Tool "${call.name}" is not bound to this execution scope`);
+              || tool.isAvailableInGrant?.(context.grant) === false) throw invocationDenied(`Tool "${call.name}" is not bound to this execution scope`, {
+                code: "tool_binding_unbound", phase: "preflight", toolName: tool.name, operationToolName: operation.name,
+                ...(tool.skillActionIdentity ? { binding: { state: "unbound", ...tool.skillActionIdentity } } : {}),
+              }, "FORBIDDEN");
             const currentActivations = options.currentSkillActivations?.() ?? options.skillActivations;
             assertRetainedSkills(currentActivations);
             const required = tool.requiresSkillActivation;
@@ -279,6 +344,52 @@ export class ToolRegistry {
               }
             }
           };
+          const failBeforeEffect = (error: unknown, phase: ToolInvocationDiagnostic["phase"]): unknown => {
+            if (error instanceof AppError) {
+              const existing = error.details?.invocationDiagnostic === undefined ? undefined
+                : boundedInvocationDiagnostic(error.details.invocationDiagnostic as ToolInvocationDiagnostic);
+              const required = tool.requiresSkillActivation;
+              const identity = tool.skillActionIdentity;
+              const expected = options.skillActivations?.find(activation => activation.skillId === required?.skillId);
+              const active = required && (options.currentSkillActivations?.() ?? options.skillActivations)?.some(activation =>
+                activationMatchesGrant(activation, context.grant) && activation.skillId === required.skillId
+                && activation.contentHash === required.contentHash && activation.packageHash === required.packageHash && activation.activationId === expected?.activationId);
+              const changed = error.code === "SKILL_PACKAGE_MUTATED";
+              const reportedSkill = existing?.binding?.skillId;
+              const reportedRoot = context.grant.skillExecutionRoots.find(root => root.skillId === reportedSkill);
+              const reportedActive = reportedRoot && (options.currentSkillActivations?.() ?? options.skillActivations)?.some(activation =>
+                activationMatchesGrant(activation, context.grant) && activation.skillId === reportedSkill && activation.packageHash === reportedRoot.packageHash);
+              const diagnostic = boundedInvocationDiagnostic({
+                code: changed ? "skill_package_changed" : String(error.details?.policyCode
+                  ?? (error.code === "TOOL_EXECUTION_ERROR" && phase === "launch" ? "process_start_failed" : "tool_preflight_denied")), phase,
+                ...existing,
+                ...(required ? { binding: { state: changed ? "changed" : existing?.code === "tool_binding_unbound" ? "unbound" : active ? "active" : "inactive", ...identity, skillId: required.skillId, contentHash: required.contentHash, activationId: expected?.activationId } } : {}),
+                ...(reportedSkill && existing?.code === "direct_invocation_not_allowed" ? { binding: { ...existing.binding!, state: reportedActive ? "active" as const : "inactive" as const } } : {}),
+                toolName: tool.name, operationToolName: operation.name,
+                // Suggestions are intersected with this request's actual authorized interfaces.
+                ...(existing?.candidates ? { candidates: candidatesFor(undefined, context.grant).filter(candidate => existing.candidates!.some(reported => reported.toolName === candidate.toolName)) }
+                  : existing?.code === "direct_invocation_not_allowed" ? { candidates: candidatesFor(existing.binding?.skillId, context.grant) } : {}),
+              });
+              return markActionFailedBeforeEffect(new AppError(error.code, error.message, error.status, {
+                ...error.details, invocationDiagnostic: diagnostic, executionReceipt: preEffectReceipt(operation.name),
+                // Private correlation is exact even when the public bounded diagnostic omits an opaque provider ID.
+                ...(expected === undefined ? {} : { skillActivation: expected }),
+              }));
+            }
+            return markActionFailedBeforeEffect(invocationDenied("Tool preflight failed before execution", {
+              code: "tool_preflight_failed", phase, toolName: tool.name, operationToolName: operation.name,
+            }));
+          };
+          if (tool.skillActionIdentity && tool.executionDelegate) delegatedInvocations.set(context, { identity: tool.skillActionIdentity,
+            validate: async () => {
+              try {
+                assertCurrentActivation();
+                await tool.preflight?.(context, input);
+                assertCurrentActivation();
+              } catch (error) { throw failBeforeEffect(error, "preflight"); }
+            },
+          });
+          let phase: ToolInvocationDiagnostic["phase"] = "policy";
           try {
             assertCurrentActivation();
             for (const policyTool of tool.executionDelegate === undefined ? [tool] : [tool, operation]) {
@@ -294,7 +405,7 @@ export class ToolRegistry {
                     "TOOL_POLICY_DENIED",
                     `Tool execution plugin ${plugin.id}@${plugin.version} failed closed`,
                     403,
-                    { pluginId: plugin.id, pluginVersion: plugin.version, toolName: tool.name },
+                    { pluginId: plugin.id, pluginVersion: plugin.version, toolName: tool.name, policyCode: "host_policy_failed_closed" },
                   );
                 }
                 if (decision?.decision === "allow") continue;
@@ -309,6 +420,7 @@ export class ToolRegistry {
                       toolName: tool.name,
                       policyCode: decision.code,
                       ...(decision.ruleId === undefined ? {} : { ruleId: decision.ruleId }),
+                      ...(decision.diagnostic === undefined ? {} : { invocationDiagnostic: boundedInvocationDiagnostic(decision.diagnostic) }),
                     },
                   );
                 }
@@ -316,18 +428,31 @@ export class ToolRegistry {
                   "TOOL_POLICY_DENIED",
                   `Tool execution plugin ${plugin.id}@${plugin.version} returned an invalid decision`,
                   403,
-                  { pluginId: plugin.id, pluginVersion: plugin.version, toolName: tool.name },
+                  { pluginId: plugin.id, pluginVersion: plugin.version, toolName: tool.name, policyCode: "host_policy_invalid_decision" },
                 );
               }
             }
+            phase = "preflight";
             await tool.preflight?.(context, input);
             // Policy and preflight may await external work. Recheck at the
             // actual effect boundary, including the exact load instance.
             assertCurrentActivation();
           } catch (error) {
-            throw markActionFailedBeforeEffect(error);
+            throw failBeforeEffect(error, phase);
           }
-          return executeWithObservation({ adapter: tool.observation, context, input, execute: () => tool.execute(context, input) });
+          try {
+            return await executeWithObservation({ adapter: tool.observation, context, input, execute: admittedContext => {
+              const delegation = delegatedInvocations.get(context);
+              if (delegation && admittedContext !== context) delegatedInvocations.set(admittedContext, delegation);
+              return tool.execute(admittedContext, input);
+            } });
+          } catch (error) {
+            // Only an executor/observation boundary can prove no effect began.
+            // Remote exceptions and timeouts without that proof stay unknown.
+            if (failureEffectState(error) === "not_started") throw failBeforeEffect(error,
+              error instanceof AppError && error.code === "TOOL_EXECUTION_ERROR" ? "launch" : "preflight");
+            throw error;
+          }
         };
         const guardedTool: RuntimeTool<unknown> = { ...tool, execute };
         return {

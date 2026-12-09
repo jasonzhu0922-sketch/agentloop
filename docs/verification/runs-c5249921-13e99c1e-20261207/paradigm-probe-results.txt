@@ -1,0 +1,48 @@
+receipt conflict [{"schema":"agentloop.skillInstructionReceipt/v1","sourceToolCallId":"call_9f2d6fc2101d430d83a40150","residency":"historical_result","instruction":"Historical load; reload to select this Skill again."},{"schema":"agentloop.skillInstructionReceipt/v1","sourceToolCallId":"call_0b6e3edbb4824f488e18431e","residency":"active_runtime_context","activation":{"activationId":"call_0b6e3edbb4824f488e18431e","skillId":"discovered:research","contentHash":"fb5d24417e9065874719e93f397447984dea9e9cec131476cfc6ed6d6958ff8f","packageHash":"fb5d24417e9065874719e93f397447984dea9e9cec131476cfc6ed6d6958ff8f","actorUserId":"user_2984418f-3144-46c8-a8d2-a4a3d311e2df","runId":"c5249921-6ebf-4b30-b13a-7fa0552e4d34","planId":"f89f62d9-6a01-4826-a453-bf218302b16c","stepId":"outcome.1"},"bodySha256":"acc909efe3d610d4df9199d23b1f0e599d9ce156cf76b5cbb6dba08092223d06","instruction":"Exact instructions are in active_skill_instructions."}]
+✔ same-version second load marks first receipt historical and tells model to reload despite identical Skill remaining active (11.125792ms)
+completion conflict {"stage":"candidate_preparation","catalog":"full","preferred":["load_skill","read_source"]}
+✖ original DeepSeek draft is accepted by ModelPlanner with pptx available while actual request simultaneously tells omit optional fields, bind actual Skills, and follow fact_then_produce default (18.86025ms)
+✔ ready source step says candidate preparation while preferring load_skill as first setup option (1.169833ms)
+✖ all 29 actual research calls remain native while latest successful setup has no priorMatchingSuccess (1.5265ms)
+✖ local correction request retains static submit_outcome_plan command while offering only correction tool (0.14975ms)
+authority-label conflict {"requiredCapabilityReferences":[],"selectedRoleReason":"The user explicitly selected this Skill; metadata roles are workflow hints, not an availability gate."}
+scope conflict {"phase":"fact-only execution","currentStepOnly":true,"presentationWorkflowStillInjected":true}
+✔ format recall says user explicitly selected Skill although original resolver records no required capability (233.716292ms)
+✔ all presentation practice workflow guidance is also injected into fact-only step system (0.338833ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 4
+ℹ fail 3
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 411.294917
+
+✖ failing tests:
+
+test at docs/verification/runs-c5249921-13e99c1e-20261207/paradigm-probe.mjs:31:1
+✖ original DeepSeek draft is accepted by ModelPlanner with pptx available while actual request simultaneously tells omit optional fields, bind actual Skills, and follow fact_then_produce default (18.86025ms)
+  TypeError: Cannot read properties of undefined (reading 'data')
+      at at (file:///Users/zhujun/coding/agentloop/docs/verification/runs-c5249921-13e99c1e-20261207/paradigm-probe.mjs:17:39)
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/docs/verification/runs-c5249921-13e99c1e-20261207/paradigm-probe.mjs:34:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7)
+
+test at docs/verification/runs-c5249921-13e99c1e-20261207/paradigm-probe.mjs:47:1
+✖ all 29 actual research calls remain native while latest successful setup has no priorMatchingSuccess (1.5265ms)
+  TypeError: Cannot read properties of undefined (reading 'source')
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/docs/verification/runs-c5249921-13e99c1e-20261207/paradigm-probe.mjs:54:44)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7)
+
+test at docs/verification/runs-c5249921-13e99c1e-20261207/paradigm-probe.mjs:61:1
+✖ local correction request retains static submit_outcome_plan command while offering only correction tool (0.14975ms)
+  TypeError: Cannot read properties of undefined (reading 'data')
+      at at (file:///Users/zhujun/coding/agentloop/docs/verification/runs-c5249921-13e99c1e-20261207/paradigm-probe.mjs:17:39)
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/docs/verification/runs-c5249921-13e99c1e-20261207/paradigm-probe.mjs:62:16)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7)

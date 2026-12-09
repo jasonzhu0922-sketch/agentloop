@@ -487,8 +487,9 @@ function activeToolNamesForEvidenceState(
     case "produce_required_evidence":
       return uniqueStrings([...setupToolNames, ...state.evidenceProducingToolNames]);
     case "submit_completion_candidate":
-      if (!hasSuccessfulNonSetupEvidence(priorToolEvidence)) return availableToolNames;
-      return uniqueStrings([...setupToolNames, ...state.exploratoryToolNames]);
+      // Completion is an outlet of the same model turn. Setup is available
+      // for real capability changes, but must not be preferred as its carrier.
+      return [];
   }
 }
 

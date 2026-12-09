@@ -1,0 +1,18 @@
+✔ all eight HR skills are discoverable and every package passes actual kernel validation (58.505625ms)
+✔ source identity input rejects forged shapes and duplicates (0.244875ms)
+HR Agent HTTP failure: 请上传 PDF、DOCX、TXT、XLSX 或 JSON，文件名不能包含路径
+HR Agent HTTP failure: 请上传 PDF、DOCX、TXT、XLSX 或 JSON，文件名不能包含路径
+HR Agent HTTP failure: 不能上传空文件
+HR Agent HTTP failure: 尚未分配可用人事能力
+✔ real HTTP upload uses authenticated source intake and rejects cross-owner Run binding before model invocation (1123.824791ms)
+✔ turn budgets are optional when the environment is unset (0.570459ms)
+✔ turn budgets accept configured values within the Runtime ceiling (0.095334ms)
+✔ turn budgets reject malformed and out-of-range values (0.176625ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1697.80075

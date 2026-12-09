@@ -50,6 +50,12 @@ export function failedResultEffectState(value: unknown): RuntimeActionEffectStat
   return "unknown";
 }
 
+/** A completed invocation does not establish a successful external operation
+ * when the operation itself is unknown. Shared by Action commit and receipt. */
+export function completedToolEffectState(value: unknown, status: 'succeeded' | 'failed' | 'unknown'): RuntimeActionEffectState {
+  return status === 'unknown' ? 'unknown' : status === 'failed' ? failedResultEffectState(value) : 'applied';
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }

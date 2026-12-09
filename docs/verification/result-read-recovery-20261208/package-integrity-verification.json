@@ -1,0 +1,19 @@
+{
+  "sha256": "7448c656fda74be9a8b941f66fb0d0e34eda7655c64bc3744e3ef1359bdf23d7",
+  "archiveFiles": 502,
+  "archiveMatchesTestedPackage": true,
+  "differencesFromBaseline": [
+    "dist/runtime/agent-loop.js",
+    "dist/runtime/decision-working-set.d.ts",
+    "dist/runtime/decision-working-set.js",
+    "dist/runtime/execution-failure-guard.d.ts",
+    "dist/runtime/execution-failure-guard.js",
+    "dist/runtime/recovery-transcript.js",
+    "dist/tools/result-read-diagnostic.d.ts",
+    "dist/tools/result-read-diagnostic.js",
+    "dist/tools/result-tool.js"
+  ],
+  "consumerInstalledPackageStillMatchesBaseline": true,
+  "publicPackageJsonUnchanged": true,
+  "removedFiles": []
+}

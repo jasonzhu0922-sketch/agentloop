@@ -16,6 +16,7 @@ export class RouterModelCatalog {
   };
   constructor(options: RouterModelCatalog["options"]) { this.options = options; }
   configurationForValidation() { return this.current?.configuration; }
+  retainedModelKeys() { return [...new Set([...this.configurations.values()].flatMap(value => Object.keys(value.configuration.models)))]; }
   defaultModelKey() { return this.current?.configuration.defaultModelKey; }
   async refresh() {
     this.current = await this.fetch(this.options.revision);

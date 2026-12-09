@@ -1,0 +1,40 @@
+[
+  {
+    "mode": "selective",
+    "runId": "fedffd53-cf53-4078-8e9d-0ae8877f0b1b",
+    "status": "completed",
+    "output": "/records/1/reading 的值是 **271828**。",
+    "elapsedMs": 4979,
+    "modelRequests": 3,
+    "inputTokens": 55947,
+    "outputTokens": 550,
+    "readCalls": 1,
+    "failures": [],
+    "correct": true
+  },
+  {
+    "mode": "oversized",
+    "runId": "137ab8ab-ed38-41f0-bfb6-52e709cf4535",
+    "status": "completed",
+    "output": "我按你的要求，先对 `/records` 做 itemCount=2 的选择读取；返回的分页只覆盖第 1 条记录，于是我用返回的 continuation 指针补齐了缺失值。\n\n由于 `/records` 仅返回 1 of 2 项，我通过 `/records/0` 与 `/records/1` 的精确指针读取：\n\n- **instrument-A**：`/records/0/details/channel~134~/reading` = **314159**\n- **instrument-B**：`/records/1/reading` = **271828**\n\n注：`channel/34~` 里的 `~` 在 JSON Pointer 中需转义为 `~0`，实际正确指针是 `/records/0/details/channel~134~/reading`（此前误写的 `/records/0/details/channel~134~1` 返回 not found）。`/records/1/details` 下没有 `reading` 字段，instrument-B 的读数直接位于记录顶层的 `reading`。",
+    "elapsedMs": 12512,
+    "modelRequests": 6,
+    "inputTokens": 154272,
+    "outputTokens": 1592,
+    "readCalls": 4,
+    "failures": [],
+    "correct": true
+  },
+  {
+    "mode": "temporal-correction",
+    "fixtureBoundary": "One invalid initial resolver submission is synthetic; all correction and execution requests use the real model.",
+    "runId": "13440d75-e6eb-416d-b103-16b6b93b37c0",
+    "status": "completed",
+    "output": "没有可解释的数据：工作区为空，既没有 instrument-A 的观测文件，也没有“观测 42”或来源 S 的任何内容。\n\n我按你的要求没有获取任何外部数据，因此无法对“上个月”（按当前时间推定为 2026 年 11 月）给出任何结论。请把 instrument-A 的观测 42 所在文件上传或提供其内容，我即可在不引入外部数据的前提下完成解释，并保留来源 S 的标注。",
+    "elapsedMs": 5877,
+    "corrections": 1,
+    "hil": 0,
+    "correct": false,
+    "verificationNote": "Manual review overrules initial substring-only check: supplied observation was treated as missing. Explicit fixture was rerun separately."
+  }
+]

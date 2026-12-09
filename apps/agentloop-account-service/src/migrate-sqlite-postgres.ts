@@ -14,8 +14,9 @@ const tables = [
   ["mr_identity_sessions", ["id", "user_id", "token_hash", "expires_at", "created_at"]],
   ["ac_user_states", ["user_id", "enabled", "updated_at"]],
   ["ac_user_audit", ["id", "actor_user_id", "actor_tenant_id", "target_user_id", "action", "created_at"]],
+  ["ac_client_presence", ["session_hash", "client_id", "client_type", "last_seen_at"]],
 ] as const;
-const optionalTables = new Set(["mr_identity_profiles", "ac_user_states", "ac_user_audit"]);
+const optionalTables = new Set(["mr_identity_profiles", "ac_user_states", "ac_user_audit", "ac_client_presence"]);
 type Row = Record<string, SqlValue>;
 type Snapshot = { table: string; columns: readonly string[]; rows: Row[] }[];
 

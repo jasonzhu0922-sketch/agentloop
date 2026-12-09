@@ -1,0 +1,42 @@
+--- /Users/zhujun/coding/data-agent/node_modules/@zhujun/agentloop/dist/runtime/context-assembler.js	2026-12-07 06:37:41
++++ /private/tmp/agentloop-context-budget-before/dist/runtime/context-assembler.js	2026-12-07 09:25:45
+@@ -184,7 +184,28 @@
+         const released = derived.view.semanticSource === "committed_events"
+             && this.model.completedExchangePolicy === "releasable" && readable && derived.history !== undefined;
+         const gaps = [...derived.view.gaps];
+-        this.absorbedToolCallIds = released ? derived.archived : new Set();
++        this.absorbedToolCallIds = released ? new Set(derived.archived) : new Set();
++        if (released && this.currentSkillInstructions !== undefined) {
++            const instructions = this.currentSkillInstructions();
++            const superseded = new Set((this.decisionEvents?.() ?? []).filter(event => {
++                const activation = event.data.skillActivation;
++                return event.type === "tool.completed" && event.data.toolName === "load_skill" && !event.data.isError
++                    && instructions.some(current => current.sourceToolCallId !== event.data.toolCallId
++                        && activation?.skillId === current.activation.skillId && activation.contentHash === current.activation.contentHash
++                        && activation.actorUserId === current.activation.actorUserId
++                        && activation.packageHash === current.activation.packageHash && activation.runId === current.activation.runId
++                        && activation.planId === current.activation.planId && activation.stepId === current.activation.stepId);
++            }).map(event => String(event.data.toolCallId)));
++            for (const message of messages) {
++                if (message.role !== "assistant" || !message.toolCalls?.length
++                    || message.reasoningContent !== undefined && this.model.reasoningHistoryPolicy !== "releasable")
++                    continue;
++                if (message.toolCalls.every(call => call.name === "load_skill" && superseded.has(call.id)
++                    && messages.some(result => result.role === "tool" && result.toolCallId === call.id && !result.isError))) {
++                    message.toolCalls.forEach(call => this.absorbedToolCallIds.add(call.id));
++                }
++            }
++        }
+         if (derived.archived.size && !released)
+             gaps.push("History remains native: an authorized Result history reader and explicit provider release support are required.");
+         const next = { ...derived.view, gaps,
+@@ -583,7 +604,8 @@
+                         sourceToolCallId: message.toolCallId,
+                         residency: current ? "active_runtime_context" : "historical_result",
+                         ...(current ? { activation: current.activation, bodySha256: current.bodySha256 } : {}),
+-                        instruction: current ? "Exact instructions are in active_skill_instructions." : "Historical load; reload to select this Skill again.",
++                        instruction: current ? "Exact instructions are in active_skill_instructions."
++                            : "Historical acknowledged load. Current selection and any required reload are described only by active_skill_instructions and skillReloadRequired.",
+                     }) });
+                 continue;
+             }

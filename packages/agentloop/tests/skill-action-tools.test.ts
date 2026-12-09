@@ -23,10 +23,10 @@ import type { PrivateSkill } from "../src/skills/skill-service.ts";
 import type { ToolExecutionPlugin } from "../src/tools/tool-execution-plugin.ts";
 
 const scope = { actorUserId: "owner", runId: "run", planId: "plan", stepId: "step" };
-function manifest(producesEvidenceKinds = ["source_summary"]) {
+function manifest(producesEvidenceKinds = ["source_summary"], readSafe = false) {
   return { schema: "agentloop.skillExecutors/v2", executors: [{
     id: "package-task", description: "A bounded package operation", command: "fixture-node", script: "scripts/task.mjs",
-    actions: [{ id: "execute", description: "Preserve declared inputs and publish package facts", effect: "write", replayPolicy: "never",
+    actions: [{ id: "execute", description: "Preserve declared inputs and publish package facts", effect: readSafe ? "read" : "write", replayPolicy: readSafe ? "safe" : "never",
       inputs: [
         { name: "request", description: "A nested request", required: true, serialization: "json", schema: {
           type: "object", additionalProperties: false, required: ["tags", "limit", "enabled"], properties: {
@@ -40,7 +40,7 @@ function manifest(producesEvidenceKinds = ["source_summary"]) {
       ], args: ["execute", "{{request}}", "{{text}}", "{{source}}", "{{optional}}"], result: "Exact producer arguments with source evidence", producesEvidenceKinds }],
   }] };
 }
-async function setup(t: test.TestContext, options: ComputerExecutorOptions = {}, plugins: ToolExecutionPlugin[] = [], fixture: { script?: string; timeoutMs?: number; delivery?: boolean; bundle?: boolean; partialEvidence?: boolean; computation?: boolean } = {}) {
+async function setup(t: test.TestContext, options: ComputerExecutorOptions = {}, plugins: ToolExecutionPlugin[] = [], fixture: { script?: string; timeoutMs?: number; delivery?: boolean; bundle?: boolean; partialEvidence?: boolean; computation?: boolean; readSafe?: boolean } = {}) {
   const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "skill-actions-")));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const workspace = join(root, "workspace"); await fs.mkdir(workspace);
@@ -50,7 +50,7 @@ async function setup(t: test.TestContext, options: ComputerExecutorOptions = {},
     const packageRoot = join(root, name); await fs.mkdir(join(packageRoot, "scripts"), { recursive: true });
     await fs.writeFile(join(packageRoot, "SKILL.md"), `---\nname: ${name}\ndescription: A package for ${name}\n---\nUse the declared execute action.\n`);
     const declared = manifest(fixture.partialEvidence
-      ? ["source_summary", "record_counts", "explicit_caveats"] : ["source_summary"]);
+      ? ["source_summary", "record_counts", "explicit_caveats"] : ["source_summary"], fixture.readSafe);
     if (fixture.delivery) (declared.executors[0]!.actions[0] as any).deliveryOutputs = [{ id: "report", pathInputs: ["text"] }];
     if (fixture.bundle) {
       declared.executors[0]!.actions[0]!.inputs[3]!.required = true;
@@ -84,6 +84,8 @@ const parameters = () => ({ request: { tags: ["中文", "", 'quote" and \\ slash
 
 test("ordinary evidence-input actions preserve byte lineage without opting into computation", async t => {
   const f = await setup(t);
+  const published = f.tools.definitions.find(tool => tool.name === f.actions[0]!.name)!;
+  assert.deepEqual(published.inputSchema, f.actions[0]!.inputSchema, "the provider receives the exact schema that ToolRegistry prepares");
   assert.notEqual(f.actions[0]!.name, f.actions[1]!.name);
   assert.equal(f.actions[0]!.name.length, 46);
   assert.equal(f.actions[0]!.replaySafe, false);
@@ -188,10 +190,43 @@ test("invalid parameters report precise pointers and not_started before any comm
   ];
   for (const [arguments_, path, keyword] of invalid) assert.throws(() => f.tools.prepare({ id: "bad", name: f.actions[0]!.name, arguments: arguments_ }), (error: unknown) => {
     assert.ok(error instanceof AppError); assert.equal(error.details?.path, path); assert.equal(error.details?.keyword, keyword);
-    assert.equal(error.details?.packageHash, f.skills[0]!.package!.packageHash); assert.equal(failureEffectState(error), "not_started"); return true;
+    assert.equal(error.details?.packageHash, f.skills[0]!.package!.packageHash); assert.equal(failureEffectState(error), "not_started");
+    const diagnostic = error.details?.actionInputDiagnostic as any;
+    assert.equal(diagnostic.schemaVersion, "agentloop.skillExecutors/v2");
+    assert.match(diagnostic.inputDigest, /^[a-f0-9]{64}$/u);
+    assert.equal(diagnostic.jsonPointer, path);
+    assert.equal(diagnostic.executed, false);
+    assert.equal(diagnostic.sideEffect, "none");
+    assert.equal(diagnostic.safeToRetry, true);
+    return true;
   });
   assert.throws(() => f.tools.prepare({ id: "old-missing-command", name: "computer_run_command", arguments: { args: [] } }), (error: any) => error.details.path === "/command" && failureEffectState(error) === "not_started");
   assert.equal(calls, 0);
+});
+
+test("an owning handler can report schema drift without the kernel inferring domain fields or retrying an effectful action", async t => {
+  const rejection = `
+process.stdout.write(JSON.stringify({schema:'agentloop.skillActionInputRejection/v1',code:'handler_contract_mismatch',
+  jsonPointer:'/request/ready_query_keys',category:'unknown_field',allowedStructure:{allowedFields:['question','queries']},
+  executed:false,sideEffect:'none',safeToRetry:true,repairScope:'/request/ready_query_keys'}));
+process.exitCode=2;`;
+  const f = await setup(t, {}, [], { script: rejection });
+  const result = await f.tools.prepare({ id: "drift", name: f.actions[0]!.name, arguments: parameters() }).execute({ grant: f.grant }) as any;
+  assert.equal(result.exitCode, 2);
+  assert.equal(result.executionReceipt.startState, "started", "the executor ran and its receipt stays intact");
+  const { inputDigest, ...diagnostic } = result.actionInputDiagnostic;
+  assert.match(inputDigest, /^[a-f0-9]{64}$/u);
+  assert.deepEqual(diagnostic, {
+    schema: "agentloop.actionInputDiagnostic/v1", stage: "handler",
+    action: { skillId: f.skills[0]!.id, packageHash: f.skills[0]!.package!.packageHash, executorId: "package-task", actionId: "execute" },
+    schemaVersion: "agentloop.skillExecutors/v2", code: "handler_contract_mismatch",
+    jsonPointer: "/request/ready_query_keys", category: "unknown_field",
+    allowedStructure: { allowedFields: ["question", "queries"] }, executed: false, sideEffect: "none",
+    safeToRetry: false, repairScope: "/request/ready_query_keys",
+  });
+  const readAction = await setup(t, {}, [], { script: rejection, readSafe: true });
+  const safe = await readAction.tools.prepare({ id: "drift-read", name: readAction.actions[0]!.name, arguments: parameters() }).execute({ grant: readAction.grant }) as any;
+  assert.equal(safe.actionInputDiagnostic.safeToRetry, true, "retry requires both the handler's no-effect receipt and a read-safe action contract");
 });
 
 test("Skill tools cannot bypass canonical command policy or Run, step, Skill and command grants", async t => {
@@ -456,6 +491,22 @@ const a=path.join(w,'attachment.md');if(!fs.existsSync(a))fs.writeFileSync(a,'fi
   const tool = createDeliveryBindingTool(products, f.grant);
   const report = second.find(member => member.path === "report.md")!;
   await assert.rejects(() => tool.execute({ grant: f.grant }, { targetId: "report", artifacts: [{ path: report.path, versionId: report.versionId }] }), /every member/);
+});
+
+test("a named Skill's complete formal output slot resolves one logical target to all its admitted instances", async t => {
+  const { WorkProductContext } = await import("../src/runtime/work-product-context.ts");
+  const f = await setup(t, {}, [], { bundle: true, script: `import fs from 'node:fs';import path from 'node:path';
+for (const p of ['first.md','second.md']) fs.writeFileSync(path.join(process.env.AGENTLOOP_WORKSPACE_ROOT,p),p);` });
+  const products = new WorkProductContext("run", { workspaceId: f.workspace, goalId: "goal", goal: "Two parts",
+    deliveryTargets: [1, 2].map(i => ({ targetId: `report.${i}`, deliveryTargetId: "report", purpose: "Two parts", kind: "document", format: "markdown" })),
+    storeSnapshot: content => new ComputerExecutor(f.workspace).storeContentReference(content) });
+  const result = await f.tools.prepare({ id: "publish", name: f.actions[0]!.name, arguments: { ...parameters(), text: "first.md", optional: "second.md",
+    deliveryBindings: [{ targetId: "report", outputId: "report" }] } }).execute({ grant: f.grant }) as any;
+  assert.equal(result.exitCode, 0, result.stderr);
+  products.capture({ type: "tool.completed", data: { toolCallId: "publish", toolName: "computer_run_command", invokedToolName: f.actions[0]!.name,
+    result: JSON.stringify(result), isError: false } });
+  assert.deepEqual(products.derive().semantics.deliveryTargets!.map(b => [b.targetId, b.deliveryTargetId, b.path]),
+    [["report.1", "report", "first.md"], ["report.2", "report", "second.md"]]);
 });
 
 test("one formal Skill execution is bound and independently verified before the next model decision", async t => {

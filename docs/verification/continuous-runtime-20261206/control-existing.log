@@ -1,0 +1,379 @@
+✔ broad document targets admit the same physical formats and explicit receipt kinds (1.436875ms)
+✔ code artifacts are classified by source extension while generic files stay distinct (0.187333ms)
+✔ computer paths cannot escape the workspace lexically or through a symbolic link (6.056375ms)
+✔ computer_read_file reports a missing path as actionable NOT_FOUND (0.878416ms)
+✔ computer_read_file resolves a missing bare filename from a nested evidence file (3.164125ms)
+✔ computer_read_file returns structured pointer windows for durable artifacts (19.310875ms)
+✔ computer_read_file reports continuation in the source array and stops at its last page (9.17125ms)
+✔ computer_read_file distinguishes root values from profiles and preserves bounded root windows (27.794167ms)
+✔ computer_read_file prefers ranked evidence paths over lower-priority duplicate basenames (1.594833ms)
+✔ computer_read_file reports same-priority duplicate basenames as an explicit conflict (1.492791ms)
+✔ computer discovery tools normalize empty root paths to workspace root (1.388834ms)
+✖ dangerous computer tools remain unavailable until the Run grant explicitly includes them (1.303375ms)
+✔ computer_write_file rejects read-only artifact evidence projections as executable arguments (1.668333ms)
+✖ convert_artifact converts an existing workspace artifact and returns a standard artifact receipt (1.796375ms)
+✔ convert_artifact converts a Markdown artifact to every supported non-PDF target (3322.846709ms)
+✔ convert_artifact converts PPTX to PDF without routing through LibreOffice (183.888417ms)
+✔ convert_artifact rejects unsupported PPTX target formats before spawning a converter (2.519625ms)
+✔ convert_artifact falls back to lightweight ReportLab PDF generation when WeasyPrint fails (409.413875ms)
+✔ convert_artifact validates source and target paths before spawning converters (1.434792ms)
+✔ computer_write_file remains the general HTML delivery path (2.080625ms)
+✔ verify_artifact_acceptance preserves workspace escape rejection (1.384667ms)
+✔ computer command execution uses an enforced timeout instead of an unbounded child process (104.619791ms)
+✔ computer_write_file reports an existing target as an actionable conflict (1.215125ms)
+✔ computer_write_file appends chunks and receipts the final file state (3.384625ms)
+✖ computer_patch_file transactionally applies exact revision-bound hunks and receipts the patched artifact (0.889791ms)
+✔ computer_patch_file resolves a unique expected-lines anchor without model-computed line numbers (3.669167ms)
+✔ computer_patch_file rejects a non-unique anchor without changing the file (2.970542ms)
+✔ computer_patch_file preserves indentation, trailing spaces, and blank lines across multiple hunks (2.493541ms)
+✔ computer_patch_file fails closed for stale revisions, cross-file handles, mismatched lines, and invalid hunks (5.604167ms)
+✖ computer_write_file append fails closed when the target is missing (0.663334ms)
+✔ computer_write_file rejects ambiguous mode and legacy overwrite arguments (0.442583ms)
+✔ server-owned executable aliases expose a safe name instead of an arbitrary binary path (50.45275ms)
+✔ computer_run_command binds a standard computation artifact to immutable inputs (233.891375ms)
+✔ computer command arguments preserve long workspace paths while rejecting outside absolute paths (106.896875ms)
+✔ file-producing command records omitted and unknown output bindings without blocking writes (186.292375ms)
+✔ computer_write_file returns bounded write-after-inspection evidence (3.404958ms)
+✔ computer_run_command treats empty cwd as the workspace root (53.591416ms)
+✔ computer_run_command stores large stdout as reusable content-addressed evidence (50.985917ms)
+✔ computer_run_command binds a zero-input external-source Skill action without treating its script as source data (54.971625ms)
+✔ computer_run_command preserves validated HIL signals from a registered Skill command root (51.350958ms)
+✔ computer_run_command does not promote workspace stdout to a control signal (48.665041ms)
+✔ computer_run_command preserves complete structured stdout before Runtime Result commit (49.968792ms)
+✔ computer_run_command preserves oversized delivery candidates and their original rows (50.752041ms)
+✔ computer_run_command promotes structured stdout evidence receipts to the tool result (48.904709ms)
+✔ computer_run_command reports bounded workspace file changes as structured evidence (46.211709ms)
+✔ computer_run_command accepts the provider-sized timeout and exposes its bounds (0.4325ms)
+✔ computer command names remain bare executable names (0.270083ms)
+✔ computer_run_command rejects structured data files as interpreter entry points (50.250666ms)
+✔ computer_run_command can use only Runtime-authorized Skill execution roots as cwd (156.964833ms)
+✔ computer read tools share authorized Skill root path semantics with command cwd (3.990083ms)
+✔ computer_run_command can use an authorized visible directory as read-only cwd (51.853958ms)
+✔ computer_search_text walks recursively and skips .git/node_modules (1.706875ms)
+✔ computer_read_file supports small line windows (3.572542ms)
+✔ read_file schemas reject mixed single-window and range-window arguments (0.695708ms)
+✔ computer_read_file reads line windows beyond the default byte prefix (33.712625ms)
+✔ computer_read_file preserves trailing spaces and blank lines in patchable line windows (1.183541ms)
+✔ computer_read_file supports multiple evidence ranges in one call (2.373458ms)
+✔ computer_find_files finds files by glob without dumping directory trees (5.9375ms)
+✔ computer_find_files treats an empty path as the workspace root (0.93675ms)
+✖ visible directory tools read only from explicitly granted local directories (3.270084ms)
+✔ visible directory indexing creates source summary evidence for large directory analysis (3.24125ms)
+✔ visible directory indexing does not claim complete record counts after a bounded scan (1.171916ms)
+✔ visible directory indexing profiles spreadsheet structure generically (6.043458ms)
+✔ profileSpreadsheets reads multiple workbooks with bounded concurrency (4.620916ms)
+✔ visible_extract_tables writes durable generic spreadsheet extraction evidence (3.415833ms)
+✔ computer_inspect_table inspects extracted table structure and bounded samples without statistics (2.588208ms)
+✔ computer_compute_table derives complete group counts from structured records (6.332542ms)
+✔ visible_find_files reports total matches when returned paths are truncated (1.171875ms)
+✔ visible_search_text normalizes empty path and caps broad maxMatches (1.401542ms)
+✔ visible_search_text auto-compacts broad results unless full matches are requested (16.251209ms)
+✔ visible_read_files reads bounded windows from multiple discovered files (2.108167ms)
+✔ ComputerExecutor.readFiles uses bounded file-level concurrency while preserving result order (30.640875ms)
+✔ computer_search_text searches a single file path (0.9135ms)
+✔ computer_search_text returns bounded context windows and read ranges (1.138458ms)
+✔ computer_search_text rejects invalid line and match bounds with structured diagnostics (0.786458ms)
+✔ computer_search_text description routes structured results and distinguishes line windows from character windows (0.223ms)
+✔ computer search executor rejects out-of-range windows instead of truncating them (0.550834ms)
+✔ computer_search_text delegates to a trusted grep and matches the JS walk (4.664ms)
+✔ parseRgJsonLine extracts fields without colon ambiguity (0.135458ms)
+✔ parseGrepLine strips a search root containing ':' before splitting fields (0.033083ms)
+✔ buildCommandEnvironment is platform-aware and lets server env override (0.046334ms)
+✔ planning failure waits and resumes the same Run after reopening the database (92.728625ms)
+✔ a safe model stream interrupted after emission enters recovery_required (15.047042ms)
+✔ safe model stream recovery resumes the interrupted Step from committed evidence (34.467875ms)
+✔ two delivery targets execute in separate Rounds and final Result aggregates both Round Results (54.9235ms)
+✔ next-Round planning failure waits and resumes the same Run (48.398958ms)
+✔ intent failure resumes the original Run without changing its frozen clock (21.996334ms)
+✔ an interrupted claimed planning recovery resumes after reconciliation (41.67525ms)
+✔ rejecting a planning retry cancels the original Run without granting more budget (10.467083ms)
+✔ a second planning failure terminates rather than asking or retrying indefinitely (13.386333ms)
+✔ cancellation during planning recovery cannot admit a late Plan (30.360875ms)
+✔ planning recovery rebases its current authorized Skill catalog after reopen: unrelated-update (60.426458ms)
+✔ planning recovery rebases its current authorized Skill catalog after reopen: selected-update (57.600833ms)
+✔ planning recovery rebases its current authorized Skill catalog after reopen: revoked (27.06375ms)
+✔ planning recovery rebases its current authorized Skill catalog after reopen: added (71.923666ms)
+✔ planning recovery rebases its current authorized Skill catalog after reopen: legacy-versions (64.529667ms)
+✔ failed conversation intent resolution preserves its own bounded model-call budget (9.452416ms)
+✔ initial planning failure retains its structured boundary in the durable Run events (7.558125ms)
+✖ canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=false) (32.303584ms)
+✖ canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=true) (38.351667ms)
+✖ a canonical synthesis gap allows a corrected answer from unchanged observations (15.7825ms)
+✔ criterion provenance rejects foreign intents, invented quotes and unowned targets without weakening the criterion (0.974959ms)
+✔ an unjustified extra proof obligation cannot reopen a canonical Gap for a matching reply (3.197042ms)
+✔ unchanged observations allow a corrected candidate while exact duplicates reuse rejection (duplicate=false) (1.777875ms)
+✔ unchanged observations allow a corrected candidate while exact duplicates reuse rejection (duplicate=true) (1.006959ms)
+✔ Recovery parsing preserves result criteria, original source identities and user provenance (2.853125ms)
+✔ Recovery parsing treats a null sourceConstraint as absent while rejecting malformed constraints (0.549291ms)
+✔ Recovery parsing rejects delivery criteria that Admission derives from target ownership (0.125958ms)
+✖ an invalid Recovery response commits a stopped Outcome and retains the open Gap (16.586042ms)
+✔ assessment profile schema upgrade preserves complete historical observations and indexes (17.058ms)
+✔ postgres profile migration replaces only the profile constraint and is idempotent (0.236875ms)
+✖ tidb profile migration replaces only the profile constraint and is idempotent (0.604041ms)
+✖ an accepted file receipt cannot route a requested content property through rule-only assessment (53.634125ms)
+✔ Recovery projects editable criteria separately and Admission alone restores delivery obligations (3.2685ms)
+✔ planning retry refreshes a real directory package without invalidating unrelated work: unrelated (63.765209ms)
+✔ planning retry refreshes a real directory package without invalidating unrelated work: selected (55.89075ms)
+✔ prior time provenance repairs binding (continue_prior, prior=completed, invalidQuote=false) (38.871625ms)
+✔ prior time provenance repairs binding (correct_prior, prior=completed, invalidQuote=false) (15.504583ms)
+✔ prior time provenance repairs binding (refine_prior, prior=completed, invalidQuote=false) (12.01275ms)
+✔ prior time provenance repairs binding (challenge_prior, prior=completed, invalidQuote=false) (21.415042ms)
+✔ prior time provenance repairs binding (continue_prior, prior=failed, invalidQuote=false) (10.665417ms)
+✔ prior time provenance repairs binding (refine_prior, prior=completed, invalidQuote=true) (13.02175ms)
+✔ relative calendar bounds use the Run's local date, not UTC or the model's guessed year (4.922416ms)
+✔ calendar-month scopes preserve exact month buckets across year, leap day and DST boundaries (4.318667ms)
+✔ calendar days preserve DST boundaries and historical references do not mutate the clock (1.999416ms)
+✔ calendar windows through now include the current partial day without guessed exclusive-midnight offsets (1.252708ms)
+✔ coverage is interval-based for arbitrary ranges and unions; text-only and truncated receipts cannot prove zero (2.590167ms)
+✖ all model phases use one persisted clock across midnight; derived bounds remain separate from user constraints (59.376333ms)
+✔ the frozen clock is also projected into compaction invocations (0.421625ms)
+✔ recurring time condition must be grounded in the user's exact words (0.078917ms)
+✔ recurring condition survives resolver repair, persistence and model phases (date range=false) (23.437792ms)
+✔ recurring condition survives resolver repair, persistence and model phases (date range=true) (26.146042ms)
+✔ bounded resolver repair preserves validation context (simultaneous=false) (27.600208ms)
+✔ bounded resolver repair preserves validation context (simultaneous=true) (22.124291ms)
+ℹ tests 134
+ℹ suites 0
+ℹ pass 122
+ℹ fail 12
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 5874.733042
+
+✖ failing tests:
+
+test at packages/agentloop/tests/computer-tools.test.ts:354:1
+✖ dangerous computer tools remain unavailable until the Run grant explicitly includes them (1.303375ms)
+  AssertionError [ERR_ASSERTION]: The validation function is expected to return "true". Received false
+  
+  Caught error:
+  
+  AppError: Tool "computer_patch_file" is not available in this run
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/computer-tools.test.ts:361:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: AppError: Tool "computer_patch_file" is not available in this run
+        at invocationDenied (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/tools/tool-invocation-diagnostic.ts:68:10)
+        at Object.prepare (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/tools/tool-registry.ts:248:17)
+        at file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/computer-tools.test.ts:362:20
+        at getActual (node:assert:580:5)
+        at strict.throws (node:assert:728:24)
+        at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/computer-tools.test.ts:361:12)
+        at async Test.run (node:internal/test_runner/test:1208:7)
+        at async Test.processPendingSubtests (node:internal/test_runner/test:831:7),
+    operator: 'throws',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/computer-tools.test.ts:417:1
+✖ convert_artifact converts an existing workspace artifact and returns a standard artifact receipt (1.796375ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /verify_artifact_acceptance/. Input:
+  
+  'Convert an existing artifact under the workspace root to another document format; requires dangerous-tool consent. inputPath and outputPath must be relative to the workspace root; absolute paths and @skills/@visible aliases are rejected. Supported source formats are auto, markdown, html, docx, pptx, and txt. Supported target formats are docx, pdf, html, markdown, and txt. A Markdown input artifact can be converted to DOCX, PDF, HTML, normalized Markdown, or plain text through this single conversion contract. If the source currently exists only as model-generated Markdown text, first create a .md artifact with computer_write_file, then pass that artifact through inputPath. PPTX sources currently support PDF output through the portable python-pptx/reportlab renderer; LibreOffice is not required. PDF output uses a portable baseline typography profile with an embedded tool-owned CJK font and deterministic page/table CSS; it does not depend on Host font discovery. PDF output is rendered through an HTML pipeline when possible, avoiding direct LaTeX-dependent Markdown-to-PDF conversion. The result includes schema agentloop.artifactConversion/v1 and an embedded artifactReceipt for the converted output. To deliver the converted file, call register_artifacts. Task- or Skill-required content/render checks remain independent of registration. When this conversion is the final instance of one Runtime-admitted delivery target, pass its deliveryTargetId. Omit it for intermediate conversions.'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/computer-tools.test.ts:455:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Convert an existing artifact under the workspace root to another document format; requires dangerous-tool consent. inputPath and outputPath must be relative to the workspace root; absolute paths and @skills/@visible aliases are rejected. Supported source formats are auto, markdown, html, docx, pptx, and txt. Supported target formats are docx, pdf, html, markdown, and txt. A Markdown input artifact can be converted to DOCX, PDF, HTML, normalized Markdown, or plain text through this single conversion contract. If the source currently exists only as model-generated Markdown text, first create a .md artifact with computer_write_file, then pass that artifact through inputPath. PPTX sources currently support PDF output through the portable python-pptx/reportlab renderer; LibreOffice is not required. PDF output uses a portable baseline typography profile with an embedded tool-owned CJK font and deterministic page/table CSS; it does not depend on Host font discovery. PDF output is rendered through an HTML pipeline when possible, avoiding direct LaTeX-dependent Markdown-to-PDF conversion. The result includes schema agentloop.artifactConversion/v1 and an embedded artifactReceipt for the converted output. To deliver the converted file, call register_artifacts. Task- or Skill-required content/render checks remain independent of registration. When this conversion is the final instance of one Runtime-admitted delivery target, pass its deliveryTargetId. Omit it for intermediate conversions.',
+    expected: /verify_artifact_acceptance/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/computer-tools.test.ts:938:1
+✖ computer_patch_file transactionally applies exact revision-bound hunks and receipts the patched artifact (0.889791ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /verify_artifact_acceptance/. Input:
+  
+  'Patch an existing UTF-8 text file under the workspace root as one validated transaction of exact, revision-bound line hunks; requires dangerous-tool consent. Use this for local repairs to an existing artifact or generated source file instead of rewriting the whole file with computer_write_file. path must be relative to the workspace root; absolute paths and read-only virtual roots are rejected. baseRevisionId is required. Obtain it by reading or writing this exact workspace file in the current Run; it is an opaque server handle, never a content hash. Each hunk has exact expectedLines copied from that read and exact replacementLines. Normally provide a 1-indexed startLine; for a non-empty expectedLines block whose location may have shifted, use match="unique" and the Runtime will apply it only when that block occurs exactly once. Line strings are preserved byte-for-byte, including indentation, trailing spaces, and empty strings. Do not include newline characters inside a line string. All hunks are validated against the same revision before any write; they must be ordered by strictly increasing startLine and must not overlap. Any mismatch rejects the entire patch without changing the file. This is a surgical edit: at most 64 hunks and 50000 total expected/replacement characters are accepted. For a larger new file body, use computer_write_file with the complete intended replacement or a purpose-built materialization Tool. Do not pass a hash or derive a version from any tool-result hash. If the revision is stale, reread the file and use its new revisionId. A failed patch may return patchRecovery with bounded current content, exact anchor candidates, and current.revisionId. Review that content and form new hunks; do not replay old hunks by swapping their revision. Read only missing target ranges if recovery content is insufficient. Successful patches return the next revisionId. When this patch advances the final instance of one Runtime-admitted delivery target, pass its deliveryTargetId; omit it for process/support files. The result includes schema agentloop.filePatch/v2, before/after sha256 and byte counts, hunk line metadata, final inspection, and a standard artifactReceipt. To deliver the patched version, call register_artifacts. Run any content or render checks required by the task or Skill independently.'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/computer-tools.test.ts:959:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Patch an existing UTF-8 text file under the workspace root as one validated transaction of exact, revision-bound line hunks; requires dangerous-tool consent. Use this for local repairs to an existing artifact or generated source file instead of rewriting the whole file with computer_write_file. path must be relative to the workspace root; absolute paths and read-only virtual roots are rejected. baseRevisionId is required. Obtain it by reading or writing this exact workspace file in the current Run; it is an opaque server handle, never a content hash. Each hunk has exact expectedLines copied from that read and exact replacementLines. Normally provide a 1-indexed startLine; for a non-empty expectedLines block whose location may have shifted, use match="unique" and the Runtime will apply it only when that block occurs exactly once. Line strings are preserved byte-for-byte, including indentation, trailing spaces, and empty strings. Do not include newline characters inside a line string. All hunks are validated against the same revision before any write; they must be ordered by strictly increasing startLine and must not overlap. Any mismatch rejects the entire patch without changing the file. This is a surgical edit: at most 64 hunks and 50000 total expected/replacement characters are accepted. For a larger new file body, use computer_write_file with the complete intended replacement or a purpose-built materialization Tool. Do not pass a hash or derive a version from any tool-result hash. If the revision is stale, reread the file and use its new revisionId. A failed patch may return patchRecovery with bounded current content, exact anchor candidates, and current.revisionId. Review that content and form new hunks; do not replay old hunks by swapping their revision. Read only missing target ranges if recovery content is insufficient. Successful patches return the next revisionId. When this patch advances the final instance of one Runtime-admitted delivery target, pass its deliveryTargetId; omit it for process/support files. The result includes schema agentloop.filePatch/v2, before/after sha256 and byte counts, hunk line metadata, final inspection, and a standard artifactReceipt. To deliver the patched version, call register_artifacts. Run any content or render checks required by the task or Skill independently.',
+    expected: /verify_artifact_acceptance/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/computer-tools.test.ts:1321:1
+✖ computer_write_file append fails closed when the target is missing (0.663334ms)
+  AssertionError [ERR_ASSERTION]: The validation function is expected to return "true". Received false
+  
+  Caught error:
+  
+  AppError: Path not found: reports/missing.md
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/computer-tools.test.ts:1331:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: AppError: Path not found: reports/missing.md
+        at failBeforeEffect (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/tools/tool-registry.ts:363:51)
+        at Object.execute (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/tools/tool-registry.ts:431:19)
+        at async waitForActual (node:assert:615:5)
+        at async strict.rejects (node:assert:738:25)
+        at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/computer-tools.test.ts:1331:5)
+        at async Test.run (node:internal/test_runner/test:1208:7)
+        at async Test.processPendingSubtests (node:internal/test_runner/test:831:7),
+    operator: 'rejects',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/computer-tools.test.ts:2839:1
+✖ visible directory tools read only from explicitly granted local directories (3.270084ms)
+  AssertionError [ERR_ASSERTION]: Missing expected rejection.
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/computer-tools.test.ts:2925:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    operator: 'rejects',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/goal-loop-contract.test.ts:651:3
+✖ canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=false) (32.303584ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'Only the first total is known. Draft 1.'
+  - 'The difference is 20.'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:768:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Only the first total is known. Draft 1.',
+    expected: 'The difference is 20.',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/goal-loop-contract.test.ts:651:3
+✖ canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=true) (38.351667ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'Only the first total is known. Draft 1.'
+  - 'The difference is 20.'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:768:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Only the first total is known. Draft 1.',
+    expected: 'The difference is 20.',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/goal-loop-contract.test.ts:809:1
+✖ a canonical synthesis gap allows a corrected answer from unchanged observations (15.7825ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'The totals are 80 and 60.'
+  - 'The difference is 20.'
+         ^
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:836:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'The totals are 80 and 60.',
+    expected: 'The difference is 20.',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/goal-loop-contract.test.ts:957:1
+✖ an invalid Recovery response commits a stopped Outcome and retains the open Gap (16.586042ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:977:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/goal-loop-contract.test.ts:1019:3
+✖ tidb profile migration replaces only the profile constraint and is idempotent (0.604041ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /information_schema.CHECK_CONSTRAINTS/. Input:
+  
+  'SHOW CREATE TABLE skill_compliance_assessments'
+  
+      at Object.prepare (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:1031:16)
+      at tidbTableChecks (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/storage/assessment-profile-schema.ts:45:30)
+      at installAssessmentProfileSchema (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/storage/assessment-profile-schema.ts:30:13)
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:1038:11)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'SHOW CREATE TABLE skill_compliance_assessments',
+    expected: /information_schema.CHECK_CONSTRAINTS/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/goal-loop-contract.test.ts:1050:1
+✖ an accepted file receipt cannot route a requested content property through rule-only assessment (53.634125ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:1103:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/runtime-clock.test.ts:180:1
+✖ all model phases use one persisted clock across midnight; derived bounds remain separate from user constraints (59.376333ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  
+    assert.ok(calls.some((request) => request.phase === "assessment"))
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/runtime-clock.test.ts:221:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }

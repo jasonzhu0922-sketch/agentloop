@@ -1,0 +1,25 @@
+(node:23662) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("/private/tmp/agentloop-current-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ installed JSON reader preserves profile, root, escaped keys and raw scalar values (22.251334ms)
+✔ copy nextRead unchanged: source continuation is version pinned and Result offsets are local (8.625541ms)
+✔ JSON selectors reject old units and oversized batches; children retain exact large definitions (3.120375ms)
+✔ generated receipt calls execute without command path aliases and retain every batch (150.124708ms)
+✔ generated long-string route reads exact original file through pinned character continuation (96.435208ms)
+(node:23663) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("/private/tmp/agentloop-current-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ installed kernel: real Data Agent model assessment uses global history layout and SDK input admission (618.284959ms)
+✔ installed kernel: oversized exact assessment evidence is rejected before any model call (24.392ms)
+(node:23664) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("/private/tmp/agentloop-current-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ query producer next_read consumes immutable rows through the installed reader without acquiring data again (232.486959ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 8
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1240.090875

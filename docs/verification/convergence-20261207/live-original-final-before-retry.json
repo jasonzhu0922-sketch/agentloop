@@ -1,0 +1,37 @@
+{
+  "mode": "presentation",
+  "runId": "bfcf4ee5-2a3f-423d-a1db-cca88861cbeb",
+  "status": "running",
+  "elapsedMs": 312488,
+  "modelRequests": 21,
+  "inputTokens": 1182916,
+  "outputTokens": 30811,
+  "loads": 1,
+  "repairs": 0,
+  "checkpoints": [],
+  "candidateControls": 1,
+  "plan": [
+    {
+      "id": "outcome.1",
+      "role": "produce",
+      "skillIds": [
+        "discovered:pptx"
+      ],
+      "status": "running"
+    }
+  ],
+  "failures": [
+    {
+      "type": "tool.rejected"
+    },
+    {
+      "type": "tool.rejected"
+    },
+    {
+      "type": "tool.failed",
+      "code": "tool_preflight_denied",
+      "message": "{\"error\":\"FORBIDDEN: Virtual command-root aliases may only be used as computer_run_command.cwd, not as command arguments\",\"invocationDiagnostic\":{\"code\":\"tool_preflight_denied\",\"phase\":\"preflight\",\"toolName\":\"computer_run_command\",\"operationToolName\":\"computer_run_command\"},\"code\":\"tool_preflight_denied\",\"phase\":\"preflight\",\"executionReceipt\":{\"schema\":\"agentloop.commandExecutionReceipt/v1\",\"startState\":\"not_started\",\"completionState\":\"not_started\",\"effectScope\":\"none\"}}"
+    }
+  ],
+  "entrySha256": "3189f22681732a862628ce31b51402e94024a3007163c0548c51fd844268ff6f"
+}

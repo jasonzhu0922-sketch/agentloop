@@ -1,0 +1,166 @@
+✔ planning failure waits and resumes the same Run after reopening the database (76.840541ms)
+✔ a safe model stream interrupted after emission enters recovery_required (14.5075ms)
+✔ safe model stream recovery resumes the interrupted Step from committed evidence (25.381416ms)
+✔ two delivery targets execute in separate Rounds and final Result aggregates both Round Results (44.944292ms)
+✔ next-Round planning failure waits and resumes the same Run (35.058625ms)
+✔ intent failure resumes the original Run without changing its frozen clock (20.990625ms)
+✔ an interrupted claimed planning recovery resumes after reconciliation (35.123875ms)
+✔ rejecting a planning retry cancels the original Run without granting more budget (13.191458ms)
+✔ a second planning failure terminates rather than asking or retrying indefinitely (17.852541ms)
+✔ cancellation during planning recovery cannot admit a late Plan (28.725834ms)
+✔ planning recovery rebases its current authorized Skill catalog after reopen: unrelated-update (46.979542ms)
+✔ planning recovery rebases its current authorized Skill catalog after reopen: selected-update (43.379084ms)
+✔ planning recovery rebases its current authorized Skill catalog after reopen: revoked (21.495667ms)
+✔ planning recovery rebases its current authorized Skill catalog after reopen: added (43.953208ms)
+✔ planning recovery rebases its current authorized Skill catalog after reopen: legacy-versions (39.448417ms)
+✔ failed conversation intent resolution preserves its own bounded model-call budget (8.875917ms)
+✔ initial planning failure retains its structured boundary in the durable Run events (10.75775ms)
+✖ canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=false) (26.266708ms)
+✖ canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=true) (28.943792ms)
+✖ a canonical synthesis gap allows a corrected answer from unchanged observations (11.120458ms)
+✔ criterion provenance rejects foreign intents, invented quotes and unowned targets without weakening the criterion (0.520291ms)
+✔ an unjustified extra proof obligation cannot reopen a canonical Gap for a matching reply (2.572625ms)
+✔ unchanged observations allow a corrected candidate while exact duplicates reuse rejection (duplicate=false) (1.26ms)
+✔ unchanged observations allow a corrected candidate while exact duplicates reuse rejection (duplicate=true) (0.874917ms)
+✔ Recovery parsing preserves result criteria, original source identities and user provenance (0.726875ms)
+✔ Recovery parsing treats a null sourceConstraint as absent while rejecting malformed constraints (0.393792ms)
+✔ Recovery parsing rejects delivery criteria that Admission derives from target ownership (0.1025ms)
+✖ an invalid Recovery response commits a stopped Outcome and retains the open Gap (12.885666ms)
+✔ assessment profile schema upgrade preserves complete historical observations and indexes (14.467ms)
+✔ postgres profile migration replaces only the profile constraint and is idempotent (0.215458ms)
+✖ tidb profile migration replaces only the profile constraint and is idempotent (0.410416ms)
+✖ an accepted file receipt cannot route a requested content property through rule-only assessment (42.217208ms)
+✔ Recovery projects editable criteria separately and Admission alone restores delivery obligations (2.537583ms)
+✔ planning retry refreshes a real directory package without invalidating unrelated work: unrelated (48.989958ms)
+✔ planning retry refreshes a real directory package without invalidating unrelated work: selected (48.638167ms)
+ℹ tests 35
+ℹ suites 0
+ℹ pass 29
+ℹ fail 6
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1413.778583
+
+✖ failing tests:
+
+test at packages/agentloop/tests/goal-loop-contract.test.ts:651:3
+✖ canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=false) (26.266708ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'Only the first total is known. Draft 1.'
+  - 'The difference is 20.'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:768:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Only the first total is known. Draft 1.',
+    expected: 'The difference is 20.',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/goal-loop-contract.test.ts:651:3
+✖ canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=true) (28.943792ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'Only the first total is known. Draft 1.'
+  - 'The difference is 20.'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:768:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Only the first total is known. Draft 1.',
+    expected: 'The difference is 20.',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/goal-loop-contract.test.ts:809:1
+✖ a canonical synthesis gap allows a corrected answer from unchanged observations (11.120458ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'The totals are 80 and 60.'
+  - 'The difference is 20.'
+         ^
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:836:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'The totals are 80 and 60.',
+    expected: 'The difference is 20.',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/goal-loop-contract.test.ts:957:1
+✖ an invalid Recovery response commits a stopped Outcome and retains the open Gap (12.885666ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:977:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/goal-loop-contract.test.ts:1019:3
+✖ tidb profile migration replaces only the profile constraint and is idempotent (0.410416ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /information_schema.CHECK_CONSTRAINTS/. Input:
+  
+  'SHOW CREATE TABLE skill_compliance_assessments'
+  
+      at Object.prepare (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:1031:16)
+      at tidbTableChecks (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/storage/assessment-profile-schema.ts:45:30)
+      at installAssessmentProfileSchema (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/storage/assessment-profile-schema.ts:30:13)
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:1038:11)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'SHOW CREATE TABLE skill_compliance_assessments',
+    expected: /information_schema.CHECK_CONSTRAINTS/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/goal-loop-contract.test.ts:1050:1
+✖ an accepted file receipt cannot route a requested content property through rule-only assessment (42.217208ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:1103:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

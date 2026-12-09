@@ -100,8 +100,21 @@ function assembleDeck(manifestPath, specPath, reportPath) {
   const spec = { ...manifest.deck, slides };
   const content = Buffer.from(`${JSON.stringify(spec, null, 2)}\n`);
   const validation = validateSpec(spec, specPath, content);
+  // Bind merged-deck diagnostics directly to the exact source part/version.
+  // Model/Skill chooses the repair; the adapter only translates identity.
+  for (const issue of validation.diagnostics) {
+    const match = /^\/slides\/(\d+)(\/.*)?$/.exec(issue.pointer);
+    if (!match) continue;
+    const slideIndex = Number(match[1]);
+    const source = sources.find(part => slideIndex >= part.firstSlide - 1 && slideIndex < part.firstSlide - 1 + part.slideCount);
+    if (source) issue.source = { path: source.path, sha256: source.sha256,
+      pointer: `/slides/${slideIndex - source.firstSlide + 1}${match[2] || ""}` };
+  }
   const receipt = { schema: "agentloop.pptxAssemblyReceipt/v1", manifest: { path: manifestPath, sha256: sha256(manifestContent), bytes: manifestContent.length },
-    parts: sources, output: { ...validation.source, slideCount: slides.length, written: validation.valid }, validation };
+    parts: sources, output: { ...validation.source, slideCount: slides.length, written: validation.valid }, validation,
+    repairObservation: { schema: "agentloop.repairObservation/v1",
+      sources: [{ path: manifestPath, sha256: sha256(manifestContent) }, ...sources.map(({ path, sha256 }) => ({ path, sha256 }))],
+      checks: [{ id: "parts_readable", passed: true }, { id: "parts_structured", passed: true }, { id: "deck_valid", passed: validation.valid }] } };
   // Invalid parts never replace the last valid assembled spec. No repair, clamping, or content dropping.
   if (validation.valid) writeJsonAtomic(specPath, content);
   writeJsonAtomic(reportPath, Buffer.from(`${JSON.stringify(receipt, null, 2)}\n`));
@@ -205,7 +218,7 @@ async function buildDeck(specPath, outputPath) {
 }
 
 function addElement(presentation, slide, element, field, canvas) {
-  validateGeometry(element.options, `${field}.options`, canvas);
+  validateGeometry(element.options, `${field}.options`, canvas, element);
   const { method, args } = elementArguments(presentation, element, field);
   slide[method](...args.map(cloneJsonValue));
 }
@@ -296,16 +309,19 @@ function validateDeckSpec(spec) {
   return CANVASES.get(spec.layout);
 }
 
-function geometryDiagnostics(options, field, canvas) {
+function geometryDiagnostics(options, field, canvas, element) {
   if (!isPlainObject(options)) return [{ code: "invalid_options", field: "", actual: options ?? null, message: `${field} must be an object` }];
+  const line = element?.type === "shape" && element.shape === "LINE";
   const issues = [];
   for (const key of ["x", "y", "w", "h"]) {
     if (typeof options[key] !== "number" || !Number.isFinite(options[key])) {
       issues.push({ code: "non_finite_geometry", field: key, actual: options[key] ?? null, constraint: "finite number", message: `${field}.${key} must be a finite number` });
-    } else if ((key === "w" || key === "h") && options[key] <= 0) {
-      issues.push({ code: "non_positive_size", field: key, actual: options[key], constraint: "> 0", message: `${field}.${key} must be greater than zero` });
+    } else if ((key === "w" || key === "h") && (line ? options[key] < 0 : options[key] <= 0)) {
+      issues.push({ code: "non_positive_size", field: key, actual: options[key], constraint: line ? ">= 0" : "> 0", message: `${field}.${key} must be ${line ? "non-negative" : "greater than zero"}` });
     }
   }
+  if (line && options.w === 0 && options.h === 0) issues.push({ code: "degenerate_line", field: "", actual: { w: 0, h: 0 },
+    constraint: "at least one positive extent", message: `${field} must describe a nonzero line segment` });
   if (canvas !== undefined) {
     for (const [position, size, maximum] of [["x", "w", canvas.width], ["y", "h", canvas.height]]) {
       if (!Number.isFinite(options[position])) continue;
@@ -317,8 +333,8 @@ function geometryDiagnostics(options, field, canvas) {
   return issues;
 }
 
-function validateGeometry(options, field, canvas) {
-  const issues = geometryDiagnostics(options, field, canvas);
+function validateGeometry(options, field, canvas, element) {
+  const issues = geometryDiagnostics(options, field, canvas, element);
   if (issues.length > 0) throw new Error(issues.map(item => item.message).join("; "));
 }
 
@@ -350,7 +366,7 @@ function validateSpec(spec, specPath, content) {
       for (const [ei, element] of slide.elements.entries()) {
         const ep = `${pointer}/elements/${ei}`, key = objectKey(element), field = `slides[${si}].elements[${ei}]`;
         objects.push({ key, pointer: ep });
-        const geometry = geometryDiagnostics(element?.options, `${field}.options`, canvas);
+        const geometry = geometryDiagnostics(element?.options, `${field}.options`, canvas, element);
         diagnostics.push(...geometry.map(issue => ({ ...issue, pointer: `${ep}/options${issue.field ? `/${issue.field}` : ""}`, objectKey: key })));
         try { elementArguments(presentation, element, field); } catch (error) { problem(ep, error.message, { objectKey: key }); }
       }
@@ -382,6 +398,8 @@ function validateSpecFile(specPath, reportPath, previousPath) {
   if (specPath === reportPath || specPath === previousPath || reportPath === previousPath) throw new Error("Spec, report, and previous report must use distinct paths");
   const content = fs.readFileSync(specPath);
   const report = validateSpec(JSON.parse(content.toString("utf8")), specPath, content);
+  report.repairObservation = { schema: "agentloop.repairObservation/v1", sources: [{ path: specPath, sha256: sha256(content) }],
+    checks: [{ id: "spec_structured", passed: true }, { id: "spec_valid", passed: report.valid }] };
   if (previousPath !== undefined) report.repairComparison = compareValidation(parseJsonFile(previousPath), report);
   fs.mkdirSync(path.dirname(reportPath), { recursive: true });
   fs.writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`);

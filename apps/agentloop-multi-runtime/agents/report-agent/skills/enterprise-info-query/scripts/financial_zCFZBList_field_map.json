@@ -1,0 +1,2282 @@
+{
+  "top_fields": {
+    "total": "返回列表中记录总数",
+    "fntype": "类型",
+    "items": "资产负债表信息列表",
+    "reportdate": "报表日期，报表日期：指上报财务报表的具体日期，fntype = \"127000000606281483\"通用类型返回的字段",
+    "format_reportdate": "报表时间类型，年份+季度/半年度/年度的报表"
+  },
+  "fntypes": {
+    "127000000606280264": {
+      "label": "银行",
+      "fields": {
+        "fntype": "127000000606280264"
+      },
+      "groups": [
+        {
+          "key": "zc",
+          "label": "资产",
+          "fields": [
+            {
+              "key": "lendfund",
+              "label": "拆出资金"
+            },
+            {
+              "key": "definefvaluefasset",
+              "label": "指定为以公允价值计量且其变动计入当期损益的金融资产"
+            },
+            {
+              "key": "fvaluefasset",
+              "label": "以公允价值计量且其变动计入当期损益的金融资产"
+            },
+            {
+              "key": "sumasset",
+              "label": "资产总计",
+              "role": "total",
+              "summary": true
+            },
+            {
+              "key": "fixedasset",
+              "label": "固定资产"
+            },
+            {
+              "key": "assetbalance",
+              "label": "资产平衡项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "saleablefasset",
+              "label": "可供出售金融资产"
+            },
+            {
+              "key": "intangibleasset",
+              "label": "无形资产"
+            },
+            {
+              "key": "depositinfi",
+              "label": "存放同业款项"
+            },
+            {
+              "key": "masset",
+              "label": "待处理抵债资产"
+            },
+            {
+              "key": "invjoint",
+              "label": "对联营和合营企业的投资"
+            },
+            {
+              "key": "deferincometaxasset",
+              "label": "递延所得税资产"
+            },
+            {
+              "key": "interestrec",
+              "label": "应收利息"
+            },
+            {
+              "key": "buysellbackfasset",
+              "label": "买入返售金融资产"
+            },
+            {
+              "key": "heldmaturityinv",
+              "label": "持有至到期投资"
+            },
+            {
+              "key": "investrec",
+              "label": "应收款项类投资"
+            },
+            {
+              "key": "ltequityinv",
+              "label": "长期股权投资"
+            },
+            {
+              "key": "estateinvest",
+              "label": "投资性房地产"
+            },
+            {
+              "key": "loanadvances",
+              "label": "发放贷款及垫款"
+            },
+            {
+              "key": "tradefasset",
+              "label": "其中:交易性金融资产"
+            },
+            {
+              "key": "otherasset",
+              "label": "其他资产"
+            },
+            {
+              "key": "accountrec",
+              "label": "应收账款"
+            },
+            {
+              "key": "constructionprogress",
+              "label": "在建工程"
+            },
+            {
+              "key": "cashanddepositcbank",
+              "label": "现金及存放中央银行款项"
+            },
+            {
+              "key": "invsubsidiary",
+              "label": "对子公司的投资"
+            },
+            {
+              "key": "goodwill",
+              "label": "商誉"
+            },
+            {
+              "key": "assetother",
+              "label": "资产其他项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "preciousmetal",
+              "label": "贵金属"
+            },
+            {
+              "key": "massetdevalue",
+              "label": "减:抵债资产减值准备"
+            },
+            {
+              "key": "derivefasset",
+              "label": "衍生金融资产"
+            },
+            {
+              "key": "trade_finasset_notfvtpl",
+              "label": "交易性金融资产"
+            },
+            {
+              "key": "finance_rece",
+              "label": "应收款项融资"
+            },
+            {
+              "key": "heldsaleass",
+              "label": "持有待售资产"
+            },
+            {
+              "key": "useright_asset",
+              "label": "使用权资产"
+            }
+          ],
+          "order": 1,
+          "category": "asset"
+        },
+        {
+          "key": "fz",
+          "label": "负债",
+          "fields": [
+            {
+              "key": "taxpay",
+              "label": "应交税费"
+            },
+            {
+              "key": "acceptdeposit",
+              "label": "吸收存款"
+            },
+            {
+              "key": "bondpay",
+              "label": "应付债券"
+            },
+            {
+              "key": "liabbalance",
+              "label": "负债平衡项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "borrowfund",
+              "label": "拆入资金"
+            },
+            {
+              "key": "fideposit",
+              "label": "同业和其他金融机构存放款项"
+            },
+            {
+              "key": "dividendpay",
+              "label": "应付股利"
+            },
+            {
+              "key": "definefvaluefliab",
+              "label": "指定以公允价值计量且其变动计入当期损益的金融负债"
+            },
+            {
+              "key": "outwardremittance",
+              "label": "汇出汇款"
+            },
+            {
+              "key": "deferincometaxliab",
+              "label": "递延所得税负债"
+            },
+            {
+              "key": "sellbuybackfasset",
+              "label": "卖出回购金融资产款"
+            },
+            {
+              "key": "fvaluefliab",
+              "label": "以公允价值计量且其变动计入当期损益的金融负债"
+            },
+            {
+              "key": "salarypay",
+              "label": "应付职工薪酬"
+            },
+            {
+              "key": "sumliab",
+              "label": "负债合计",
+              "role": "total",
+              "summary": true
+            },
+            {
+              "key": "liabother",
+              "label": "负债其他项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "otherliab",
+              "label": "其他负债"
+            },
+            {
+              "key": "juniorbondpay",
+              "label": "应付次级债券"
+            },
+            {
+              "key": "anticipateliab",
+              "label": "预计负债"
+            },
+            {
+              "key": "interestpay",
+              "label": "应付利息"
+            },
+            {
+              "key": "tradefliab",
+              "label": "其中:交易性金融负债"
+            },
+            {
+              "key": "borrowfromcbank",
+              "label": "向中央银行借款"
+            },
+            {
+              "key": "cd",
+              "label": "存款证"
+            },
+            {
+              "key": "cdandbillrec",
+              "label": "存款证及应付票据"
+            },
+            {
+              "key": "derivefliab",
+              "label": "衍生金融负债"
+            },
+            {
+              "key": "trade_finliab_notfvtpl",
+              "label": "交易性金融负债"
+            },
+            {
+              "key": "heldsaleliab",
+              "label": "持有待售负债"
+            },
+            {
+              "key": "lease_liab",
+              "label": "租赁负债"
+            }
+          ],
+          "order": 2,
+          "category": "liability"
+        },
+        {
+          "key": "syzqy",
+          "label": "所有者权益",
+          "fields": [
+            {
+              "key": "generalriskprepare",
+              "label": "一般风险准备"
+            },
+            {
+              "key": "shequity",
+              "label": "股本"
+            },
+            {
+              "key": "surplusreserve",
+              "label": "盈余公积"
+            },
+            {
+              "key": "diffconversionfc",
+              "label": "外币报表折算差额"
+            },
+            {
+              "key": "invrevaluereserve",
+              "label": "投资重估储备"
+            },
+            {
+              "key": "capitalreserve",
+              "label": "资本公积"
+            },
+            {
+              "key": "inventoryshare",
+              "label": "库存股"
+            },
+            {
+              "key": "suggestassigndivi",
+              "label": "建议分派股利"
+            },
+            {
+              "key": "retainedearning",
+              "label": "未分配利润"
+            },
+            {
+              "key": "hedgereserve",
+              "label": "套期储备"
+            }
+          ],
+          "order": 3,
+          "category": "equity"
+        },
+        {
+          "key": "gsymgsgdqyhj",
+          "label": "归属于母公司股东权益合计",
+          "fields": [
+            {
+              "key": "parentequityother",
+              "label": "归属于母公司股东权益其他项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "parentequitybalance",
+              "label": "归属于母公司股东权益平衡项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "sumparentequity",
+              "label": "归属于母公司股东权益合计",
+              "role": "total",
+              "summary": true
+            }
+          ],
+          "order": 4,
+          "category": "equity_total"
+        },
+        {
+          "key": "gdqyhj",
+          "label": "股东权益合计",
+          "fields": [
+            {
+              "key": "sumshequity",
+              "label": "股东权益合计",
+              "role": "total",
+              "summary": true
+            },
+            {
+              "key": "shequityother",
+              "label": "股东权益其他项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "shequitybalance",
+              "label": "股东权益平衡项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "minorityequity",
+              "label": "少数股东权益"
+            }
+          ],
+          "order": 5,
+          "category": "equity_total"
+        },
+        {
+          "key": "fzjgdqyzj",
+          "label": "负债及股东权益总计",
+          "fields": [
+            {
+              "key": "liabshequityother",
+              "label": "负债和股东权益其他项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "sumliabshequity",
+              "label": "负债及股东权益总计",
+              "role": "total",
+              "summary": true
+            },
+            {
+              "key": "liabshequitybalance",
+              "label": "负债及股东权益平衡项目",
+              "role": "adjustment"
+            }
+          ],
+          "order": 6,
+          "category": "balance_total"
+        }
+      ],
+      "display_order": [
+        "zc",
+        "fz",
+        "syzqy",
+        "gsymgsgdqyhj",
+        "gdqyhj",
+        "fzjgdqyzj"
+      ],
+      "summary_fields": [
+        {
+          "group": "zc",
+          "field": "sumasset"
+        },
+        {
+          "group": "fz",
+          "field": "sumliab"
+        },
+        {
+          "group": "gsymgsgdqyhj",
+          "field": "sumparentequity"
+        },
+        {
+          "group": "gdqyhj",
+          "field": "sumshequity"
+        },
+        {
+          "group": "fzjgdqyzj",
+          "field": "sumliabshequity"
+        }
+      ],
+      "balance_check": {
+        "left": [
+          {
+            "group": "zc",
+            "field": "sumasset",
+            "label": "资产总计"
+          }
+        ],
+        "right": [
+          {
+            "group": "fz",
+            "field": "sumliab",
+            "label": "负债合计"
+          },
+          {
+            "group": "gsymgsgdqyhj",
+            "field": "sumparentequity",
+            "label": "归属于母公司股东权益合计"
+          },
+          {
+            "group": "gdqyhj",
+            "field": "sumshequity",
+            "label": "股东权益合计"
+          }
+        ],
+        "right_total": {
+          "group": "fzjgdqyzj",
+          "field": "sumliabshequity",
+          "label": "负债及股东权益总计"
+        },
+        "left_total": {
+          "group": "zc",
+          "field": "sumasset",
+          "label": "资产总计"
+        }
+      }
+    },
+    "127000000606280720": {
+      "label": "保险",
+      "fields": {
+        "fntype": "127000000606280720"
+      },
+      "groups": [
+        {
+          "key": "zc",
+          "label": "资产",
+          "fields": [
+            {
+              "key": "monetaryfund",
+              "label": "货币资金"
+            },
+            {
+              "key": "settlementprovision",
+              "label": "结算备付金"
+            },
+            {
+              "key": "lendfund",
+              "label": "拆出资金"
+            },
+            {
+              "key": "fvaluefasset",
+              "label": "以公允价值计量且其变动计入当期损益的金融资产"
+            },
+            {
+              "key": "tradefasset",
+              "label": "其中:交易性金融资产"
+            },
+            {
+              "key": "definefvaluefasset",
+              "label": "指定以公允价值计量且其变动计入当期损益的金融资产"
+            },
+            {
+              "key": "derivefasset",
+              "label": "衍生金融资产"
+            },
+            {
+              "key": "buysellbackfasset",
+              "label": "买入返售金融资产"
+            },
+            {
+              "key": "interestrec",
+              "label": "应收利息"
+            },
+            {
+              "key": "premiumrec",
+              "label": "应收保费"
+            },
+            {
+              "key": "rirec",
+              "label": "应收分保账款"
+            },
+            {
+              "key": "ricontactreserverec",
+              "label": "应收分保合同准备金"
+            },
+            {
+              "key": "unduerireserverec",
+              "label": "应收分保未到期责任准备金"
+            },
+            {
+              "key": "claimrireserverec",
+              "label": "应收分保未决赔偿准备金"
+            },
+            {
+              "key": "liferireserverec",
+              "label": "应收分保寿险责任准备金"
+            },
+            {
+              "key": "lthealthrireserverec",
+              "label": "应收分保长期健康险责任准备金"
+            },
+            {
+              "key": "insuredpledgeloan",
+              "label": "保户质押贷款"
+            },
+            {
+              "key": "loanadvances",
+              "label": "发放贷款及垫款"
+            },
+            {
+              "key": "gdepositpay",
+              "label": "存出保证金"
+            },
+            {
+              "key": "creditorplaninv",
+              "label": "债权计划投资"
+            },
+            {
+              "key": "otherrec",
+              "label": "其他应收款"
+            },
+            {
+              "key": "tdeposit",
+              "label": "定期存款"
+            },
+            {
+              "key": "saleablefasset",
+              "label": "可供出售金融资产"
+            },
+            {
+              "key": "heldmaturityinv",
+              "label": "持有至到期投资"
+            },
+            {
+              "key": "investrec",
+              "label": "应收款项类投资"
+            },
+            {
+              "key": "accountrec",
+              "label": "应收账款"
+            },
+            {
+              "key": "ltequityinv",
+              "label": "长期股权投资"
+            },
+            {
+              "key": "capitalgdepositpay",
+              "label": "存出资本保证金"
+            },
+            {
+              "key": "estateinvest",
+              "label": "投资性房地产"
+            },
+            {
+              "key": "fixedasset",
+              "label": "固定资产"
+            },
+            {
+              "key": "constructionprogress",
+              "label": "在建工程"
+            },
+            {
+              "key": "intangibleasset",
+              "label": "无形资产"
+            },
+            {
+              "key": "goodwill",
+              "label": "商誉"
+            },
+            {
+              "key": "deferincometaxasset",
+              "label": "递延所得税资产"
+            },
+            {
+              "key": "otherasset",
+              "label": "其他资产"
+            },
+            {
+              "key": "independentasset",
+              "label": "独立账户资产"
+            },
+            {
+              "key": "assetother",
+              "label": "资产其他项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "assetbalance",
+              "label": "资产平衡项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "sumasset",
+              "label": "资产总计",
+              "role": "total",
+              "summary": true
+            },
+            {
+              "key": "trade_finasset_notfvtpl",
+              "label": "交易性金融资产"
+            },
+            {
+              "key": "finance_rece",
+              "label": "应收款项融资"
+            },
+            {
+              "key": "heldsaleass",
+              "label": "持有待售资产"
+            },
+            {
+              "key": "useright_asset",
+              "label": "使用权资产"
+            }
+          ],
+          "order": 1,
+          "category": "asset"
+        },
+        {
+          "key": "fz",
+          "label": "负债",
+          "fields": [
+            {
+              "key": "stborrow",
+              "label": "短期借款"
+            },
+            {
+              "key": "fideposit",
+              "label": "同业及其他金融机构存放款项"
+            },
+            {
+              "key": "gdepositrec",
+              "label": "存入保证金"
+            },
+            {
+              "key": "borrowfund",
+              "label": "拆入资金"
+            },
+            {
+              "key": "fvaluefliab",
+              "label": "以公允价值计量且其变动计入当期损益的金融负债"
+            },
+            {
+              "key": "tradefliab",
+              "label": "其中:交易性金融负债"
+            },
+            {
+              "key": "definefvaluefliab",
+              "label": "指定以公允价值计量且其变动计入当期损益的金融负债"
+            },
+            {
+              "key": "derivefliab",
+              "label": "衍生金融负债"
+            },
+            {
+              "key": "sellbuybackfasset",
+              "label": "卖出回购金融资产款"
+            },
+            {
+              "key": "acceptdeposit",
+              "label": "吸收存款"
+            },
+            {
+              "key": "agenttradesecurity",
+              "label": "代理买卖证券款"
+            },
+            {
+              "key": "accountpay",
+              "label": "应付账款"
+            },
+            {
+              "key": "billpay",
+              "label": "应付票据"
+            },
+            {
+              "key": "advancerec",
+              "label": "预收账款"
+            },
+            {
+              "key": "premiumadvance",
+              "label": "预收保费"
+            },
+            {
+              "key": "commpay",
+              "label": "应付手续费及佣金"
+            },
+            {
+              "key": "ripay",
+              "label": "应付分保账款"
+            },
+            {
+              "key": "salarypay",
+              "label": "应付职工薪酬"
+            },
+            {
+              "key": "taxpay",
+              "label": "应交税费"
+            },
+            {
+              "key": "interestpay",
+              "label": "应付利息"
+            },
+            {
+              "key": "dividendpay",
+              "label": "应付股利"
+            },
+            {
+              "key": "anticipateliab",
+              "label": "预计负债"
+            },
+            {
+              "key": "claimpay",
+              "label": "应付赔付款"
+            },
+            {
+              "key": "policydivipay",
+              "label": "应付保单红利"
+            },
+            {
+              "key": "otherpay",
+              "label": "其他应付款"
+            },
+            {
+              "key": "insureddepositinv",
+              "label": "保户储金及投资款"
+            },
+            {
+              "key": "contactreserve",
+              "label": "保险合同准备金"
+            },
+            {
+              "key": "unduereserve",
+              "label": "未到期责任准备金"
+            },
+            {
+              "key": "claimreserve",
+              "label": "未决赔款准备金"
+            },
+            {
+              "key": "lifereserve",
+              "label": "寿险责任准备金"
+            },
+            {
+              "key": "lthealthreserve",
+              "label": "长期健康险责任准备金"
+            },
+            {
+              "key": "ltborrow",
+              "label": "长期借款"
+            },
+            {
+              "key": "bondpay",
+              "label": "应付债券"
+            },
+            {
+              "key": "juniorbondpay",
+              "label": "应付次级债"
+            },
+            {
+              "key": "deferincometaxliab",
+              "label": "递延所得税负债"
+            },
+            {
+              "key": "otherliab",
+              "label": "其他负债"
+            },
+            {
+              "key": "independentliab",
+              "label": "独立账户负债"
+            },
+            {
+              "key": "liabother",
+              "label": "负债其他项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "liabbalance",
+              "label": "负债平衡项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "sumliab",
+              "label": "负债合计",
+              "role": "total",
+              "summary": true
+            },
+            {
+              "key": "trade_finliab_notfvtpl",
+              "label": "交易性金融负债"
+            },
+            {
+              "key": "heldsaleliab",
+              "label": "持有待售负债"
+            },
+            {
+              "key": "lease_liab",
+              "label": "租赁负债"
+            }
+          ],
+          "order": 2,
+          "category": "liability"
+        },
+        {
+          "key": "syzqy",
+          "label": "所有者权益",
+          "fields": [
+            {
+              "key": "retainedearning",
+              "label": "未分配利润"
+            },
+            {
+              "key": "generalriskprepare",
+              "label": "一般风险准备"
+            },
+            {
+              "key": "sharecapital",
+              "label": "股本"
+            },
+            {
+              "key": "diffconversionfc",
+              "label": "外币报表折算差额"
+            },
+            {
+              "key": "surplusreserve",
+              "label": "盈余公积"
+            },
+            {
+              "key": "capitalreserve",
+              "label": "资本公积"
+            }
+          ],
+          "order": 3,
+          "category": "equity"
+        },
+        {
+          "key": "gsymgsgdqyzj",
+          "label": "归属于母公司股东权益总计",
+          "fields": [
+            {
+              "key": "parentequityother",
+              "label": "归属于母公司股东权益其他项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "parentequitybalance",
+              "label": "归属于母公司股东权益平衡项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "sumparentequity",
+              "label": "归属于母公司股东权益总计",
+              "role": "total",
+              "summary": true
+            }
+          ],
+          "order": 4,
+          "category": "equity_total"
+        },
+        {
+          "key": "gdqyhj",
+          "label": "股东权益合计",
+          "fields": [
+            {
+              "key": "sumshequity",
+              "label": "股东权益合计",
+              "role": "total",
+              "summary": true
+            },
+            {
+              "key": "shequityother",
+              "label": "股东权益其他项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "shequitybalance",
+              "label": "股东权益平衡项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "minorityequity",
+              "label": "少数股东权益"
+            }
+          ],
+          "order": 5,
+          "category": "equity_total"
+        },
+        {
+          "key": "fzhgdqyzj",
+          "label": "负债和股东权益总计",
+          "fields": [
+            {
+              "key": "liabshequityother",
+              "label": "负债和股东权益其他项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "sumliabshequity",
+              "label": "负债和股东权益总计",
+              "role": "total",
+              "summary": true
+            },
+            {
+              "key": "liabshequitybalance",
+              "label": "负债和股东权益平衡项目",
+              "role": "adjustment"
+            }
+          ],
+          "order": 6,
+          "category": "balance_total"
+        }
+      ],
+      "display_order": [
+        "zc",
+        "fz",
+        "syzqy",
+        "gsymgsgdqyzj",
+        "gdqyhj",
+        "fzhgdqyzj"
+      ],
+      "summary_fields": [
+        {
+          "group": "zc",
+          "field": "sumasset"
+        },
+        {
+          "group": "fz",
+          "field": "sumliab"
+        },
+        {
+          "group": "gsymgsgdqyzj",
+          "field": "sumparentequity"
+        },
+        {
+          "group": "gdqyhj",
+          "field": "sumshequity"
+        },
+        {
+          "group": "fzhgdqyzj",
+          "field": "sumliabshequity"
+        }
+      ],
+      "balance_check": {
+        "left": [
+          {
+            "group": "zc",
+            "field": "sumasset",
+            "label": "资产总计"
+          }
+        ],
+        "right": [
+          {
+            "group": "fz",
+            "field": "sumliab",
+            "label": "负债合计"
+          },
+          {
+            "group": "gsymgsgdqyzj",
+            "field": "sumparentequity",
+            "label": "归属于母公司股东权益总计"
+          },
+          {
+            "group": "gdqyhj",
+            "field": "sumshequity",
+            "label": "股东权益合计"
+          }
+        ],
+        "right_total": {
+          "group": "fzhgdqyzj",
+          "field": "sumliabshequity",
+          "label": "负债和股东权益总计"
+        },
+        "left_total": {
+          "group": "zc",
+          "field": "sumasset",
+          "label": "资产总计"
+        }
+      }
+    },
+    "127000000606281107": {
+      "label": "证券",
+      "fields": {
+        "fntype": "127000000606281107"
+      },
+      "groups": [
+        {
+          "key": "zc",
+          "label": "资产",
+          "fields": [
+            {
+              "key": "monetaryfund",
+              "label": "货币资金"
+            },
+            {
+              "key": "clientfund",
+              "label": "客户资金存款"
+            },
+            {
+              "key": "clientcreditfund",
+              "label": "客户信用资金存款"
+            },
+            {
+              "key": "settlementprovision",
+              "label": "结算备付金"
+            },
+            {
+              "key": "clientprovision",
+              "label": "客户备付金"
+            },
+            {
+              "key": "creditprovision",
+              "label": "信用备付金"
+            },
+            {
+              "key": "lendfund",
+              "label": "拆出资金"
+            },
+            {
+              "key": "marginoutfund",
+              "label": "融出资金"
+            },
+            {
+              "key": "marginoutsecurity",
+              "label": "融出证券"
+            },
+            {
+              "key": "tradefasset",
+              "label": "其中:交易性金融资产"
+            },
+            {
+              "key": "derivefasset",
+              "label": "衍生金融资产"
+            },
+            {
+              "key": "buysellbackfasset",
+              "label": "买入返售金融资产"
+            },
+            {
+              "key": "interestrec",
+              "label": "应收利息"
+            },
+            {
+              "key": "dividendrec",
+              "label": "应收股利"
+            },
+            {
+              "key": "gdepositpay",
+              "label": "存出保证金"
+            },
+            {
+              "key": "saleablefasset",
+              "label": "可供出售金融资产"
+            },
+            {
+              "key": "heldmaturityinv",
+              "label": "持有至到期投资"
+            },
+            {
+              "key": "ltequityinv",
+              "label": "长期股权投资"
+            },
+            {
+              "key": "estateinvest",
+              "label": "投资性房地产"
+            },
+            {
+              "key": "fixedasset",
+              "label": "固定资产"
+            },
+            {
+              "key": "constructionprogress",
+              "label": "在建工程"
+            },
+            {
+              "key": "intangibleasset",
+              "label": "无形资产"
+            },
+            {
+              "key": "seatfee",
+              "label": "交易席位费"
+            },
+            {
+              "key": "goodwill",
+              "label": "商誉"
+            },
+            {
+              "key": "deferincometaxasset",
+              "label": "递延所得税资产"
+            },
+            {
+              "key": "otherasset",
+              "label": "其他资产"
+            },
+            {
+              "key": "assetother",
+              "label": "资产其他项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "assetbalance",
+              "label": "资产平衡项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "sumasset",
+              "label": "资产总计",
+              "role": "total",
+              "summary": true
+            },
+            {
+              "key": "fvaluefasset",
+              "label": "以公允价值计量且其变动计入当期损益的金融资产"
+            },
+            {
+              "key": "definefvaluefasset",
+              "label": "指定以公允价值计量且其变动计入当期损益的金融资产"
+            },
+            {
+              "key": "receivables",
+              "label": "应收款项"
+            },
+            {
+              "key": "trade_finasset_notfvtpl",
+              "label": "交易性金融资产"
+            },
+            {
+              "key": "finance_rece",
+              "label": "应收款项融资"
+            },
+            {
+              "key": "heldsaleass",
+              "label": "持有待售资产"
+            },
+            {
+              "key": "useright_asset",
+              "label": "使用权资产"
+            }
+          ],
+          "order": 1,
+          "category": "asset"
+        },
+        {
+          "key": "fz",
+          "label": "负债",
+          "fields": [
+            {
+              "key": "taxpay",
+              "label": "应交税费"
+            },
+            {
+              "key": "sumliab",
+              "label": "负债合计",
+              "role": "total",
+              "summary": true
+            },
+            {
+              "key": "bondpay",
+              "label": "应付债券"
+            },
+            {
+              "key": "liabbalance",
+              "label": "负债平衡项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "borrowfund",
+              "label": "拆入资金"
+            },
+            {
+              "key": "cagenttradesecurity",
+              "label": "客户信用交易代理买卖证券款"
+            },
+            {
+              "key": "pledgeborrow",
+              "label": "质押借款"
+            },
+            {
+              "key": "dividendpay",
+              "label": "应付股利"
+            },
+            {
+              "key": "anticipateliab",
+              "label": "预计负债"
+            },
+            {
+              "key": "agenttradesecurity",
+              "label": "代理买卖证券款"
+            },
+            {
+              "key": "stborrow",
+              "label": "短期借款"
+            },
+            {
+              "key": "sellbuybackfasset",
+              "label": "卖出回购金融资产款"
+            },
+            {
+              "key": "accountpay",
+              "label": "应付账款"
+            },
+            {
+              "key": "agentuwsecurity",
+              "label": "代理承销证券款"
+            },
+            {
+              "key": "salarypay",
+              "label": "应付职工薪酬"
+            },
+            {
+              "key": "ltborrow",
+              "label": "长期借款"
+            },
+            {
+              "key": "shortfinancing",
+              "label": "应付短期融资款"
+            },
+            {
+              "key": "definefvaluefliab",
+              "label": "指定以公允价值计量且其变动计入当期损益的金融负债"
+            },
+            {
+              "key": "fvaluefliab",
+              "label": "以公允价值计量且其变动计入当期损益的金融负债"
+            },
+            {
+              "key": "interestpay",
+              "label": "应付利息"
+            },
+            {
+              "key": "tradefliab",
+              "label": "其中:交易性金融负债"
+            },
+            {
+              "key": "otherliab",
+              "label": "其他负债"
+            },
+            {
+              "key": "liabother",
+              "label": "负债其他项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "deferincometaxliab",
+              "label": "递延所得税负债"
+            },
+            {
+              "key": "derivefliab",
+              "label": "衍生金融负债"
+            },
+            {
+              "key": "trade_finliab_notfvtpl",
+              "label": "交易性金融负债"
+            },
+            {
+              "key": "heldsaleliab",
+              "label": "持有待售负债"
+            },
+            {
+              "key": "lease_liab",
+              "label": "租赁负债"
+            },
+            {
+              "key": "independentliab",
+              "label": "独立账户负债"
+            },
+            {
+              "key": "policydivipay",
+              "label": "应付保单红利"
+            },
+            {
+              "key": "lthealthreserve",
+              "label": "长期健康险责任准备金"
+            },
+            {
+              "key": "unduereserve",
+              "label": "未到期责任准备金"
+            },
+            {
+              "key": "lifereserve",
+              "label": "寿险责任准备金"
+            },
+            {
+              "key": "advancerec",
+              "label": "预收账款"
+            },
+            {
+              "key": "insureddepositinv",
+              "label": "保户储金及投资款"
+            },
+            {
+              "key": "otherpay",
+              "label": "其他应付款"
+            },
+            {
+              "key": "gdepositrec",
+              "label": "存入保证金"
+            },
+            {
+              "key": "premiumadvance",
+              "label": "预收保费"
+            },
+            {
+              "key": "claimreserve",
+              "label": "未决赔款准备金"
+            },
+            {
+              "key": "contactreserve",
+              "label": "保险合同准备金"
+            },
+            {
+              "key": "commpay",
+              "label": "应付手续费及佣金"
+            },
+            {
+              "key": "ripay",
+              "label": "应付分保账款"
+            },
+            {
+              "key": "billpay",
+              "label": "应付票据"
+            },
+            {
+              "key": "claimpay",
+              "label": "应付赔付款"
+            }
+          ],
+          "order": 2,
+          "category": "liability"
+        },
+        {
+          "key": "syzqy",
+          "label": "所有者权益",
+          "fields": [
+            {
+              "key": "diffconversionfc",
+              "label": "外币报表折算差额"
+            },
+            {
+              "key": "retainedearning",
+              "label": "未分配利润"
+            },
+            {
+              "key": "traderiskprepare",
+              "label": "交易风险准备"
+            },
+            {
+              "key": "capitalreserve",
+              "label": "资本公积"
+            },
+            {
+              "key": "sharecapital",
+              "label": "股本"
+            },
+            {
+              "key": "inventoryshare",
+              "label": "库存股"
+            },
+            {
+              "key": "surplusreserve",
+              "label": "盈余公积"
+            },
+            {
+              "key": "generalriskprepare",
+              "label": "一般风险准备"
+            }
+          ],
+          "order": 3,
+          "category": "equity"
+        },
+        {
+          "key": "gsymgsgdqyhj",
+          "label": "归属于母公司股东权益合计",
+          "fields": [
+            {
+              "key": "parentequityother",
+              "label": "归属于母公司股东权益其他项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "parentequitybalance",
+              "label": "归属于母公司股东权益平衡项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "sumparentequity",
+              "label": "归属于母公司股东权益合计",
+              "role": "total",
+              "summary": true
+            }
+          ],
+          "order": 4,
+          "category": "equity_total"
+        },
+        {
+          "key": "gdqyhj",
+          "label": "股东权益合计",
+          "fields": [
+            {
+              "key": "sumshequity",
+              "label": "股东权益合计",
+              "role": "total",
+              "summary": true
+            },
+            {
+              "key": "shequityother",
+              "label": "股东权益其他项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "shequitybalance",
+              "label": "股东权益平衡项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "minorityequity",
+              "label": "少数股东权益"
+            }
+          ],
+          "order": 5,
+          "category": "equity_total"
+        },
+        {
+          "key": "fzhgdqyhj",
+          "label": "负债和股东权益总计",
+          "fields": [
+            {
+              "key": "liabshequityother",
+              "label": "负债和股东权益其他项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "sumliabshequity",
+              "label": "负债和股东权益总计",
+              "role": "total",
+              "summary": true
+            },
+            {
+              "key": "liabshequitybalance",
+              "label": "负债和股东权益平衡项目",
+              "role": "adjustment"
+            }
+          ],
+          "order": 6,
+          "category": "balance_total"
+        }
+      ],
+      "display_order": [
+        "zc",
+        "fz",
+        "syzqy",
+        "gsymgsgdqyhj",
+        "gdqyhj",
+        "fzhgdqyhj"
+      ],
+      "summary_fields": [
+        {
+          "group": "zc",
+          "field": "sumasset"
+        },
+        {
+          "group": "fz",
+          "field": "sumliab"
+        },
+        {
+          "group": "gsymgsgdqyhj",
+          "field": "sumparentequity"
+        },
+        {
+          "group": "gdqyhj",
+          "field": "sumshequity"
+        },
+        {
+          "group": "fzhgdqyhj",
+          "field": "sumliabshequity"
+        }
+      ],
+      "balance_check": {
+        "left": [
+          {
+            "group": "zc",
+            "field": "sumasset",
+            "label": "资产总计"
+          }
+        ],
+        "right": [
+          {
+            "group": "fz",
+            "field": "sumliab",
+            "label": "负债合计"
+          },
+          {
+            "group": "gsymgsgdqyhj",
+            "field": "sumparentequity",
+            "label": "归属于母公司股东权益合计"
+          },
+          {
+            "group": "gdqyhj",
+            "field": "sumshequity",
+            "label": "股东权益合计"
+          }
+        ],
+        "right_total": {
+          "group": "fzhgdqyhj",
+          "field": "sumliabshequity",
+          "label": "负债和股东权益总计"
+        },
+        "left_total": {
+          "group": "zc",
+          "field": "sumasset",
+          "label": "资产总计"
+        }
+      }
+    },
+    "127000000606281483": {
+      "label": "通用",
+      "fields": {
+        "fntype": "127000000606281483"
+      },
+      "groups": [
+        {
+          "key": "ldzc",
+          "label": "流动资产",
+          "fields": [
+            {
+              "key": "lendfund",
+              "label": "拆出资金"
+            },
+            {
+              "key": "billrec",
+              "label": "应收票据"
+            },
+            {
+              "key": "settlementprovision",
+              "label": "结算备付金"
+            },
+            {
+              "key": "rirec",
+              "label": "应收分保账款"
+            },
+            {
+              "key": "nonlassetoneyear",
+              "label": "一年内到期的非流动资产"
+            },
+            {
+              "key": "subsidyrec",
+              "label": "应收补贴款"
+            },
+            {
+              "key": "advancepay",
+              "label": "预付款项"
+            },
+            {
+              "key": "premiumrec",
+              "label": "应收保费"
+            },
+            {
+              "key": "dividendrec",
+              "label": "应收股利"
+            },
+            {
+              "key": "buysellbackfasset",
+              "label": "买入返售金融资产"
+            },
+            {
+              "key": "lassetbalance",
+              "label": "流动资产平衡项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "lassetother",
+              "label": "流动资产其他项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "ricontactreserverec",
+              "label": "应收分保合同准备金"
+            },
+            {
+              "key": "tradefasset",
+              "label": "其中:交易性金融资产"
+            },
+            {
+              "key": "accountrec",
+              "label": "应收账款"
+            },
+            {
+              "key": "exportrebaterec",
+              "label": "应收出口退税"
+            },
+            {
+              "key": "otherrec",
+              "label": "其他应收款"
+            },
+            {
+              "key": "sumlasset",
+              "label": "流动资产合计",
+              "role": "subtotal",
+              "summary": true
+            },
+            {
+              "key": "otherlasset",
+              "label": "其他流动资产"
+            },
+            {
+              "key": "inventory",
+              "label": "存货"
+            },
+            {
+              "key": "monetaryfund",
+              "label": "货币资金"
+            },
+            {
+              "key": "interestrec",
+              "label": "应收利息"
+            },
+            {
+              "key": "internalrec",
+              "label": "内部应收款"
+            },
+            {
+              "key": "trade_finasset_notfvtpl",
+              "label": "交易性金融资产"
+            },
+            {
+              "key": "derivefasset",
+              "label": "衍生金融资产"
+            },
+            {
+              "key": "finance_rece",
+              "label": "应收款项融资"
+            },
+            {
+              "key": "contractasset",
+              "label": "合同资产"
+            },
+            {
+              "key": "heldsaleass",
+              "label": "持有待售资产"
+            }
+          ],
+          "order": 1,
+          "category": "asset"
+        },
+        {
+          "key": "fldzc",
+          "label": "非流动资产",
+          "fields": [
+            {
+              "key": "ltequityinv",
+              "label": "长期股权投资"
+            },
+            {
+              "key": "othernonlasset",
+              "label": "其他非流动资产"
+            },
+            {
+              "key": "oilgasasset",
+              "label": "油气资产"
+            },
+            {
+              "key": "constructionprogress",
+              "label": "在建工程"
+            },
+            {
+              "key": "productbiologyasset",
+              "label": "生产性生物资产"
+            },
+            {
+              "key": "constructionmaterial",
+              "label": "工程物资"
+            },
+            {
+              "key": "saleablefasset",
+              "label": "可供出售金融资产"
+            },
+            {
+              "key": "liquidatefixedasset",
+              "label": "固定资产清理"
+            },
+            {
+              "key": "ltdeferasset",
+              "label": "长期待摊费用"
+            },
+            {
+              "key": "assetbalance",
+              "label": "资产平衡项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "estateinvest",
+              "label": "投资性房地产"
+            },
+            {
+              "key": "intangibleasset",
+              "label": "无形资产"
+            },
+            {
+              "key": "loanadvances",
+              "label": "发放委托贷款及垫款"
+            },
+            {
+              "key": "heldmaturityinv",
+              "label": "持有至到期投资"
+            },
+            {
+              "key": "nonlassetother",
+              "label": "非流动资产其他项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "deferincometaxasset",
+              "label": "递延所得税资产"
+            },
+            {
+              "key": "sumnonlasset",
+              "label": "非流动资产合计",
+              "role": "subtotal",
+              "summary": true
+            },
+            {
+              "key": "fixedasset",
+              "label": "固定资产"
+            },
+            {
+              "key": "ltrec",
+              "label": "长期应收款"
+            },
+            {
+              "key": "goodwill",
+              "label": "商誉"
+            },
+            {
+              "key": "assetother",
+              "label": "资产其他项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "nonlassetbalance",
+              "label": "非流动资产平衡项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "developexp",
+              "label": "开发支出"
+            },
+            {
+              "key": "sumasset",
+              "label": "资产总计",
+              "role": "total",
+              "summary": true
+            },
+            {
+              "key": "otherequityinv",
+              "label": "其他权益工具投资"
+            },
+            {
+              "key": "othernonfasset",
+              "label": "其他非流动金融资产"
+            },
+            {
+              "key": "useright_asset",
+              "label": "使用权资产"
+            }
+          ],
+          "order": 2,
+          "category": "asset"
+        },
+        {
+          "key": "ldfz",
+          "label": "流动负债",
+          "fields": [
+            {
+              "key": "taxpay",
+              "label": "应交税费"
+            },
+            {
+              "key": "borrowfund",
+              "label": "拆入资金"
+            },
+            {
+              "key": "sumlliab",
+              "label": "流动负债合计",
+              "role": "subtotal",
+              "summary": true
+            },
+            {
+              "key": "lliabbalance",
+              "label": "流动负债平衡项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "internalpay",
+              "label": "内部应付款"
+            },
+            {
+              "key": "lliabother",
+              "label": "流动负债其他项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "dividendpay",
+              "label": "应付股利"
+            },
+            {
+              "key": "otherlliab",
+              "label": "其他流动负债"
+            },
+            {
+              "key": "advancereceive",
+              "label": "预收款项"
+            },
+            {
+              "key": "deposit",
+              "label": "吸收存款及同业存放"
+            },
+            {
+              "key": "nonlliaboneyear",
+              "label": "一年内到期的非流动负债"
+            },
+            {
+              "key": "agenttradesecurity",
+              "label": "代理买卖证券款"
+            },
+            {
+              "key": "stborrow",
+              "label": "短期借款"
+            },
+            {
+              "key": "sellbuybackfasset",
+              "label": "卖出回购金融资产款"
+            },
+            {
+              "key": "accountpay",
+              "label": "应付账款"
+            },
+            {
+              "key": "contactreserve",
+              "label": "保险合同准备金"
+            },
+            {
+              "key": "salarypay",
+              "label": "应付职工薪酬"
+            },
+            {
+              "key": "deferincomeoneyear",
+              "label": "一年内的递延收益"
+            },
+            {
+              "key": "stbondrec",
+              "label": "应付短期债券"
+            },
+            {
+              "key": "anticipatelliab",
+              "label": "预计流动负债"
+            },
+            {
+              "key": "billpay",
+              "label": "应付票据"
+            },
+            {
+              "key": "agentuwsecurity",
+              "label": "代理承销证券款"
+            },
+            {
+              "key": "ripay",
+              "label": "应付分保账款"
+            },
+            {
+              "key": "tradefliab",
+              "label": "其中:交易性金融负债"
+            },
+            {
+              "key": "otherpay",
+              "label": "其他应付款"
+            },
+            {
+              "key": "interestpay",
+              "label": "应付利息"
+            },
+            {
+              "key": "borrowfromcbank",
+              "label": "向中央银行借款"
+            },
+            {
+              "key": "commpay",
+              "label": "应付手续费及佣金"
+            },
+            {
+              "key": "trade_finliab_notfvtpl",
+              "label": "交易性金融负债"
+            },
+            {
+              "key": "derivefliab",
+              "label": "衍生金融负债"
+            },
+            {
+              "key": "contractliab",
+              "label": "合同负债"
+            },
+            {
+              "key": "heldsaleliab",
+              "label": "持有待售负债"
+            },
+            {
+              "key": "ltsalarypay",
+              "label": "长期应付职工薪酬"
+            },
+            {
+              "key": "lease_liab",
+              "label": "租赁负债"
+            }
+          ],
+          "order": 3,
+          "category": "liability"
+        },
+        {
+          "key": "fldfz",
+          "label": "非流动负债",
+          "fields": [
+            {
+              "key": "specialpay",
+              "label": "专项应付款"
+            },
+            {
+              "key": "sumnonlliab",
+              "label": "非流动负债合计",
+              "role": "subtotal",
+              "summary": true
+            },
+            {
+              "key": "othernonlliab",
+              "label": "其他非流动负债"
+            },
+            {
+              "key": "bondpay",
+              "label": "应付债券"
+            },
+            {
+              "key": "ltborrow",
+              "label": "长期借款"
+            },
+            {
+              "key": "sustainbond",
+              "label": "其中:永续债"
+            },
+            {
+              "key": "preferstocbond",
+              "label": "其中:优先股"
+            },
+            {
+              "key": "nonlliabother",
+              "label": "非流动负债其他项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "anticipateliab",
+              "label": "预计负债"
+            },
+            {
+              "key": "deferincometaxliab",
+              "label": "递延所得税负债"
+            },
+            {
+              "key": "deferincome",
+              "label": "递延收益"
+            },
+            {
+              "key": "nonlliabbalance",
+              "label": "非流动负债平衡项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "ltaccountpay",
+              "label": "长期应付款"
+            }
+          ],
+          "order": 4,
+          "category": "liability"
+        },
+        {
+          "key": "fldfzhj",
+          "label": "非流动负债合计",
+          "fields": [
+            {
+              "key": "liabbalance",
+              "label": "负债平衡项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "liabother",
+              "label": "负债其他项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "sumliab",
+              "label": "负债合计",
+              "role": "total",
+              "summary": true
+            }
+          ],
+          "order": 5,
+          "category": "liability_total"
+        },
+        {
+          "key": "syzqy",
+          "label": "所有者权益",
+          "fields": [
+            {
+              "key": "plancashdivi",
+              "label": "拟分配现金股利"
+            },
+            {
+              "key": "generalriskprepare",
+              "label": "一般风险准备"
+            },
+            {
+              "key": "sharecapital",
+              "label": "实收资本（或股本）"
+            },
+            {
+              "key": "unconfirminvloss",
+              "label": "未确定的投资损失"
+            },
+            {
+              "key": "surplusreserve",
+              "label": "盈余公积"
+            },
+            {
+              "key": "capitalreserve",
+              "label": "资本公积"
+            },
+            {
+              "key": "diffconversionfc",
+              "label": "外币报表折算差额"
+            },
+            {
+              "key": "specialreserve",
+              "label": "专项储备"
+            },
+            {
+              "key": "retainedearning",
+              "label": "未分配利润"
+            },
+            {
+              "key": "inventoryshare",
+              "label": "库存股"
+            }
+          ],
+          "order": 6,
+          "category": "equity"
+        },
+        {
+          "key": "gsymgsgdqyhj",
+          "label": "归属于母公司股东权益合计",
+          "fields": [
+            {
+              "key": "parentequityother",
+              "label": "归属于母公司股东权益其他项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "parentequitybalance",
+              "label": "归属于母公司股东权益平衡项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "sumparentequity",
+              "label": "归属于母公司股东权益合计",
+              "role": "total",
+              "summary": true
+            }
+          ],
+          "order": 7,
+          "category": "equity_total"
+        },
+        {
+          "key": "gdqyhj",
+          "label": "股东权益合计",
+          "fields": [
+            {
+              "key": "sumshequity",
+              "label": "股东权益合计",
+              "role": "total",
+              "summary": true
+            },
+            {
+              "key": "shequityother",
+              "label": "股东权益其他项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "shequitybalance",
+              "label": "股东权益平衡项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "minorityequity",
+              "label": "少数股东权益"
+            }
+          ],
+          "order": 8,
+          "category": "equity_total"
+        },
+        {
+          "key": "fzhgdqyhj",
+          "label": "负债和股东权益合计",
+          "fields": [
+            {
+              "key": "liabshequityother",
+              "label": "负债和股东权益其他项目",
+              "role": "adjustment"
+            },
+            {
+              "key": "sumliabshequity",
+              "label": "负债和股东权益合计",
+              "role": "total",
+              "summary": true
+            },
+            {
+              "key": "liabshequitybalance",
+              "label": "负债和股东权益平衡项目",
+              "role": "adjustment"
+            }
+          ],
+          "order": 9,
+          "category": "balance_total"
+        }
+      ],
+      "display_order": [
+        "ldzc",
+        "fldzc",
+        "ldfz",
+        "fldfz",
+        "fldfzhj",
+        "syzqy",
+        "gsymgsgdqyhj",
+        "gdqyhj",
+        "fzhgdqyhj"
+      ],
+      "summary_fields": [
+        {
+          "group": "ldzc",
+          "field": "sumlasset"
+        },
+        {
+          "group": "fldzc",
+          "field": "sumnonlasset"
+        },
+        {
+          "group": "fldzc",
+          "field": "sumasset"
+        },
+        {
+          "group": "ldfz",
+          "field": "sumlliab"
+        },
+        {
+          "group": "fldfz",
+          "field": "sumnonlliab"
+        },
+        {
+          "group": "fldfzhj",
+          "field": "sumliab"
+        },
+        {
+          "group": "gsymgsgdqyhj",
+          "field": "sumparentequity"
+        },
+        {
+          "group": "gdqyhj",
+          "field": "sumshequity"
+        },
+        {
+          "group": "fzhgdqyhj",
+          "field": "sumliabshequity"
+        }
+      ],
+      "balance_check": {
+        "left": [
+          {
+            "group": "ldzc",
+            "field": "sumlasset",
+            "label": "流动资产合计"
+          },
+          {
+            "group": "fldzc",
+            "field": "sumnonlasset",
+            "label": "非流动资产合计"
+          },
+          {
+            "group": "fldzc",
+            "field": "sumasset",
+            "label": "资产总计"
+          }
+        ],
+        "right": [
+          {
+            "group": "ldfz",
+            "field": "sumlliab",
+            "label": "流动负债合计"
+          },
+          {
+            "group": "fldfz",
+            "field": "sumnonlliab",
+            "label": "非流动负债合计"
+          },
+          {
+            "group": "fldfzhj",
+            "field": "sumliab",
+            "label": "负债合计"
+          },
+          {
+            "group": "gsymgsgdqyhj",
+            "field": "sumparentequity",
+            "label": "归属于母公司股东权益合计"
+          },
+          {
+            "group": "gdqyhj",
+            "field": "sumshequity",
+            "label": "股东权益合计"
+          }
+        ],
+        "right_total": {
+          "group": "fzhgdqyhj",
+          "field": "sumliabshequity",
+          "label": "负债和股东权益合计"
+        },
+        "left_total": {
+          "group": "fldzc",
+          "field": "sumasset",
+          "label": "资产总计"
+        }
+      }
+    }
+  }
+}

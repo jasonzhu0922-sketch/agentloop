@@ -3,6 +3,7 @@ import { promises as fs } from "node:fs";
 import { resolve } from "node:path";
 import { AppError, badRequest } from "../shared/errors.ts";
 import { requireRecord, requireString } from "../shared/validation.ts";
+import { inspectToolOutput } from "../runtime/tool-output-protocol.ts";
 import type { RuntimeTool, ToolSourceCapability } from "../tools/tool-registry.ts";
 
 const MCP_PROTOCOL_VERSION = "2025-06-18";
@@ -157,7 +158,8 @@ export async function loadMcpToolsFromConfigWithFactory(
       const discoveredTools = await listAllTools(session);
       const filteredTools = applyToolFilters(server, discoveredTools);
       const trust = server.trust ?? config.defaultTrust ?? "untrusted";
-      const materialized = filteredTools.map((tool) => createRuntimeTool(server, trust, session, tool));
+      const names = new Map(filteredTools.map(tool => [tool.name, `mcp_${normalizeNamePart(server.key)}_${normalizeNamePart(tool.name)}`]));
+      const materialized = filteredTools.map((tool) => createRuntimeTool(server, trust, session, tool, names));
       loadedServers.push({ key: server.key, transport: server.transport, toolCount: materialized.length });
       tools.push(...materialized);
     } catch (error) {
@@ -279,6 +281,7 @@ function createRuntimeTool(
   trust: "trusted" | "untrusted",
   session: McpSession,
   tool: McpToolDefinition,
+  names: ReadonlyMap<string, string>,
 ): RuntimeTool<unknown> {
   const toolName = `mcp_${normalizeNamePart(server.key)}_${normalizeNamePart(tool.name)}`;
   return {
@@ -306,19 +309,31 @@ function createRuntimeTool(
     },
     async execute(context, input) {
       const result = await session.request("tools/call", { name: tool.name, arguments: input }, context.signal);
-      return normalizeToolCallResult(server, tool, result);
+      return normalizeToolCallResult(server, tool, result, names);
     },
   };
 }
 
-function normalizeToolCallResult(server: McpServerRegistration, tool: McpToolDefinition, result: Record<string, unknown>): Record<string, unknown> {
+function normalizeToolCallResult(server: McpServerRegistration, tool: McpToolDefinition, result: Record<string, unknown>, names: ReadonlyMap<string, string>): Record<string, unknown> {
   const content = Array.isArray(result.content) ? result.content : [];
   const text = content
     .map((item) => (isRecord(item) && item.type === "text" && typeof item.text === "string" ? item.text : JSON.stringify(item)))
     .join("\n");
   const structuredSourceSummary = structuredMcpSourceSummary(result, server, tool);
+  // Opt-in only through MCP structuredContent. Ordinary MCP content remains
+  // opaque. Continuations name tools in this server's advertised namespace;
+  // they cannot target arbitrary kernel tools or a different MCP server.
+  const payload = isRecord(result.structuredContent) ? result.structuredContent : undefined;
+  const declaration = inspectToolOutput(payload);
+  let toolOutput = payload?.toolOutput;
+  if (declaration.kind === "valid") {
+    const next = declaration.output.continuation;
+    toolOutput = { ...declaration.output, ...(next ? { continuation: { ...next,
+      actions: next.actions.map(action => ({ ...action, name: names.get(action.name) ?? "" })) } } : {}) };
+  }
   return {
     schema: "agentloop.mcpToolResult/v1",
+    ...(toolOutput === undefined ? {} : { toolOutput }),
     serverKey: server.key,
     toolName: tool.name,
     ...(text.length === 0 ? {} : { text }),

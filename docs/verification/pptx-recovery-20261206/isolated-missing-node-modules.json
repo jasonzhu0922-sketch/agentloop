@@ -1,0 +1,14 @@
+{
+  "modelKey": "deepseek-v4-flash",
+  "runId": "ebdb67ca-2c41-4707-a2ec-f70c0f27a77b",
+  "status": "completed",
+  "scope": "Isolated real-model RunService with uploaded original source and current PPTX package; configured DeepSeek, no platform/production service restart.",
+  "modelCalls": 23,
+  "inputTokens": 1111084,
+  "outputTokens": 17769,
+  "budgetRepairs": [],
+  "failures": [],
+  "directory": "local temporary verification workspace",
+  "qualityAccepted": false,
+  "limitation": "Skill loaded, but isolated package store lacked inherited node_modules; native preflight and module probe exited 1. Model used Python fallback. Rendered Chinese failed. Not native workflow or visual acceptance."
+}

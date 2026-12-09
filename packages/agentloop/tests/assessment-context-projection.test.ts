@@ -3,6 +3,33 @@ import test from "node:test";
 import { projectAssessmentContext } from "../src/planning/assessment-context-projection.ts";
 import { projectEvidenceContext } from "../src/runtime/evidence-context-projection.ts";
 
+test('assessment command views retain exact Result routes and effects without re-expanding large streams', () => {
+  const resultRef = { schema: 'agentloop.resultRef/v1', resultId: 'rr_00000000-0000-4000-8000-000000000001' };
+  const result = JSON.stringify({ resultRef, exitCode: 0, signal: null, stdout: 'font-name\n'.repeat(24000), stderr: '',
+    executionReceipt: { startState: 'started', completionState: 'exited', effectScope: 'unbounded' },
+    fileChanges: [{ path: 'deck.pptx', sha256: 'a'.repeat(64) }], fileChangesTruncated: false });
+  const call = { toolCallId: 'large-command', toolName: 'computer_run_command', resultRef, result, operationStatus: 'succeeded' };
+  const input = { evidence: { toolCalls: [call] }, decisionWorkingSet: { currentEvidence: [call] } };
+  const before = structuredClone(input);
+  assert.deepEqual(expand(projectAssessmentContext(input).view), input, 'reader-less consumers retain exact legacy evidence');
+  const projected = expand(projectAssessmentContext(input, { commandResultReader: true }).view);
+  const body = JSON.parse(projected.evidence.toolCalls[0].result);
+  assert.equal(body.schema, 'agentloop.contextCommandResult/v1');
+  assert.deepEqual(body.resultRef, resultRef);
+  assert.equal(body.streams[0].pointer, '/stdout');
+  assert.equal(body.streams[0].complete, false);
+  assert.equal(body.streams[0].characters, 240000);
+  assert.deepEqual(body.executionReceipt, JSON.parse(result).executionReceipt);
+  assert.deepEqual(body.fileChanges, JSON.parse(result).fileChanges);
+  assert.deepEqual(projected.decisionWorkingSet.currentEvidence[0], projected.evidence.toolCalls[0]);
+  assert.ok(JSON.stringify(projected).length < 10000);
+  assert.deepEqual(input, before, 'persisted evidence is never replaced by the model view');
+  const opaque = { evidence: { toolCalls: [{ toolCallId: call.toolCallId, result: JSON.stringify({ exitCode: 0, stdout: 'opaque'.repeat(5000), stderr: '' }) }] } };
+  assert.deepEqual(expand(projectAssessmentContext(opaque, { commandResultReader: true }).view), opaque, 'no valid Result identity means no release');
+  const outerOnly = { evidence: { toolCalls: [{ ...call, result: JSON.stringify({ exitCode: 0, stdout: 'large'.repeat(5000), stderr: '' }) }] } };
+  assert.deepEqual(JSON.parse(expand(projectAssessmentContext(outerOnly, { commandResultReader: true }).view).evidence.toolCalls[0].result).resultRef, resultRef);
+});
+
 function expand(view: Record<string, unknown>): any {
   const visit = (value: any): any => {
     if (value?.schema === "agentloop.assessmentEvidenceReference/v1" && value.ref?.startsWith("#/")) {

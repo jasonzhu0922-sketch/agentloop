@@ -1,0 +1,31 @@
+✔ Office font directories are explicit, process-scoped and cleaned; old calls preserve the host catalog (226.833042ms)
+✔ the skills package exposes its bundled Skill directory through the public API (3.614375ms)
+✔ the skills package delivery includes the bundled skills directory (0.28175ms)
+✔ every bundled Skill keeps AgentLoop metadata in a sidecar, not SKILL.md (14.454042ms)
+✔ v2 method choice is explicit; omission is a correctable decision, while v1 hosts remain readable (4.567125ms)
+✔ invalid parent correction retains latest candidate, revision and exact allowed member for the next turn (19.243458ms)
+✔ same-composition ensure keeps activation identity; legacy switches and unavailable bodies still require fresh instances (4.738875ms)
+✔ repair checkpoint gives current committed version one validation turn without resetting progress or accepting the file (0.47ms)
+✔ preflight no-effect receipt does not claim an artifact execution failed (0.096ms)
+✔ replacement responsibility carries unbound intermediate mutations and checks, excluding sibling steps (0.695375ms)
+✔ candidate control and effects cannot execute in the same batch; candidate uses ordinary assessment (7.808667ms)
+✔ HTML close tags are data while quoted absolute filesystem references remain denied (2.091708ms)
+✔ a failed check becomes historical after its observed input changes; new bytes remain unvalidated (1.3685ms)
+✔ new duplicate Skill load exchanges release only with exact current instructions and provider reasoning permission (1.226291ms)
+✔ a replacement continuation stream failure preserves the new Plan and pauses at the same safe boundary as ordinary execution (309.092875ms)
+✔ semantic revision feedback corrects strategy while retaining accepted input and criterion decisions (3.53075ms)
+✔ Run-pinned draft protocol survives a new ModelPlanner configuration and persistence projection (0.791458ms)
+✔ persisted canonical protocol cannot be changed or silently adopted by an existing Run (3.631417ms)
+✔ conversation method cannot stand in for an owned file-production method (0.323ms)
+✔ LINE uses segment geometry while content boxes and out-of-canvas lines still fail (535.508041ms)
+✔ workspace cwd aliases bind to the scoped root and retain traversal/symlink rejection (100.916375ms)
+✔ real package assembly binds source pointers and intermediate progress; repeated/stale progress cannot reset the window (105.692667ms)
+✔ the discovered PPTX Skill loads by identity and its actual native tools build and inspect an editable deck (353.833125ms)
+ℹ tests 23
+ℹ suites 0
+ℹ pass 23
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1008.551625

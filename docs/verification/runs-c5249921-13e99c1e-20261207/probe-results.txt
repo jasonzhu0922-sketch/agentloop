@@ -1,0 +1,14 @@
+✔ c524: 29 acknowledged research loads keep identical instruction body and require no reload (0.702292ms)
+✔ c524: actual parent-array correction is rejected; exact diagnosed removal preserves other decisions (1.057333ms)
+✔ c524: repeated setup-only load resets exploration counters without requesting completion (0.92525ms)
+✔ 13e: closing HTML tag is misclassified as an outside absolute path before execution (3.36425ms)
+✔ 13e: draft expansion defaults omitted Skill binding to empty despite objective requiring loading pptx (2.53575ms)
+✔ 13e: last recovery proposal loses criterion references; valid exact references resolve the parse boundary (7.921958ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 148.478833

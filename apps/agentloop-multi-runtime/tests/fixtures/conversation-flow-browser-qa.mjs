@@ -67,6 +67,62 @@ try {
   await page.goto(`${base}/__conversation-qa`);
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   await page.evaluate(() => {
+    qa.conversation.messages = [{ id: 'tool-preview', role: 'assistant', status: 'running', text: '', createdAt: 1, plan: [], events: [
+      { seq: 1, type: 'assistant.committed', data: { content: '我先用高德路径规划获取实际道路数据，同时补充备选线路信息。\n\n' } },
+      { seq: 2, type: 'assistant.tool_call.committed', data: { toolCallId: 'route', name: 'amap_route_planning', arguments: { origin: '上海', _agentloopContext: { decision: { purpose: '获取实际道路数据以比较候选路线', progress: 'private-progress', remaining: 'private-remaining' } } } } },
+      { seq: 3, type: 'tool.planned', data: { toolCallId: 'route', toolName: 'amap_route_planning', arguments: { origin: '上海' } } },
+      { seq: 4, type: 'tool.dispatched', data: { toolCallId: 'route', toolName: 'amap_route_planning' } },
+    ] }];
+    qa.render();
+  });
+  const toolSummary = page.locator('[data-tool-group="2"] > summary');
+  assert.equal(await page.locator('[data-tool-group="2"]').evaluate(node => node.open), false);
+  assert.match(await toolSummary.textContent(), /执行中.*获取实际道路数据以比较候选路线.*工具调用 · 1 次/);
+  assert.doesNotMatch(await page.locator('.execution-process').textContent(), /private-progress|private-remaining|_agentloopContext/);
+  await page.screenshot({ path: resolve(outputDir, 'tool-purpose-running.png'), fullPage: true });
+  assert.equal(await toolSummary.locator('.process-tool-activity-dot').evaluate(node => getComputedStyle(node).animationName), 'tool-activity-pulse');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.equal(await toolSummary.locator('.process-tool-activity-dot').evaluate(node => getComputedStyle(node).animationName), 'none');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.evaluate(() => {
+    qa.conversation.messages[0].events.push(
+      { seq: 5, type: 'tool.completed', data: { toolCallId: 'route' } },
+      { seq: 6, type: 'assistant.tool_call.committed', data: { toolCallId: 'search', name: 'web_search_alternative_routes_with_traffic_conditions_and_estimated_travel_time', arguments: { query: 'route', _agentloopContext: { decision: { purpose: '补充候选线路的交通状况和预计时间，比较沿途条件并核对各条路线是否适合本次行程，保留需要进一步确认的信息' } } } } },
+      { seq: 7, type: 'tool.dispatched', data: { toolCallId: 'search' } },
+    );
+    qa.render();
+  });
+  assert.match(await toolSummary.textContent(), /执行中.*补充候选线路的交通状况和预计时间.*工具调用 · 2 次/);
+  assert.doesNotMatch(await toolSummary.textContent(), /获取实际道路数据/);
+  assert.equal(await page.locator('[data-tool-group="2"]').evaluate(node => node.open), false);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 960 });
+    const spacing = await page.locator('.execution-process').evaluate(node => {
+      const text = node.querySelector('.process-text');
+      const tool = node.querySelector('.process-tool-group');
+      return { gap: tool.getBoundingClientRect().top - text.getBoundingClientRect().bottom };
+    });
+    assert.equal(await page.locator('.process-text br').count(), 0, `no trailing blank lines at ${width}`);
+    assert.ok(spacing.gap >= 0 && spacing.gap <= 16, `normal text-to-tool gap at ${width}: ${spacing.gap}`);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, `live tool overflow at ${width}`);
+    assert.equal(await toolSummary.locator('.process-tool-count').isVisible(), true);
+    const bounds = await toolSummary.locator('.process-tool-activity-name').boundingBox();
+    assert.ok(bounds.width > 30 && bounds.x + bounds.width <= width, `tool name stays visible at ${width}`);
+    await page.screenshot({ path: resolve(outputDir, `tool-activity-${width}.png`), fullPage: true });
+  }
+  await toolSummary.click();
+  await page.evaluate(() => {
+    qa.conversation.messages[0].events.push({ seq: 8, type: 'tool.completed', data: { toolCallId: 'search', isError: true } });
+    qa.render();
+  });
+  assert.match(await toolSummary.textContent(), /失败.*补充候选线路的交通状况和预计时间/);
+  assert.equal(await toolSummary.locator('.process-tool-activity-dot').evaluate(node => getComputedStyle(node).animationName), 'none');
+  assert.equal(await page.locator('[data-tool-group="2"]').evaluate(node => node.open), true);
+  await page.locator('[data-tool-call="route"] > summary').click();
+  assert.match(await page.locator('[data-tool-call="route"] .process-tool-detail').textContent(), /调用目的.*获取实际道路数据.*工具.*amap_route_planning/);
+  assert.doesNotMatch(await page.locator('[data-tool-call="route"] .process-tool-detail').textContent(), /_agentloopContext|private-progress|private-remaining/);
+  await page.setViewportSize({ width: 1280, height: 960 });
+  await page.evaluate(() => {
     const e=(seq,type,data={})=>({seq,type,data,createdAt:seq});
     qa.conversation.messages=[{id:'user',role:'user',text:'对齐 Desktop 的对话流',createdAt:1},
       {id:'history',role:'assistant',status:'completed',text:'这是已经完成的历史回答。',createdAt:1,completedAt:2000,events:[],plan:[]},
@@ -118,6 +174,6 @@ try {
     await page.screenshot({path:resolve(outputDir,`terminal-${width}.png`),fullPage:true});
   }
   assert.deepEqual(errors,[]);
-  await writeFile(resolve(outputDir,'results.json'),JSON.stringify({passed:true,checks:['served shared assets','chronological process','single tool row','native details state','history DOM identity','message click boundary','selected text','HIL draft and in-flight submit preservation','terminal folding','artifact expansion','1280 and 390 width overflow'],errors},null,2));
+  await writeFile(resolve(outputDir,'results.json'),JSON.stringify({passed:true,checks:['served shared assets','collapsed latest tool lifecycle','running pulse and reduced motion','live long tool name at 1280 and 390 widths','no prose boundary blank lines and normal text-to-tool gap at both widths','chronological process','single tool row','native details state','history DOM identity','message click boundary','selected text','HIL draft and in-flight submit preservation','terminal folding','artifact expansion','1280 and 390 width overflow'],errors},null,2));
   console.log(`Conversation browser QA passed: ${outputDir}`);
 } finally { await browser?.close(); await new Promise(resolve=>server.close(resolve)); }

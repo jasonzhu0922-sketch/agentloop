@@ -1,0 +1,162 @@
+✔ Admission requirements do not grow with verifier availability (contract=false) (18.416584ms)
+✔ Admission requirements do not grow with verifier availability (contract=true) (4.081792ms)
+✔ ModelPlanner guidance, normalization and Admission use the same physical delivery floor (6.48ms)
+✔ explicit verification requirements retain their checks, blocking policy and producer (0.841375ms)
+✔ mandatory artifact receipts need a producer even when their generated success criterion is advisory (2.205292ms)
+✔ ordinary delivery records unified evidence without adding QA criteria (contract=false) (111.380541ms)
+✔ ordinary delivery records unified evidence without adding QA criteria (contract=true) (58.720375ms)
+✔ same-format target checks follow current Runtime bindings, including explicit shared files (40.664125ms)
+✔ Planner preserves semantics and explicit pre-delivery checks: 生成一份有中文标题的 HTML。 (20.762875ms)
+✔ Planner preserves semantics and explicit pre-delivery checks: 生成 HTML，必须验收通过再交付，检查中文标题。 (1.486208ms)
+✔ Planner preserves semantics and explicit pre-delivery checks: 生成 HTML，浏览器检查通过再给我。 (1.86075ms)
+✔ Planner preserves semantics and explicit pre-delivery checks: Verify in a browser before delivering the HTML. (4.604917ms)
+✔ a valid subcheck does not approve a semantic property that the candidate has not delivered (5.891375ms)
+✔ delivery selection preserves observed file provenance and cannot create or restore a physical version (1.63425ms)
+✔ RunService commits delivery after acceptance, explicit binding and a reused check, with semantic assessment (123.534292ms)
+✔ explicit pre-delivery checks survive recovery and cannot be waived by model approval (3.571417ms)
+✔ a passing boundary check leaves requested title semantics to request matching (2.109375ms)
+✔ an observed format defect still blocks a default advisory format check (3.498334ms)
+✔ feedback reuses the published Result and preserves contract identity (rejectUnreadInput=false) (111.048ms)
+✔ feedback reuses the published Result and preserves contract identity (rejectUnreadInput=true) (89.849709ms)
+✔ bounded argument repair records the current contract before canonical Recovery (54.229625ms)
+✖ first artifact publishes with honest optional observations and persists (html, failed=false) (41.346167ms)
+✖ first artifact publishes with honest optional observations and persists (csv, failed=false) (45.408542ms)
+✖ first artifact publishes with honest optional observations and persists (txt, failed=false) (46.5965ms)
+✖ first artifact publishes with honest optional observations and persists (html, failed=true) (51.730833ms)
+✔ next Round binds fact provenance to the existing canonical intent without asking the model to copy its ID (26.434167ms)
+✔ a forbidden requirement followed by missing fact fields gets bounded repairs without losing the requested fact (8.628125ms)
+▶ invalid fact arguments stay rejected and argument repair cannot loop or bypass the turn limit
+  ✔ missing fields (0.972167ms)
+  ✔ null evidence (1.1365ms)
+  ✔ scalar evidence (1.092083ms)
+  ✔ empty evidence (1.097458ms)
+  ✔ oversized evidence (1.756125ms)
+  ✔ unknown evidence (0.452042ms)
+✔ invalid fact arguments stay rejected and argument repair cannot loop or bypass the turn limit (7.96525ms)
+✔ an artifact edit with no factual lookup keeps its exact output requirements in goal acceptance (2.029708ms)
+✔ Planner does not turn an enumeration method into a blocking result criterion (0.895458ms)
+✔ a narrowed Plan objective cannot replace the original requested facts in conversation acceptance (1.148916ms)
+✔ requested facts survive model planning, persisted admission, execution and assessment independently of source fields (15.903709ms)
+✔ af08db9f: source filenames in resolver constraints cannot replace the PPT output format or builder (109.117667ms)
+✔ output format inference separates source constraints from explicit output declarations (4.175625ms)
+✔ PDF follow-ups retain their resolved format when document wording is removed from the subject (0.675792ms)
+✔ a document category without a concrete format preserves both native workflow candidates (1.7915ms)
+✔ structured document formats select their own builders without changing source-provider recall (2.767583ms)
+✔ prior PDF transformation repairs the missing native Skill binding and passes final Admission (10.42225ms)
+✔ OutcomePlan v3 binds actual Skills once per leaf and derives the legacy summary without selecting candidates (2.224334ms)
+✔ explicit Skill remains mandatory and unbound candidates fail admission (v2) (1.336167ms)
+✔ explicit Skill remains mandatory and unbound candidates fail admission (v3) (0.797625ms)
+✔ one native transformation may own three outputs without a delivery tail (prior, grouped=false) (2.428167ms)
+✔ one native transformation may own three outputs without a delivery tail (prior, grouped=true) (0.871375ms)
+✔ one native transformation may own three outputs without a delivery tail (uploaded, grouped=false) (0.87525ms)
+✔ one native transformation may own three outputs without a delivery tail (uploaded, grouped=true) (0.57125ms)
+✔ a redundant transformation tail gets exact structural feedback; the corrected one-leaf multi-output plan passes (1.139041ms)
+✔ native multi-output transformation preserves existing single_leaf admission (0.880125ms)
+✔ native multi-output transformation preserves existing recovery_patch admission (0.427291ms)
+✔ one native producer still cannot omit a requested output (0.749959ms)
+✔ Planner presents one complete profile projection (0 operations, practices=false) (21.939625ms)
+✔ Planner presents one complete profile projection (0 operations, practices=true) (2.81425ms)
+✔ Planner presents one complete profile projection (1 operations, practices=false) (1.510167ms)
+✔ Planner presents one complete profile projection (1 operations, practices=true) (1.870084ms)
+✔ Planner presents one complete profile projection (2 operations, practices=false) (1.29075ms)
+✔ Planner presents one complete profile projection (2 operations, practices=true) (2.253625ms)
+✔ Planner presents one complete profile projection (2 operations, practices=false) (0.921625ms)
+✔ Planner presents one complete profile projection (2 operations, practices=true) (1.269791ms)
+✔ Planner presents one complete profile projection (1 operations, practices=false) (0.63025ms)
+✔ Planner presents one complete profile projection (1 operations, practices=true) (0.957083ms)
+✔ planning contract retry and restored input preserve authority, exact history and the same profile (2.921333ms)
+✔ shared profile projection preserves dynamic context in every existing lifecycle phase (0.157667ms)
+ℹ tests 67
+ℹ suites 0
+ℹ pass 63
+ℹ fail 4
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1259.514167
+
+✖ failing tests:
+
+test at packages/agentloop/tests/light-artifact-delivery.test.ts:388:163
+✖ first artifact publishes with honest optional observations and persists (html, failed=false) (41.346167ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + undefined
+  - false
+  
+      at file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/light-artifact-delivery.test.ts:443:12
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async workspace (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/light-artifact-delivery.test.ts:42:9)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/light-artifact-delivery.test.ts:388:163
+✖ first artifact publishes with honest optional observations and persists (csv, failed=false) (45.408542ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + undefined
+  - false
+  
+      at file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/light-artifact-delivery.test.ts:443:12
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async workspace (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/light-artifact-delivery.test.ts:42:9)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/light-artifact-delivery.test.ts:388:163
+✖ first artifact publishes with honest optional observations and persists (txt, failed=false) (46.5965ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + undefined
+  - false
+  
+      at file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/light-artifact-delivery.test.ts:443:12
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async workspace (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/light-artifact-delivery.test.ts:42:9)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/light-artifact-delivery.test.ts:388:163
+✖ first artifact publishes with honest optional observations and persists (html, failed=true) (51.730833ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + undefined
+  - false
+  
+      at file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/light-artifact-delivery.test.ts:443:12
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async workspace (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/light-artifact-delivery.test.ts:42:9)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

@@ -1,3 +1,4 @@
+import { assertSameToolCall, coalesceProviderToolCalls } from "./tool-call-protocol.ts";
 import { PromptCacheDiagnostics, providerCacheUsage, attachPromptDiagnostics } from "./prompt-cache-diagnostics.ts";
 import { assertInputTokens } from "./model-input-budget.ts";
 import { createAlibaba } from "@ai-sdk/alibaba";
@@ -318,11 +319,11 @@ class AiSdkModel implements ModelAdapter {
   }
 
   private decode(result: LanguageModelV4GenerateResult, payload?: Record<string, any>): ModelResponse {
-    const toolCalls = [...new Map(result.content.filter(part => part.type === "tool-call").map(part => {
+    const toolCalls = coalesceProviderToolCalls(result.content.filter(part => part.type === "tool-call").map(part => {
       const original = originalSdkToolCall(part);
       const tool = { id: original.toolCallId, name: original.toolName, arguments: policy.parseToolArguments(original.input || "{}") };
-      return [tool.id, tool] as const;
-    })).values()];
+      return tool;
+    }));
     const content = result.content.filter(part => part.type === "text").map(part => part.text).join("");
     const reasoning = result.content.filter(part => part.type === "reasoning").map(part => part.text).join("");
     const usage = sdkUsage(result.usage);
@@ -493,6 +494,8 @@ class AiSdkModel implements ModelAdapter {
       if (existing) { budget.replaceOutputBytes(existing.raw, raw, "toolCall.arguments"); existing.raw = raw; }
       else budget.addOutputBytes(raw, "toolCall.arguments");
       const tool = { id, name, arguments: policy.parseToolArguments(raw || "{}") };
+      const previous = calls.get(id);
+      if (previous) assertSameToolCall(previous, tool);
       calls.set(id, tool);
       if (early) {
         // Completion events may interleave. A later call must not overtake an

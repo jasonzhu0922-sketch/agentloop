@@ -1,0 +1,46 @@
+✔ v2 method choice is explicit; omission is a correctable decision, while v1 hosts remain readable (4.144916ms)
+✔ invalid parent correction retains latest candidate, revision and exact allowed member for the next turn (18.932084ms)
+✔ same-composition ensure keeps activation identity; legacy switches and unavailable bodies still require fresh instances (4.176083ms)
+✔ repair checkpoint gives current committed version one validation turn without resetting progress or accepting the file (0.402459ms)
+✔ preflight no-effect receipt does not claim an artifact execution failed (0.068084ms)
+✔ replacement responsibility carries unbound intermediate mutations and checks, excluding sibling steps (0.668ms)
+✔ candidate control and effects cannot execute in the same batch; candidate uses ordinary assessment (12.943875ms)
+✔ HTML close tags are data while quoted absolute filesystem references remain denied (2.859375ms)
+✔ a failed check becomes historical after its observed input changes; new bytes remain unvalidated (3.490334ms)
+✔ new duplicate Skill load exchanges release only with exact current instructions and provider reasoning permission (2.886625ms)
+✔ a replacement continuation stream failure preserves the new Plan and pauses at the same safe boundary as ordinary execution (313.001208ms)
+✔ semantic revision feedback corrects strategy while retaining accepted input and criterion decisions (3.945041ms)
+✔ Run-pinned draft protocol survives a new ModelPlanner configuration and persistence projection (0.809708ms)
+✔ persisted canonical protocol cannot be changed or silently adopted by an existing Run (3.201458ms)
+✔ conversation method cannot stand in for an owned file-production method (0.210916ms)
+✔ bound Result consumption drives the same current decision before and after rejection or recovery (32.38875ms)
+✔ available prior Plan Results do not manufacture a dependency for an independent Step (1.670333ms)
+✔ a diagnostic bound to a superseded version is historical and cannot replace current nextAction (0.200208ms)
+✔ assessment bookkeeping changes audit identity but not the current decision basis (0.574125ms)
+✔ a newly committed generic tool fact changes the decision basis without counting duplicate calls (30.418875ms)
+✔ unknown Result-reading envelopes cannot create source facts from publication IDs or claimed content (1.079292ms)
+✔ writing auxiliary source preserves the assessed evidence gap without inventing a computation (2.331416ms)
+✔ canonical assessment gaps remain visible after receipt prerequisites are satisfied and after new observations (0.796625ms)
+✔ canonical gap direction distinguishes evidence, synthesis, plan revision and input without borrowing other steps' gaps (1.888041ms)
+✔ an admitted repair follows its current stage while the shared Gap stays open (0.870042ms)
+✔ large rejected computations remain readable without becoming fixed prompt bodies (12.272209ms)
+✔ oversized recovery automatically rebuilds historical payloads while preserving current authority and unknown effects (18.886ms)
+✔ recovery reads the exact offered tail without replay, and cannot access unoffered payloads (1.43ms)
+✔ irreducible protected evidence stops after bounded representation repair without changing a contract (30.349333ms)
+✔ a final-wire overflow after a read narrows only the not-yet-delivered window and preserves its next cursor (2.5115ms)
+✔ OpenAICompatibleModel: a final-wire overflow returns to recovery; actual SDK body preserves history-prefix authority (41.430041ms)
+✔ ResponsesModel: a final-wire overflow returns to recovery; actual SDK body preserves history-prefix authority (16.8065ms)
+✔ independent recovery reads share one native exchange, preserve reasoning and consume the same eight-read budget (3.018041ms)
+✔ a bad pointer in a read batch receives its own error without losing a valid window or admitting a decision early (0.951459ms)
+✔ OpenAICompatibleModel/stable-prefix-v1: batched recovery reads reach final HTTP with complete pairs and current authority (3.126375ms)
+✔ OpenAICompatibleModel/history-prefix-v1: batched recovery reads reach final HTTP with complete pairs and current authority (6.111666ms)
+✔ ResponsesModel/stable-prefix-v1: batched recovery reads reach final HTTP with complete pairs and current authority (4.795958ms)
+✔ ResponsesModel/history-prefix-v1: batched recovery reads reach final HTTP with complete pairs and current authority (4.468875ms)
+ℹ tests 38
+ℹ suites 0
+ℹ pass 38
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 844.151125

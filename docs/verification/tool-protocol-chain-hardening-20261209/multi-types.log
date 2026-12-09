@@ -1,0 +1,87 @@
+npm warn Unknown builtin config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> agentloop-monorepo@0.1.0 build:multi-runtime
+> npm run typecheck --workspace agentloop-multi-runtime
+
+npm warn Unknown builtin config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "electron-mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> agentloop-multi-runtime@0.1.9 typecheck
+> tsc -p tsconfig.json
+
+tests/report-planning-replay.test.ts(8,47): error TS7016: Could not find a declaration file for module '../agents/report-agent/module.mjs'. '/Users/zhujun/coding/agentloop/apps/agentloop-multi-runtime/agents/report-agent/module.mjs' implicitly has an 'any' type.
+../../packages/agentloop/src/runtime/assessment-checkpoint.ts(111,9): error TS2322: Type 'string' is not assignable to type '"dispatched" | "failed" | "recovery_required" | "succeeded" | undefined'.
+../../packages/agentloop/src/runtime/candidate-deliveries.ts(43,29): error TS7006: Parameter 'member' implicitly has an 'any' type.
+../../packages/agentloop/src/runtime/candidate-deliveries.ts(44,88): error TS7006: Parameter 'member' implicitly has an 'any' type.
+../../packages/agentloop/src/runtime/candidate-deliveries.ts(51,55): error TS7006: Parameter 'member' implicitly has an 'any' type.
+../../packages/agentloop/src/runtime/human-loop.ts(207,38): error TS7006: Parameter 'ref' implicitly has an 'any' type.
+../../packages/agentloop/src/runtime/json-read-state.ts(53,13): error TS7022: 'group' implicitly has type 'any' because it does not have a type annotation and is referenced directly or indirectly in its own initializer.
+../../packages/agentloop/src/runtime/run-service.ts(4637,38): error TS7006: Parameter 'toolAction' implicitly has an 'any' type.
+../../packages/agentloop/src/runtime/run-service.ts(4637,50): error TS7006: Parameter 'operation' implicitly has an 'any' type.
+../../packages/agentloop/src/storage/runtime-record-maintenance.ts(51,37): error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type '{ readonly skills: { readonly key: readonly ["id"]; readonly defaults: { readonly id: null; readonly owner_user_id: null; readonly name: null; readonly description: null; readonly instructions: null; readonly source_kind: "inline"; ... 10 more ...; readonly updated_at: null; }; readonly required: readonly [...]; rea...'.
+  No index signature with a parameter of type 'string' was found on type '{ readonly skills: { readonly key: readonly ["id"]; readonly defaults: { readonly id: null; readonly owner_user_id: null; readonly name: null; readonly description: null; readonly instructions: null; readonly source_kind: "inline"; ... 10 more ...; readonly updated_at: null; }; readonly required: readonly [...]; rea...'.
+../../packages/agentloop/src/storage/runtime-record-maintenance.ts(51,72): error TS7006: Parameter 'key' implicitly has an 'any' type.
+../../packages/agentloop/src/storage/runtime-record-maintenance.ts(58,55): error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type '{ readonly skills: { readonly key: readonly ["id"]; readonly defaults: { readonly id: null; readonly owner_user_id: null; readonly name: null; readonly description: null; readonly instructions: null; readonly source_kind: "inline"; ... 10 more ...; readonly updated_at: null; }; readonly required: readonly [...]; rea...'.
+  No index signature with a parameter of type 'string' was found on type '{ readonly skills: { readonly key: readonly ["id"]; readonly defaults: { readonly id: null; readonly owner_user_id: null; readonly name: null; readonly description: null; readonly instructions: null; readonly source_kind: "inline"; ... 10 more ...; readonly updated_at: null; }; readonly required: readonly [...]; rea...'.
+../../packages/agentloop/src/storage/runtime-record-maintenance.ts(58,121): error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type '{ readonly skills: { readonly key: readonly ["id"]; readonly defaults: { readonly id: null; readonly owner_user_id: null; readonly name: null; readonly description: null; readonly instructions: null; readonly source_kind: "inline"; ... 10 more ...; readonly updated_at: null; }; readonly required: readonly [...]; rea...'.
+  No index signature with a parameter of type 'string' was found on type '{ readonly skills: { readonly key: readonly ["id"]; readonly defaults: { readonly id: null; readonly owner_user_id: null; readonly name: null; readonly description: null; readonly instructions: null; readonly source_kind: "inline"; ... 10 more ...; readonly updated_at: null; }; readonly required: readonly [...]; rea...'.
+../../packages/agentloop/src/storage/runtime-record-maintenance.ts(81,5): error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type '{}'.
+  No index signature with a parameter of type 'string' was found on type '{}'.
+../../packages/agentloop/src/storage/runtime-record-maintenance.ts(82,5): error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type '{}'.
+  No index signature with a parameter of type 'string' was found on type '{}'.
+../../packages/agentloop/src/storage/runtime-record-maintenance.ts(82,26): error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type '{}'.
+  No index signature with a parameter of type 'string' was found on type '{}'.
+../../packages/agentloop/src/storage/runtime-record-transfer.ts(14,171): error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type '{ readonly id: null; readonly owner_user_id: null; readonly name: null; readonly description: null; readonly instructions: null; readonly source_kind: "inline"; readonly source_url: null; ... 9 more ...; readonly updated_at: null; } | ... 44 more ... | { ...; }'.
+  No index signature with a parameter of type 'string' was found on type '{ readonly id: null; readonly owner_user_id: null; readonly name: null; readonly description: null; readonly instructions: null; readonly source_kind: "inline"; readonly source_url: null; ... 9 more ...; readonly updated_at: null; } | ... 44 more ... | { ...; }'.
+../../packages/agentloop/src/storage/runtime-record-transfer.ts(40,68): error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type 'Partial<Record<keyof RuntimeRows, number>>'.
+  No index signature with a parameter of type 'string' was found on type 'Partial<Record<keyof RuntimeRows, number>>'.
+../../packages/agentloop/src/storage/runtime-records.ts(85,104): error TS7053: Element implicitly has an 'any' type because expression of type '"artifact_id" | "chunk_index" | "directory_id" | "dispatch_key" | "id" | "name" | "owner_user_id" | "plan_id" | "plan_version" | "remote_run_id" | "request_id" | "result_ref" | ... 7 more ... | "version"' can't be used to index type '{ id: string; owner_user_id: string; name: string; description: string; instructions: string; source_kind: "inline" | "package"; source_url: string | null; source_revision: string | null; ... 8 more ...; updated_at: number; } | ... 44 more ... | { ...; }'.
+  Property 'artifact_id' does not exist on type '{ id: string; owner_user_id: string; name: string; description: string; instructions: string; source_kind: "inline" | "package"; source_url: string | null; source_revision: string | null; ... 8 more ...; updated_at: number; } | ... 44 more ... | { ...; }'.
+../../packages/agentloop/src/storage/runtime-records.ts(109,98): error TS7053: Element implicitly has an 'any' type because expression of type '"artifact_id" | "chunk_index" | "directory_id" | "dispatch_key" | "id" | "name" | "owner_user_id" | "plan_id" | "plan_version" | "remote_run_id" | "request_id" | "result_ref" | ... 7 more ... | "version"' can't be used to index type '{ id: string; owner_user_id: string; name: string; description: string; instructions: string; source_kind: "inline" | "package"; source_url: string | null; source_revision: string | null; ... 8 more ...; updated_at: number; } | ... 44 more ... | { ...; }'.
+  Property 'artifact_id' does not exist on type '{ id: string; owner_user_id: string; name: string; description: string; instructions: string; source_kind: "inline" | "package"; source_url: string | null; source_revision: string | null; ... 8 more ...; updated_at: number; } | ... 44 more ... | { ...; }'.
+../../packages/agentloop/src/tools/compose.ts(35,5): error TS2322: Type 'RuntimeTool<HumanLoopRequirement>' is not assignable to type 'RuntimeTool<unknown>'.
+  Types of property 'observation' are incompatible.
+    Type 'ToolObservationAdapter<HumanLoopRequirement> | undefined' is not assignable to type 'ToolObservationAdapter<unknown> | undefined'.
+      Type 'ToolObservationAdapter<HumanLoopRequirement>' is not assignable to type 'ToolObservationAdapter<unknown>'.
+        Type 'unknown' is not assignable to type 'HumanLoopRequirement'.
+../../packages/agentloop/src/tools/compose.ts(36,5): error TS2322: Type 'RuntimeTool<RecallInput>' is not assignable to type 'RuntimeTool<unknown>'.
+  Types of property 'observation' are incompatible.
+    Type 'ToolObservationAdapter<RecallInput> | undefined' is not assignable to type 'ToolObservationAdapter<unknown> | undefined'.
+      Type 'ToolObservationAdapter<RecallInput>' is not assignable to type 'ToolObservationAdapter<unknown>'.
+        Type 'unknown' is not assignable to type 'RecallInput'.
+../../packages/agentloop/src/tools/compose.ts(37,5): error TS2322: Type 'RuntimeTool<ExecutionInsight> | RuntimeTool<MaterializeResultJsonInput> | RuntimeTool<ReadResultInput>' is not assignable to type 'RuntimeTool<unknown>'.
+  Type 'RuntimeTool<ExecutionInsight>' is not assignable to type 'RuntimeTool<unknown>'.
+    Types of property 'observation' are incompatible.
+      Type 'ToolObservationAdapter<ExecutionInsight> | undefined' is not assignable to type 'ToolObservationAdapter<unknown> | undefined'.
+        Type 'ToolObservationAdapter<ExecutionInsight>' is not assignable to type 'ToolObservationAdapter<unknown>'.
+          Type 'unknown' is not assignable to type 'ExecutionInsight'.
+../../packages/agentloop/src/tools/compose.ts(39,5): error TS2322: Type 'RuntimeTool<unknown> | RuntimeTool<ExecutionInsight> | RuntimeTool<MaterializeResultJsonInput>' is not assignable to type 'RuntimeTool<unknown>'.
+  Type 'RuntimeTool<ExecutionInsight>' is not assignable to type 'RuntimeTool<unknown>'.
+    Types of property 'observation' are incompatible.
+      Type 'ToolObservationAdapter<ExecutionInsight> | undefined' is not assignable to type 'ToolObservationAdapter<unknown> | undefined'.
+        Type 'ToolObservationAdapter<ExecutionInsight>' is not assignable to type 'ToolObservationAdapter<unknown>'.
+          Type 'unknown' is not assignable to type 'ExecutionInsight'.
+../../packages/agentloop/src/tools/compose.ts(40,5): error TS2322: Type 'RuntimeTool<unknown> | RuntimeTool<ExecutionInsight>' is not assignable to type 'RuntimeTool<unknown>'.
+  Type 'RuntimeTool<ExecutionInsight>' is not assignable to type 'RuntimeTool<unknown>'.
+    Types of property 'observation' are incompatible.
+      Type 'ToolObservationAdapter<ExecutionInsight> | undefined' is not assignable to type 'ToolObservationAdapter<unknown> | undefined'.
+        Type 'ToolObservationAdapter<ExecutionInsight>' is not assignable to type 'ToolObservationAdapter<unknown>'.
+          Type 'unknown' is not assignable to type 'ExecutionInsight'.
+../../packages/agentloop/src/tools/table-tools.ts(292,104): error TS18048: 'p.nonNumericCount' is possibly 'undefined'.
+../../packages/agentloop/src/tools/web-tools.ts(125,11): error TS2322: Type 'RuntimeTool<{ url: string; format: "markdown" | "text"; render?: "browser" | undefined; }>' is not assignable to type 'RuntimeTool<unknown>'.
+  Types of property 'observation' are incompatible.
+    Type 'ToolObservationAdapter<{ url: string; format: "markdown" | "text"; render?: "browser" | undefined; }> | undefined' is not assignable to type 'ToolObservationAdapter<unknown> | undefined'.
+      Type 'ToolObservationAdapter<{ url: string; format: "markdown" | "text"; render?: "browser" | undefined; }>' is not assignable to type 'ToolObservationAdapter<unknown>'.
+        Type 'unknown' is not assignable to type '{ url: string; format: "markdown" | "text"; render?: "browser" | undefined; }'.
+../../packages/agentloop/src/tools/web-tools.ts(125,48): error TS2322: Type 'RuntimeTool<{ query: string; numResults: number; }>' is not assignable to type 'RuntimeTool<unknown>'.
+  Types of property 'observation' are incompatible.
+    Type 'ToolObservationAdapter<{ query: string; numResults: number; }> | undefined' is not assignable to type 'ToolObservationAdapter<unknown> | undefined'.
+      Type 'ToolObservationAdapter<{ query: string; numResults: number; }>' is not assignable to type 'ToolObservationAdapter<unknown>'.
+        Type 'unknown' is not assignable to type '{ query: string; numResults: number; }'.
+npm error Lifecycle script `typecheck` failed with error:
+npm error code 1
+npm error path /Users/zhujun/coding/agentloop/apps/agentloop-multi-runtime
+npm error workspace agentloop-multi-runtime@0.1.9
+npm error location /Users/zhujun/coding/agentloop/apps/agentloop-multi-runtime
+npm error command failed
+npm error command sh -c tsc -p tsconfig.json

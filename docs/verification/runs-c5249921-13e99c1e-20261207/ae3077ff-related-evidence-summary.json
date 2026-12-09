@@ -1,0 +1,142 @@
+{
+  "provenance": "Received from explicitly user-authorized peer analysis; this task read original decoded seq1216/1220/1273/1296/1472/1473/1502/1504 and owning sources; independently matched copied part hash to seq1216 and inspected reports; did not rerun build or validate visual/business quality.",
+  "diagnosis": {
+    "runId": "ae3077ff-43b7-4eca-a7f4-3f2570d13cd5",
+    "source": "Persisted archive events 1-1504 and snapshot, current owning source, isolated same-package offline verification. No original Run mutation, service restart or provider replay.",
+    "status": "failed",
+    "durationSeconds": 445.982,
+    "usageOfCompletedRequestsOnly": {
+      "conversation_turn_resolver": {
+        "requests": 2,
+        "inputTokens": 33723,
+        "outputTokens": 754,
+        "cacheReadInputTokens": 15104
+      },
+      "planning": {
+        "requests": 1,
+        "inputTokens": 10532,
+        "outputTokens": 720,
+        "cacheReadInputTokens": 4224
+      },
+      "execution": {
+        "requests": 36,
+        "inputTokens": 2209715,
+        "outputTokens": 49697,
+        "cacheReadInputTokens": 1123072
+      },
+      "recovery_planning": {
+        "requests": 11,
+        "inputTokens": 1098376,
+        "outputTokens": 3046,
+        "cacheReadInputTokens": 102528
+      },
+      "recovery_plan_revision_assessment": {
+        "requests": 2,
+        "inputTokens": 137951,
+        "outputTokens": 1869,
+        "cacheReadInputTokens": 2816
+      },
+      "compaction": {
+        "requests": 1,
+        "inputTokens": 35872,
+        "outputTokens": 2038,
+        "cacheReadInputTokens": 0
+      }
+    },
+    "recoveryReads": {
+      "attempted": 15,
+      "failed": 12,
+      "delivered": 3,
+      "secondRecoveryAttempted": 8,
+      "secondRecoveryFailed": 8,
+      "reasonLimit": "Failed read events do not preserve pointer/arguments/error; exact invalid selector cause unproven."
+    },
+    "carryRecords": [
+      {
+        "seq": 829,
+        "stepId": "outcome.2.repair.2",
+        "events": [
+          {
+            "type": "tool.completed",
+            "toolName": "load_skill",
+            "toolCallId": "call_b2cf6389016a444ca76b5407"
+          }
+        ]
+      },
+      {
+        "seq": 1296,
+        "stepId": "outcome.2.repair.3",
+        "events": [
+          {
+            "type": "tool.completed",
+            "toolName": "load_skill",
+            "toolCallId": "call_e12eacb172b44221bc9a3d0d"
+          }
+        ]
+      }
+    ],
+    "latestPart": {
+      "sha256": "63708a131706724f3c64b2b57e747d9324204613f1a0a0e3401d86699289e5e5",
+      "matchesCommittedSeq": 1216,
+      "bytes": 57230
+    },
+    "offlineAssembly": {
+      "valid": true,
+      "diagnostics": [],
+      "slideCount": 9
+    },
+    "offlineInspection": {
+      "slideCount": 9,
+      "mediaCount": 0,
+      "requiredEntriesMissing": []
+    },
+    "verificationLimit": "Offline assemble/build/inspect succeeded for exact latest persisted inputs. No rendered visual QA, semantic approval, original Run recovery, cross-version A/B or provider/network root cause confirmation. PPTX is a diagnostic artifact with known factual errors, not an accepted deliverable.",
+    "keyEventSequences": {
+      "readSource": 80,
+      "skillLoaded": 181,
+      "firstInvalidJson": 391,
+      "secondInvalidJson": 629,
+      "firstRepairCheckpoint": 761,
+      "firstRecoveryBudgetRejected": 768,
+      "firstCarry": 829,
+      "geometryErrors": 965,
+      "patchFailures": [
+        1047,
+        1074,
+        1101,
+        1156
+      ],
+      "successfulCoordinateRepair": 1216,
+      "checkpointBeforeRevalidation": 1220,
+      "rewriteDiagnosis": 1273,
+      "secondCarry": 1296,
+      "partialNewGeneratorWritten": 1453,
+      "streamFailure": 1472,
+      "failureReportCancelled": 1502,
+      "terminal": 1504
+    },
+    "confirmedDraftErrors": [
+      {
+        "slide": 1,
+        "claim": "没有怪物",
+        "sourceCounterevidence": "设计稿包含妖猪怨念虚影对峙"
+      },
+      {
+        "slide": 3,
+        "claim": "四个孩子",
+        "sourceCounterevidence": "秦三谋、泰四安、玢玢共三个孩子"
+      },
+      {
+        "slide": 8,
+        "claim": "别人很难同时做到",
+        "sourceCounterevidence": "未提供竞品证据；把设计主张升级为比较优势"
+      }
+    ]
+  },
+  "verification": {
+    "seq1216PartSha256": "63708a131706724f3c64b2b57e747d9324204613f1a0a0e3401d86699289e5e5",
+    "assemblyValid": true,
+    "assemblyDiagnostics": 0,
+    "offlinePptxBytes": 215512
+  }
+}

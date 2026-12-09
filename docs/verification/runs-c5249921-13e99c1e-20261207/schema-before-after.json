@@ -1,0 +1,12 @@
+{
+  "baseline": "workspace HEAD, not a deployed or performance baseline",
+  "previousSchemaRequiredSkillBindings": true,
+  "previousStrictTrue": true,
+  "currentRequiredFields": [
+    "key",
+    "objective",
+    "targetIds"
+  ],
+  "currentStrict": false,
+  "currentSkillBindingsPropertyPresent": true
+}

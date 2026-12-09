@@ -1,0 +1,22 @@
+(node:2615) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("/private/tmp/current-kernel-loader.mjs", pathToFileURL("./")); register("/private/tmp/current-kernel-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ installed Kernel reaches the next model decision for an undeclared large computation (18.109ms)
+(node:2616) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("/private/tmp/current-kernel-loader.mjs", pathToFileURL("./")); register("/private/tmp/current-kernel-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ an empty business result completes the Run without claiming a formal report (1075.756458ms)
+(node:2617) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("/private/tmp/current-kernel-loader.mjs", pathToFileURL("./")); register("/private/tmp/current-kernel-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ turn budgets are optional when the environment is unset (0.396875ms)
+✔ turn budgets accept configured values within the Runtime ceiling (0.07ms)
+✔ turn budgets reject malformed and out-of-range values (0.15975ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1480.839417

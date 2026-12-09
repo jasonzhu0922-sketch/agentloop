@@ -28,6 +28,21 @@
 .process-tool-call[open] > summary::after { transform:rotate(180deg); }
 .process-tool-group summary:focus-visible { outline:2px solid var(--brand); outline-offset:3px; border-radius:4px; }
 .process-tool-icon { flex:none; width:16px; color:var(--text-3); text-align:center; }
+.process-tool-activity { display:inline-flex; align-items:center; gap:8px; min-width:0; }
+.process-tool-activity-dot { flex:none; width:6px; height:6px; margin:0 5px; border-radius:50%; background:currentColor; opacity:.55; }
+.process-tool-activity.running { color:var(--brand); }
+.process-tool-activity.running .process-tool-activity-dot { animation:tool-activity-pulse 1.4s ease-in-out infinite; }
+.process-tool-activity:is(.failed,.rejected) { color:var(--bad); }
+.process-tool-activity-label { flex:none; }
+.process-tool-activity-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.process-tool-count { flex:none; color:var(--text-3); font-size:11px; }
+@keyframes tool-activity-pulse { 0%,100% { opacity:.35; transform:scale(.85); } 50% { opacity:1; transform:scale(1.15); } }
+@media(prefers-reduced-motion:reduce) { .process-tool-activity.running .process-tool-activity-dot { animation:none; opacity:1; } }
+@media(max-width:480px) {
+  .process-tool-group > summary { flex-wrap:wrap; gap:4px 8px; }
+  .process-tool-activity { flex:1 1 calc(100% - 24px); }
+  .process-tool-count { order:1; flex-basis:100%; padding-left:22px; }
+}
 .process-tool-list { display:grid; gap:2px; min-width:0; padding:4px 0 2px 22px; }
 .process-tool-call { min-width:0; }
 .process-tool-call > summary { line-height:22px; color:var(--text-3); }

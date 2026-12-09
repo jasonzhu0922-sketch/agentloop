@@ -1,0 +1,33 @@
+✔ stream artifact remains readable before terminal SQL projection and before archive projection (8.330417ms)
+✔ partial archive projection keeps remaining stream identities usable (1.576459ms)
+✔ archive corruption, version ambiguity and descriptor conflicts never use live content (2.773ms)
+✔ pending artifacts require an owner-scoped Run and exact artifact identity (1.955292ms)
+✔ completed history row without artifact descriptors must not return Artifact 404 (1.302583ms)
+✔ Kernel additions, removals and renames never create host exclusions (23.165708ms)
+✔ exact exclusions do not match case, prefix, alias, or delegated operation (4.5145ms)
+✔ missing exclusions survive settings saves and can be explicitly removed (17.013ms)
+✔ old allowlists migrate with backups without inferring exclusions from absence (6.721416ms)
+✔ malformed exclusions, stale revisions and external edits still fail explicitly (4.225834ms)
+✔ host default allow cannot register or grant missing Kernel tools (5.663416ms)
+✔ local SQLite host lock excludes another instance and releases cleanly (46.178625ms)
+✔ application policy no longer narrows Kernel workspace authoring (0.521625ms)
+✔ runtime capabilities allow scoped Kernel loading and existing-file delivery selection (1.35125ms)
+✔ host exclusions match exact names and preserve separate Skill switches (7.409666ms)
+✔ report filenames support Unicode while preserving the reports directory and exact binding (0.217916ms)
+✔ prepay report declares one independently bound DOCX per company (18.341375ms)
+✔ shared directory Skill owns directory actions and report Skills do not duplicate them (12.207125ms)
+✔ report descriptions stay within domain ownership (3.578542ms)
+✔ hr-report defaults analytical delivery to a bound HTML artifact (3.060125ms)
+✔ enterprise query exposes source operations instead of connector implementation names (0.684208ms)
+✔ formal output slots preserve report sets and exclude data/analysis actions (1.974417ms)
+✔ enterprise report keeps JSON as an auxiliary result rather than a delivery target (1.618417ms)
+✔ active Skill instructions describe business contracts without pinning Kernel tools (3.274ms)
+✔ every report Skill passes installed Kernel package identity and manifest loading (108.706667ms)
+ℹ tests 25
+ℹ suites 0
+ℹ pass 25
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 820.724667

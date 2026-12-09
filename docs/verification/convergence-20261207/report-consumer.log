@@ -1,0 +1,27 @@
+✔ an empty business result completes the Run without claiming a formal report (915.324125ms)
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report (1068.59575ms)
+✔ real Kernel delivery, HIL, idempotency and restart: banned-supplier-report (768.268208ms)
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report catalog and Chinese report filename (714.012542ms)
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report catalog and Chinese report filename typed actions (728.698167ms)
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report catalog and Chinese report filename typed actions existing-file recovery (859.876ms)
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report catalog and Chinese report filename typed actions authenticated operator (1351.515834ms)
+✔ report planning context exposes domain workflow without granting execution (2.545625ms)
+✔ report planning context follows the authorized Skill catalog (0.084042ms)
+✔ directory Skill is a reusable source provider, not a report producer (0.066375ms)
+✔ mixed report Skills are not promoted to separate source prerequisites (0.063ms)
+✔ planning contracts are bounded and Skill-owned (0.045542ms)
+✔ report plan seed preserves canonical facts and minimal workflow (0.125792ms)
+✔ resolver model receives report-specific planning contract (0.173ms)
+✔ report Skill catalog discovers future packages without a host code change (10.785875ms)
+✔ assignable local extensions exclude Kernel skills, private skills and identity lookalikes (0.226167ms)
+✔ turn budgets are optional when the environment is unset (0.555667ms)
+✔ turn budgets accept configured values within the Runtime ceiling (0.083625ms)
+✔ turn budgets reject malformed and out-of-range values (0.689167ms)
+ℹ tests 19
+ℹ suites 0
+ℹ pass 19
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 5915.077125

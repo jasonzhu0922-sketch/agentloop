@@ -1,0 +1,11 @@
+✔ duplicate batch identities are rejected before any tool effect (14.541541ms)
+✔ streamed ready identity cannot change its arguments before final response (4.9855ms)
+✔ committed Result survives history sink failure without a second model turn or a false tool failure (7.658084ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 259.135333

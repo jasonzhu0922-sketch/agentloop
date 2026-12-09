@@ -1,0 +1,1826 @@
+--- a/packages/agentloop/src/computer/command-sandbox.ts
++++ b/packages/agentloop/src/computer/command-sandbox.ts
+@@ -15,7 +15,11 @@
+   readonly backend: "macos-seatbelt" | "linux-bubblewrap";
+ }
+ function unavailable(): never {
+-  throw new AppError("TOOL_POLICY_DENIED", "command_sandbox_unavailable", 503);
++  throw new AppError("TOOL_POLICY_DENIED", "command_sandbox_unavailable", 503, {
++    policyCode: "command_sandbox_unavailable",
++    invocationDiagnostic: { code: "command_sandbox_unavailable", phase: "preflight" },
++    executionReceipt: { schema: "agentloop.toolExecutionReceipt/v1", startState: "not_started", completionState: "not_started", effectScope: "none" },
++  });
+ }
+ function quote(path: string): string {
+   if (!isAbsolute(path) || /[\x00-\x1f]/u.test(path)) throw new TypeError("sandbox_path_invalid");
+@@ -39,11 +43,14 @@
+   readonly workspaceRoot: string;
+   readonly readOnlyRoots: readonly string[];
+   readonly policy: CommandSandboxPolicy;
++  /** Package trees callable only through a different authorized interface. */
++  readonly deniedReadRoots?: readonly string[];
+   readonly platform?: NodeJS.Platform;
+ }): Promise<SandboxedCommand> {
+   const platform = input.platform ?? process.platform;
+   if (platform !== "darwin" && platform !== "linux") unavailable();
+   const root = await realpath(input.workspaceRoot);
++  const deniedReadRoots = await Promise.all((input.deniedReadRoots ?? []).map(path => realpath(path)));
+   const scratch = await privateDirectory(root, ".agentloop-sandbox");
+   const home = await privateDirectory(scratch, "home");
+   const temporary = await privateDirectory(scratch, "tmp");
+@@ -79,6 +86,7 @@
+       ...systemRoots.map(path => `(allow file-read* (subpath ${quote(path)}))`),
+       ...readOnlyRoots.map(path => `(allow file-read* (subpath ${quote(path)}))`),
+       `(allow file-read* file-write* (subpath ${quote(root)}))`,
++      ...deniedReadRoots.map(path => `(deny file-read* (subpath ${quote(path)}))`),
+     ].join("\n");
+     return { command: "/usr/bin/sandbox-exec", args: ["-p", profile, input.command, ...input.args], environment, backend: "macos-seatbelt" };
+   }
+@@ -89,6 +97,11 @@
+   for (const path of [...new Set([...systemRoots, ...readOnlyRoots])]) {
+     try { await access(path); args.push("--ro-bind", path, path); } catch { /* Optional OS layout. */ }
+   }
+-  args.push("--bind", root, root, "--chdir", root, "--", input.command, ...input.args);
++  args.push("--bind", root, root);
++  if (deniedReadRoots.length) {
++    const hidden = await privateDirectory(scratch, "hidden-packages");
++    for (const path of deniedReadRoots) args.push("--ro-bind", hidden, path);
++  }
++  args.push("--chdir", root, "--", input.command, ...input.args);
+   return { command: bwrap, args, environment, backend: "linux-bubblewrap" };
+ }
+--- a/packages/agentloop/src/computer/computer-executor.ts
++++ b/packages/agentloop/src/computer/computer-executor.ts
+@@ -1,3 +1,5 @@
++import { markActionFailedBeforeEffect } from "../runtime/action-effect.ts";
++import { invocationDenied } from "../tools/tool-invocation-diagnostic.ts";
+ import { createHash, randomUUID } from "node:crypto";
+ import { spawn } from "node:child_process";
+ import { sandboxCommand, type CommandSandboxPolicy } from "./command-sandbox.ts";
+@@ -292,6 +294,9 @@
+ export interface CommandRootMount {
+   readonly id: string;
+   readonly path: string;
++  readonly executionAccess?: "references-only";
++  readonly skillId?: string;
++  readonly packageHash?: string;
+ }
+ 
+ export interface HostCommandRequest {
+@@ -302,6 +307,8 @@
+   readonly environment: Readonly<Record<string, string>>;
+   readonly timeoutMs: number;
+   readonly signal?: AbortSignal;
++  /** Trusted Runtime restriction; supporting transports must enforce it for descendants too. */
++  readonly deniedReadRoots?: readonly string[];
+ }
+ export interface HostCommandResult {
+   readonly stdout: string;
+@@ -311,7 +318,10 @@
+   readonly timedOut?: boolean;
+ }
+ /** Undefined selects native spawn. Accepted requests must honor cancellation/deadline and must never be replayed. */
+-export type HostCommandRunner = (request: HostCommandRequest) => Promise<HostCommandResult> | undefined;
++export type HostCommandRunner = ((request: HostCommandRequest) => Promise<HostCommandResult> | undefined) & {
++  /** Explicit host attestation. Old transports remain supported without protected sibling roots. */
++  readonly supportsInvocationIsolation?: true;
++};
+ 
+ export interface ComputerExecutorOptions {
+   readonly commandSandbox?: CommandSandboxPolicy;
+@@ -383,7 +393,7 @@
+       if (!statSync(canonical).isDirectory()) {
+         throw new TypeError(`Command root ${root.id} must identify a directory`);
+       }
+-      return { id: root.id, path: canonical };
++      return { ...root, id: root.id, path: canonical };
+     }));
+     if (options.fileRevisionScope !== undefined && (options.fileRevisionScope.length === 0 || options.fileRevisionScope.length > 4_000)) {
+       throw new TypeError("File revision scope must be a non-empty string of at most 4000 characters");
+@@ -1588,6 +1598,8 @@
+     outputBindings?: readonly { readonly targetId: string; readonly path: string }[];
+     workflowEvidenceBinding?: SkillWorkflowEvidenceBinding;
+     signal?: AbortSignal;
++    /** Trusted executor callback; never a model argument. */
++    beforeLaunch?: () => Promise<void>;
+   }): Promise<{
+     exitCode: number | null;
+     signal: string | null;
+@@ -1644,6 +1656,7 @@
+       throw badRequest(commandMismatch);
+     }
+     const cwdResolution = await this.resolveCommandCwd(input.cwd);
++    await this.assertCommandInvocationRoots(args, cwdResolution);
+     await this.assertCommandArgumentsDoNotEscape(args, cwdResolution);
+     const cwd = cwdResolution.path;
+     if (!(await fs.stat(cwd)).isDirectory()) throw badRequest("cwd must be a directory");
+@@ -1674,6 +1687,8 @@
+     outputBindings?: readonly { readonly targetId: string; readonly path: string }[];
+     workflowEvidenceBinding?: SkillWorkflowEvidenceBinding;
+     signal?: AbortSignal;
++    /** Trusted executor callback; never a model argument. */
++    beforeLaunch?: () => Promise<void>;
+   }): Promise<{
+     exitCode: number | null;
+     signal: string | null;
+@@ -1708,12 +1723,23 @@
+     const computationInputs = await this.captureCommandInputs(input.computationInputs ?? []);
+     const workflowEvidenceInputs = await this.captureCommandInputs(input.workflowEvidenceInputs ?? []);
+     const cwd = cwdResolution.path;
+-    const launch = this.commandSandbox === undefined ? undefined : await sandboxCommand({
++    const deniedReadRoots = this.commandRoots.filter(root => root.executionAccess === "references-only").map(root => root.path);
++    if (deniedReadRoots.length && this.commandRunner && this.commandRunner.supportsInvocationIsolation !== true && this.commandSandbox === undefined) {
++      // The host transport may own credential isolation or effect controls.
++      // An automatic local spawn must never bypass it to enforce a new policy.
++      throw invocationDenied("The configured Host command transport cannot enforce this package invocation boundary. Use a named action or configure a compatible isolated command transport.", {
++        code: "host_command_isolation_required", phase: "preflight", toolName: "computer_run_command", operationToolName: "computer_run_command",
++      });
++    }
++    // Interpreters can import or spawn a protected script indirectly. Enforce
++    // this in the inherited OS sandbox without inspecting generated code.
++    const sandboxPolicy = this.commandSandbox ?? (deniedReadRoots.length && !this.commandRunner ? { mode: "required" as const } : undefined);
++    const launch = sandboxPolicy === undefined ? undefined : await sandboxCommand({
+       command: this.executableAliases.get(input.command) ?? input.command, args,
+       workspaceRoot: this.workspaceRoot,
+       readOnlyRoots: [...this.readOnlyRoots, ...this.commandRoots.map(root => root.path)],
+-      policy: this.commandSandbox,
+-    });
++      policy: sandboxPolicy, deniedReadRoots,
++    }).catch(error => { throw markActionFailedBeforeEffect(error); });
+     const beforeFiles = await this.snapshotWorkspaceFiles();
+     const complete = async ({ stdout, stderr, exitCode, signal, timedOut = false }: HostCommandResult & { timedOut?: boolean }) => {
+       const cancelled = input.signal?.aborted === true;
+@@ -1797,16 +1823,21 @@
+     };
+     // A host transport cannot bypass an explicitly configured OS sandbox.
+     // Preflight, snapshots and evidence normalization remain executor-owned.
++    await input.beforeLaunch?.();
+     assertCommandNotAborted(input.signal);
+-    const hosted = this.commandSandbox === undefined ? this.commandRunner?.({
++    const hosted = launch === undefined ? this.commandRunner?.({
+       command: input.command, executable: this.executableAliases.get(input.command) ?? input.command,
+       args, cwd, environment: Object.fromEntries(Object.entries(buildCommandEnvironment({
+         ...commandRootEnvironment(this.commandRoots), ...this.commandEnvironment,
+         AGENTLOOP_WORKSPACE_ROOT: this.workspaceRoot,
+         ...(this.fileRevisionScope === undefined ? {} : { AGENTLOOP_RUN_ID: this.fileRevisionScope }),
+       })).filter((entry): entry is [string, string] => typeof entry[1] === "string")), timeoutMs: input.timeoutMs, signal: input.signal,
++      ...(deniedReadRoots.length ? { deniedReadRoots: Object.freeze([...deniedReadRoots]) } : {}),
+     }) : undefined;
+     if (hosted !== undefined) return complete(await hosted);
++    if (deniedReadRoots.length && launch === undefined) throw invocationDenied("The Host transport did not accept this isolated command; execution was not started.", {
++      code: "host_command_isolation_required", phase: "preflight", toolName: "computer_run_command", operationToolName: "computer_run_command",
++    });
+     return new Promise((resolvePromise, rejectPromise) => {
+       const stdoutChunks: Buffer[] = [];
+       const stderrChunks: Buffer[] = [];
+@@ -2347,6 +2378,26 @@
+     return undefined;
+   }
+ 
++  private async assertCommandInvocationRoots(args: readonly string[], cwd: CommandRootResolution): Promise<void> {
++    const protectedRoots = this.commandRoots.filter(root => root.executionAccess === "references-only");
++    if (!protectedRoots.length) return;
++    const reject = (root: CommandRootMount): never => {
++      throw invocationDenied("This package permits execution only through its currently authorized named actions. Keep the task and existing inputs; select an action's native schema.", {
++        code: "direct_invocation_not_allowed", phase: "preflight", toolName: "computer_run_command", operationToolName: "computer_run_command",
++        binding: { state: "active", skillId: root.skillId, packageHash: root.packageHash },
++      });
++    };
++    for (const root of protectedRoots) if (isInsideRoot(cwd.path, root.path)) reject(root);
++    for (const argument of args) {
++      const candidates = [argument, ...absolutePathCandidates(argument), ...relativePathEscapeCandidates(argument)];
++      for (const candidate of candidates) {
++        const normalized = resolve(cwd.path, candidate);
++        const canonical = await fs.realpath(normalized).catch(() => normalized);
++        for (const root of protectedRoots) if (isInsideRoot(normalized, root.path) || isInsideRoot(canonical, root.path)) reject(root);
++      }
++    }
++  }
++
+   private async assertCommandArgumentsDoNotEscape(
+     args: readonly string[],
+     cwdResolution: CommandRootResolution,
+@@ -2895,7 +2946,7 @@
+ }
+ 
+ function commandRootEnvironment(roots: readonly CommandRootMount[]): Record<string, string> {
+-  return Object.fromEntries(roots
++  return Object.fromEntries(roots.filter(root => root.executionAccess !== "references-only")
+     .filter((root) => root.id.startsWith("@skills/"))
+     .map((root) => [commandRootEnvironmentName(root.id), root.path]));
+ }
+--- a/packages/agentloop/src/runtime/agent-loop.ts
++++ b/packages/agentloop/src/runtime/agent-loop.ts
+@@ -1,3 +1,6 @@
++import { toolRejectionEvidenceMessage } from "./tool-rejection-evidence.ts";
++import { boundedInvocationDiagnostic, preEffectReceipt, type ToolInvocationDiagnostic } from "../tools/tool-invocation-diagnostic.ts";
++import { failureEffectState } from "./action-effect.ts";
+ import { jsonQueryReadState } from "./json-read-state.ts";
+ import { withPromptLayout } from "./prompt-configuration.ts";
+ import { withInternalInformationPolicy } from "./internal-information-policy.ts";
+@@ -89,7 +92,7 @@
+ import { acceptanceDigest, acceptanceObservations, acceptedArtifactCheck, artifactAcceptanceIdentity, type ArtifactAcceptanceIdentity } from "./artifact-acceptance-progress.ts";
+ import { resolveArtifactAcceptanceProfile, type ArtifactAcceptanceInput } from "../acceptance/artifact-acceptance.ts";
+ import { boundedAuthoringContext, parseOutputBudgetState, toolContentBudget, type OutputBudgetState, type ToolContentBudgetPolicy } from "./tool-content-budget.ts";
+-import { deriveSkillLifecycle, isSkillLifecycleEvent, type SkillIdentity } from "./skill-activation.ts";
++import { deriveSkillLifecycle, isSkillLifecycleEvent, activationMatchesGrant, type SkillActivation, type SkillIdentity } from "./skill-activation.ts";
+ 
+ export interface AgentLoopOptions {
+   /** Runtime-wide prefix policy for direct loop consumers. */
+@@ -243,6 +246,7 @@
+   readonly resultRef?: RuntimeResultRef;
+   readonly executionGuard?: ExecutionGuardResult;
+   readonly recoverableReadError?: boolean;
++  readonly diagnostics?: Readonly<Record<string, unknown>>;
+ }
+ 
+ interface ToolCallNormalization {
+@@ -602,7 +606,8 @@
+   if (workProducts !== undefined && (options.workProductContext?.deliveryTargets?.length ?? 0) > 0) {
+     options = { ...options,
+       tools: options.tools.withTools([createDeliveryBindingTool(workProducts, options.grant)]),
+-      grant: { ...options.grant, allowedToolNames: new Set([...options.grant.allowedToolNames, "bind_delivery_target"]) },
++      grant: { ...options.grant, allowedToolNames: new Set([...options.grant.allowedToolNames, "bind_delivery_target"]),
++        ...(options.grant.directToolNames === undefined ? {} : { directToolNames: new Set([...options.grant.directToolNames, "bind_delivery_target"]) }) },
+     };
+   }
+   for (const event of options.initialWorkProductEvents ?? []) workProducts?.capture(event);
+@@ -1511,6 +1516,9 @@
+     };
+     const prepareForModelStep = (call: ModelToolCall): PreparedToolCall => {
+       if (!modelStepToolNames.has(call.name)) {
++        // Registry owns authorization diagnostics, including hidden delegates
++        // and inactive actions. A strategy-only exclusion remains separate.
++        if (!grantedMaterialized.definitions.some(tool => tool.name === call.name)) grantedMaterialized.prepare(call);
+         throw new AppError(
+           "TOOL_POLICY_DENIED",
+           `Tool "${call.name}" is not available during this model step`,
+@@ -3168,20 +3176,11 @@
+   outcomes: readonly ToolOutcome[],
+ ): string {
+   const outcomeByCallId = new Map(outcomes.map((outcome) => [outcome.call.id, outcome]));
+-  const payload = JSON.stringify({
+-    schema: "agentloop.runtimeToolRejection/v1",
+-    kind: "tool_rejection",
+-    rejections: rejectedCalls.map((call) => ({
+-      toolCallId: call.id,
+-      toolName: call.name,
+-      reason: outcomeByCallId.get(call.id)?.content ?? "Tool call was rejected during prepare",
+-    })),
+-  }).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e").replaceAll("&", "\\u0026");
+-  return [
+-    '<runtime_evidence_record source="server" kind="tool_rejection" encoding="json">',
+-    payload,
+-    "</runtime_evidence_record>",
+-  ].join("\n");
++  return toolRejectionEvidenceMessage(rejectedCalls.map(call => ({
++    toolCallId: call.id, toolName: call.name,
++    reason: outcomeByCallId.get(call.id)?.content ?? "Tool call was rejected during prepare",
++    diagnostics: outcomeByCallId.get(call.id)?.diagnostics,
++  })));
+ }
+ 
+ function isEmptyStopCompletion(response: ModelResponse): boolean {
+@@ -3968,6 +3967,7 @@
+       operationStatus: "unknown",
+       isError: true,
+       failurePhase: "prepare",
++      diagnostics: entry.diagnostics,
+     };
+   }
+   if (entry.kind === "blocked") {
+@@ -4109,6 +4109,19 @@
+     };
+   } catch (error) {
+     const content = publicErrorMessage(error);
++    const diagnostics = publicErrorDetails(error);
++    const diagnostic = diagnostics.invocationDiagnostic as ToolInvocationDiagnostic | undefined;
++    const changedActivation = diagnostic?.binding;
++    const exactActivation = error instanceof AppError ? error.details?.skillActivation as SkillActivation | undefined : undefined;
++    if (error instanceof AppError && error.code === "SKILL_PACKAGE_MUTATED" && changedActivation?.state === "changed"
++      && exactActivation?.activationId && activationMatchesGrant(exactActivation, grant)
++      && tool.requiresSkillActivation?.skillId === exactActivation.skillId) {
++      await emit({ type: "skill.activation.expired", data: {
++        schema: "agentloop.skillExpiration/v1", ...tool.requiresSkillActivation,
++        activationId: exactActivation.activationId, reason: "installation_changed",
++        actorUserId: grant.actorUserId, runId: grant.runId, planId: grant.planId, stepId: grant.stepId,
++      } });
++    }
+     const recoverableReadError = call.name === "read_result"
+       && error instanceof AppError
+       && error.code === "BAD_REQUEST"
+@@ -4120,6 +4133,7 @@
+         toolCallId: call.id,
+         toolName: call.name,
+         error: content,
++        ...diagnostics,
+         invocationStatus: "failed",
+         operationStatus: "unknown",
+         isError: true,
+@@ -4819,8 +4833,9 @@
+ }
+ 
+ function publicErrorMessage(error: unknown): string {
+-  if (error instanceof AppError && error.details?.code === "invalid_tool_argument") {
+-    return JSON.stringify({ error: `${error.code}: ${error.message}`, ...error.details });
++  if (error instanceof AppError && (error.details?.code === "invalid_tool_argument"
++    || error.details?.invocationDiagnostic !== undefined || failureEffectState(error) === "not_started")) {
++    return JSON.stringify({ error: `${error.code}: ${error.message}`, ...publicErrorDetails(error) });
+   }
+   if (error instanceof AppError && error.details?.patchRecovery !== undefined) {
+     return JSON.stringify({ error: `${error.code}: ${error.message}`, failureKind: error.details.failureKind,
+@@ -4832,9 +4847,19 @@
+ }
+ 
+ function publicErrorDetails(error: unknown): Readonly<Record<string, unknown>> {
+-  return error instanceof AppError && error.details?.code === "invalid_tool_argument"
+-    ? error.details
+-    : {};
++  if (!(error instanceof AppError)) return {};
++  const details = error.details;
++  const diagnostic = details?.invocationDiagnostic === undefined ? undefined
++    : boundedInvocationDiagnostic(details.invocationDiagnostic as ToolInvocationDiagnostic);
++  // Legacy argument diagnostics are already a public tool-schema contract.
++  // Other AppError.details may contain host secrets and are never spread.
++  return {
++    ...(details?.code === "invalid_tool_argument" ? details : {}),
++    ...(typeof details?.policyCode === "string" ? { policyCode: details.policyCode.slice(0, 160) } : {}),
++    ...(diagnostic === undefined ? {} : { invocationDiagnostic: boundedInvocationDiagnostic(diagnostic),
++      code: details?.code ?? diagnostic.code, phase: diagnostic.phase }),
++    ...(failureEffectState(error) === "not_started" ? { executionReceipt: details?.executionReceipt ?? preEffectReceipt(diagnostic?.operationToolName) } : {}),
++  };
+ }
+ 
+ function canonicalArtifactTargetsForCandidate(
+--- a/packages/agentloop/src/runtime/capability-grant.ts
++++ b/packages/agentloop/src/runtime/capability-grant.ts
+@@ -1,4 +1,5 @@
+ import type { CapabilityGrant } from "./contracts.ts";
++import { parseHostExecutionContexts } from "../planning/execution-context.ts";
+ 
+ class ImmutableStringSet implements ReadonlySet<string> {
+   readonly #values: Set<string>;
+@@ -41,6 +42,7 @@
+ }
+ 
+ export function createCapabilityGrant(input: {
++  executionContexts?: CapabilityGrant["executionContexts"];
+   evaluationContract?: CapabilityGrant["evaluationContract"];
+   actorUserId: string;
+   runId: string;
+@@ -56,9 +58,11 @@
+   workflowEvidenceBindings?: CapabilityGrant["workflowEvidenceBindings"];
+   artifactTargetIds?: CapabilityGrant["artifactTargetIds"];
+   allowedToolNames: Iterable<string>;
++  directToolNames?: Iterable<string>;
+   allowedSkillIds: Iterable<string>;
+ }): CapabilityGrant {
+   return Object.freeze({
++    ...(input.executionContexts === undefined ? {} : { executionContexts: freezeContext(parseHostExecutionContexts(input.executionContexts)) }),
+     ...(input.evaluationContract === undefined ? {} : { evaluationContract: input.evaluationContract }),
+     actorUserId: input.actorUserId,
+     runId: input.runId,
+@@ -69,11 +73,20 @@
+     ...(input.workspaceRoot === undefined ? {} : { workspaceRoot: input.workspaceRoot }),
+     visibleDirectories: Object.freeze([...(input.visibleDirectories ?? [])]),
+     uploadedSources: Object.freeze([...(input.uploadedSources ?? [])]),
+-    skillExecutionRoots: Object.freeze([...(input.skillExecutionRoots ?? [])]),
++    skillExecutionRoots: Object.freeze((input.skillExecutionRoots ?? []).map(root => Object.freeze({ ...root }))),
+     resolvedOperationBindings: Object.freeze([...(input.resolvedOperationBindings ?? [])]),
+     workflowEvidenceBindings: Object.freeze([...(input.workflowEvidenceBindings ?? [])]),
+     ...(input.artifactTargetIds === undefined ? {} : { artifactTargetIds: Object.freeze([...input.artifactTargetIds]) }),
+     allowedToolNames: new ImmutableStringSet(input.allowedToolNames),
++    ...(input.directToolNames === undefined ? {} : { directToolNames: new ImmutableStringSet(input.directToolNames) }),
+     allowedSkillIds: new ImmutableStringSet(input.allowedSkillIds),
+   });
+ }
++
++function freezeContext<T>(value: T): T {
++  if (value && typeof value === "object") {
++    for (const item of Object.values(value)) freezeContext(item);
++    Object.freeze(value);
++  }
++  return value;
++}
+--- a/packages/agentloop/src/runtime/contracts.ts
++++ b/packages/agentloop/src/runtime/contracts.ts
+@@ -373,6 +373,8 @@
+ }
+ 
+ export interface CapabilityGrant {
++  /** Admitted host context available to domain tools; it confers no additional capability. */
++  readonly executionContexts?: readonly import("../planning/execution-context.ts").HostExecutionContext[];
+   readonly evaluationContract?: import("../planning/evaluation-contract.ts").GoalEvaluationContract;
+   readonly actorUserId: string;
+   readonly runId: string;
+@@ -391,6 +393,8 @@
+   /** Runtime-admitted artifact targets owned by the current execution leaf. */
+   readonly artifactTargetIds?: readonly string[];
+   readonly allowedToolNames: ReadonlySet<string>;
++  /** Optional narrowing of direct model calls. Internal delegates still require allowedToolNames. */
++  readonly directToolNames?: ReadonlySet<string>;
+   readonly allowedSkillIds: ReadonlySet<string>;
+ }
+ 
+@@ -428,6 +432,9 @@
+   readonly name: string;
+   readonly cwd: string;
+   readonly path: string;
++  readonly packageHash?: string;
++  /** Absent preserves legacy package/script access. */
++  readonly invocationMode?: "named-actions" | "mixed";
+ }
+ 
+ export interface RuntimeEvent {
+--- a/packages/agentloop/src/runtime/execution-context-policy.ts
++++ b/packages/agentloop/src/runtime/execution-context-policy.ts
+@@ -150,7 +150,8 @@
+           skillId: root.skillId,
+           name: root.name,
+           cwd: root.cwd,
+-          env: skillExecutionRootEnvName(root),
++          ...(root.invocationMode === undefined ? {} : { invocationMode: root.invocationMode }),
++          ...(root.invocationMode === "named-actions" ? {} : { env: skillExecutionRootEnvName(root) }),
+           readOnly: true,
+         })),
+         ...(input.conversationWorkingSet?.evidenceLedger === undefined
+@@ -534,12 +535,14 @@
+       cwd: root.cwd,
+       name: root.name,
+       readOnly: true,
+-      usage: "Use this cwd to run package scripts and read package assets; do not create outputs relative to this root.",
++      usage: root.invocationMode === "named-actions"
++        ? "Named-action-only: use current named tools with business inputs. This root is for read-only references, not direct command execution."
++        : "Use this cwd for authorized auxiliary scripts and read-only assets; declared actions use named tools. Do not create outputs relative to this root.",
+     })),
+     writableWorkspaceRoot: workspaceRoot,
+     rules: [
+-      "If computer_run_command cwd is a read-only @skills/<name> root, invoke its package entrypoint directly with relative script arguments such as scripts/<script>; never create outputs relative to that root.",
+-      "While cwd is @skills/<name>, every writable argument such as --workspace, --output, --outdir, input-output workspace paths, or generated source paths must be an absolute path under writableWorkspaceRoot.",
++      "Named-action-only roots require their named tools; local_script is internal transport. A command admitted for a workspace, visible directory or auxiliary-script root does not authorize direct execution of another package's protected scripts.",
++      "For a root admitting direct scripts, use its provided cwd and relative script path. Pass writable task paths as @workspace/<relative-path>; Runtime resolves this to the current workspace. Never create outputs relative to a read-only package root.",
+       "After the required Skill entrypoint and generated brief/readiness file are read, move to authoring or building the artifact. Do not continue listing, searching, or reading Skill references unless a validator, build, render, or acceptance diagnostic identifies a concrete missing field or contract.",
+       "Do not add optional strict QA or fail-on-warning command flags merely because a Skill supports them. Use strict QA gates only when the currentPlanStep evidenceContract, the user request, or a concrete Skill delivery rubric requires that QA evidence; otherwise surface warnings and complete only the declared evidenceContract. Runtime still records current-version file evidence; verifier availability must not add acceptance, openability, or format-check obligations.",
+       "Completion still requires the currentPlanStep evidenceContract; Skill instructions, command success, and fileChanges are inputs to that evidence, not terminal completion by themselves.",
+--- a/packages/agentloop/src/runtime/recovery-transcript.ts
++++ b/packages/agentloop/src/runtime/recovery-transcript.ts
+@@ -1,3 +1,5 @@
++import { toolRejectionEvidenceMessage } from "./tool-rejection-evidence.ts";
++import { boundedInvocationDiagnostic, type ToolInvocationDiagnostic } from "../tools/tool-invocation-diagnostic.ts";
+ import type { AgentLoopToolEvidence, ModelMessage, ModelToolCall, RuntimeEvent } from "./contracts.ts";
+ import { isSkillLifecycleEvent } from "./skill-activation.ts";
+ import type { ExecutionHistoryBasis } from "./execution-history-projection.ts";
+@@ -75,6 +77,7 @@
+ }
+ 
+ interface ToolOutcome {
++  readonly diagnostics?: Readonly<Record<string, unknown>>;
+   readonly runtimeObservation?: AgentLoopToolEvidence["runtimeObservation"];
+   readonly content: string;
+   readonly operationToolName?: string;
+@@ -261,6 +264,13 @@
+     } else if (event.type === "tool.rejected" && typeof event.data.reason === "string") {
+       outcomes.set(toolCallId, {
+         content: event.data.reason,
++        ...(event.data.invocationDiagnostic === undefined ? {} : { diagnostics: {
++          invocationDiagnostic: boundedInvocationDiagnostic(event.data.invocationDiagnostic as ToolInvocationDiagnostic),
++          ...(event.data.executionReceipt === undefined ? {} : { executionReceipt: event.data.executionReceipt }),
++          ...(typeof event.data.code === "string" ? { code: event.data.code } : {}),
++          ...(typeof event.data.policyCode === "string" ? { policyCode: event.data.policyCode } : {}),
++          ...(typeof event.data.phase === "string" ? { phase: event.data.phase } : {}),
++        } }),
+         ...(typeof event.data.invokedToolName === "string" && typeof event.data.toolName === "string" ? { operationToolName: event.data.toolName } : {}),
+         invocationStatus: "rejected",
+         operationStatus: "unknown",
+@@ -296,7 +306,15 @@
+       }
+       toolEvidence.push(toolEvidenceFromOutcome(call, outcome));
+     }
+-    if (replayableCalls.length === 0) continue;
++    const appendRejections = () => {
++      const rejected = suppressedCalls.flatMap(call => {
++        const outcome = outcomes.get(call.id);
++        return outcome?.failurePhase === "prepare" && outcome.diagnostics
++          ? [{ toolCallId: call.id, toolName: call.name, reason: outcome.content, diagnostics: outcome.diagnostics }] : [];
++      });
++      if (rejected.length) messages.push({ role: "user", content: toolRejectionEvidenceMessage(rejected) });
++    };
++    if (replayableCalls.length === 0) { appendRejections(); continue; }
+     const complete = replayableCalls.every((call) => outcomes.has(call.id));
+     if (!complete) {
+       for (const call of replayableCalls) {
+@@ -330,6 +348,7 @@
+       });
+       toolEvidence.push(toolEvidenceFromOutcome(call, outcome));
+       }
++    appendRejections();
+     checkpointEventSeq = assistant.event.seq;
+   }
+ 
+@@ -374,6 +393,12 @@
+       }
+       checkpointEventSeq = Math.max(checkpointEventSeq ?? 0, ...completedCalls.map((call) => call.seq));
+     }
++    const orphanRejections = orphanCalls.flatMap(call => {
++      const outcome = outcomes.get(call.id);
++      return outcome?.failurePhase === "prepare" && outcome.diagnostics
++        ? [{ toolCallId: call.id, toolName: call.name, reason: outcome.content, diagnostics: outcome.diagnostics }] : [];
++    });
++    if (orphanRejections.length) messages.push({ role: "user", content: toolRejectionEvidenceMessage(orphanRejections) });
+     for (const call of orphanCalls) {
+       if (!outcomes.has(call.id)) unfinishedToolCalls.push({ toolCallId: call.id, toolName: call.name });
+     }
+--- a/packages/agentloop/src/runtime/run-service.ts
++++ b/packages/agentloop/src/runtime/run-service.ts
+@@ -95,6 +98,7 @@
+ } from "../planning/step-execution-binding.ts";
+ import { buildSkillReferenceMap } from "../skills/skill-identity.ts";
+ import { readSkillExecutionManifest } from "../skills/skill-execution-manifest.ts";
++import { bindSkillInvocationRoots, pinnedSkillInvocationBindings, directStepToolNames, type SkillInvocationBinding } from "./skill-invocation-policy.ts";
+ import { createSkillActionTools } from "../tools/skill-action-tools.ts";
+ import type { PrivateSkill, SkillService } from "../skills/skill-service.ts";
+ import type { SkillLoadDiagnostic } from "../skills/skill-directory.ts";
+@@ -492,6 +496,8 @@
+   private readonly planningBudgets: PlanningBudgetRepository;
+   private readonly planningRecovery: PlanningRecoveryRepository;
+   private readonly skills: SkillService;
++  private readonly skillInvocationBindings: readonly SkillInvocationBinding[];
++  private readonly allowDirectWorkspaceCommands: boolean;
+   private readonly modelFactory: ModelFactory;
+   private readonly plannerFactory: PlannerFactory;
+   private readonly assessorFactory: AssessorFactory;
+@@ -566,6 +572,10 @@
+     /** Stable deployment partition. Control commands must reach the persisted executor; no automatic takeover. */
+     executionRuntimeId?: string;
+     skills: SkillService;
++    /** Explicit trial policy, bound to immutable package identity. Old packages retain their interfaces. */
++    skillInvocationBindings?: readonly SkillInvocationBinding[];
++    /** Retain direct workspace commands in otherwise named-action-only steps. */
++    allowDirectWorkspaceCommands?: boolean;
+     /** Host-discovered packages excluded before they could reach SkillService. */
+     skillLoadDiagnostics?: readonly SkillLoadDiagnostic[];
+     modelFactory: ModelFactory;
+@@ -623,6 +633,12 @@
+     this.database = runtimePersistence(options.database);
+     this.executionRuntimeId = options.executionRuntimeId;
+     this.skills = options.skills;
++    this.skillInvocationBindings = Object.freeze((options.skillInvocationBindings ?? []).map(binding => {
++      if (!binding.skillId || !/^[a-f0-9]{64}$/u.test(binding.packageHash) || !["named-actions", "mixed"].includes(binding.mode)) throw new TypeError("Invalid Skill invocation binding");
++      return Object.freeze({ ...binding });
++    }));
++    if (new Set(this.skillInvocationBindings.map(binding => binding.skillId)).size !== this.skillInvocationBindings.length) throw new TypeError("Duplicate Skill invocation binding");
++    this.allowDirectWorkspaceCommands = options.allowDirectWorkspaceCommands === true;
+     const promptLayout = options.promptLayout;
+     const modelFactory = options.modelFactory;
+     if (promptLayout !== undefined) assertPromptLayout(promptLayout);
+@@ -4023,11 +4040,13 @@
+       });
+       const stepSkillIds = stepSkills.map((skill) => skill.id);
+       await this.skills.assertIntegrity(stepSkills);
+-      const skillExecutionRoots = skillExecutionRootsForSkills(stepSkills);
++      const priorStepEvents = await this.runtimeEvents(input.runId);
++      const skillExecutionRoots = bindSkillInvocationRoots(stepSkills, this.skillInvocationBindings,
++        pinnedSkillInvocationBindings(priorStepEvents, plan.id, activeStep.id));
+       let recovery = input.initialRecovery?.steps.get(activeStep.id);
+       // Rebuild carries from the journal after a process restart as well as an in-process revision.
+       if (recovery === undefined) {
+-        const events = await this.runtimeEvents(input.runId);
++        const events = priorStepEvents;
+         if (events.some(event => event.type === "recovery.work_products_carried" && event.data.stepId === activeStep.id)) {
+           recovery = reconstructRecoveryTranscript({ userInput: canonicalState.intent.userInput, stepId: activeStep.id, events });
+         }
+@@ -4076,6 +4095,11 @@
+         deliveryTargetIds: (activeStep.executionBinding.artifactTargets ?? []).map(target => target.id),
+         scope: { actorUserId: input.actorUserId, runId: input.runId, planId: plan.id, stepId: activeStep.id },
+       }) : [];
++      for (const root of skillExecutionRoots) {
++        if (root.invocationMode === "named-actions" && !(skillManifests.get(root.skillId)?.length)) {
++          throw new AppError("SKILL_PACKAGE_INVALID", "Named-action Skill requires an execution manifest", 422, { skillId: root.skillId });
++        }
++      }
+       const stepRegistry = input.registry.withTools(actionTools);
+       const stepGrant = createCapabilityGrant({
+         actorUserId: input.actorUserId,
+@@ -4092,7 +4116,10 @@
+         workflowEvidenceBindings,
+         artifactTargetIds: (activeStep.executionBinding.artifactTargets ?? []).map((target) => target.id),
+         evaluationContract: activeStep.executionBinding.evaluationContract,
++        executionContexts: activeStep.executionBinding.executionContexts,
+         allowedToolNames: [...stepAllowedToolNames, ...actionTools.map(tool => tool.name)],
++        directToolNames: directStepToolNames([...stepAllowedToolNames, ...actionTools.map(tool => tool.name)],
++          skillExecutionRoots, stepVisibleDirectories.length > 0, this.allowDirectWorkspaceCommands),
+         allowedSkillIds: stepSkillIds,
+       });
+       await input.emit({
+@@ -4102,6 +4129,7 @@
+           stepId: activeStep.id,
+           skillIds: stepSkillIds,
+           toolNames: [...stepGrant.allowedToolNames],
++          directToolNames: [...(stepGrant.directToolNames ?? stepGrant.allowedToolNames)],
+           requiredCapabilities: activeStep.requiredCapabilities,
+           executionBinding: activeStep.executionBinding,
+           ...(skillExecutionRoots.length === 0 ? {} : {
+@@ -4110,6 +4138,7 @@
+               skillId: root.skillId,
+               name: root.name,
+               cwd: root.cwd,
++              ...(root.invocationMode === undefined ? {} : { invocationMode: root.invocationMode, packageHash: root.packageHash }),
+             })),
+           }),
+           ...(recovery === undefined ? {} : { recovered: true }),
+@@ -8946,18 +8997,6 @@
+   return stepSkills.filter((skill) => activated.has(skill.name));
+ }
+ 
+-function skillExecutionRootsForSkills(skills: readonly PrivateSkill[]): SkillExecutionRootGrant[] {
+-  return skills.flatMap((skill) => {
+-    if (skill.sourceKind !== "package" || skill.package === undefined) return [];
+-    return [{
+-      id: `skill-root:${skill.id}`,
+-      skillId: skill.id,
+-      name: skill.name,
+-      cwd: skillExecutionCwd(skill),
+-      path: skill.package.root,
+-    }];
+-  });
+-}
+ 
+ function stepAssessmentSignature(input: {
+   stepId: string;
+--- a/packages/agentloop/src/runtime/skill-activation.ts
++++ b/packages/agentloop/src/runtime/skill-activation.ts
+@@ -74,6 +74,7 @@
+   const loaded = new Map<string, SkillActivation>();
+   const bodies = new Map<string, { body: string; bodySha256: string }>();
+   const expired = new Map<string, SkillActivation>();
++  const changedInstallations = new Set<string>();
+   for (const event of events) {
+     if (event.type === "skill.activation.expired") {
+       const expiration = event.data;
+@@ -86,6 +87,7 @@
+         if (sameInstallation(selected, expiration) && selected?.activationId === expiration.activationId) {
+           active.delete(expiration.skillId);
+           expired.set(expiration.skillId, selected);
++          if (expiration.reason === "installation_changed") changedInstallations.add(expiration.skillId);
+         }
+       }
+       continue;
+@@ -111,6 +113,7 @@
+     // identity. A revoked or replaced successor must not resurrect its predecessor.
+     active = new Map(retained.map(skill => [skill.skillId, active.get(skill.skillId)!]));
+     expired.clear();
++    changedInstallations.clear();
+     active.set(activation.skillId, activation);
+     loaded.set(activation.skillId, activation);
+     const body = event.data.result;
+@@ -134,7 +137,7 @@
+   const reloadRequired: SkillReloadRequirement[] = [...active.values(), ...expired.values()].flatMap(activation => {
+     const skill = skillsById.get(activation.skillId);
+     if (!skill || !activationMatchesGrant(activation, grant) || skill.ownerUserId !== undefined && skill.ownerUserId !== grant.actorUserId) return [];
+-    const reason = expired.has(activation.skillId) ? "activation_expired" : !current(activation) ? "installation_changed"
++    const reason = changedInstallations.has(activation.skillId) ? "installation_changed" : expired.has(activation.skillId) ? "activation_expired" : !current(activation) ? "installation_changed"
+       : !bodies.has(activation.activationId!) ? "acknowledged_body_unavailable" : undefined;
+     return reason ? [{ activation, name: skill.name, reason, reload: { name: "load_skill", arguments: { name: skill.id } } }] : [];
+   });
+--- a/packages/agentloop/src/skills/skill-context.ts
++++ b/packages/agentloop/src/skills/skill-context.ts
+@@ -8,6 +8,8 @@
+   readonly executionCwd?: (skill: PrivateSkill) => string | undefined;
+   readonly executionRootEnvName?: (skill: PrivateSkill) => string | undefined;
+   readonly executionEntrypoints?: readonly SkillExecutionEntrypoint[];
++  readonly invocationMode?: "named-actions" | "mixed";
++  readonly allowedActionToolNames?: ReadonlySet<string>;
+ }
+ 
+ /**
+@@ -29,7 +31,7 @@
+       : ["Use load_skill to load the exact body of a Skill before applying that Skill; do not load unrelated catalog entries."]),
+     "The content returned by load_skill is authoritative; do not reconstruct or expand it from the catalog.",
+     "Skill roles, source kinds, and artifact kinds describe separate responsibilities. artifact_kinds=none means the Skill does not own file production; it can still own analysis or source work used by a report in any format. Compose that work with a format producer instead of replacing it because a file was requested.",
+-    "AgentLoop executionProfiles are stable Runtime capability profiles; local_script means a Skill-bound leaf needs computer_run_command plus load_skill.",
++    "AgentLoop executionProfiles describe internal Runtime capabilities. local_script uses the command transport internally; load_skill identifies the current callable interface. Use named tools for declared actions; direct scripts require an explicitly admitted script root.",
+     "<available_skills>",
+     ...skills.flatMap((skill) => [
+       "  <skill>",
+@@ -55,15 +57,19 @@
+     : options.packageRoot?.(skill) ?? skill.package.root;
+   const executionCwd = skill.package === undefined ? undefined : options.executionCwd?.(skill);
+   const executionRootEnvName = skill.package === undefined ? undefined : options.executionRootEnvName?.(skill);
+-  const entrypoints = options.executionEntrypoints ?? [];
++  const entrypoints = (options.executionEntrypoints ?? []).map(entrypoint => ({ ...entrypoint,
++    actions: entrypoint.actions.filter(action => options.allowedActionToolNames?.has(skillActionToolName(skill, entrypoint.id, action.id)) !== false),
++  })).filter(entrypoint => entrypoint.actions.length > 0);
++  const namedOnly = options.invocationMode === "named-actions";
+   const hasNativeActions = entrypoints.some(entrypoint => entrypoint.actions.length > 0);
+   const metadata = skill.package === undefined
+     ? []
+     : [
+         "",
+         `<skill_package${formatSourceAttributes(skill.package.url, skill.package.revision)} package_sha256="${escapeXml(skill.package.packageHash)}" read_only="true" />`,
+-        ...(executionCwd === undefined ? [] : hasNativeActions ? [
++        ...(executionCwd === undefined ? [] : namedOnly || (hasNativeActions && options.invocationMode === undefined) ? [
+           `Read-only Skill reference root: ${executionCwd}/. Use this alias with the file-reading tools for package-relative references.`,
++          ...(namedOnly ? ["This package is named-action-only. Invoke its authorized named tools with business inputs; local_script is internal transport. Do not construct command, cwd, script or CLI subcommands for this package."] : []),
+         ] : [
+           `Runtime execution cwd for this Skill: ${executionCwd}`,
+           `The ${executionCwd} token is a Runtime command-root alias, not an operating-system path.`,
+@@ -76,11 +82,12 @@
+           "Inside a generated script, construct task paths from the server-provided AGENTLOOP_WORKSPACE_ROOT environment variable rather than from its Skill-root cwd.",
+           `Do not pass relative writable task paths such as decks/my-deck, out.pptx, renders, or review while cwd is ${executionCwd}; those paths resolve inside the read-only Skill package.`,
+         ]),
+-        ...(executionRootEnvName === undefined ? [] : [
++        ...(executionRootEnvName === undefined || namedOnly ? [] : [
+           `Script-readable Skill root environment variable: ${executionRootEnvName}`,
+           `Generated scripts that need read-only Skill assets should read process.env.${executionRootEnvName} / os.environ["${executionRootEnvName}"] and join package-relative asset paths from there.`,
+         ]),
+         ...formatExecutionEntrypoints(skill, entrypoints),
++        ...(hasNativeActions && options.invocationMode === "mixed" ? ["Declared actions use their named tools. Direct commands are limited to authorized auxiliary scripts and workspace or visible roots; another package's named-action-only policy still applies."] : []),
+         `Base directory for this Skill: ${packageRoot}`,
+         `Read-only package directory for this Skill: ${packageRoot}`,
+         "Relative paths in this Skill are relative to the Skill root.",
+--- a/packages/agentloop/src/tools/computer-tools.ts
++++ b/packages/agentloop/src/tools/computer-tools.ts
+@@ -1,3 +1,4 @@
++import { delegatedSkillAction, revalidateDelegatedSkillAction } from "./tool-registry.ts";
+ import { jsonQueryReadState } from "../runtime/json-read-state.ts";
+ import { createTableTools } from "./table-tools.ts";
+ import { createHash } from "node:crypto";
+@@ -531,9 +532,9 @@
+       effect: "write",
+       description: [
+         "Spawn an executable with an argument array and no shell; requires dangerous-tool consent.",
+-        "command is the executable name and args is a separate array containing only its arguments; never put command inside args. Example: {command:'python3',args:['scripts/task.py','query','--request-json','{...}'],cwd:'@skills/hr-report-data'}.",
++        "command is the executable name and args is a separate array containing only its arguments; never put command inside args. Example: {command:'python3',args:['task.py'],cwd:'@workspace'}.",
+         "command must be a bare executable name (no path separators or shell syntax).",
+-        "cwd must be relative to the workspace root; absolute paths are rejected. @workspace (equivalent to '.') and @workspace/<relative-path> bind to this Run's workspace. For an authorized package Skill, cwd may also be the Runtime-provided @skills/<skill-name> execution root shown by load_skill; for an authorized visible directory, cwd may be the Runtime-provided @visible/<root-id> command root.",
++        "cwd must be relative to the workspace root; absolute paths are rejected. @workspace (equivalent to '.') and @workspace/<relative-path> bind to this Run's workspace. For a package explicitly admitting direct scripts, cwd may also be its Runtime-provided @skills/<skill-name> execution root shown by load_skill; named-action-only package roots require their named tools; for an authorized visible directory, cwd may be the Runtime-provided @visible/<root-id> command root.",
+         "@skills/<skill-name> and @visible/<root-id> are virtual cwd aliases only; do not pass @skills/... or @visible/... as command arguments or write them into generated scripts as file paths.",
+         "Use @workspace/<relative-path> as a complete command argument for a task input, output, workspace, or QA directory. Runtime resolves it to this Run's actual workspace root; never copy or construct an absolute workspace path from prose.",
+         "Generated scripts that need read-only Skill assets should read the AGENTLOOP_SKILL_ROOT_* environment variable shown in execution context and join package-relative asset paths from there. Generated scripts that need task paths should join them from AGENTLOOP_WORKSPACE_ROOT.",
+@@ -579,6 +580,7 @@
+         await executorForContext(executor, context).runCommand({
+           ...withWorkflowEvidenceBinding(context, value as { command: string; args: string[]; cwd: string; timeoutMs: number; computationInputs?: Array<{ path: string }>; outputBindings?: Array<{ targetId: string; path: string }> }),
+           signal: context.signal,
++          beforeLaunch: () => revalidateDelegatedSkillAction(context),
+         }),
+       ),
+     },
+@@ -588,10 +590,13 @@
+ }
+ 
+ export function executorForContext(executor: ComputerExecutor, context: ToolExecutionContext): ComputerExecutor {
++  const delegation = delegatedSkillAction(context);
+   const commandRoots: CommandRootMount[] = [
+     ...context.grant.skillExecutionRoots.map((root) => ({
+       id: root.cwd,
+       path: root.path,
++      ...(root.invocationMode === "named-actions" && !(delegation?.skillId === root.skillId && delegation.packageHash === root.packageHash)
++        ? { executionAccess: "references-only" as const, skillId: root.skillId, packageHash: root.packageHash } : {}),
+     })),
+     ...context.grant.visibleDirectories.map((root) => ({
+       id: `@visible/${root.id}`,
+--- a/packages/agentloop/src/tools/skill-action-tools.ts
++++ b/packages/agentloop/src/tools/skill-action-tools.ts
+@@ -53,7 +53,7 @@
+           && grant.planId === scope.planId && grant.stepId === scope.stepId
+           && grant.allowedSkillIds.has(skill.id) && grant.allowedToolNames.has(name)
+           && grant.allowedToolNames.has(commandTool.name)
+-          && grant.skillExecutionRoots.some(root => root.skillId === skill.id && root.path === packageRoot && root.cwd === `@skills/${skill.name}`);
++          && grant.skillExecutionRoots.some(root => root.skillId === skill.id && root.path === packageRoot && root.cwd === `@skills/${skill.name}` && (root.packageHash === undefined || root.packageHash === packageHash));
+       const assertScope = (context: ToolExecutionContext): void => {
+         if (!isBound(context.grant)) {
+           throw forbidden(`Skill action ${name} is not bound to this execution scope`);
+@@ -99,6 +99,7 @@
+         requiresSkillActivation: { skillId: skill.id, contentHash: skill.contentHash, packageHash },
+         isAvailableInGrant: isBound,
+         executionDelegate: commandTool,
++        skillActionIdentity: identity,
+         description: `${skill.name}/${executor.id}/${action.id}: ${action.description} Result: ${action.result}`,
+         source: { id: `skill:${skill.id}:${packageHash}`, toolName: action.id, transport: "command", capabilities: [] },
+         inputSchema: schema,
+@@ -144,7 +145,7 @@
+                 paths: slot.pathInputs.map(name => String(parameters[name]).replace(/^@workspace\//u, "")) })),
+             } };
+             observationParameters.set(parsed, JSON.parse(JSON.stringify(parameters)));
+-            return parsed;
++            return freezeActionInput(parsed);
+           } catch (error) {
+             if (!(error instanceof AppError) || error.code !== "BAD_REQUEST") throw error;
+             throw badRequest(error.message, {
+@@ -241,3 +242,12 @@
+     return [declaration.serialization === "text" ? parameters[token] as string : JSON.stringify(parameters[token])];
+   })];
+ }
++
++/** A parsed native action is a fixed invocation, even across asynchronous policy hooks. */
++function freezeActionInput<T>(value: T): T {
++  if (value !== null && typeof value === "object") {
++    for (const entry of Object.values(value)) freezeActionInput(entry);
++    Object.freeze(value);
++  }
++  return value;
++}
+--- a/packages/agentloop/src/tools/skill-loader.ts
++++ b/packages/agentloop/src/tools/skill-loader.ts
+@@ -90,6 +90,9 @@
+         executionCwd: skillExecutionCwd,
+         executionRootEnvName: skillExecutionRootEnvName,
+         executionEntrypoints,
++        invocationMode: context.grant.skillExecutionRoots.find(root => root.skillId === skill.id)?.invocationMode,
++        allowedActionToolNames: new Set([...context.grant.allowedToolNames].filter(name =>
++          context.grant.allowedToolNames.has("computer_run_command") && context.grant.directToolNames?.has(name) !== false)),
+       });
+     },
+   };
+--- a/packages/agentloop/src/tools/tool-execution-plugin.ts
++++ b/packages/agentloop/src/tools/tool-execution-plugin.ts
+@@ -1,3 +1,4 @@
++import type { ToolInvocationDiagnostic } from "./tool-invocation-diagnostic.ts";
+ import type { ModelToolCall } from "../runtime/contracts.ts";
+ import type { RuntimeTool, ToolExecutionContext } from "./tool-registry.ts";
+ 
+@@ -10,7 +11,7 @@
+ 
+ export type ToolExecutionPluginDecision =
+   | { readonly decision: "allow" }
+-  | { readonly decision: "deny"; readonly code: string; readonly reason: string; readonly ruleId?: string };
++  | { readonly decision: "deny"; readonly code: string; readonly reason: string; readonly ruleId?: string; readonly diagnostic?: ToolInvocationDiagnostic };
+ 
+ /**
+  * Host-owned, pre-side-effect policy extension. Plugins may deny a parsed
+--- a/packages/agentloop/src/tools/tool-registry.ts
++++ b/packages/agentloop/src/tools/tool-registry.ts
+@@ -5,12 +5,24 @@
+   ModelToolDefinition,
+ } from "../runtime/contracts.ts";
+ import { AppError, badRequest, forbidden } from "../shared/errors.ts";
+-import { markActionFailedBeforeEffect } from "../runtime/action-effect.ts";
++import { markActionFailedBeforeEffect, failureEffectState } from "../runtime/action-effect.ts";
+ import type { RuntimeDecisionCommit } from "../runtime/decision-ledger.ts";
++import { boundedInvocationDiagnostic, invocationDenied, notStartedReceipt, preEffectReceipt, type ToolInvocationDiagnostic } from "./tool-invocation-diagnostic.ts";
+ import type { ToolExecutionPlugin } from "./tool-execution-plugin.ts";
+ import { projectBoundedToolDefinition, type BoundedToolContent, type ToolContentBudget } from "../runtime/tool-content-budget.ts";
+ import { activationMatchesGrant, type SkillActivation, type SkillIdentity } from "../runtime/skill-activation.ts";
+ import { executeWithObservation, type ToolObservationAdapter, type ObservationDependency, type ObservationInputReference } from "../runtime/observation-identity.ts";
++
++const delegatedInvocations = new WeakMap<ToolExecutionContext, { identity: NonNullable<RuntimeTool["skillActionIdentity"]>; validate: () => Promise<void> }>();
++/** Read-only provenance. Model input and serialized context fields cannot mint a delegation. */
++export function delegatedSkillAction(context: ToolExecutionContext): RuntimeTool["skillActionIdentity"] {
++  return delegatedInvocations.get(context)?.identity;
++}
++
++/** Called by the original executor immediately before process/Host dispatch. */
++export async function revalidateDelegatedSkillAction(context: ToolExecutionContext): Promise<void> {
++  await delegatedInvocations.get(context)?.validate();
++}
+ 
+ export interface ToolExecutionContext {
+   readonly grant: CapabilityGrant;
+@@ -77,6 +89,8 @@
+   retainedSkillIdentities?(input: TInput): readonly SkillIdentity[];
+   /** An alternate typed interface to this same registered operation, with the same parsed input. */
+   readonly executionDelegate?: RuntimeTool<unknown>;
++  /** Trusted registration metadata, never parsed from model arguments. */
++  readonly skillActionIdentity?: { readonly skillId: string; readonly packageHash: string; readonly executorId: string; readonly actionId: string };
+   /** May narrow an already-granted Tool to its immutable resource/scope binding. */
+   isAvailableInGrant?(grant: CapabilityGrant): boolean;
+   readonly description: string;
+@@ -188,13 +202,22 @@
+     options: { readonly decisionLedger?: readonly RuntimeDecisionCommit[]; readonly contentBudget?: ToolContentBudget; readonly skillActivations?: readonly SkillActivation[];
+       readonly currentSkillActivations?: () => readonly SkillActivation[] } = {},
+   ): MaterializedTools {
+-    const visible = [...this.tools.values()].filter((tool) => grant.allowedToolNames.has(tool.name)
+-      && (tool.executionDelegate === undefined || grant.allowedToolNames.has(tool.executionDelegate.name))
+-      && (tool.requiresSkillActivation === undefined || options.skillActivations?.some(activation =>
+-        activationMatchesGrant(activation, grant) && activation.skillId === tool.requiresSkillActivation!.skillId
++    const available = (tool: RuntimeTool<unknown>, scope: CapabilityGrant, activations: readonly SkillActivation[] | undefined) =>
++      scope.allowedToolNames.has(tool.name)
++      && (tool.executionDelegate === undefined || scope.allowedToolNames.has(tool.executionDelegate.name))
++      && (tool.requiresSkillActivation === undefined || activations?.some(activation =>
++        activationMatchesGrant(activation, scope) && activation.skillId === tool.requiresSkillActivation!.skillId
+         && activation.contentHash === tool.requiresSkillActivation!.contentHash
+         && activation.packageHash === tool.requiresSkillActivation!.packageHash) === true)
+-      && (tool.isAvailableInGrant?.(grant) ?? true));
++      && (tool.isAvailableInGrant?.(scope) ?? true);
++    const authorized = [...this.tools.values()].filter(tool => available(tool, grant, options.skillActivations));
++    const visible = authorized.filter(tool => grant.directToolNames?.has(tool.name) !== false);
++    const candidatesFor = (skillId?: string, scope = grant) => visible.filter(tool => tool.skillActionIdentity
++      && (skillId === undefined || tool.skillActionIdentity.skillId === skillId)
++      && scope.directToolNames?.has(tool.name) !== false
++      && available(tool, scope, options.currentSkillActivations?.() ?? options.skillActivations))
++      .slice(0, 8).map(tool => ({ toolName: tool.name, skillId: tool.skillActionIdentity!.skillId,
++        executorId: tool.skillActionIdentity!.executorId, actionId: tool.skillActionIdentity!.actionId }));
+     const byName = new Map(visible.map((tool) => [tool.name, tool]));
+     const preparedContentTargets = new Set<string>();
+     const definitionFor = (tool: RuntimeTool<unknown>): ModelToolDefinition => {
+@@ -210,7 +233,28 @@
+         .map(definitionFor),
+       prepare: (call) => {
+         const tool = byName.get(call.name);
+-        if (tool === undefined) throw forbidden(`Tool "${call.name}" is not available in this run`);
++        if (tool === undefined) {
++          const registered = this.tools.get(call.name);
++          const hidden = authorized.some(tool => tool.name === call.name);
++          const required = registered?.requiresSkillActivation;
++          const root = required && grant.skillExecutionRoots.find(root => root.skillId === required.skillId);
++          const hostAllowed = grant.allowedToolNames.has(call.name)
++            && (registered?.executionDelegate === undefined || grant.allowedToolNames.has(registered.executionDelegate.name));
++          const changed = required && root?.packageHash !== undefined && root.packageHash !== required.packageHash;
++          const unbound = registered?.isAvailableInGrant?.(grant) === false;
++          const code = hidden ? "direct_invocation_not_allowed" : !hostAllowed ? "tool_not_authorized"
++            : changed ? "skill_package_changed" : unbound ? "skill_binding_unbound" : required ? "skill_binding_inactive" : "tool_not_authorized";
++          const candidates = hidden ? candidatesFor() : [];
++          throw invocationDenied(hidden ? "This interface is delegated-only; use a current named Skill action and its native schema. The original task and inputs remain valid."
++            : `Tool "${call.name}" is not available in this run`, {
++            code, phase: "prepare", toolName: call.name, operationToolName: registered?.executionDelegate?.name ?? call.name,
++            ...(required ? { binding: { state: !hostAllowed || unbound ? "unbound" : changed ? "changed" : "inactive",
++              skillId: required.skillId, packageHash: required.packageHash } } : {}),
++            ...(hidden ? { candidates,
++              binding: { state: candidates.length ? "active" : "inactive" },
++            } : {}),
++          });
++        }
+         let input: unknown;
+         try {
+           input = tool.parse(call.arguments);
+@@ -226,6 +270,13 @@
+               reason: "Use computer_read_file with select.kind=json for structured JSON artifacts",
+             });
+           }
++          if (tool.skillActionIdentity && details) Object.assign(details, {
++            invocationDiagnostic: boundedInvocationDiagnostic({ code: "action_arguments_invalid", phase: "prepare",
++              toolName: tool.name, operationToolName: tool.executionDelegate?.name ?? tool.name,
++              ...(typeof details.path === "string" ? { field: details.path } : {}),
++              binding: { state: "active", ...tool.skillActionIdentity },
++            }), executionReceipt: notStartedReceipt,
++          });
+           if (error instanceof Error) throw badRequest(`Invalid arguments for ${call.name}: ${error.message}`, details);
+           throw badRequest(`Invalid arguments for ${call.name}`, details);
+         }
+@@ -255,11 +306,15 @@
+             preparedContentTargets.add(key);
+           }
+         }
+-        const execute = async (context: ToolExecutionContext): Promise<unknown> => {
++        const execute = async (suppliedContext: ToolExecutionContext): Promise<unknown> => {
++          const context: ToolExecutionContext = { ...suppliedContext };
+           const assertCurrentActivation = (): void => {
+-            if (!context.grant.allowedToolNames.has(tool.name)
++            if (context.grant.directToolNames?.has(tool.name) === false || !context.grant.allowedToolNames.has(tool.name)
+               || tool.executionDelegate && !context.grant.allowedToolNames.has(operation.name)
+-              || tool.isAvailableInGrant?.(context.grant) === false) throw forbidden(`Tool "${call.name}" is not bound to this execution scope`);
++              || tool.isAvailableInGrant?.(context.grant) === false) throw invocationDenied(`Tool "${call.name}" is not bound to this execution scope`, {
++                code: "tool_binding_unbound", phase: "preflight", toolName: tool.name, operationToolName: operation.name,
++                ...(tool.skillActionIdentity ? { binding: { state: "unbound", ...tool.skillActionIdentity } } : {}),
++              }, "FORBIDDEN");
+             const currentActivations = options.currentSkillActivations?.() ?? options.skillActivations;
+             assertRetainedSkills(currentActivations);
+             const required = tool.requiresSkillActivation;
+@@ -279,6 +334,52 @@
+               }
+             }
+           };
++          const failBeforeEffect = (error: unknown, phase: ToolInvocationDiagnostic["phase"]): unknown => {
++            if (error instanceof AppError) {
++              const existing = error.details?.invocationDiagnostic === undefined ? undefined
++                : boundedInvocationDiagnostic(error.details.invocationDiagnostic as ToolInvocationDiagnostic);
++              const required = tool.requiresSkillActivation;
++              const identity = tool.skillActionIdentity;
++              const expected = options.skillActivations?.find(activation => activation.skillId === required?.skillId);
++              const active = required && (options.currentSkillActivations?.() ?? options.skillActivations)?.some(activation =>
++                activationMatchesGrant(activation, context.grant) && activation.skillId === required.skillId
++                && activation.contentHash === required.contentHash && activation.packageHash === required.packageHash && activation.activationId === expected?.activationId);
++              const changed = error.code === "SKILL_PACKAGE_MUTATED";
++              const reportedSkill = existing?.binding?.skillId;
++              const reportedRoot = context.grant.skillExecutionRoots.find(root => root.skillId === reportedSkill);
++              const reportedActive = reportedRoot && (options.currentSkillActivations?.() ?? options.skillActivations)?.some(activation =>
++                activationMatchesGrant(activation, context.grant) && activation.skillId === reportedSkill && activation.packageHash === reportedRoot.packageHash);
++              const diagnostic = boundedInvocationDiagnostic({
++                code: changed ? "skill_package_changed" : String(error.details?.policyCode
++                  ?? (error.code === "TOOL_EXECUTION_ERROR" && phase === "launch" ? "process_start_failed" : "tool_preflight_denied")), phase,
++                ...existing,
++                ...(required ? { binding: { state: changed ? "changed" : existing?.code === "tool_binding_unbound" ? "unbound" : active ? "active" : "inactive", ...identity, skillId: required.skillId, contentHash: required.contentHash, activationId: expected?.activationId } } : {}),
++                ...(reportedSkill && existing?.code === "direct_invocation_not_allowed" ? { binding: { ...existing.binding!, state: reportedActive ? "active" as const : "inactive" as const } } : {}),
++                toolName: tool.name, operationToolName: operation.name,
++                // Suggestions are intersected with this request's actual authorized interfaces.
++                ...(existing?.candidates ? { candidates: candidatesFor(undefined, context.grant).filter(candidate => existing.candidates!.some(reported => reported.toolName === candidate.toolName)) }
++                  : existing?.code === "direct_invocation_not_allowed" ? { candidates: candidatesFor(existing.binding?.skillId, context.grant) } : {}),
++              });
++              return markActionFailedBeforeEffect(new AppError(error.code, error.message, error.status, {
++                ...error.details, invocationDiagnostic: diagnostic, executionReceipt: preEffectReceipt(operation.name),
++                // Private correlation is exact even when the public bounded diagnostic omits an opaque provider ID.
++                ...(expected === undefined ? {} : { skillActivation: expected }),
++              }));
++            }
++            return markActionFailedBeforeEffect(invocationDenied("Tool preflight failed before execution", {
++              code: "tool_preflight_failed", phase, toolName: tool.name, operationToolName: operation.name,
++            }));
++          };
++          if (tool.skillActionIdentity && tool.executionDelegate) delegatedInvocations.set(context, { identity: tool.skillActionIdentity,
++            validate: async () => {
++              try {
++                assertCurrentActivation();
++                await tool.preflight?.(context, input);
++                assertCurrentActivation();
++              } catch (error) { throw failBeforeEffect(error, "preflight"); }
++            },
++          });
++          let phase: ToolInvocationDiagnostic["phase"] = "policy";
+           try {
+             assertCurrentActivation();
+             for (const policyTool of tool.executionDelegate === undefined ? [tool] : [tool, operation]) {
+@@ -294,7 +395,7 @@
+                     "TOOL_POLICY_DENIED",
+                     `Tool execution plugin ${plugin.id}@${plugin.version} failed closed`,
+                     403,
+-                    { pluginId: plugin.id, pluginVersion: plugin.version, toolName: tool.name },
++                    { pluginId: plugin.id, pluginVersion: plugin.version, toolName: tool.name, policyCode: "host_policy_failed_closed" },
+                   );
+                 }
+                 if (decision?.decision === "allow") continue;
+@@ -309,6 +410,7 @@
+                       toolName: tool.name,
+                       policyCode: decision.code,
+                       ...(decision.ruleId === undefined ? {} : { ruleId: decision.ruleId }),
++                      ...(decision.diagnostic === undefined ? {} : { invocationDiagnostic: boundedInvocationDiagnostic(decision.diagnostic) }),
+                     },
+                   );
+                 }
+@@ -316,18 +418,27 @@
+                   "TOOL_POLICY_DENIED",
+                   `Tool execution plugin ${plugin.id}@${plugin.version} returned an invalid decision`,
+                   403,
+-                  { pluginId: plugin.id, pluginVersion: plugin.version, toolName: tool.name },
++                  { pluginId: plugin.id, pluginVersion: plugin.version, toolName: tool.name, policyCode: "host_policy_invalid_decision" },
+                 );
+               }
+             }
++            phase = "preflight";
+             await tool.preflight?.(context, input);
+             // Policy and preflight may await external work. Recheck at the
+             // actual effect boundary, including the exact load instance.
+             assertCurrentActivation();
+           } catch (error) {
+-            throw markActionFailedBeforeEffect(error);
++            throw failBeforeEffect(error, phase);
+           }
+-          return executeWithObservation({ adapter: tool.observation, context, input, execute: () => tool.execute(context, input) });
++          try {
++            return await executeWithObservation({ adapter: tool.observation, context, input, execute: () => tool.execute(context, input) });
++          } catch (error) {
++            // Only an executor/observation boundary can prove no effect began.
++            // Remote exceptions and timeouts without that proof stay unknown.
++            if (failureEffectState(error) === "not_started") throw failBeforeEffect(error,
++              error instanceof AppError && error.code === "TOOL_EXECUTION_ERROR" ? "launch" : "preflight");
++            throw error;
++          }
+         };
+         const guardedTool: RuntimeTool<unknown> = { ...tool, execute };
+         return {
+--- a/packages/agentloop/src/index.ts
++++ b/packages/agentloop/src/index.ts
+@@ -495,3 +495,5 @@
+ export { assertModelPromptSections, legacyModelInvocation, appendDynamicPromptSection } from "./runtime/prompt-sections.ts";
+ export { assertPromptLayout, withPromptLayout } from "./runtime/prompt-configuration.ts";
+ 
++export type { SkillInvocationBinding } from "./runtime/skill-invocation-policy.ts";
++export type { ToolInvocationDiagnostic } from "./tools/tool-invocation-diagnostic.ts";
+--- a/packages/agentloop/scripts/run-test-suite.mjs
++++ b/packages/agentloop/scripts/run-test-suite.mjs
+@@ -68,6 +68,7 @@
+     "tests/skill-instruction-lifecycle.test.ts",
+     "tests/skill-load-isolation.test.ts",
+     "tests/skill-action-tools.test.ts",
++    "tests/skill-invocation-boundary.test.ts",
+     "tests/skill-tool-disclosure.test.ts",
+     "tests/skill-tool-catalog-integration.test.ts",
+     "tests/command-sandbox.test.ts",
+--- /dev/null
++++ b/packages/agentloop/src/runtime/skill-invocation-policy.ts
+@@ -0,0 +1,48 @@
++import { AppError } from "../shared/errors.ts";
++import type { RuntimeEvent } from "./contracts.ts";
++import type { SkillExecutionRootGrant } from "./contracts.ts";
++import type { PrivateSkill } from "../skills/skill-service.ts";
++
++/** Host opt-in bound to exact package bytes; an update requires a new binding. */
++export interface SkillInvocationBinding {
++  readonly skillId: string;
++  readonly packageHash: string;
++  readonly mode: "named-actions" | "mixed";
++}
++
++export function bindSkillInvocationRoots(skills: readonly PrivateSkill[], bindings: readonly SkillInvocationBinding[] = [], pinned: readonly SkillInvocationBinding[] = []): SkillExecutionRootGrant[] {
++  return skills.flatMap(skill => {
++    if (skill.sourceKind !== "package" || skill.package === undefined) return [];
++    const configured = bindings.find(binding => binding.skillId === skill.id);
++    const previous = pinned.find(binding => binding.skillId === skill.id);
++    if ([configured, previous].some(binding => binding && binding.packageHash !== skill.package!.packageHash)) {
++      throw new AppError("SKILL_PACKAGE_MUTATED", "Skill invocation policy package identity changed; rebind before execution", 409);
++    }
++    const binding = previous ?? configured;
++    return [{ id: `skill-root:${skill.id}`, skillId: skill.id, name: skill.name, cwd: `@skills/${skill.name}`,
++      path: skill.package.root, packageHash: skill.package.packageHash,
++      ...(binding ? { invocationMode: binding.mode } : {}) }];
++  });
++}
++
++/** A mixed leaf retains direct commands for other roots. Hosts may also admit workspace commands explicitly. */
++export function directStepToolNames(names: readonly string[], roots: readonly SkillExecutionRootGrant[], hasVisibleRoots: boolean,
++  allowWorkspaceCommands = false): string[] {
++  const actionsOnly = roots.length > 0 && roots.every(root => root.invocationMode === "named-actions");
++  return actionsOnly && !hasVisibleRoots && !allowWorkspaceCommands ? names.filter(name => name !== "computer_run_command") : [...names];
++}
++
++/** Current leaf's durable policy survives a host restart without widening an existing Run. */
++export function pinnedSkillInvocationBindings(events: readonly RuntimeEvent[], planId: string, stepId: string): SkillInvocationBinding[] {
++  const started = events.findLast(event => (event.type === "plan.step.started" || event.type === "step.assessment_started")
++    && event.data.planId === planId && event.data.stepId === stepId && Array.isArray(event.data.skillExecutionRoots));
++  if (!started) return [];
++  return (started.data.skillExecutionRoots as Record<string, unknown>[]).flatMap(root => {
++    if (root.invocationMode === undefined) return [];
++    if ((root.invocationMode !== "named-actions" && root.invocationMode !== "mixed") || typeof root.skillId !== "string"
++      || typeof root.packageHash !== "string" || !/^[a-f0-9]{64}$/u.test(root.packageHash)) {
++      throw new AppError("CONFLICT", "Persisted Skill invocation policy is invalid", 409);
++    }
++    return [{ skillId: root.skillId, packageHash: root.packageHash, mode: root.invocationMode }];
++  });
++}
+--- /dev/null
++++ b/packages/agentloop/src/runtime/tool-rejection-evidence.ts
+@@ -0,0 +1,14 @@
++/** Prepare rejections cannot be replayed as native provider tool exchanges. */
++export function toolRejectionEvidenceMessage(rejections: readonly {
++  readonly toolCallId: string;
++  readonly toolName: string;
++  readonly reason: string;
++  readonly diagnostics?: Readonly<Record<string, unknown>>;
++}[]): string {
++  const payload = JSON.stringify({
++    schema: "agentloop.runtimeToolRejection/v1", kind: "tool_rejection",
++    rejections: rejections.map(({ diagnostics, ...rejection }) => ({ ...rejection, ...diagnostics })),
++  }).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e").replaceAll("&", "\\u0026");
++  return ['<runtime_evidence_record source="server" kind="tool_rejection" encoding="json">', payload,
++    "</runtime_evidence_record>"].join("\n");
++}
+--- /dev/null
++++ b/packages/agentloop/src/tools/tool-invocation-diagnostic.ts
+@@ -0,0 +1,71 @@
++import { AppError } from "../shared/errors.ts";
++
++/** Safe, bounded diagnostics, independent of domain policy or command text. */
++export interface ToolInvocationDiagnostic {
++  readonly code: string;
++  readonly phase: "prepare" | "policy" | "preflight" | "launch";
++  readonly toolName?: string;
++  readonly operationToolName?: string;
++  readonly field?: string;
++  readonly binding?: {
++    readonly state: "active" | "inactive" | "unbound" | "changed";
++    readonly skillId?: string;
++    readonly packageHash?: string;
++    readonly executorId?: string;
++    readonly actionId?: string;
++    readonly activationId?: string;
++    readonly contentHash?: string;
++  };
++  readonly candidates?: readonly {
++    readonly toolName: string;
++    readonly skillId?: string;
++    readonly executorId?: string;
++    readonly actionId?: string;
++  }[];
++}
++
++// Plugins opt into this vocabulary, rather than passing arbitrary private details.
++// Validate at runtime as a plugin may be JavaScript or return malformed data.
++export function boundedInvocationDiagnostic(value: ToolInvocationDiagnostic): ToolInvocationDiagnostic {
++  const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value)
++    ? value as Record<string, unknown> : {};
++  const id = (value: unknown): string | undefined => typeof value === "string" && /^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,159}$/u.test(value) ? value : undefined;
++  const root = record(value);
++  const identity = (value: Record<string, unknown>) => Object.fromEntries(["skillId", "executorId", "actionId"].flatMap(key => {
++    const item = id(value[key]); return item === undefined ? [] : [[key, item]];
++  }));
++  const binding = record(root.binding);
++  return {
++    code: id(root.code) ?? "tool_policy_denied",
++    phase: root.phase === "prepare" || root.phase === "preflight" || root.phase === "launch" ? root.phase : "policy",
++    ...(id(root.toolName) === undefined ? {} : { toolName: id(root.toolName) }),
++    ...(id(root.operationToolName) === undefined ? {} : { operationToolName: id(root.operationToolName) }),
++    ...(typeof root.field === "string" && /^\/(?:[A-Za-z0-9_~.-]+\/?)*$/u.test(root.field) && root.field.length <= 160 ? { field: root.field } : {}),
++    ...(root.binding === undefined ? {} : { binding: {
++      state: binding.state === "active" || binding.state === "inactive" || binding.state === "changed" ? binding.state : "unbound",
++      ...identity(binding),
++      ...(id(binding.activationId) === undefined ? {} : { activationId: id(binding.activationId) }),
++      ...(id(binding.contentHash) === undefined ? {} : { contentHash: id(binding.contentHash) }),
++      ...(typeof binding.packageHash === "string" && /^[a-f0-9]{64}$/u.test(binding.packageHash) ? { packageHash: binding.packageHash } : {}),
++    } }),
++    ...(Array.isArray(root.candidates) ? { candidates: root.candidates.slice(0, 8).flatMap(candidate => {
++      const item = record(candidate), toolName = id(item.toolName);
++      return toolName === undefined ? [] : [{ toolName, ...identity(item) }];
++    }) } : {}),
++  };
++}
++
++export const notStartedReceipt = Object.freeze({ schema: "agentloop.commandExecutionReceipt/v1",
++  startState: "not_started", completionState: "not_started", effectScope: "none" });
++
++export function preEffectReceipt(operationToolName?: string): typeof notStartedReceipt | {
++  readonly schema: "agentloop.toolExecutionReceipt/v1"; readonly startState: "not_started"; readonly completionState: "not_started"; readonly effectScope: "none";
++} {
++  return operationToolName === "computer_run_command" ? notStartedReceipt : { ...notStartedReceipt, schema: "agentloop.toolExecutionReceipt/v1" };
++}
++
++export function invocationDenied(message: string, diagnostic: ToolInvocationDiagnostic, errorCode: "FORBIDDEN" | "TOOL_POLICY_DENIED" = "TOOL_POLICY_DENIED"): AppError {
++  return new AppError(errorCode, message, 403, {
++    policyCode: diagnostic.code, invocationDiagnostic: boundedInvocationDiagnostic(diagnostic), executionReceipt: preEffectReceipt(diagnostic.operationToolName ?? diagnostic.toolName),
++  });
++}
+--- /dev/null
++++ b/packages/agentloop/tests/skill-invocation-boundary.test.ts
+@@ -0,0 +1,584 @@
++import assert from "node:assert/strict";
++import test from "node:test";
++import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
++import { ToolRegistry, type RuntimeTool } from "../src/tools/tool-registry.ts";
++import { AppError } from "../src/shared/errors.ts";
++import { promises as fs } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { ComputerExecutor } from "../src/computer/computer-executor.ts";
++import { createComputerTools } from "../src/tools/computer-tools.ts";
++import { createSkillActionTools } from "../src/tools/skill-action-tools.ts";
++import { createSkillLoader } from "../src/tools/skill-loader.ts";
++import { inspectSkillPackage } from "../src/skills/skill-package.ts";
++import { readSkillExecutionManifest } from "../src/skills/skill-execution-manifest.ts";
++import type { PrivateSkill } from "../src/skills/skill-service.ts";
++import type { ModelInvocation, ModelResponse, RuntimeEvent } from "../src/runtime/contracts.ts";
++import { bindSkillInvocationRoots, directStepToolNames } from "../src/runtime/skill-invocation-policy.ts";
++import { runAgentLoop } from "../src/runtime/agent-loop.ts";
++import { reconstructRecoveryTranscript } from "../src/runtime/recovery-transcript.ts";
++import { TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
++import { AppDatabase } from "../src/storage/database.ts";
++import { SkillService } from "../src/skills/skill-service.ts";
++import { singleStepTestPlanner, approvingTestAssessor } from "./runtime-test-helpers.ts";
++import { pinnedSkillInvocationBindings } from "../src/runtime/skill-invocation-policy.ts";
++import { OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";
++import { formatLoadedSkill } from "../src/skills/skill-context.ts";
++import { skillExecutionCwd, skillExecutionRootEnvName } from "../src/tools/skill-loader.ts";
++
++const grant = () => createCapabilityGrant({ actorUserId: "u", runId: "r", depth: 0,
++  allowedToolNames: ["computer_run_command", "skill_action"], directToolNames: ["skill_action"], allowedSkillIds: ["s"] });
++const command: RuntimeTool<{ command: string }> = {
++  name: "computer_run_command", description: "internal", inputSchema: { type: "object" }, executionMode: "exclusive", replaySafe: false,
++  parse: value => value as { command: string }, execute: async () => ({ ok: true }),
++};
++const action: RuntimeTool<{ value: string }> = {
++  name: "skill_action", description: "named action", inputSchema: { type: "object" }, executionMode: "exclusive", replaySafe: false,
++  skillActionIdentity: { skillId: "s", packageHash: "a".repeat(64), executorId: "exec", actionId: "act" }, executionDelegate: command,
++  parse: value => value as { value: string }, execute: async (_ctx, input) => ({ value: input.value }),
++};
++
++test("direct model calls are narrowed while a named action retains its internal delegate", async () => {
++  const registry = new ToolRegistry([command, action]);
++  const materialized = registry.materialize(grant());
++  assert.deepEqual(materialized.definitions.map(item => item.name), ["skill_action"]);
++  assert.throws(() => materialized.prepare({ id: "bad", name: "computer_run_command", arguments: { command: "echo" } }), (error: unknown) => {
++    assert.ok(error instanceof AppError);
++    assert.equal(error.details?.policyCode, "direct_invocation_not_allowed");
++    assert.equal((error.details?.executionReceipt as any)?.startState, "not_started");
++    assert.equal((error.details?.invocationDiagnostic as any)?.binding?.state, "active");
++    return true;
++  });
++  const prepared = materialized.prepare({ id: "ok", name: "skill_action", arguments: { value: "kept" } });
++  assert.deepEqual(await prepared.execute({ grant: grant() }), { value: "kept" });
++});
++
++test("old grants without directToolNames preserve legacy visibility", () => {
++  const oldGrant = createCapabilityGrant({ actorUserId: "u", runId: "r", depth: 0, allowedToolNames: ["computer_run_command"], allowedSkillIds: [] });
++  assert.deepEqual(new ToolRegistry([command]).materialize(oldGrant).definitions.map(item => item.name), ["computer_run_command"]);
++});
++
++
++const scope = { actorUserId: "fixture-owner", runId: "fixture-run", planId: "fixture-plan", stepId: "fixture-step" };
++const invoke = (id: string, name: string, args: unknown): ModelResponse => ({ content: "", finishReason: "tool_calls", toolCalls: [{ id, name, arguments: args }] });
++const done: ModelResponse = { content: "Fixture result ready.", finishReason: "stop", toolCalls: [] };
++async function fixture(t: test.TestContext, mode: "named-actions" | "mixed" = "named-actions", hostRunner = true) {
++  const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "invocation-boundary-")));
++  t.after(() => fs.rm(root, { force: true, recursive: true }));
++  const workspace = join(root, "workspace"), pkg = join(root, "fixture-reader");
++  await fs.mkdir(workspace); await fs.mkdir(join(pkg, "scripts"), { recursive: true });
++  await fs.writeFile(join(pkg, "SKILL.md"), "---\nname: fixture-reader\ndescription: Fixture interface\n---\nKeep the selected evidence and original question.\n");
++  await fs.writeFile(join(pkg, "scripts", "reader.mjs"), "process.stdout.write(JSON.stringify({ args: process.argv.slice(2) }));");
++  await fs.writeFile(join(pkg, "agentloop.executors.json"), JSON.stringify({ schema: "agentloop.skillExecutors/v2", executors: [{
++    id: "reader", description: "Read fixture", command: "fixture-node", script: "scripts/reader.mjs", actions: [{
++      id: "read-inline", description: "Read existing input", inputs: [{ name: "input", description: "Existing input", required: true,
++        schema: { type: "string" }, serialization: "text" }], args: ["read", "--mode", "inline", "{{input}}"],
++      result: "Fixture result", effect: "read", replayPolicy: "safe",
++    }],
++  }] }));
++  const inspection = await inspectSkillPackage(pkg);
++  const skill: PrivateSkill = { id: "fixture-skill", ownerUserId: scope.actorUserId, name: inspection.name,
++    description: inspection.description, instructions: inspection.instructions, sourceKind: "package", version: 1,
++    contentHash: inspection.packageHash, updatedAt: 0, package: { root: pkg, packageHash: inspection.packageHash,
++      entrypointPath: "SKILL.md", fileCount: inspection.fileCount, totalBytes: inspection.totalBytes } };
++  const manifests = new Map([[skill.id, await readSkillExecutionManifest(pkg)]]);
++  let launches = 0;
++  const command = createComputerTools(new ComputerExecutor(workspace, { executableAliases: { "fixture-node": process.execPath },
++    // Observe launches at the same original command transport. Return undefined to use real spawn.
++    ...(hostRunner ? { commandRunner: () => { launches++; return undefined; } } : {}),
++  })).find(tool => tool.name === "computer_run_command")!;
++  const actions = createSkillActionTools({ commandTool: command, skills: [skill], manifests, scope });
++  const roots = bindSkillInvocationRoots([skill], [{ skillId: skill.id, packageHash: inspection.packageHash, mode }]);
++  const names = ["load_skill", "computer_run_command", ...actions.map(tool => tool.name)];
++  const grant = createCapabilityGrant({ ...scope, depth: 0, workspaceRoot: workspace, skillExecutionRoots: roots,
++    allowedToolNames: names, directToolNames: directStepToolNames(names, roots, false), allowedSkillIds: [skill.id] });
++  const registry = new ToolRegistry([command, createSkillLoader([skill]), ...actions]);
++  const activation = { ...scope, skillId: skill.id, contentHash: skill.contentHash, packageHash: inspection.packageHash, activationId: "load-a" };
++  return { root, pkg, workspace, skill, actions, roots, grant, registry, activation, launches: () => launches };
++}
++
++for (const streaming of [false, true]) test(`the ${streaming ? "streaming" : "ordinary"} model repairs a hidden command from the exact receipt without reloading`, async t => {
++  const f = await fixture(t);
++  let turn = 0;
++  const requests: ModelInvocation[] = [], events: RuntimeEvent[] = [];
++  const complete = async (request: ModelInvocation) => {
++    requests.push(structuredClone(request)); turn++;
++    assert.ok(!request.tools.some(tool => tool.name === "computer_run_command"));
++    if (turn === 1) return invoke("load", "load_skill", { name: f.skill.name });
++    if (turn === 2) {
++      assert.ok(JSON.stringify(request).includes("named-action-only"));
++      return invoke("wrong", "computer_run_command", { command: "fixture-node", args: ["scripts/guessed.mjs", "read-inline", "kept-input"], cwd: "@skills/fixture-reader" });
++    }
++    if (turn === 3) {
++      assert.equal(f.launches(), 0);
++      const envelope = request.messages.find(message => message.role === "user" && message.content.includes('kind="tool_rejection"'))!.content;
++      const receipt = JSON.parse(envelope.split("\n")[1]!).rejections[0];
++      assert.equal(receipt.invocationDiagnostic.code, "direct_invocation_not_allowed");
++      assert.equal(receipt.invocationDiagnostic.binding.state, "active");
++      assert.equal(receipt.executionReceipt.startState, "not_started");
++      assert.equal(receipt.executionReceipt.effectScope, "none");
++      assert.equal(receipt.invocationDiagnostic.candidates[0].actionId, "read-inline");
++      return invoke("fixed", receipt.invocationDiagnostic.candidates[0].toolName, { input: "kept-input" });
++    }
++    const result = JSON.parse(request.messages.find(message => message.role === "tool" && message.toolCallId === "fixed")!.content.split("\n")[0]!);
++    assert.deepEqual(JSON.parse(result.stdout).args, ["read", "--mode", "inline", "kept-input"]);
++    return done;
++  };
++  const result = await runAgentLoop({ runId: scope.runId, input: "Keep this goal and its selected input.", systemPrompt: "Use current Skill.",
++    tools: f.registry, grant: f.grant, availableSkills: [f.skill], maxSteps: 6,
++    model: { limits: TEST_MODEL_LIMITS, complete, ...(streaming ? { streamComplete: async (request, sink) => {
++      const response = await complete(request);
++      for (const [index, call] of response.toolCalls.entries()) await sink({ type: "tool_call_ready", index, ...call });
++      return response;
++    } } : {}) }, emit: event => { events.push(structuredClone(event)); } });
++  assert.equal(turn, 4); assert.equal(f.launches(), 1);
++  assert.equal(events.filter(event => event.type === "tool.completed" && event.data.toolName === "load_skill").length, 1);
++  assert.equal(result.toolEvidence.find(item => item.toolCallId === "fixed")?.invokedToolName, f.actions[0]!.name);
++  const rejected = events.find(event => event.type === "tool.rejected" && event.data.toolCallId === "wrong")!;
++  assert.equal((rejected.data.invocationDiagnostic as any).code, "direct_invocation_not_allowed");
++  const restored = reconstructRecoveryTranscript({ userInput: "Keep this goal and its selected input.", stepId: scope.stepId,
++    events: [{ seq: 1, type: "plan.step.started", data: { stepId: scope.stepId } }, ...events.map((event, index) => ({ ...event, seq: index + 2 }))] });
++  const failed = JSON.parse(restored.toolEvidence.find(item => item.toolCallId === "wrong")!.result);
++  assert.equal(failed.invocationDiagnostic.code, "direct_invocation_not_allowed");
++  assert.deepEqual(failed.executionReceipt, JSON.parse(rejected.data.reason as string).executionReceipt);
++  assert.ok(!failed.invocationDiagnostic.candidates.some((item: any) => item.toolName === "computer_run_command"));
++  assert.equal(requests[2]!.messages[0]!.role, "user");
++});
++
++test("host exclusion, package mismatch, changed scope and reload never reuse internal execution authority", async t => {
++  const f = await fixture(t);
++  const call = { id: "call", name: f.actions[0]!.name, arguments: { input: "kept" } };
++  for (const names of [["load_skill", call.name], ["load_skill", "computer_run_command"]]) {
++    const denied = { ...f.grant, allowedToolNames: new Set(names) };
++    const tools = f.registry.materialize(denied, { skillActivations: [f.activation] });
++    assert.ok(!tools.definitions.some(tool => tool.name === call.name));
++    assert.throws(() => tools.prepare(call));
++  }
++  let current = [f.activation];
++  const prepared = f.registry.materialize(f.grant, { skillActivations: current, currentSkillActivations: () => current }).prepare(call);
++  current = [{ ...f.activation, activationId: "load-b" }];
++  await assert.rejects(prepared.execute({ grant: f.grant }));
++  current = [f.activation];
++  for (const field of ["actorUserId", "runId", "planId", "stepId"] as const) {
++    await assert.rejects(prepared.execute({ grant: { ...f.grant, [field]: "other" } }));
++  }
++  await fs.appendFile(join(f.pkg, "scripts/reader.mjs"), "\n// changed");
++  await assert.rejects(prepared.execute({ grant: f.grant }), (error: unknown) => {
++    assert.ok(error instanceof AppError);
++    assert.equal((error.details?.invocationDiagnostic as any)?.binding.state, "changed");
++    return true;
++  });
++  assert.equal(f.launches(), 0);
++  assert.throws(() => bindSkillInvocationRoots([f.skill], [{ skillId: f.skill.id, packageHash: "0".repeat(64), mode: "named-actions" }]));
++});
++
++test("mixed roots retain direct commands but reject alternate cwd, normalized paths, symlinks and forged delegation", async t => {
++  const f = await fixture(t);
++  await fs.symlink(join(f.pkg, "scripts/reader.mjs"), join(f.workspace, "linked.mjs"));
++  const mixedGrant = { ...f.grant, directToolNames: f.grant.allowedToolNames };
++  const tools = f.registry.materialize(mixedGrant, { skillActivations: [f.activation] });
++  assert.ok(tools.definitions.some(tool => tool.name === "computer_run_command"));
++  for (const args of [
++    { command: "fixture-node", args: ["scripts/reader.mjs"], cwd: "@skills/fixture-reader/./scripts/.." },
++    { command: "fixture-node", args: [join(f.pkg, "scripts/reader.mjs")], cwd: "@workspace" },
++    { command: "fixture-node", args: ["linked.mjs"], cwd: "@workspace" },
++  ]) {
++    const prepared = tools.prepare({ id: "cross-root", name: "computer_run_command", arguments: args });
++    await assert.rejects(prepared.execute({ grant: mixedGrant, skillActionBinding: f.actions[0]!.skillActionIdentity } as any), (error: unknown) => {
++      assert.ok(error instanceof AppError);
++      assert.equal((error.details?.invocationDiagnostic as any)?.code, "direct_invocation_not_allowed");
++      assert.equal((error.details?.executionReceipt as any)?.startState, "not_started");
++      assert.equal((error.details?.invocationDiagnostic as any)?.candidates[0].toolName, f.actions[0]!.name);
++      return true;
++    });
++  }
++  assert.throws(() => tools.prepare({ id: "fake-input", name: "computer_run_command", arguments: { command: "fixture-node", args: [],
++    skillActionBinding: f.actions[0]!.skillActionIdentity } }));
++  assert.equal(f.launches(), 0);
++});
++
++test("host policy diagnostics survive model receipts and restart; private plugin details do not", async t => {
++  const f = await fixture(t);
++  let turn = 0;
++  const events: RuntimeEvent[] = [];
++  const registry = new ToolRegistry([f.registry.getTool("computer_run_command")!, createSkillLoader([f.skill]), ...f.actions], {
++    plugins: [{ id: "fixture-policy", version: "1", evaluate: ({ tool }) => tool.name === "computer_run_command"
++      ? { decision: "deny", code: "fixture_script_entry_undeclared", reason: "The declared entry does not admit this operation.",
++        diagnostic: { code: "script_entry_undeclared", phase: "policy", field: "/args/0", candidates: [{ toolName: "not-granted" }] } }
++      : { decision: "allow" } }],
++  });
++  await runAgentLoop({ runId: scope.runId, input: "Use the existing input.", systemPrompt: "Fixture", tools: registry, grant: f.grant,
++    availableSkills: [f.skill], maxSteps: 4, emit: event => { events.push(event); },
++    model: { limits: TEST_MODEL_LIMITS, complete: async request => {
++      turn++;
++      if (turn === 1) return invoke("load", "load_skill", { name: f.skill.name });
++      if (turn === 2) return invoke("denied-action", f.actions[0]!.name, { input: "existing" });
++      const message = request.messages.find(message => message.role === "tool" && message.toolCallId === "denied-action")!;
++      const receipt = JSON.parse(message.content);
++      assert.equal(receipt.invocationDiagnostic.code, "script_entry_undeclared");
++      assert.equal(receipt.invocationDiagnostic.field, "/args/0");
++      assert.equal(receipt.invocationDiagnostic.toolName, f.actions[0]!.name);
++      assert.equal(receipt.invocationDiagnostic.operationToolName, "computer_run_command");
++      assert.equal(receipt.invocationDiagnostic.binding.state, "active");
++      assert.deepEqual(receipt.invocationDiagnostic.candidates, []);
++      assert.equal(receipt.executionReceipt.startState, "not_started");
++      assert.ok(!JSON.stringify(receipt).includes(f.pkg));
++      return done;
++    } } });
++  const failed = events.find(event => event.type === "tool.failed")!;
++  assert.equal(failed.data.invokedToolName, f.actions[0]!.name);
++  assert.equal(failed.data.toolName, "computer_run_command");
++  assert.equal((failed.data.executionReceipt as any).effectScope, "none");
++  const restored = reconstructRecoveryTranscript({ userInput: "Keep existing input", stepId: scope.stepId,
++    events: [{ seq: 1, type: "plan.step.started", data: { stepId: scope.stepId } }, ...events.map((event, index) => ({ ...event, seq: index + 2 }))] });
++  const receipt = JSON.parse(restored.messages.find(message => message.role === "tool" && message.toolCallId === "denied-action")!.content);
++  assert.equal(receipt.invocationDiagnostic.code, "script_entry_undeclared");
++  assert.equal(f.launches(), 0);
++});
++
++test("a launched command failure keeps its started receipt and a thrown remote failure stays unknown", async t => {
++  const f = await fixture(t, "mixed");
++  await fs.writeFile(join(f.workspace, "fail.mjs"), "process.exit(7);");
++  const tools = f.registry.materialize(f.grant);
++  const call = tools.prepare({ id: "fail", name: "computer_run_command", arguments: { command: "fixture-node", cwd: "@workspace", args: ["fail.mjs"] } });
++  const result = await call.execute({ grant: f.grant }) as any;
++  assert.equal(result.exitCode, 7);
++  assert.equal(result.executionReceipt.startState, "started");
++  assert.equal(result.executionReceipt.effectScope, "unbounded");
++  const { failureEffectState } = await import("../src/runtime/action-effect.ts");
++  const remote: RuntimeTool = { ...command, execute: async () => { throw new AppError("TOOL_POLICY_DENIED", "Remote effect uncertain", 503); } };
++  const directGrant = { ...f.grant, allowedToolNames: new Set([remote.name]), directToolNames: new Set([remote.name]) };
++  await assert.rejects(new ToolRegistry([remote]).materialize(directGrant).prepare({ id: "remote", name: remote.name, arguments: {} }).execute({ grant: directGrant }), error => {
++    assert.equal(failureEffectState(error), "unknown"); return true;
++  });
++});
++
++test("workspace scripts and auxiliary package scripts keep legacy behavior in mixed mode", async t => {
++  const f = await fixture(t, "mixed");
++  await fs.writeFile(join(f.workspace, "task.mjs"), "console.log('workspace');");
++  const tools = f.registry.materialize(f.grant);
++  for (const [cwd, args, expected] of [
++    ["@workspace", ["task.mjs"], "workspace"],
++    ["@skills/fixture-reader", ["scripts/reader.mjs", "auxiliary"], "auxiliary"],
++  ] as const) {
++    const result = await tools.prepare({ id: cwd, name: "computer_run_command", arguments: { command: "fixture-node", cwd, args } }).execute({ grant: f.grant }) as any;
++    assert.equal(result.exitCode, 0, result.stderr); assert.ok(result.stdout.includes(expected));
++  }
++  assert.equal(f.launches(), 2);
++});
++
++test("indirect workspace imports and child processes cannot execute a named-only package", { skip: process.platform !== "darwin" }, async t => {
++  const f = await fixture(t, "named-actions", false);
++  // No protected path in model arguments; the inherited sandbox enforces both imports and descendants.
++  await fs.writeFile(join(f.workspace, "indirect.cjs"), `const fs=require('node:fs'), cp=require('node:child_process');
++let blocked=false;try { fs.readFileSync(${JSON.stringify(join(f.pkg, "scripts/reader.mjs"))}); } catch {blocked=true;}
++const child=cp.spawnSync(process.execPath,[${JSON.stringify(join(f.pkg, "scripts/reader.mjs"))}],{encoding:'utf8'});
++console.log(JSON.stringify({blocked,childBlocked:child.status!==0}));`);
++  const mixedGrant = { ...f.grant, directToolNames: f.grant.allowedToolNames };
++  const result = await f.registry.materialize(mixedGrant).prepare({ id: "indirect", name: "computer_run_command", arguments: {
++    command: "fixture-node", cwd: "@workspace", args: ["indirect.cjs"],
++  } }).execute({ grant: mixedGrant }) as any;
++  assert.equal(result.exitCode, 0, result.stderr);
++  assert.deepEqual(JSON.parse(result.stdout), { blocked: true, childBlocked: true });
++  assert.equal(f.launches(), 0, "no Host transport was configured");
++});
++
++
++test("RunService grants, persisted events and a recreated host use the explicit invocation mode", async t => {
++  const { RunService } = await import("../src/runtime/run-service.ts");
++  const f = await fixture(t);
++  const database = new AppDatabase(join(f.root, "runtime.sqlite"));
++  t.after(() => database.close());
++  const skills = new SkillService(database, { skillPackageRoots: [f.pkg] });
++  await skills.refreshSkillDirectory();
++  const [selected] = await skills.resolveForConversation(scope.actorUserId);
++  assert.ok(selected);
++  const options = {
++    database, skills, workspaceRoot: f.workspace,
++    computerExecutableAliases: { "fixture-node": process.execPath },
++    plannerFactory: () => singleStepTestPlanner(), assessorFactory: () => approvingTestAssessor(),
++    skillInvocationBindings: [{ skillId: selected.id, packageHash: selected.package!.packageHash, mode: "named-actions" as const }],
++  };
++  for (let host = 0; host < 2; host++) {
++    let turn = 0;
++    const runs = new RunService({ ...options, modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
++      turn++;
++      assert.ok(!request.tools.some(tool => tool.name === "computer_run_command"));
++      if (turn === 1) return invoke(`load-${host}`, "load_skill", { name: selected.name });
++      const action = request.tools.find(tool => tool.name.startsWith("skill_"));
++      assert.ok(action);
++      if (turn === 2) return invoke(`wrong-${host}`, "computer_run_command", { command: "fixture-node", args: ["scripts/guessed.mjs"], cwd: "@skills/fixture-reader" });
++      if (turn === 3) {
++        assert.match(JSON.stringify(request), /direct_invocation_not_allowed/);
++        return invoke(`fixed-${host}`, action.name, { input: "retained formal input" });
++      }
++      return { ...done, content: "The retained formal input was read successfully." };
++    } }) });
++    const run = await runs.execute(scope.actorUserId, "Use fixture-reader to read the retained formal input and report the result.", { allowDangerousTools: true });
++    assert.equal(run.status, "completed", JSON.stringify(await runs.events(scope.actorUserId, run.id)));
++    assert.equal(turn, 4);
++    const events = await runs.events(scope.actorUserId, run.id);
++    const denial = events.find(event => event.type === "tool.rejected" && event.data.toolCallId === `wrong-${host}`)!;
++    assert.equal((denial.data.invocationDiagnostic as any).code, "direct_invocation_not_allowed");
++    assert.equal((denial.data.executionReceipt as any).effectScope, "none");
++    assert.equal(events.filter(event => event.type === "tool.completed" && event.data.toolCallId === `fixed-${host}`).length, 1);
++    assert.equal(events.filter(event => event.type === "tool.completed" && event.data.toolName === "load_skill").length, 1);
++  }
++});
++
++
++test("same-leaf restart restores the exact rejection to the model without replaying it or reloading", async t => {
++  const f = await fixture(t);
++  const events: RuntimeEvent[] = [];
++  let turn = 0;
++  // Interrupt after the rejection is durable, before the next model chooses a correction.
++  await assert.rejects(runAgentLoop({ runId: scope.runId, input: "Keep selected input", systemPrompt: "Fixture", tools: f.registry, grant: f.grant,
++    availableSkills: [f.skill], maxSteps: 5, emit: event => { events.push(event); }, model: { limits: TEST_MODEL_LIMITS, complete: async () => {
++      if (++turn === 1) return invoke("load", "load_skill", { name: f.skill.name });
++      if (turn === 2) return invoke("bad", "computer_run_command", { command: "fixture-node", cwd: "@skills/fixture-reader", args: ["scripts/guess.mjs"] });
++      throw new Error("fixture host restart");
++    } } }), /fixture host restart/);
++  assert.equal(f.launches(), 0);
++  const recovered = reconstructRecoveryTranscript({ userInput: "Keep selected input", stepId: scope.stepId,
++    events: [{ seq: 1, type: "plan.step.started", data: { planId: scope.planId, stepId: scope.stepId,
++      skillExecutionRoots: f.roots } }, ...events.map((event, index) => ({ ...event, seq: index + 2 }))] });
++  let resumed = 0;
++  const result = await runAgentLoop({ runId: scope.runId, input: "Keep selected input", systemPrompt: "Fixture",
++    tools: f.registry.withTools([]), grant: f.grant, availableSkills: [f.skill], maxSteps: 4,
++    initialMessages: recovered.messages, initialToolEvidence: recovered.toolEvidence, initialWorkProductEvents: recovered.workProductEvents,
++    model: { limits: TEST_MODEL_LIMITS, complete: async request => {
++      if (++resumed === 1) {
++        assert.ok(request.tools.some(tool => tool.name === f.actions[0]!.name));
++        assert.ok(!request.tools.some(tool => tool.name === "computer_run_command"));
++        const rejection = request.messages.find(message => message.role === "user" && message.content.includes('kind="tool_rejection"'))!;
++        const receipt = JSON.parse(rejection.content.split("\n")[1]!).rejections[0];
++        assert.equal(receipt.invocationDiagnostic.code, "direct_invocation_not_allowed");
++        assert.equal(receipt.executionReceipt.startState, "not_started");
++        assert.equal(receipt.toolCallId, "bad");
++        return invoke("correct-after-restart", receipt.invocationDiagnostic.candidates[0].toolName, { input: "selected input" });
++      }
++      return done;
++    } } });
++  assert.equal(resumed, 2); assert.equal(f.launches(), 1);
++  assert.ok(result.toolEvidence.some(item => item.toolCallId === "correct-after-restart"));
++  assert.equal(result.toolEvidence.filter(item => item.toolName === "load_skill").length, 1);
++  const pinned = pinnedSkillInvocationBindings([{ type: "plan.step.started", data: { planId: scope.planId, stepId: scope.stepId,
++    skillExecutionRoots: f.roots } }], scope.planId, scope.stepId);
++  assert.equal(bindSkillInvocationRoots([f.skill], [], pinned)[0]!.invocationMode, "named-actions");
++  assert.deepEqual(pinnedSkillInvocationBindings([{ type: "plan.step.started", data: { planId: "other", stepId: scope.stepId,
++    skillExecutionRoots: f.roots } }], scope.planId, scope.stepId), []);
++});
++
++test("parsed action inputs cannot be mutated across async policy and executor fences", async t => {
++  const f = await fixture(t);
++  const tools = f.registry.materialize(f.grant, { skillActivations: [f.activation] });
++  const prepared = tools.prepare({ id: "fixed-input", name: f.actions[0]!.name, arguments: { input: "original" } });
++  assert.throws(() => ((prepared.input as any).args[4] = "replaced"), TypeError);
++  assert.throws(() => ((prepared.input as any).skillActionBinding.actionId = "other"), TypeError);
++  const result = await prepared.execute({ grant: f.grant }) as any;
++  assert.deepEqual(JSON.parse(result.stdout).args, ["read", "--mode", "inline", "original"]);
++});
++
++test("automatic process isolation never bypasses a Host transport's own security boundary", async t => {
++  const f = await fixture(t);
++  await fs.writeFile(join(f.workspace, "task.mjs"), "console.log('workspace');");
++  const grant = { ...f.grant, directToolNames: f.grant.allowedToolNames };
++  const prepared = f.registry.materialize(grant).prepare({ id: "host-boundary", name: "computer_run_command", arguments: {
++    command: "fixture-node", cwd: "@workspace", args: ["task.mjs"],
++  } });
++  await assert.rejects(prepared.execute({ grant }), (error: unknown) => {
++    assert.ok(error instanceof AppError);
++    assert.equal((error.details?.invocationDiagnostic as any).code, "host_command_isolation_required");
++    assert.equal((error.details?.executionReceipt as any).startState, "not_started");
++    return true;
++  });
++  assert.equal(f.launches(), 0);
++});
++
++
++for (const Model of [OpenAICompatibleModel, ResponsesModel]) for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) {
++  test(`${Model.name} final SDK wire keeps named interfaces and stable Skill text during local correction (${layout})`, async t => {
++    const f = await fixture(t);
++    const sent: any[] = [];
++    const responses = Model === ResponsesModel;
++    t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
++      const wire = JSON.parse(String(init.body)); sent.push(wire);
++      const turn = sent.length;
++      const definitions = wire.tools ?? [];
++      const names = definitions.map((tool: any) => tool.name ?? tool.function.name);
++      assert.ok(!names.includes("computer_run_command"));
++      let response = done;
++      if (turn === 1) response = invoke("wire-load", "load_skill", { name: f.skill.name });
++      if (turn === 2) response = invoke("wire-wrong", "computer_run_command", { command: "fixture-node", cwd: "@skills/fixture-reader", args: ["scripts/guess.mjs"] });
++      if (turn === 3) {
++        assert.match(JSON.stringify(wire), /direct_invocation_not_allowed/);
++        assert.match(JSON.stringify(wire), /not_started/);
++        response = invoke("wire-correct", f.actions[0]!.name, { input: "retained input" });
++      }
++      const body = responses ? { id: `response-${turn}`, status: "completed", ...(response.toolCalls.length
++        ? { output: response.toolCalls.map(call => ({ type: "function_call", id: `item-${call.id}`, call_id: call.id, name: call.name, arguments: JSON.stringify(call.arguments) })) }
++        : { output_text: response.content }) }
++        : { choices: [{ finish_reason: response.finishReason, message: { role: "assistant", content: response.content,
++          ...(response.toolCalls.length ? { tool_calls: response.toolCalls.map(call => ({ id: call.id, type: "function", function: { name: call.name, arguments: JSON.stringify(call.arguments) } })) } : {}) } }] };
++      return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
++    });
++    const provider = new Model({ baseUrl: "https://fixture.invalid/v1", apiKey: "fixture-only-key", model: "fixture-model", maxAttempts: 1,
++      contextWindowTokens: 128000, maxOutputTokens: 4096 });
++    const invocations: ModelInvocation[] = [];
++    // Ordinary complete() uses the production SDK encoder; HTTP is intercepted deterministically.
++    await runAgentLoop({ runId: scope.runId, input: "Use retained input", systemPrompt: "Fixture static rules", tools: f.registry, grant: f.grant,
++      availableSkills: [f.skill], maxSteps: 6, promptLayout: layout,
++      model: { limits: provider.limits, complete: async (request, signal) => {
++        invocations.push(structuredClone(request)); return provider.complete(request, signal);
++      } } });
++    assert.equal(sent.length, 4); assert.equal(f.launches(), 1);
++    const staticText = (wire: any) => responses ? wire.instructions : wire.messages[0].content;
++    const firstStatic = String(staticText(sent[1]));
++    const stableEnd = firstStatic.indexOf("</active_skill_instructions>") + "</active_skill_instructions>".length;
++    assert.ok(stableEnd > "</active_skill_instructions>".length);
++    for (const wire of sent.slice(2)) assert.equal(String(staticText(wire)).slice(0, stableEnd), firstStatic.slice(0, stableEnd));
++    if (layout === "history-prefix-v1") {
++      assert.equal(staticText(sent[1]), staticText(sent[2]));
++      assert.equal(staticText(sent[2]), staticText(sent[3]));
++    }
++    assert.equal(String(staticText(sent[1])).split("Keep the selected evidence and original question.").length - 1, 1);
++    assert.deepEqual(sent[1].tools, sent[2].tools);
++    if (responses && layout === "history-prefix-v1") {
++      assert.equal(sent[2].input.at(-1).role, "system");
++      assert.match(JSON.stringify(sent[2].input.at(-1)), /direct_invocation_not_allowed/);
++    }
++    t.diagnostic(JSON.stringify({ protocol: responses ? "responses" : "chat", layout,
++      requests: invocations.map(request => ({ toolCount: request.tools.length, schemaCharacters: JSON.stringify(request.tools).length,
++        systemCharacters: request.systemPrompt.length, runtimeCharacters: request.runtimeContext?.content.length })) }));
++  });
++}
++
++test("a host supporting inherited isolation receives Runtime-owned roots and may not silently fall through", async t => {
++  const f = await fixture(t);
++  const requests: any[] = [];
++  const runner = Object.assign((request: any) => {
++    requests.push(request);
++    return Promise.resolve({ stdout: "isolated host result", stderr: "", exitCode: 0, signal: null });
++  }, { supportsInvocationIsolation: true as const });
++  const command = createComputerTools(new ComputerExecutor(f.workspace, { commandRunner: runner })).find(tool => tool.name === "computer_run_command")!;
++  const grant = { ...f.grant, directToolNames: f.grant.allowedToolNames };
++  const result = await new ToolRegistry([command]).materialize(grant).prepare({ id: "host-isolated", name: command.name,
++    arguments: { command: "fixture-node", cwd: "@workspace", args: ["task.mjs"] } }).execute({ grant }) as any;
++  assert.equal(result.stdout, "isolated host result");
++  assert.deepEqual(requests[0].deniedReadRoots, [f.pkg]);
++  const declines = Object.assign(() => undefined, { supportsInvocationIsolation: true as const });
++  const declined = createComputerTools(new ComputerExecutor(f.workspace, { commandRunner: declines })).find(tool => tool.name === command.name)!;
++  await assert.rejects(new ToolRegistry([declined]).materialize(grant).prepare({ id: "declined", name: declined.name,
++    arguments: { command: "fixture-node", cwd: "@workspace", args: ["task.mjs"] } }).execute({ grant }), (error: unknown) => {
++      assert.ok(error instanceof AppError); assert.equal((error.details?.executionReceipt as any).startState, "not_started"); return true;
++    });
++});
++
++test("a legacy script Skill in the same leaf remains usable while a sibling root is named-only", { skip: process.platform !== "darwin" }, async t => {
++  const f = await fixture(t, "named-actions", false);
++  const helper = join(f.root, "helper"); await fs.mkdir(helper);
++  await fs.writeFile(join(helper, "aux.mjs"), "console.log('auxiliary script');");
++  const roots = [...f.roots, { id: "helper", skillId: "helper", name: "helper", path: helper, cwd: "@skills/helper" }];
++  const names = [...f.grant.allowedToolNames];
++  const grant = createCapabilityGrant({ ...f.grant, skillExecutionRoots: roots, allowedToolNames: names,
++    directToolNames: directStepToolNames(names, roots, false), allowedSkillIds: [...f.grant.allowedSkillIds, "helper"] });
++  const tools = f.registry.materialize(grant);
++  const result = await tools.prepare({ id: "auxiliary", name: "computer_run_command", arguments: {
++    command: "fixture-node", cwd: "@skills/helper", args: ["aux.mjs"],
++  } }).execute({ grant }) as any;
++  assert.equal(result.exitCode, 0, result.stderr); assert.equal(result.stdout.trim(), "auxiliary script");
++  const cross = tools.prepare({ id: "cross", name: "computer_run_command", arguments: {
++    command: "fixture-node", cwd: "@skills/helper", args: [join(f.pkg, "scripts/reader.mjs")],
++  } });
++  await assert.rejects(cross.execute({ grant }));
++});
++
++
++test("opt-in catalog size is measured on the same synthetic package without changing action schemas", async t => {
++  const f = await fixture(t);
++  const legacyGrant = { ...f.grant, directToolNames: undefined, skillExecutionRoots: f.roots.map(({ invocationMode, ...root }) => root) };
++  const before = f.registry.materialize(legacyGrant, { skillActivations: [f.activation] });
++  const after = f.registry.materialize(f.grant, { skillActivations: [f.activation] });
++  assert.deepEqual(before.definitions.filter(tool => tool.name.startsWith("skill_")), after.definitions.filter(tool => tool.name.startsWith("skill_")));
++  const options = { executionCwd: skillExecutionCwd, executionRootEnvName: skillExecutionRootEnvName,
++    executionEntrypoints: await readSkillExecutionManifest(f.pkg) };
++  const beforeBody = formatLoadedSkill(f.skill, options);
++  const afterBody = formatLoadedSkill(f.skill, { ...options, invocationMode: "named-actions" });
++  const metrics = { sample: "same synthetic package, legacy interface versus explicit named-actions", before: {
++    toolCount: before.definitions.length, schemaCharacters: JSON.stringify(before.definitions).length, loadedInstructionCharacters: beforeBody.length,
++  }, after: { toolCount: after.definitions.length, schemaCharacters: JSON.stringify(after.definitions).length, loadedInstructionCharacters: afterBody.length } };
++  assert.equal(metrics.before.toolCount - metrics.after.toolCount, 1);
++  assert.ok(metrics.after.schemaCharacters < metrics.before.schemaCharacters);
++  t.diagnostic(JSON.stringify(metrics));
++});
++
++test("the original executor rechecks package and activation after async work immediately before launch", async t => {
++  for (const mutation of ["unload", "package"] as const) {
++    const f = await fixture(t);
++    let current = [f.activation];
++    const original = f.registry.getTool("computer_run_command")!;
++    const delayed: RuntimeTool = { ...original, execute: async (context, input) => {
++      await Promise.resolve();
++      if (mutation === "unload") current = [];
++      else await fs.appendFile(join(f.pkg, "scripts/reader.mjs"), "\n// async package change");
++      return original.execute(context, input);
++    } };
++    const actions = createSkillActionTools({ commandTool: delayed, skills: [f.skill],
++      manifests: new Map([[f.skill.id, await readSkillExecutionManifest(f.pkg)]]), scope });
++    const registry = new ToolRegistry([delayed, ...actions]);
++    const prepared = registry.materialize(f.grant, { skillActivations: current, currentSkillActivations: () => current })
++      .prepare({ id: "late-change", name: actions[0]!.name, arguments: { input: "retained" } });
++    await assert.rejects(prepared.execute({ grant: f.grant }), (error: unknown) => {
++      assert.ok(error instanceof AppError);
++      assert.equal((error.details?.executionReceipt as any).startState, "not_started");
++      assert.equal((error.details?.invocationDiagnostic as any).binding.state, mutation === "unload" ? "inactive" : "changed");
++      return true;
++    });
++    assert.equal(f.launches(), 0);
++  }
++});
++
++test("a detected package mutation revokes its exact activation and action schemas live and after restart", async t => {
++  const f = await fixture(t);
++  const events: RuntimeEvent[] = [];
++  let turn = 0;
++  await runAgentLoop({ runId: scope.runId, input: "Use selected fixture", systemPrompt: "Fixture", tools: f.registry, grant: f.grant,
++    availableSkills: [f.skill], maxSteps: 5, emit: event => { events.push(event); }, model: { limits: TEST_MODEL_LIMITS, complete: async request => {
++      if (++turn === 1) return invoke("original/load:opaque", "load_skill", { name: f.skill.name });
++      if (turn === 2) {
++        await fs.appendFile(join(f.pkg, "scripts/reader.mjs"), "\n// package refreshed");
++        return invoke("changed-action", f.actions[0]!.name, { input: "same input" });
++      }
++      assert.ok(!request.tools.some(tool => tool.name === f.actions[0]!.name));
++      assert.match(JSON.stringify(request), /skill_package_changed/);
++      assert.match(JSON.stringify(request), /installation_changed/);
++      assert.ok(!String(request.runtimeContext?.content).includes('"body":"'));
++      return done;
++    } } });
++  assert.equal(f.launches(), 0);
++  const expiry = events.find(event => event.type === "skill.activation.expired")!;
++  assert.equal(expiry.data.activationId, "original/load:opaque");
++  assert.equal(expiry.data.reason, "installation_changed");
++  const recovered = reconstructRecoveryTranscript({ userInput: "Use selected fixture", stepId: scope.stepId,
++    events: [{ seq: 1, type: "plan.step.started", data: { stepId: scope.stepId } }, ...events.map((event, index) => ({ ...event, seq: index + 2 }))] });
++  const { deriveSkillLifecycle } = await import("../src/runtime/skill-activation.ts");
++  const lifecycle = deriveSkillLifecycle(recovered.workProductEvents!, [f.skill], f.grant);
++  assert.deepEqual(lifecycle.active, []);
++  assert.equal(lifecycle.reloadRequired[0]!.reason, "installation_changed");
++});
++
++test("a proven spawn failure carries a launch diagnostic while retaining the original error code", async t => {
++  const f = await fixture(t, "mixed");
++  const prepared = f.registry.materialize(f.grant).prepare({ id: "no-process", name: "computer_run_command", arguments: {
++    command: "fixture-executable-that-does-not-exist", cwd: "@workspace", args: [],
++  } });
++  await assert.rejects(prepared.execute({ grant: f.grant }), (error: unknown) => {
++    assert.ok(error instanceof AppError);
++    assert.equal(error.code, "TOOL_EXECUTION_ERROR");
++    assert.equal((error.details?.invocationDiagnostic as any).code, "process_start_failed");
++    assert.equal((error.details?.invocationDiagnostic as any).phase, "launch");
++    assert.equal((error.details?.executionReceipt as any).startState, "not_started");
++    assert.equal((error.details?.executionReceipt as any).effectScope, "none");
++    return true;
++  });
++});

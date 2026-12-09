@@ -1,0 +1,96 @@
+✔ candidate claims enumerate the canonical surfaces without letting prose replace file identity (7.663333ms)
+✔ a partial multi-file command keeps its bound target through later read/verify observations (2.678333ms)
+✔ Run delivery persists every target and repairs only the unresolved surface (no repair) (140.610541ms)
+✖ Run delivery persists every target and repairs only the unresolved surface (figure) (55.014583ms)
+✖ Run delivery persists every target and repairs only the unresolved surface (findings) (50.067541ms)
+✔ Run delivery persists every target and repairs only the unresolved surface (separate sequential producers) (92.638875ms)
+✖ Run delivery persists every target and repairs only the unresolved surface (findings, direct recovery) (88.458083ms)
+✖ Run delivery persists every target and repairs only the unresolved surface (figure, direct recovery) (54.2735ms)
+✔ a retired producer's acceptance follows the current physical identity (modified) (0.932583ms)
+✔ a retired producer's acceptance follows the current physical identity (deleted) (0.203125ms)
+✔ a retired producer's acceptance follows the current physical identity (hashless_write) (0.222333ms)
+✔ a retired producer's acceptance follows the current physical identity (same_content_write) (0.163542ms)
+✔ a retired producer's acceptance follows the current physical identity (same_content_read) (0.115875ms)
+✔ Plan with one logical report delivers its execution-selected main file and attachments through TerminalCommitter (141.529083ms)
+ℹ tests 14
+ℹ suites 0
+ℹ pass 10
+ℹ fail 4
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1326.905583
+
+✖ failing tests:
+
+test at packages/agentloop/tests/delivery-target-lifecycle.test.ts:115:3
+✖ Run delivery persists every target and repairs only the unresolved surface (figure) (55.014583ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/delivery-target-lifecycle.test.ts:205:14)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/delivery-target-lifecycle.test.ts:115:3
+✖ Run delivery persists every target and repairs only the unresolved surface (findings) (50.067541ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/delivery-target-lifecycle.test.ts:205:14)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/delivery-target-lifecycle.test.ts:115:3
+✖ Run delivery persists every target and repairs only the unresolved surface (findings, direct recovery) (88.458083ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  
+    assert.ok(plan.steps.find((step) => step.id === "mixed")?.retiredAt)
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/delivery-target-lifecycle.test.ts:215:40)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/delivery-target-lifecycle.test.ts:115:3
+✖ Run delivery persists every target and repairs only the unresolved surface (figure, direct recovery) (54.2735ms)
+  AssertionError [ERR_ASSERTION]: accepted files are not regenerated
+  
+  1 !== 2
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/delivery-target-lifecycle.test.ts:206:14)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

@@ -1,0 +1,50 @@
+✔ fixed compilation failure without a corrector stops once with technical cause, never user authorization (34.591167ms)
+✔ initial compiler correction reaches one admitted Plan and execution (reopen=false) (520.106042ms)
+ℹ {"reopen":false,"runId":"9aa45760-4174-4aab-acc3-34b046d136da","loadedKernel":{"entry":"file:///Users/zhujun/coding/agentloop/packages/agentloop/src/index.ts","sha256":"4ad41383d11705be81e432170118554f95f142510b35e8cb5d96a7bf94aa3add","pid":72058}}
+✔ initial compiler correction reaches one admitted Plan and execution (reopen=true) (950.34ms)
+ℹ {"reopen":true,"runId":"3d843ccd-ed56-4b2f-99bc-3f2aa91942b7","loadedKernel":{"entry":"file:///Users/zhujun/coding/agentloop/packages/agentloop/src/index.ts","sha256":"4ad41383d11705be81e432170118554f95f142510b35e8cb5d96a7bf94aa3add","pid":72079},"plans":1}
+✔ unchanged corrective draft stops without repeatedly calling the fixed generator (8.532667ms)
+✔ no-Plan recovery schema offers no Plan revision or Step resume (1.675417ms)
+✔ initial topology diagnostics reach the original corrector and preserve the requested target (4.009375ms)
+✔ OpenAICompatibleModel: no-Plan recovery exposes only legal actions on the actual wire (9.062208ms)
+✔ ResponsesModel: no-Plan recovery exposes only legal actions on the actual wire (9.391625ms)
+✔ SQLite recovery handoff survives reopen and rejects scope or owner escalation (49.832166ms)
+✔ recovery handoff fails closed for foreign owner, failed producer and payload mismatch (14.667875ms)
+✔ duplicate ids report all exact paths without mutating distinct work (8.037625ms)
+✔ duplicate Step ids corrected: bounded automatic correction preserves the original Result (117.057125ms)
+✔ duplicate Step ids exhausted: bounded automatic correction preserves the original Result (35.106791ms)
+✔ only structural rejections omit historical payloads; assessment keeps its evidence context (10.008459ms)
+✔ identity edits preserve distinct work and reject business-field edits; tamper=false (1.202208ms)
+✔ identity edits preserve distinct work and reject business-field edits; tamper=true (0.683541ms)
+✔ new Result identities cannot make identical assessed facts count as Round progress (3.378083ms)
+✔ initial Round survives reopening and cannot admit a Plan after cancellation (25.354292ms)
+✔ Round creation rolls back with its Run (5.31325ms)
+✔ Round history and next-Round guards are durable (3.686334ms)
+✔ repeating the same unresolved Round state is rejected before creation (4.047625ms)
+✔ multi-Plan migration repairs child foreign keys left on the legacy parent (29.038291ms)
+✔ planning budget persists across reopen and cannot be enlarged or spent concurrently beyond its limit (19.351917ms)
+✔ a rolled-back planning turn does not consume budget (4.48175ms)
+✔ a replacement planning lease fences stale owners before admission (4.269917ms)
+✔ multi-Plan migration preserves historical Plans and current Plan lookup (6.139208ms)
+✔ a completed Round can create exactly one next planning Round (5.933708ms)
+✔ Plan binding uses the latest planning Round instead of hardcoded Round 1 (5.58875ms)
+✔ Action failures preserve the explicit pre-effect boundary and otherwise fail closed (15.689375ms)
+✔ a command spawn failure records not_started instead of an unknown unsafe effect (19.734792ms)
+✔ operation-failure receipts distinguish a bounded observed effect from an unbounded command (7.324333ms)
+✔ an expired dispatched Action is fenced and reported as execution authority loss without waiting_recovery (6.82525ms)
+✔ terminal Runs fence new Actions from a stale executor (4.029708ms)
+✔ a resolved tool Action records a returned nonzero exit as operation failure (5.491375ms)
+✔ recovery reconciliation does not mark a freshly created actionless Run as legacy incomplete (2.732041ms)
+✔ old actionless running Runs are reported as interrupted without creating waiting_recovery (3.216125ms)
+✔ reconciliation reports a pre-canonical Run stranded after a succeeded resolver Action (6.867625ms)
+✔ scoped reconciliation cannot interrupt a Run owned by another Runtime Host (5.104584ms)
+✔ legacy waiting_recovery execution loss is migrated to an interruption instead of remaining user-actionable (6.671167ms)
+✔ recovery reconciliation ignores orphaned legacy Actions whose Run no longer exists (5.153125ms)
+ℹ tests 40
+ℹ suites 0
+ℹ pass 40
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2200.904042

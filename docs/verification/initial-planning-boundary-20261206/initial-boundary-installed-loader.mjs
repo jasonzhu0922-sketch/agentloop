@@ -1,0 +1,1 @@
+import {registerHooks} from 'node:module';registerHooks({resolve(specifier,context,nextResolve){if(specifier==='@zhujun/agentloop')return{url:'file:///private/tmp/initial-boundary-installed/node_modules/@zhujun/agentloop/dist/index.js',shortCircuit:true};return nextResolve(specifier,context);}});

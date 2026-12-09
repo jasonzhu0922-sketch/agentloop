@@ -1,0 +1,55 @@
+{
+  "legacyStatus": {
+    "live": "succeeded",
+    "recoveredReceipt": "unknown",
+    "recoveredEvidence": "unknown",
+    "currentEvidence": "unknown"
+  },
+  "unknownAction": {
+    "operation": {
+      "status": "unknown"
+    },
+    "actionState": "succeeded",
+    "effectState": "unknown",
+    "resultRef": {
+      "schema": "agentloop.resultRef/v1",
+      "resultId": "rr_f6470975-c16a-4ff9-a727-38162da96d4b"
+    }
+  },
+  "invalidDeclaration": {
+    "operation": {
+      "status": "unknown"
+    },
+    "actionState": "succeeded",
+    "effectState": "unknown",
+    "resultRef": {
+      "schema": "agentloop.resultRef/v1",
+      "resultId": "rr_43e8449f-6afb-46e0-81f1-be041afbe82b"
+    }
+  },
+  "commitGap": {
+    "loopReturned": false,
+    "error": "TOOL_EXECUTION_ERROR",
+    "modelTurns": 1,
+    "toolExecutions": 1,
+    "savedResults": 1,
+    "toolEvents": [
+      {
+        "type": "tool.result_committed",
+        "operationStatus": "succeeded",
+        "invocationStatus": "completed",
+        "resultRef": {
+          "schema": "agentloop.resultRef/v1",
+          "resultId": "rr_ead3ca11-d6f4-4127-9b1f-ea20a2a60c9f"
+        }
+      }
+    ]
+  },
+  "duplicateCalls": {
+    "returned": false,
+    "error": "MODEL_ERROR",
+    "toolExecutions": 0,
+    "modelTurns": 2,
+    "completedEvents": 0
+  }
+}

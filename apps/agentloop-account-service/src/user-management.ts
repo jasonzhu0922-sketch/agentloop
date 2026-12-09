@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { SqlConnection } from "@zhujun/agentloop";
 import { IdentityError, type IdentityService, type Principal } from "@zhujun/agentloop-identity";
+import { CLIENT_PRESENCE_TTL_MS, installClientPresenceSchema } from "./client-presence.ts";
 
 /** Account-service-owned additions; the shared legacy identity schema remains unchanged. */
 export async function installAccountManagementSchema(database: SqlConnection) {
@@ -15,6 +16,7 @@ export async function installAccountManagementSchema(database: SqlConnection) {
       target_user_id TEXT NOT NULL, action TEXT NOT NULL, created_at ${timestamp} NOT NULL
     );
   `);
+  await installClientPresenceSchema(database);
 }
 
 /** Only this service writes account administration state. Router stores no copy. */
@@ -42,6 +44,7 @@ export class AccountUserManagement {
   }
 
   async list(query: string, limit: number, offset: number, state = "all", audience?: { administratorIds: readonly string[]; role: "platform" | "administrator" }) {
+    const now = Date.now();
     const filter = audienceFilter(audience, "u.id");
     if (!["all", "enabled", "disabled"].includes(state)) throw new IdentityError(400, "invalid_user_query");
     if (query.length > 254 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100 || !Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) throw new IdentityError(400, "invalid_user_query");
@@ -56,8 +59,21 @@ export class AccountUserManagement {
       ORDER BY u.created_at DESC, u.id, m.tenant_id LIMIT ? OFFSET ?`).all<{
         id: string; email: string; created_at: number; display_name: string | null; tenant_id: string; enabled: number; session_count: number;
       }>(Date.now(), `%${query.trim().toLowerCase()}%`, `%${query.trim().toLowerCase()}%`, state, state === "disabled" ? 0 : 1, ...filter.params, limit + 1, offset);
-    return { users: rows.slice(0, limit).map(row => ({ userId: row.id, tenantId: row.tenant_id, email: row.email,
-      displayName: row.display_name ?? "", createdAt: Number(row.created_at), enabled: Number(row.enabled) === 1, activeSessionCount: Number(row.session_count) })),
+    const page = rows.slice(0, limit);
+    const presence = page.length ? await this.database.prepare(`SELECT s.user_id, p.client_type, COUNT(*) AS connections
+      FROM ac_client_presence p JOIN mr_identity_sessions s ON s.token_hash = p.session_hash
+      WHERE s.user_id IN (${page.map(() => "?").join(",")}) AND s.expires_at > ? AND p.last_seen_at > ?
+      GROUP BY s.user_id, p.client_type`).all<{ user_id: string; client_type: string; connections: number }>(
+        ...page.map(row => row.id), now, now - CLIENT_PRESENCE_TTL_MS) : [];
+    return { users: page.map(row => {
+      const client = (type: string) => {
+        const connections = Number(row.enabled) === 1 ? Number(presence.find(p => p.user_id === row.id && p.client_type === type)?.connections ?? 0) : 0;
+        return { online: connections > 0, connections };
+      };
+      return { userId: row.id, tenantId: row.tenant_id, email: row.email,
+        displayName: row.display_name ?? "", createdAt: Number(row.created_at), enabled: Number(row.enabled) === 1, activeSessionCount: Number(row.session_count),
+        presence: { web: client("web"), desktop: client("desktop"), observedAt: now, ttlMs: CLIENT_PRESENCE_TTL_MS } };
+    }),
       hasMore: rows.length > limit, ...(rows.length > limit ? { nextOffset: offset + limit } : {}) };
   }
 

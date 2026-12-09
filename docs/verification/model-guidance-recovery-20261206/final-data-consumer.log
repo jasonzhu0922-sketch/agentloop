@@ -1,0 +1,31 @@
+✔ optional plans receive the same host answer acceptance on current delivery targets only (1.142208ms)
+✔ delivery policy follows canonical surfaces, including new file targets, without filename inference (0.187416ms)
+✔ fixed application workflow binds its main Skill even outside lexical recommendations (9.534625ms)
+✔ fixed planner uses the kernel response-only plan contract for conversational follow-ups (4.882625ms)
+✔ fixed planner scopes the SQL method criterion to fresh-source plans (6.269ms)
+✔ fixed planner refuses an unavailable or wrong application capability (0.263417ms)
+✔ application rejects unsupported state dialects and the old changeset API before initialization (0.783292ms)
+✔ host scenario is scoped before compilation and ignores namesake extensions (0.684542ms)
+✔ resolver policy reaches transport, estimates and telemetry with valid sections; other phases remain exact (22.184666ms)
+✔ real application: concise Skill metadata, resolver time interpretation and fixed Plan remain connected (539.391458ms)
+✔ fixed and optional planners share scoped host context; only optional planning calls the model (19.492666ms)
+✔ tool policy rejects absent, advisory, foreign-owner and stale bindings before launching a query (42.229625ms)
+✔ two technical replacements and repository reloads preserve application criteria, owner context and Result identity (12.000083ms)
+✔ trusted prior Result is required without forcing a fresh database receipt (15.214792ms)
+✔ canonical prior_artifact with a bound Result reuses the same formal input (2.272834ms)
+✔ fresh or unbound inputs retain strict sources: {"inputMode":"prior_artifact"} (0.733792ms)
+✔ fresh or unbound inputs retain strict sources: {"inputMode":"prior_artifact","evidenceStrategy":"refresh_sources"} (0.404334ms)
+✔ fresh or unbound inputs retain strict sources: {"inputMode":"none"} (0.442ms)
+✔ fresh or unbound inputs retain strict sources: {} (0.761625ms)
+✔ fresh or unbound inputs retain strict sources: {"evidenceDemand":"source_grounded"} (0.29775ms)
+✔ fresh or unbound inputs retain strict sources: {"evidenceStrategy":"refresh_sources"} (0.213291ms)
+✔ fresh or unbound inputs retain strict sources: {"evidenceStrategy":"source_grounded"} (0.277291ms)
+✔ optional plan adapter preserves source contracts and unrelated or accepted steps (0.511208ms)
+ℹ tests 23
+ℹ suites 0
+ℹ pass 23
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1135.312875

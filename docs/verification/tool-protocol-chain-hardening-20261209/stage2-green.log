@@ -1,0 +1,14 @@
+✔ duplicate batch identities are rejected before any tool effect (13.668375ms)
+✔ streamed ready identity cannot change its arguments before final response (4.478833ms)
+✔ committed Result survives history sink failure without a second model turn or a false tool failure (6.46375ms)
+✔ metadata rejection cannot overwrite a known successful command result (0.097459ms)
+✔ old events have the same conservative state in recovery receipt, evidence and current records (0.487083ms)
+✔ unknown operation stays unknown in the persisted Action outcome and effect knowledge (2.706625ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 223.513583

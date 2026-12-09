@@ -1,11 +1,15 @@
+import { agentTabsMarkup, bindAgentTabs } from './agent-tabs.js';
 import { createIntegrationsController, mcpPickerMarkup, selectedMcpKeys } from "./console-integrations.js";
+import { loadAgentCapabilities } from "./agent-capabilities.js";
 import { userAgentAccess, enabledAgentIds, agentPickerMarkup, selectedAgentIds } from "./user-agent-picker.js";
 import { createEvaluationController } from "./console-evaluation.js";
 import { authorizationOptions, skillPickerMarkup, bindSkillPicker, selectedSkills } from "./agent-skill-picker.js";
 import { createRouterClient } from "../shared/api/router-client.js";
+import { startClientPresence } from "../shared/api/client-presence.js";
 import { escape as e, icon, badge, statusBadge, empty, mono, dateTime, normalizeAudit, actionName, effectiveRuntimes } from "./console-ui.js";
-import { pages, overview, metrics, card, table, search, agentsTable, releasesTable, runtimeRows, accessTable, auditTable } from "./console-views.js";
+import { pages, overview, metrics, card, table, search, agentsTable, releasesTable, agentDeploymentsMarkup, runtimeRows, accessTable, auditTable } from "./console-views.js";
 import { createModelsController } from "./console-models.js";
+import { createRunsController } from "./console-runs.js";
 import { createUsersController } from "./console-users.js";
 const $ = id => document.getElementById(id);
 const tokenKey = "agentloop.multi-runtime.auth-token.v1";
@@ -34,7 +38,7 @@ async function perform(action, button, errorId = "error-text") {
   finally { if (button?.isConnected) { button.disabled = false; button.removeAttribute("aria-busy"); } }
 }
 function shell() {
-  $("admin-shell").innerHTML = `<aside class="sidebar" id="sidebar"><a class="brand" href="/platform-admin"><span class="brand-symbol">${icon("agent")}</span><div><strong>AgentLoop<span style="color:#9aa9cf;font-weight:400">.</span></strong><small>ADMIN CONSOLE</small></div></a><nav aria-label="管理导航"><div class="nav-label">工作空间 / WORKSPACE</div>${["overview", "users", "administrators"].map(nav).join("")}<div class="nav-label">平台管理 / PLATFORM</div>${["agents", "models", "mcp", "search", "evaluation", "runtimes", "access"].map(nav).join("")}<div class="nav-label">安全与运维 / OPERATIONS</div>${nav("audit")}</nav><div class="sidebar-foot"><strong>统一管理 · 独立执行</strong>AgentLoop Platform Console</div></aside><div class="scrim" id="scrim"></div><main class="main"><header class="topbar"><div class="topbar-left"><button class="nav-toggle" id="nav-toggle" aria-label="打开管理导航">${icon("menu")}</button><div class="breadcrumbs"><span>管理控制台</span>${icon("chevron")}<strong>${e(page.title)}</strong></div></div><div class="topbar-right"><span class="environment"><span class="dot"></span>平台控制台</span><span class="vertical-line"></span><div class="account-button"><span class="avatar" id="current-avatar">A</span><div><strong id="current-name">管理员</strong><small>平台管理员</small></div></div><button class="logout" id="logout" aria-label="退出登录" title="退出登录">${icon("logout")}</button></div></header><div class="content"><div class="page-heading"><div><div class="eyebrow">${page.eyebrow}</div><h1>${page.title}</h1><p>${page.description}</p></div><div class="heading-actions"><span class="updated-at" id="updated-at"></span><button id="refresh">${icon("refresh")}<span class="refresh-label">刷新</span></button>${pageKey === "users" ? `<button class="primary" id="create-user-open">${icon("plus")}<span>创建用户</span></button>` : ""}</div></div><div id="error-banner" class="error-banner" role="alert" hidden>${icon("warning")}<span id="error-text"></span><button class="link-button" id="retry">重试</button></div><div id="page-content"><div class="loading"><span class="spinner"></span><p>正在加载控制台…</p></div></div><footer class="footer"><span>© ${new Date().getFullYear()} AgentLoop · 管理控制台</span><span><i class="dot"></i>数据来自当前平台服务</span></footer></div></main><dialog id="form-dialog"></dialog><dialog id="confirm-dialog"></dialog><dialog id="detail-dialog"></dialog><dialog id="agent-dialog"></dialog><dialog class="drawer" id="user-drawer" aria-label="用户详情"></dialog><div id="toast" class="toast" role="status" aria-live="polite" hidden></div>`;
+  $("admin-shell").innerHTML = `<aside class="sidebar" id="sidebar"><a class="brand" href="/platform-admin"><span class="brand-symbol">${icon("agent")}</span><div><strong>AgentLoop<span style="color:#9aa9cf;font-weight:400">.</span></strong><small>ADMIN CONSOLE</small></div></a><nav aria-label="管理导航"><div class="nav-label">工作空间 / WORKSPACE</div>${["overview", "users", "administrators"].map(nav).join("")}<div class="nav-label">平台管理 / PLATFORM</div>${["agents", "models", "mcp", "search", "evaluation", "runs", "runtimes", "access"].map(nav).join("")}<div class="nav-label">安全与运维 / OPERATIONS</div>${nav("audit")}</nav><div class="sidebar-foot"><strong>统一管理 · 独立执行</strong>AgentLoop Platform Console</div></aside><div class="scrim" id="scrim"></div><main class="main"><header class="topbar"><div class="topbar-left"><button class="nav-toggle" id="nav-toggle" aria-label="打开管理导航">${icon("menu")}</button><div class="breadcrumbs"><span>管理控制台</span>${icon("chevron")}<strong>${e(page.title)}</strong></div></div><div class="topbar-right"><span class="environment"><span class="dot"></span>平台控制台</span><span class="vertical-line"></span><div class="account-button"><span class="avatar" id="current-avatar">A</span><div><strong id="current-name">管理员</strong><small>平台管理员</small></div></div><button class="logout" id="logout" aria-label="退出登录" title="退出登录">${icon("logout")}</button></div></header><div class="content"><div class="page-heading"><div><div class="eyebrow">${page.eyebrow}</div><h1>${page.title}</h1><p>${page.description}</p></div><div class="heading-actions"><span class="updated-at" id="updated-at"></span><button id="refresh">${icon("refresh")}<span class="refresh-label">刷新</span></button>${pageKey === "users" ? `<button class="primary" id="create-user-open">${icon("plus")}<span>创建用户</span></button>` : ""}</div></div><div id="error-banner" class="error-banner" role="alert" hidden>${icon("warning")}<span id="error-text"></span><button class="link-button" id="retry">重试</button></div><div id="page-content"><div class="loading"><span class="spinner"></span><p>正在加载控制台…</p></div></div><footer class="footer"><span>© ${new Date().getFullYear()} AgentLoop · 管理控制台</span><span><i class="dot"></i>数据来自当前平台服务</span></footer></div></main><dialog id="form-dialog"></dialog><dialog id="confirm-dialog"></dialog><dialog id="detail-dialog"></dialog><dialog id="agent-dialog"></dialog><dialog class="drawer" id="user-drawer" aria-label="用户详情"></dialog><div id="toast" class="toast" role="status" aria-live="polite" hidden></div>`;
   $("nav-toggle").onclick = () => { $("sidebar").classList.toggle("open"); $("scrim").classList.toggle("open"); };
   $("scrim").onclick = () => { $("sidebar").classList.remove("open"); $("scrim").classList.remove("open"); };
   $("logout").onclick = async () => { try { await client.request("/v1/auth/logout", { method: "POST" }); } finally { sessionStorage.removeItem(tokenKey); location.replace("/login?next=/platform-admin"); } };
@@ -62,6 +66,7 @@ async function reloadSnapshot() { snapshot = await api(); }
 async function refreshSummary() { summary = await api("/users/summary?role=" + (pageKey === "administrators" ? "administrator" : "platform")); users.updateSummary(summary); }
 const userContext = { api, perform, confirm, notify, openForm, getSnapshot: () => snapshot, reloadSnapshot, refreshSummary, userRows: [] };
 const users = createUsersController(userContext);
+const runs = createRunsController({ api, perform, detail });
 const integrations = createIntegrationsController({ api, perform, notify, openForm, confirm, pageKey });
 const evaluation = createEvaluationController({ api, perform, notify });
 const models = createModelsController({ api, perform, notify, openForm, confirm, detail });
@@ -77,6 +82,7 @@ async function refresh() {
     $("current-avatar").textContent = $("current-name").textContent.slice(0, 1).toUpperCase();
     $("error-banner").hidden = true;
     render(); lastUpdated = Date.now(); $("updated-at").textContent = "更新于 " + dateTime(lastUpdated);
+    if (pageKey === "runs") await runs.load();
     if (pageKey === "models") await models.load();
     if (pageKey === "evaluation") await evaluation.load();
     if (pageKey === "mcp" || pageKey === "search") await integrations.load();
@@ -87,6 +93,7 @@ function render() {
   const target = $("page-content");
   if (pageKey === "overview") target.innerHTML = overview(snapshot, summary, accountAudit, accountError);
   if (pageKey === "users" || pageKey === "administrators") target.innerHTML = users.view(summary);
+  if (pageKey === "runs") target.innerHTML = runs.view();
   if (pageKey === "models") target.innerHTML = models.view();
   if (pageKey === "evaluation") target.innerHTML = evaluation.view();
   if (pageKey === "mcp" || pageKey === "search") target.innerHTML = integrations.view();
@@ -107,18 +114,32 @@ function filterResources() {
 async function mutate(path, body, message) { await api(path, body); await refresh(); if ($("agent-dialog").open && selectedAgentId) showAgent(selectedAgentId); notify(message); }
 function showAgent(agentId) {
   const agent = snapshot.agents.find(value => value.agentId === agentId); if (!agent) return;
+  const previousTab = selectedAgentId === agentId ? $("agent-dialog").dataset.activeTab : "overview";
   selectedAgentId = agentId;
   const dialog = $("agent-dialog"), active = snapshot.active.find(value => value.agentId === agentId);
   const deployments = snapshot.deployments.filter(value => value.agentId === agentId);
+  const builtin = snapshot.builtinAgents?.find(value => value.agentId === agentId);
   const settings = snapshot.agentSettings?.find(value => value.agentId === agentId) ?? { agentId, skillNames: ["*"], revision: 0 };
   const options = authorizationOptions(snapshot, agentId);
   const domains = [...new Set(deployments.filter(value => !active || value.releaseId === active.releaseId).map(value => value.storageDomainId))];
-  const settingsMarkup = `<form id="agent-settings" class="form-stack"><h3>Agent 配置</h3><label>存储位置<select id="agent-storage"><option value="">使用部署默认位置</option>${[...new Set([...(settings.storageDomainId ? [settings.storageDomainId] : []), ...domains])].map(id => `<option value="${e(id)}" ${settings.storageDomainId === id ? "selected" : ""}>${e(id)}</option>`).join("")}</select><small>选择已部署的位置；新授权使用此配置，已有数据不自动迁移。</small></label><div id="agent-skills">${skillPickerMarkup(options, settings.skillNames)}</div><div id="agent-mcp">${mcpPickerMarkup(snapshot, settings.mcpServerKeys ?? [])}</div><p class="muted small">此配置统一作用于获得该 Agent 授权的用户。</p><button class="primary" type="submit">保存 Agent 配置</button></form>`;
-  dialog.innerHTML = dialogMarkup(agent.displayName, `<div class="dialog-body"><dl class="details-grid"><dt>Agent ID</dt><dd>${e(agentId)}</dd><dt>描述</dt><dd>${e(agent.description)}</dd><dt>当前版本</dt><dd>${e(active?.releaseId || "尚未部署")}</dd><dt>执行实例</dt><dd>${deployments.length} 个实例</dd></dl>${settingsMarkup}<div class="agent-version-heading"><h3>运行配置</h3><p>版本随部署生成。切换只影响新会话，已有任务继续使用原配置。</p></div>${releasesTable(snapshot, agentId)}<p class="dialog-error" id="agent-error" role="alert"></p></div>`);
+  const executionSettings = builtin ? '<p class="note">内置通用助手使用现有 Runtime 池，保留历史会话、工作区和部署 Skill 配置。可在下方统一选择 MCP 服务。</p>' : `<label>存储位置<select id="agent-storage"><option value="">使用部署默认位置</option>${[...new Set([...(settings.storageDomainId ? [settings.storageDomainId] : []), ...domains])].map(id => `<option value="${e(id)}" ${settings.storageDomainId === id ? "selected" : ""}>${e(id)}</option>`).join("")}</select><small>选择已部署的位置；新授权使用此配置，已有数据不自动迁移。</small></label><div id="agent-skills">${skillPickerMarkup(options, settings.skillNames)}</div>`;
+  const settingsMarkup = `<form id="agent-settings" class="form-stack"><h3>Agent 配置</h3>${executionSettings}<div id="agent-mcp">${mcpPickerMarkup(snapshot, settings.mcpServerKeys ?? [])}</div><p class="muted small">此配置统一作用于获得该 Agent 授权的用户。</p><button class="primary" type="submit">保存 Agent 配置</button></form>`;
+  const overview = `<dl class="details-grid"><dt>Agent ID</dt><dd>${e(agentId)}</dd><dt>描述</dt><dd>${e(agent.description)}</dd><dt>当前版本</dt><dd>${e(builtin ? "内置通用配置" : active?.releaseId || "尚未部署")}</dd><dt>执行实例</dt><dd>${builtin ? builtin.runtimeIds.map(e).join("、") || "尚无实例" : `${deployments.filter(d => d.releaseId === active?.releaseId).length} 个当前版本实例 · ${deployments.length} 个已登记实例`}</dd></dl>`;
+  const models = '<h3>平台通用模型</h3><p class="section-intro">所有 Agent 共用平台模型目录。新增任务使用最新配置，已开始的 Run 保留调用版本。</p><div id="agent-model-list"><p class="muted" role="status">正在读取模型…</p></div><p><a href="/admin/models">前往平台模型管理</a></p>';
+  const releases = builtin ? '<p class="note">内置通用助手由平台统一部署。</p>' : agentDeploymentsMarkup(snapshot, agentId);
+  dialog.innerHTML = dialogMarkup(agent.displayName, agentTabsMarkup([
+    ['overview', '概览', overview], ['models', '模型', models], ['settings', '配置', settingsMarkup],
+    ['capabilities', '能力目录', '<h3>Skill 与工具</h3><div id="agent-capabilities"></div>'], ['deployments', '部署版本', releases],
+  ]) + '<p class="dialog-error" id="agent-error" role="alert"></p>');
+  bindAgentTabs(dialog, previousTab);
+  void api('/models').then(data => { const target = $("agent-model-list"); if (!target || selectedAgentId !== agentId) return;
+    const config = data.configuration; target.innerHTML = table(["模型", "标识", "默认"], Object.entries(config.models).map(([key, model]) => `<tr><td>${e(model.displayName || key)}</td><td>${mono(key)}</td><td>${key === config.defaultModelKey ? badge("平台默认", "green") : "—"}</td></tr>`).join(""));
+  }).catch(() => { const target = $("agent-model-list"); if (target) target.innerHTML = '<p class="note">平台模型目录暂不可用，请稍后重试。</p>'; });
   dialog.querySelector("[data-close]").onclick = () => dialog.close();
-  bindSkillPicker($("agent-skills"));
+  void loadAgentCapabilities($("agent-capabilities"), agentId, api, builtin?.runtimeIds ?? deployments.filter(value => value.releaseId === active?.releaseId).map(value => value.runtimeId));
+  if (!builtin) bindSkillPicker($("agent-skills"));
   $("agent-settings").onsubmit = event => { event.preventDefault(); void perform(() => mutate("/agent-settings", { agentId, ...(options.releaseId ? { catalogReleaseId: options.releaseId } : {}), expectedRevision: settings.revision,
-    ...($("agent-storage").value ? { storageDomainId: $("agent-storage").value } : {}), skillNames: selectedSkills($("agent-skills")), mcpServerKeys: selectedMcpKeys($("agent-mcp")) }, "Agent 配置已保存"), event.submitter, "agent-error"); };
+    ...(!builtin && $("agent-storage").value ? { storageDomainId: $("agent-storage").value } : {}), skillNames: builtin ? settings.skillNames : selectedSkills($("agent-skills")), mcpServerKeys: selectedMcpKeys($("agent-mcp")) }, "Agent 配置已保存；新增或修改 MCP 后请重启对应 Runtime Host"), event.submitter, "agent-error"); };
   if (!dialog.open) dialog.showModal();
 }
 function bindActions() {
@@ -128,7 +149,7 @@ function bindActions() {
     if (button.dataset.disableAgent) return void confirm({ title: "禁用 Agent", description: "此操作将拒绝该 Agent 的新任务和后续访问，包含已有运行的授权检查。请确认业务影响。", label: "确认禁用", danger: true, action: () => mutate("/disable", { agentId: button.dataset.disableAgent }, "Agent 已禁用") });
     if (button.dataset.release || button.dataset.releaseDetail) {
       const [agentId, releaseId] = JSON.parse(button.dataset.release || button.dataset.releaseDetail); const r = snapshot.releases.find(r => r.agentId === agentId && r.releaseId === releaseId);
-      if (button.dataset.releaseDetail) return detail("部署版本详情", [["Agent", agentId], ["运行版本", releaseId], ["模块", r.module.specifier], ["模块 SHA256", r.module.sha256], ["Kernel", r.kernel], ["Skills", r.skills], ["Python", r.python], ["执行配置", r.executionConfig], ["模型", r.modelKeys.join(", ")]]);
+      if (button.dataset.releaseDetail) return detail("部署版本详情", [["Agent", agentId], ["运行版本", releaseId], ["模块", r.module.specifier], ["模块 SHA256", r.module.sha256], ["Kernel", r.kernel], ["Skills", r.skills], ["Python", r.python], ["执行配置", r.executionConfig], ["模型", "平台统一模型目录"]]);
       return void confirm({ title: "切换 Agent 运行配置", description: `将 ${agentId} 的新会话切换至 ${releaseId}。已有会话和运行保持原版本；目标版本必须有就绪实例。`, label: "确认切换", action: () => mutate("/activate", { agentId, releaseId }, "新会话服务版本已更新") });
     }
     if (button.dataset.runtime) {
@@ -147,7 +168,10 @@ function bindActions() {
   $("agent-dialog").onclick = handleAction;
 }
 if (!sessionStorage.getItem(tokenKey)) location.replace(`/login?next=${encodeURIComponent(location.pathname + location.search)}`);
-else { shell(); bindActions(); void perform(async () => {
+else { startClientPresence(value => client.postJson("/v1/auth/presence", value, { signal: AbortSignal.timeout(10_000) })); shell(); bindActions(); void perform(async () => {
   await refresh(); const agentId = new URLSearchParams(location.search).get("agent");
   if (pageKey === "agents" && snapshot.agents.some(agent => agent.agentId === agentId)) showAgent(agentId);
 }); }
+if (pageKey === "users" || pageKey === "administrators") setInterval(() => {
+  if (!busy && document.visibilityState === "visible" && $("users")) void users.load().catch(() => users.markPresenceUnknown());
+}, 15_000);

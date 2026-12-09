@@ -200,7 +200,8 @@ test("only structural rejections omit historical payloads; assessment keeps its 
   assert.deepEqual(contexts[1].unresolvedActionEffects,input.unresolvedActionEffects);
   assert.ok(JSON.stringify(contexts[1]).length<JSON.stringify(contexts[0]).length/4);
   assert.ok(contexts[2].events[0].data.historyMarker);
-  assert.equal(contexts[2].contractCorrection,undefined);
+  assert.deepEqual(contexts[2].contractCorrection.latestRejection.proposal,proposal);
+  assert.ok(contexts[2].contractCorrection.allowedEdits.some((edit: any) => edit.path.endsWith(".objective")));
 });
 
 for (const tamper of [false, true]) test(`identity edits preserve distinct work and reject business-field edits; tamper=${tamper}`, async () => {

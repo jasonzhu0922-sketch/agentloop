@@ -1,0 +1,22 @@
+{
+  "run": "b9effbfe-cda2-4758-a236-cc0bcdd79e82",
+  "capturedDraftSeq": 64,
+  "planningCalls": 1,
+  "admitted": true,
+  "requiredKinds": [
+    "source_summary",
+    "explicit_caveats",
+    "artifact_path",
+    "artifact_non_empty"
+  ],
+  "sourceProducer": [
+    {
+      "evidenceKind": "source_summary",
+      "capabilityId": "uploaded_source_read",
+      "resolvedToolNames": [
+        "read_source"
+      ]
+    }
+  ],
+  "boundary": "Captured original draft/state/source/Skill metadata; reconstructed applicable built-in catalog; no provider or artifact execution"
+}

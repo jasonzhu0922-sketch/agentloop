@@ -46,6 +46,7 @@ async function assets(webDirectory?: string): Promise<ReadonlyMap<string, Static
     ["/login.js", "login.js", "text/javascript; charset=utf-8"],
     ["/login.css", "login.css", "text/css; charset=utf-8"],
     ["/app.js", "app.js", "text/javascript; charset=utf-8"],
+    ["/client-presence.js", "client-presence.js", "text/javascript; charset=utf-8"],
     ["/composer-preferences.js", "composer-preferences.js", "text/javascript; charset=utf-8"],
     ["/model-settings.js", "model-settings.js", "text/javascript; charset=utf-8"],
     ["/capability-settings.js", "capability-settings.js", "text/javascript; charset=utf-8"],

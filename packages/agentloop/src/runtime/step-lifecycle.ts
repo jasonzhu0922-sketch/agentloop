@@ -6,6 +6,7 @@ import type { CurrentDecisionView } from "./current-decision-view.ts";
  * assertion that a file or a user goal has passed semantic assessment. */
 export interface StepReviewSnapshot {
   readonly schema: "agentloop.stepReviewSnapshot/v1";
+  readonly jsonReadState?: import("./decision-working-set.ts").DecisionWorkingSet["jsonReadState"];
   readonly id: string;
   readonly purpose: "delivery_review" | "execution_diagnostic";
   readonly reason: string;

@@ -22,6 +22,36 @@ const commonPrefix = (a: string, b: string) => { let n = 0; while (n < Math.min(
 const responseFor = (responses: boolean, usage?: unknown) => responses
   ? { status: "completed", output_text: "observed", ...(usage ? { usage } : {}) }
   : { choices: [{ finish_reason: "stop", message: { role: "assistant", content: "observed" } }], ...(usage ? { usage } : {}) };
+const wireText = (item: any) => typeof item?.content === "string" ? item.content
+  : Array.isArray(item?.content) ? item.content.map((part: any) => part.text ?? "").join("") : String(item?.content ?? "");
+
+test("every provider wire request ends with the tool-call-only instruction", async t => {
+  const instruction = "如果你是要调用工具就不要输出正文，直接调用就可以。";
+  for (const Model of [OpenAICompatibleModel, ResponsesModel]) {
+    const sent: any[] = [];
+    t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+      sent.push(JSON.parse(String(init.body)));
+      return new Response(JSON.stringify(responseFor(Model === ResponsesModel)), { headers: { "content-type": "application/json" } });
+    });
+    const profile = system("wire instruction coverage");
+    const runtimeContext = { phase: "execution" as const, id: "instruction-context", ...renderPromptBlocks([{ key: "runtime.base", content: "Current authority" }]) };
+    for (const layout of ["legacy", "stable-prefix-v1", "history-prefix-v1"] as const) {
+      const model = new Model({ ...settings, promptLayout: layout });
+      const result = await model.complete({ ...invocation, systemPrompt: profile.content, systemPromptSections: profile.promptSections,
+        runtimeContext, promptLayout: layout, messages: invocation.messages });
+      assert.equal(result.promptDiagnostics?.promptLayout, layout);
+      const wire = sent.at(-1)!;
+      const items = Model === ResponsesModel ? wire.input : wire.messages;
+      const tail = layout === "history-prefix-v1" ? wireText(items.at(-1)) : (Model === ResponsesModel ? wire.instructions : wireText(items[0]));
+      assert.match(String(tail), new RegExp(`${instruction}$`));
+    }
+    const userEnvelope = new Model({ ...settings, runtimeContextPlacement: "user-envelope" });
+    await userEnvelope.complete({ ...invocation, systemPrompt: profile.content, systemPromptSections: profile.promptSections, runtimeContext, messages: invocation.messages });
+    const envelopeWire = sent.at(-1)!;
+    const systemTail = Model === ResponsesModel ? envelopeWire.instructions : wireText(envelopeWire.messages.find((item: any) => item.role === "system"));
+    assert.match(String(systemTail), new RegExp(`${instruction}$`));
+  }
+});
 
 for (const Model of [OpenAICompatibleModel, ResponsesModel]) test(`${Model.name}: actual SDK wire reuses exact Skill prefix and applies current identities, state, updates and revocation`, async t => {
   const sent: any[] = [];

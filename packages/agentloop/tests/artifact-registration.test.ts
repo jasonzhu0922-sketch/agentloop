@@ -191,8 +191,8 @@ test("real RunService injects registration for a conversation-only leaf and pers
 test('an explicitly requested file completes through registration and independent semantic assessment', async t => {
   const f = await fixture(t); let turn = 0;
   const goal = 'Create a plain text report';
-  const runs = new RunService({ database: f.database, workspaceRoot: f.workspaceRoot, artifactArchiveStore: f.archive,
-    skills: new SkillService(f.database), enableGoalEvaluationContract: true,
+  const runs = new RunService({ assessmentMode: "model", database: f.database, workspaceRoot: f.workspaceRoot, artifactArchiveStore: f.archive,
+    skills: new SkillService(f.database),
     plannerFactory: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: 'report', objective: goal, dependencies: [], skillIds: [], targetIds: ['report'],
       requiredCapabilities: ['workspace_artifact_write'], successCriteria: [{ id: 'content', description: 'The report states organization A has 35 employees', source: 'task', verification: 'model_judged' }] }] }) }),
     assessorFactory: approvingTestAssessor,

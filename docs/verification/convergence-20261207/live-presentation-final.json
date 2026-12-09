@@ -1,0 +1,29 @@
+{
+  "mode": "presentation",
+  "runId": "775fad32-3f78-48bc-824c-bc07e411070e",
+  "status": "completed",
+  "output": "已完成 **《星灯邮局》4 页可编辑 PPTX**（16:9，13.33″×7.5″），可直接下载：`build/星灯邮局_团队推介.pptx`（约 113 KB，4 页，无图片素材）。\n\n## 四页结构\n\n| 页 | 核心结论 | 主要内容 |\n|---|---|---|\n| 1 封面 | 这是一款温馨探索解谜游戏 | 标题「星灯邮局」、类型、一句话设定「玩家扮演邮递员，在浮空群岛之间送信」、主角阿灯 |\n| 2 玩法 | 核心循环：接信 → 探索 → 解谜 → 送达，换来新航线 | 四步流程图（接取信件 / 探索岛屿 / 解开机关 / 送达·新航线） |\n| 3 世界与视听 | 三个场景、三位人物、统一的视听基调 | 晨雾港、风铃林、旧灯塔；阿灯（主角）、洛洛（修理师）、云叔（管理员）；低多边形造型 + 柔和蓝黄色调，木吉他与轻打击乐 |\n| 4 项目状态 | 现为概念设计，尚无可玩版本 | 并列呈现「设计稿已明确」与「设计稿未提供」：市场、销量、成本、竞品数据及发行日期与商业承诺 |\n\n## 制作说明\n\n- **可编辑性**：全部内容由文本、形状和图形元素构成，文字可改、形状可调，没有整页截图或图片。\n- **事实边界**：内容仅取自设计稿，未添加市场、商业或竞品推断；缺失数据在末页明确标注为「设计稿未提供」。\n- **已执行的检查**：分片装配校验（4 页、spec 无诊断）、PPTX 生成回执（4 页、画布 13.33×7.5 英寸）、逐页文本抽取核对（顺序与文案无误）、文件完整性与非空校验通过。\n- **未执行的检查**：本环境未运行 LibreOffice/PDF 渲染，因此未做像素级视觉复核（溢出、重叠、对比度的目视确认）。所有元素坐标均在画布内、留白 ≥0.5 英寸，字体使用 Arial/Cambria 以降低替换风险，但正式演讲前建议在 PowerPoint 中快速过一遍。",
+  "elapsedMs": 88320,
+  "modelRequests": 15,
+  "inputTokens": 774682,
+  "outputTokens": 15127,
+  "loads": 1,
+  "repairs": 0,
+  "checkpoints": [],
+  "candidateControls": 1,
+  "plan": [
+    {
+      "id": "outcome.1",
+      "role": "produce",
+      "skillIds": [
+        "discovered:pptx"
+      ],
+      "status": "completed"
+    }
+  ],
+  "failures": [],
+  "entrySha256": "d50531632cf0f95a0e69adfadbac740eff35da9cf329d3c743de91fa5893b36c",
+  "cacheReadInputTokens": 319744,
+  "cacheUsageCoverage": 15,
+  "validationBoundary": "Synthetic source; no rendered visual acceptance; provider results are individual samples, not an original-run A/B."
+}

@@ -1,0 +1,12 @@
+✔ LINE uses segment geometry while content boxes and out-of-canvas lines still fail (917.101125ms)
+✔ workspace cwd aliases bind to the scoped root and retain traversal/symlink rejection (172.317209ms)
+✔ real package assembly binds source pointers and intermediate progress; repeated/stale progress cannot reset the window (218.965417ms)
+✔ the discovered PPTX Skill loads by identity and its actual native tools build and inspect an editable deck (761.783042ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1558.668708

@@ -98,6 +98,7 @@ export interface PlanningCapability {
 }
 
 export interface StepExecutionBinding {
+  readonly executionContexts?: readonly import("./execution-context.ts").HostExecutionContext[];
   readonly evaluationContract?: import("./evaluation-contract.ts").GoalEvaluationContract;
   readonly schema: "agentloop.stepExecutionBinding/v1";
   /** Explicit committed Results selected for this leaf and validated by Runtime. */
@@ -129,6 +130,10 @@ export interface StepEvidenceProducerBinding {
 }
 
 export interface TaskSpec {
+  /** Runtime checkpoint for interrupted planning, reused only for an identical decision basis. */
+  readonly planningCheckpoint?: import("./planning-checkpoint.ts").PlanningCheckpoint;
+  /** Host-authoritative scoped bindings/advice; never model-authored or appended to objective. */
+  readonly executionContexts?: readonly import("./execution-context.ts").HostExecutionContext[];
   readonly runId: string;
   /** The single Run-owned state read by Planner and every downstream phase. */
   readonly canonicalState: CanonicalRunState;
@@ -553,7 +558,11 @@ export interface RequiredFact {
 }
 
 export interface PlanStepProposal {
+  readonly executionContexts?: readonly import("./execution-context.ts").HostExecutionContext[];
   readonly id: string;
+  /** Recovery strategy inputs added to inherited inputs, without changing business contracts.
+   * Compiled away before admission/persistence; every ref still needs Runtime handoff validation. */
+  readonly additionalInputResultRefs?: readonly RuntimeResultRef[];
   /** Recovery transport discriminator; the same replacement/admission boundary expands it. */
   readonly contractMode?: "inherit_replacement" | "define";
   /** Recovery references copy exact admitted definitions, including provenance. */
@@ -806,6 +815,8 @@ export interface SkillComplianceAssessment {
   readonly attempt: number;
   readonly assessmentProfile?: AssessmentProfileId;
   readonly assessmentMethod?: AssessmentMethod;
+  /** Distinguishes a selected automatic policy from evidence based Assessment. */
+  readonly approvalPolicy?: "auto_approve" | "assessed";
   readonly approved: boolean;
   readonly criteria: readonly CriterionAssessment[];
   /** Server-owned HIL commitments evaluated alongside, not after, Assessment. */
@@ -825,6 +836,10 @@ export interface SkillComplianceAssessment {
 }
 
 export interface Planner {
+  /** Optional stable Host identity for resuming technical correction across reopen. */
+  readonly identity?: { readonly id: string; readonly version: string; readonly kind: "deterministic" | "model" };
+  /** Correct an unadmitted candidate. This is initial planning, never Plan revision. */
+  repair?(task: TaskSpec, failure: import("./initial-planning.ts").InitialPlanningFailure, signal?: AbortSignal, emit?: RuntimeEventSink): Promise<PlanProposal>;
   plan(task: TaskSpec, signal?: AbortSignal, emit?: RuntimeEventSink): Promise<PlanProposal>;
 }
 
@@ -905,6 +920,8 @@ export interface StepAssessor {
 }
 
 export interface PlanRevisionAssessmentInput {
+  /** Neutral committed read frontier; metadata success is not task readiness. */
+  readonly jsonReadState?: ReturnType<typeof import("../runtime/json-read-state.ts").deriveJsonReadSelections>;
   readonly runId: string;
   readonly userInput: string;
   readonly canonicalState?: CanonicalRunState;
@@ -920,6 +937,8 @@ export interface PlanRevisionAssessmentInput {
   }>[],
   /** Ordered persisted evidence relevant to the failed boundary. */
   readonly evidenceTimeline?: readonly PersistedEvidenceTimelineEntry[];
+  /** Same committed current-version projection consumed by execution/recovery. */
+  readonly currentDecisionView?: import("../runtime/current-decision-view.ts").CurrentDecisionViewProjection;
   readonly recoveryAction: Readonly<{
     id: string;
     kind: string;

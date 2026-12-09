@@ -1,0 +1,72 @@
+{
+  "date": "2026-12-09",
+  "new_protocol_and_chain_tests": {
+    "total": 21,
+    "passed": 21,
+    "failed": 0
+  },
+  "focused_final": {
+    "total": 132,
+    "passed": 130,
+    "failed": 2
+  },
+  "wide_kernel": {
+    "total": 392,
+    "passed": 376,
+    "failed": 16
+  },
+  "scoped_baseline": {
+    "total": 371,
+    "passed": 355,
+    "failed": 16
+  },
+  "wide_failed_names_equal": true,
+  "wide_failed_tests": [
+    "ModelPlanner emits a strict Responses schema with every leaf property required",
+    "Responses streaming timeout extends while chunks keep arriving",
+    "Step result publication accepts only Assessment-owned non-blocking caveats",
+    "Step result publication is fenced once its Run is terminal",
+    "a bounded probe permits reassessment only when observations change: recovered=true",
+    "missing command is rejected before execution and the corrected structured call runs once",
+    "oversized structured stdout candidates from command projections go directly to assessment",
+    "paraphrasing an evidence-dependent gap reaches Recovery without another assessment",
+    "prepare-stage argument rejection receives a schema repair directive",
+    "recovery keeps the committed assistant path unchanged when the full checkpoint is present",
+    "recovery keeps truncated or malformed tool calls out of the provider transcript",
+    "recovery preserves returned command operation failure separately from invocation completion",
+    "recovery preserves tool failure phase for prepare and execute failures",
+    "recovery reconstructs early-dispatched tool calls whose turn never committed",
+    "strategy-change advice lets a repaired operation complete after four same-family failures",
+    "structured tool candidates go directly to assessment without a final model rewrite"
+  ],
+  "host_contracts": {
+    "total": 42,
+    "passed": 42,
+    "failed": 0
+  },
+  "data_agent": {
+    "baseline": {
+      "total": 26,
+      "passed": 26,
+      "failed": 0
+    },
+    "candidate": {
+      "total": 26,
+      "passed": 26,
+      "failed": 0
+    },
+    "python": "/Users/zhujun/.pyenv/versions/3.12.8/bin/python3",
+    "typecheck": "passed with candidate declaration mapping"
+  },
+  "builds": {
+    "kernel": "passed",
+    "local_runtime": "passed",
+    "desktop": "passed",
+    "multi_runtime": "failed with same 28 normalized diagnostics as prior snapshot"
+  },
+  "installed": false,
+  "restarted": false,
+  "committed": false,
+  "published": false,
+  "real_model_business_acceptance": false
+}

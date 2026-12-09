@@ -18,6 +18,134 @@ const documentSkills = Promise.all(["docx", "pdf"].map(async (name) => {
   } as PrivateSkill;
 }));
 
+test("af08db9f: source filenames in resolver constraints cannot replace the PPT output format or builder", async () => {
+  const skills = await Promise.all(["research", "docx", "pptx"].map(async name => {
+    const inspected = await inspectSkillPackage(resolve(import.meta.dirname, "../../agentloop-skills/skills", name));
+    return { id: `discovered:${name}`, name, description: inspected.description, agentLoop: inspected.agentLoop } as PrivateSkill;
+  }));
+  const objective = "基于用户上传的《山猪祭墟》设计稿.md，制作一份用于推介这款游戏的 PPT 演示文稿。\n基于设计稿给我搞一个ppt吧，我来推介一下这个游戏";
+  for (const format of [undefined, "pptx"] as const) {
+    const constraints = ["PPT 内容需基于用户提供的设计稿《山猪祭墟》设计稿.md", "用途是向他人推介这款游戏"];
+    const understanding = understandTask({ objective, userConstraints: constraints, evidenceDemand: "strict_user_source",
+      resolvedTaskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "create_artifact", requiresExecution: true,
+        deliverables: [{ targetId: "pitch", purpose: "游戏推介演示文稿", expectedArtifactCount: 1, action: "create", kind: "presentation",
+          ...(format === undefined ? {} : { format }), surface: "workspace_artifact" }] } });
+    assert.equal(understanding.format, "pptx");
+    assert.equal(understanding.deliverable.kind, "presentation");
+    assert.deepEqual(understanding.constraints, constraints, "exact source constraints remain available to the Planner");
+    for (const catalog of [skills, [...skills].reverse()]) {
+      const selected = selectPlanningSkillRoles(catalog, understanding, []);
+      assert.ok(selected.some(item => item.skill.name === "pptx"));
+      assert.ok(!selected.some(item => item.skill.name === "docx"));
+    }
+  }
+});
+
+test("output format inference separates source constraints from explicit output declarations", () => {
+  for (const [objective, constraints, expected] of [
+    ["Create a PPTX pitch deck", ["PPT 内容需基于用户提供的设计稿设计稿.md"], "pptx"],
+    ["制作一份 PPT 演示文稿", ["读取设计稿.docx，并提取全部事实"], "pptx"],
+    ["Create a PDF report", ["Read design.md and summarize it; do not write a DOCX"], "pdf"],
+    ["制作一份 Markdown 报告", ["读取设计稿.pptx 并引用资料"], "markdown"],
+    ["Create a report", ["Deliverable format: PDF", "Read design.md"], "pdf"],
+    ["制作一份报告", ["用 HTML 格式输出", "读取设计稿.pptx"], "html"],
+    ["Create a presentation", ["Read design.md"], undefined],
+  ] as const) {
+    assert.equal(understandTask({ objective, userConstraints: constraints }).format, expected, objective);
+  }
+  const explicit = understandTask({ objective: "Create a PPTX deck", userConstraints: ["Output format: PDF"],
+    resolvedTaskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "create_artifact", requiresExecution: true,
+      deliverables: [{ targetId: "deck", purpose: "Deck", expectedArtifactCount: 1, action: "create", kind: "presentation", format: "pptx", surface: "workspace_artifact" }] } });
+  assert.equal(explicit.format, "pptx", "a resolved exact format remains authoritative");
+});
+
+test("an existing HTML source never overwrites an explicit PPTX delivery target", async () => {
+  const skills = await Promise.all(["build-dashboard", "pptx"].map(async name => {
+    const inspected = await inspectSkillPackage(resolve(import.meta.dirname, "../../agentloop-skills/skills", name));
+    return { id: `discovered:${name}`, name, description: inspected.description, agentLoop: inspected.agentLoop } as PrivateSkill;
+  }));
+  const objective = "把已有 HTML 幻灯片转成 PPTX，内容与页序沿用原网页";
+  const understanding = understandTask({
+    objective,
+    sourceArtifactKind: "html",
+    evidenceDemand: "none",
+    resolvedTaskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "transform_artifact", requiresExecution: true,
+      deliverables: [{ targetId: "deck", purpose: "沿用原 HTML 内容与页序的 PowerPoint", expectedArtifactCount: 1,
+        action: "transform", kind: "presentation", format: "pptx", surface: "workspace_artifact" }] },
+  });
+  assert.equal(understanding.intent.artifactAction, "transform");
+  assert.equal(understanding.intent.artifactKind, "presentation");
+  assert.equal(understanding.format, "pptx");
+  assert.deepEqual(understanding.artifactTargets?.map(target => [target.kind, target.format]), [["presentation", "pptx"]]);
+  const selected = selectPlanningSkillRoles(skills, understanding, []);
+  assert.ok(selected.some(item => item.skill.name === "pptx"));
+  const resolution: ConversationTurnResolution = {
+    schema: "agentloop.conversationTurnResolution/v1", source: "model_guarded", mode: "execute",
+    relation: "refine_prior", inputMode: "prior_artifact", targetRunId: "prior",
+    targetArtifact: { runId: "prior", path: "slides.html" }, effectiveGoal: objective,
+    taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "transform_artifact", requiresExecution: true,
+      deliverables: understanding.deliverables! },
+    evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, evidenceDemand: "none",
+    userConstraints: [], memoryAction: "none", memoryIntents: [],
+  };
+  const names = ["load_skill", "computer_read_file", "computer_write_file", "computer_run_command", "verify_artifact_acceptance"];
+  const tools = names.map(name => ({ name, description: name, ...(name === "verify_artifact_acceptance" ? {
+    artifactVerification: [{ id: "fixture.pptx-format", version: "1", profiles: ["pptx"],
+      checks: ["artifact_path", "artifact_non_empty", "format_matches_request"], readiness: "ready" as const }],
+  } : {}) }));
+  const capabilities = [...planningCapabilitiesFromTools(tools), ...planningCapabilitiesFromSkills(skills)];
+  const task: TaskSpec = {
+    runId: "html-to-pptx", canonicalState: createCanonicalRunState({ runId: "html-to-pptx", userInput: objective,
+      understanding, turnResolution: resolution, now: 1 }),
+    availableSkills: skills, availableToolNames: names, availableTools: tools, availableCapabilities: capabilities,
+    selectedSkillRoles: selected.map(item => item.selection),
+    conversationWorkingSet: { schema: "conversation.workset/v1", conversationId: "conversation", runCount: 1,
+      planCursors: [], failedBoundaries: [], recommendedCapabilities: { skillIds: [], capabilityIds: [] },
+      reusableArtifacts: [{ runId: "prior", path: "slides.html", name: "slides.html", bytes: 512,
+        mimeType: "text/html", sourceTool: "computer_write_file", reusable: true }] },
+  };
+  let calls = 0;
+  const proposal = await new ModelPlanner({ limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 },
+    complete: async () => {
+      calls++;
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "convert", name: "submit_outcome_plan", arguments: {
+        schema: "agentloop.planDraft/v2", shape: "single_leaf", leaves: [{ key: "deck", objective,
+          targetIds: ["deck"], role: "produce", execution: { kind: "skills", bindings: [{ skillId: "discovered:pptx",
+            role: "primary_builder", reason: "Build the requested PPTX using the existing HTML source." }] } }],
+      } }] };
+    },
+  }, { draftProtocol: "v2" }).plan(task);
+  const plan = admitPlan({ runId: task.runId, canonicalState: task.canonicalState, proposal,
+    availableSkills: skills, availableToolNames: new Set(names),
+    availableCapabilities: capabilities });
+  assert.equal(calls, 1, "the first correct target builder must pass without rebinding HTML as primary");
+  assert.deepEqual(plan.steps[0]!.skillIds, ["discovered:pptx"]);
+});
+
+test("source format hints preserve all resolved delivery families and legacy caller compatibility", () => {
+  for (const [source, kind, format] of [
+    ["html", "presentation", "pptx"], ["presentation", "document", "pdf"],
+    ["document", "document", "docx"], ["spreadsheet", "spreadsheet", "csv"], ["html", "html", "html"],
+  ] as const) for (const field of ["sourceArtifactKind", "targetArtifactKind"] as const) {
+    const understanding = understandTask({ objective: "Transform the selected prior artifact", [field]: source,
+      evidenceDemand: "source_grounded", resolvedTaskIntent: { schema: "agentloop.conversationTaskIntent/v1",
+        operation: "transform_artifact", requiresExecution: true, deliverables: [{ targetId: "output", purpose: "Requested output",
+          expectedArtifactCount: 1, action: "transform", kind, format, surface: "workspace_artifact" }] } });
+    assert.equal(understanding.intent.artifactKind, kind);
+    assert.equal(understanding.deliverable.action, "transform");
+    assert.equal(understanding.format, format);
+    assert.equal(understanding.evidence.need, "source_grounded", "source hints cannot replace resolved evidence demand");
+  }
+  for (const field of ["sourceArtifactKind", "targetArtifactKind"] as const) {
+    const explicit = understandTask({ objective: "Convert the existing HTML slides to PPTX", [field]: "html" });
+    assert.equal(explicit.deliverable.kind, "presentation");
+    assert.equal(explicit.format, "pptx");
+    const legacy = understandTask({ objective: "Make this self-contained", [field]: "html" });
+    assert.equal(legacy.deliverable.kind, "html");
+    assert.equal(legacy.deliverable.action, "modify");
+  }
+});
+
 test("PDF follow-ups retain their resolved format when document wording is removed from the subject", async () => {
   const skills = await documentSkills;
   for (const objective of [
@@ -25,7 +153,7 @@ test("PDF follow-ups retain their resolved format when document wording is remov
     "把前面分拆的 pdf 文件的第二部分和第三部分文件合并为一个文件",
   ]) {
     const understanding = understandTask({
-      objective, evidenceDemand: "none", targetArtifactKind: "document",
+      objective, evidenceDemand: "none", sourceArtifactKind: "document",
       resolvedTaskIntent: {
         schema: "agentloop.conversationTaskIntent/v1", operation: "transform_artifact", requiresExecution: true,
         deliverables: [{ targetId: "merged", purpose: objective, expectedArtifactCount: 1,
@@ -44,7 +172,7 @@ test("PDF follow-ups retain their resolved format when document wording is remov
 test("a document category without a concrete format preserves both native workflow candidates", async () => {
   const skills = await documentSkills;
   const understanding = understandTask({
-    objective: "Modify the document", evidenceDemand: "none", targetArtifactKind: "document",
+    objective: "Modify the document", evidenceDemand: "none", sourceArtifactKind: "document",
     resolvedTaskIntent: {
       schema: "agentloop.conversationTaskIntent/v1", operation: "transform_artifact", requiresExecution: true,
       deliverables: [{ targetId: "edited", purpose: "Modify the document", expectedArtifactCount: 1,
@@ -92,7 +220,7 @@ test("prior PDF transformation repairs the missing native Skill binding and pass
     evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, evidenceDemand: "none",
     userConstraints: [], memoryAction: "none", memoryIntents: [],
   };
-  const understanding = understandTask({ objective: goal, evidenceDemand: "none", targetArtifactKind: "document",
+  const understanding = understandTask({ objective: goal, evidenceDemand: "none", sourceArtifactKind: "document",
     resolvedTaskIntent: resolution.taskIntent });
   const selected = selectPlanningSkillRoles(await documentSkills, understanding, []);
   const skills = selected.map(({ skill }) => skill);
@@ -152,8 +280,8 @@ test("OutcomePlan v3 binds actual Skills once per leaf and derives the legacy su
     const schema = request.tools[0]!.inputSchema as any;
     assert.equal(schema.properties.selectedSkillRoles, undefined);
     assert.ok(schema.properties.leaves.items.properties.skillBindings);
-    assert.match(request.systemPrompt, /using agentloop.outcomePlan\/v3/);
-    assert.ok(request.runtimeContext!.content.includes('"schema":"agentloop.outcomePlan/v3"'));
+    assert.match(request.systemPrompt, /Submit agentloop.planDraft\/v1/);
+    assert.ok(request.runtimeContext!.content.includes('"schema":"agentloop.planningDecisionView/v1"'));
     return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: {
       schema: "agentloop.outcomePlan/v3", goal, shape: "single_leaf", roundScope: null,
       leaves: [{ id: "explain", objective: goal, requiredFacts: [], dependsOn: [], role: "produce",
@@ -240,10 +368,11 @@ for (const input of ["prior", "uploaded"] as const) for (const grouped of [false
     const task = await splitTransformationTask(input, grouped);
     const proposal = await new ModelPlanner({ limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 }, complete: async request => {
       const schema = request.tools.find(tool => tool.name === "submit_outcome_plan")!.inputSchema as any;
-      assert.equal(schema.properties.leaves.maxItems, 1);
+      assert.equal(schema.properties.leaves.maxItems, 20);
       assert.ok(schema.properties.shape.enum.includes("multi_deliverable"));
-      assert.deepEqual(schema.properties.leaves.items.properties.dependsOn.maxItems, 0);
-      assert.ok(!schema.properties.leaves.items.properties.role.enum.includes("fact_acquisition"));
+      assert.match(request.systemPrompt, /Several files may belong to one leaf/);
+      assert.ok(schema.properties.leaves.items.properties.role.enum.includes("fact_acquisition"));
+      assert.match(request.runtimeContext!.content, /artifactFollowup|uploadedSourceContext/);
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: splitProposal(task) }] };
     } }).plan(task);
     const plan = admitPlan({ runId: task.runId, canonicalState: task.canonicalState, proposal, availableSkills: task.availableSkills,

@@ -1,0 +1,181 @@
+{
+  "schema": "agentloop.skillExecutors/v2",
+  "executors": [
+    {
+      "id": "enterprise",
+      "description": "通过 enterprise-info 固定 Connector 查询企业信息，生成 HTML 报告及辅助 JSON 结果。",
+      "command": "python3",
+      "script": "scripts/run_report.py",
+      "actions": [
+        {
+          "id": "search",
+          "description": "按模糊企业名称查询候选企业并写出 JSON；仅用户要求候选列表作为交付物时绑定该结果。",
+          "inputs": [
+            {
+              "name": "request",
+              "description": "Structured request object; Runtime serializes it once to JSON for the declared script.",
+              "required": true,
+              "serialization": "json",
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "enterpriseName": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "search"
+                    ]
+                  },
+                  "matchType": {
+                    "type": "string"
+                  },
+                  "region": {
+                    "type": "string"
+                  },
+                  "offset": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "enterpriseName",
+                  "mode"
+                ]
+              }
+            },
+            {
+              "name": "output",
+              "description": "工作区内新的候选结果 JSON 路径。",
+              "required": true,
+              "serialization": "text",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          ],
+          "args": [
+            "query",
+            "--request-json",
+            "{{request}}",
+            "--output",
+            "{{output}}"
+          ],
+          "result": "候选企业、标识、来源操作和 dataMode 的结构化回执。",
+          "producesEvidenceKinds": [
+            "source_summary",
+            "record_counts",
+            "explicit_caveats"
+          ],
+          "effect": "write",
+          "replayPolicy": "never",
+          "deliveryOutputs": [
+            {
+              "id": "search-result",
+              "pathInputs": [
+                "output"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "query",
+          "description": "按完整企业名称查询指定模式，生成自包含 HTML 报告与供处理、核验使用的同名 JSON 结果；报告请求只将 HTML 作为正式输出；信用来源无记录时仍生成带未披露说明的报告。",
+          "inputs": [
+            {
+              "name": "request",
+              "description": "Structured request object; Runtime serializes it once to JSON for the declared script.",
+              "required": true,
+              "serialization": "json",
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "enterpriseName": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "detail",
+                      "credit",
+                      "equity-graph",
+                      "investments",
+                      "financial",
+                      "annual-report",
+                      "balance-sheet"
+                    ]
+                  },
+                  "matchType": {
+                    "type": "string"
+                  },
+                  "region": {
+                    "type": "string"
+                  },
+                  "offset": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "enterpriseName",
+                  "mode"
+                ]
+              }
+            },
+            {
+              "name": "output",
+              "description": "工作区内新的 HTML 报告路径。",
+              "required": true,
+              "serialization": "text",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            {
+              "name": "result",
+              "description": "工作区内新的 JSON 结果路径。",
+              "required": true,
+              "serialization": "text",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          ],
+          "args": [
+            "query",
+            "--request-json",
+            "{{request}}",
+            "--output",
+            "{{output}}",
+            "--json-output",
+            "{{result}}"
+          ],
+          "result": "HTML/JSON 文件哈希、企业查询结果、来源操作、限制说明和 dataMode 的结构化回执。",
+          "producesEvidenceKinds": [
+            "source_summary",
+            "record_counts",
+            "explicit_caveats"
+          ],
+          "effect": "write",
+          "replayPolicy": "never",
+          "deliveryOutputs": [
+            {
+              "id": "report",
+              "pathInputs": [
+                "output"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

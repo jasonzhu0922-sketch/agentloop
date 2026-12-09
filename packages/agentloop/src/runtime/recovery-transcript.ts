@@ -1,3 +1,8 @@
+import { toolEventOutcome, toolEventReceipt } from './tool-event-outcome.ts';
+import { createToolReceipt, projectToolReceipt, type ToolReceipt } from "./tool-output-protocol.ts";
+import { boundedResultReadDiagnostic, resultReadDiagnosticFromContent } from "../tools/result-read-diagnostic.ts";
+import { toolRejectionEvidenceMessage } from "./tool-rejection-evidence.ts";
+import { boundedInvocationDiagnostic, type ToolInvocationDiagnostic } from "../tools/tool-invocation-diagnostic.ts";
 import type { AgentLoopToolEvidence, ModelMessage, ModelToolCall, RuntimeEvent } from "./contracts.ts";
 import { isSkillLifecycleEvent } from "./skill-activation.ts";
 import type { ExecutionHistoryBasis } from "./execution-history-projection.ts";
@@ -5,7 +10,6 @@ import { parseRuntimeResultRef, type RuntimeResultRef } from "./runtime-result.t
 import { decisionCommitsFromEvents, type RuntimeDecisionCommit } from "./decision-ledger.ts";
 import { parseOutputBudgetState, type OutputBudgetState } from "./tool-content-budget.ts";
 import {
-  classifyToolOperationOutcome,
   type ToolInvocationStatus,
   type ToolOperationStatus,
 } from "./tool-operation-outcome.ts";
@@ -75,6 +79,8 @@ interface AssistantCheckpoint {
 }
 
 interface ToolOutcome {
+  readonly toolReceipt?: ToolReceipt;
+  readonly diagnostics?: Readonly<Record<string, unknown>>;
   readonly runtimeObservation?: AgentLoopToolEvidence["runtimeObservation"];
   readonly content: string;
   readonly operationToolName?: string;
@@ -229,45 +235,57 @@ export function reconstructRecoveryTranscript(input: {
     if (toolCallId === undefined) continue;
     if (event.type === "tool.completed" && typeof event.data.result === "string") {
       const resultRef = committedResultRefs.get(toolCallId) ?? parseRuntimeResultRef(event.data.resultRef);
-      const content = attachResultRef(event.data.result, resultRef);
-      const classifiedOperation = classifyToolOperationOutcome(event.data.result);
-      const operationStatus = operationStatusFromEvent(event.data.operationStatus)
-        ?? (classifiedOperation.exitCode === undefined ? undefined : classifiedOperation.status);
-      const operationFailed = operationStatus === "failed" || event.data.isError === true;
+      const facts = toolEventOutcome(event.type, event.data);
+      const classifiedOperation = facts.operation;
+      const operationStatus = facts.operation.status;
+      const toolReceipt = toolEventReceipt(event.type, event.data, resultRef, facts);
+      const content = projectToolReceipt(attachResultRef(event.data.result, resultRef), toolReceipt);
+      const operationFailed = facts.isError;
       outcomes.set(toolCallId, {
+        toolReceipt,
         content,
         ...(parseRuntimeObservation(event.data.runtimeObservation) ? { runtimeObservation: parseRuntimeObservation(event.data.runtimeObservation) } : {}),
         ...(typeof event.data.invokedToolName === "string" && typeof event.data.toolName === "string" ? { operationToolName: event.data.toolName } : {}),
         ...(resultRef === undefined ? {} : { resultRef }),
-        invocationStatus: event.data.invocationStatus === "completed" ? "completed" : undefined,
+        invocationStatus: facts.invocationStatus,
         operationStatus,
-        ...(typeof event.data.exitCode === "number" || event.data.exitCode === null
-          ? { exitCode: event.data.exitCode }
-          : classifiedOperation.exitCode === undefined ? {} : { exitCode: classifiedOperation.exitCode }),
+        ...(classifiedOperation.exitCode === undefined ? {} : { exitCode: classifiedOperation.exitCode }),
         isError: operationFailed,
         ...(operationFailed ? { failurePhase: "operation" } : {}),
         ...(executionFailures.get(toolCallId) === undefined ? {} : { executionFailure: executionFailures.get(toolCallId) }),
       });
     } else if (event.type === "tool.failed" && typeof event.data.error === "string") {
+      const diagnostic = boundedResultReadDiagnostic(event.data.resultReadDiagnostic);
+      const facts = toolEventOutcome(event.type, event.data);
+      const toolReceipt = toolEventReceipt(event.type, event.data, undefined, facts);
       outcomes.set(toolCallId, {
-        content: event.data.error,
+        toolReceipt,
+        content: projectToolReceipt(diagnostic === undefined || resultReadDiagnosticFromContent(event.data.error) ? event.data.error
+          : JSON.stringify({ error: event.data.error, resultReadDiagnostic: diagnostic }), toolReceipt),
         ...(typeof event.data.invokedToolName === "string" && typeof event.data.toolName === "string" ? { operationToolName: event.data.toolName } : {}),
         invocationStatus: "failed",
         operationStatus: "unknown",
         isError: true,
-        failurePhase: "execute",
+        failurePhase: facts.failurePhase,
         ...(executionFailures.get(toolCallId) === undefined ? {} : { executionFailure: executionFailures.get(toolCallId) }),
       });
     } else if (event.type === "tool.rejected" && typeof event.data.reason === "string") {
+      const facts = toolEventOutcome(event.type, event.data);
       outcomes.set(toolCallId, {
+        toolReceipt: toolEventReceipt(event.type, event.data, undefined, facts),
         content: event.data.reason,
+        ...(event.data.invocationDiagnostic === undefined ? {} : { diagnostics: {
+          invocationDiagnostic: boundedInvocationDiagnostic(event.data.invocationDiagnostic as ToolInvocationDiagnostic),
+          ...(event.data.executionReceipt === undefined ? {} : { executionReceipt: event.data.executionReceipt }),
+          ...(typeof event.data.code === "string" ? { code: event.data.code } : {}),
+          ...(typeof event.data.policyCode === "string" ? { policyCode: event.data.policyCode } : {}),
+          ...(typeof event.data.phase === "string" ? { phase: event.data.phase } : {}),
+        } }),
         ...(typeof event.data.invokedToolName === "string" && typeof event.data.toolName === "string" ? { operationToolName: event.data.toolName } : {}),
         invocationStatus: "rejected",
         operationStatus: "unknown",
         isError: true,
-        failurePhase: typeof event.data.failurePhase === "string"
-          ? event.data.failurePhase as "prepare" | "execute" | "operation" | "runtime"
-          : "prepare",
+        failurePhase: facts.failurePhase,
         ...(executionFailures.get(toolCallId) === undefined ? {} : { executionFailure: executionFailures.get(toolCallId) }),
       });
     }
@@ -296,7 +314,15 @@ export function reconstructRecoveryTranscript(input: {
       }
       toolEvidence.push(toolEvidenceFromOutcome(call, outcome));
     }
-    if (replayableCalls.length === 0) continue;
+    const appendRejections = () => {
+      const rejected = suppressedCalls.flatMap(call => {
+        const outcome = outcomes.get(call.id);
+        return outcome?.failurePhase === "prepare" && outcome.diagnostics
+          ? [{ toolCallId: call.id, toolName: call.name, reason: outcome.content, diagnostics: outcome.diagnostics }] : [];
+      });
+      if (rejected.length) messages.push({ role: "user", content: toolRejectionEvidenceMessage(rejected) });
+    };
+    if (replayableCalls.length === 0) { appendRejections(); continue; }
     const complete = replayableCalls.every((call) => outcomes.has(call.id));
     if (!complete) {
       for (const call of replayableCalls) {
@@ -321,6 +347,7 @@ export function reconstructRecoveryTranscript(input: {
         toolCallId: call.id,
         name: call.name,
         content: outcome.content,
+        ...(outcome.toolReceipt ? { toolReceipt: outcome.toolReceipt } : {}),
         ...(outcome.runtimeObservation === undefined ? {} : { runtimeObservation: outcome.runtimeObservation }),
         isError: outcome.isError,
         ...(assistant.executionHistoryBasis === undefined ? {} : {
@@ -330,6 +357,7 @@ export function reconstructRecoveryTranscript(input: {
       });
       toolEvidence.push(toolEvidenceFromOutcome(call, outcome));
       }
+    appendRejections();
     checkpointEventSeq = assistant.event.seq;
   }
 
@@ -361,19 +389,19 @@ export function reconstructRecoveryTranscript(input: {
           toolCallId: call.id,
           name: call.name,
           content: outcome.content,
+          ...(outcome.toolReceipt ? { toolReceipt: outcome.toolReceipt } : {}),
           isError: outcome.isError,
         });
-        toolEvidence.push({
-          toolCallId: call.id,
-          toolName: call.name,
-          result: outcome.content,
-          ...(outcome.resultRef === undefined ? {} : { resultRef: outcome.resultRef }),
-          isError: outcome.isError,
-          ...(outcome.failurePhase === undefined ? {} : { failurePhase: outcome.failurePhase }),
-        });
+        toolEvidence.push(toolEvidenceFromOutcome(call, outcome));
       }
       checkpointEventSeq = Math.max(checkpointEventSeq ?? 0, ...completedCalls.map((call) => call.seq));
     }
+    const orphanRejections = orphanCalls.flatMap(call => {
+      const outcome = outcomes.get(call.id);
+      return outcome?.failurePhase === "prepare" && outcome.diagnostics
+        ? [{ toolCallId: call.id, toolName: call.name, reason: outcome.content, diagnostics: outcome.diagnostics }] : [];
+    });
+    if (orphanRejections.length) messages.push({ role: "user", content: toolRejectionEvidenceMessage(orphanRejections) });
     for (const call of orphanCalls) {
       if (!outcomes.has(call.id)) unfinishedToolCalls.push({ toolCallId: call.id, toolName: call.name });
     }
@@ -496,6 +524,8 @@ function isToolArgumentsObject(value: unknown): value is Record<string, unknown>
 
 function toolEvidenceFromOutcome(call: ModelToolCall, outcome: ToolOutcome): AgentLoopToolEvidence {
   return {
+    toolReceipt: outcome.toolReceipt ?? createToolReceipt({ toolCallId: call.id, toolName: call.name,
+      invocationStatus: outcome.invocationStatus ?? "completed", operation: { status: outcome.operationStatus ?? "unknown" } }),
     toolCallId: call.id,
     toolName: outcome.operationToolName ?? call.name,
     ...(outcome.operationToolName === undefined ? {} : { invokedToolName: call.name }),
@@ -509,8 +539,4 @@ function toolEvidenceFromOutcome(call: ModelToolCall, outcome: ToolOutcome): Age
     ...(outcome.failurePhase === undefined ? {} : { failurePhase: outcome.failurePhase }),
     ...(outcome.executionFailure === undefined ? {} : { executionFailure: outcome.executionFailure }),
   };
-}
-
-function operationStatusFromEvent(value: unknown): ToolOperationStatus | undefined {
-  return value === "succeeded" || value === "failed" || value === "unknown" ? value : undefined;
 }

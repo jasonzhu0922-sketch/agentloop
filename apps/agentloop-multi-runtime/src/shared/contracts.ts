@@ -177,7 +177,23 @@ export interface RuntimeRecoveryDetail {
   readonly userResponses: readonly unknown[];
 }
 
+/** Observed provider usage, summed once per model.request.completed event across every phase.
+ * Missing fields mean unknown; sums can be partial (see request coverage). */
+export interface RuntimeRunUsage {
+  readonly requestCount: number;
+  readonly completedRequests: number;
+  readonly failedRequests: number;
+  readonly reportedRequests: number;
+  readonly cacheReportedRequests: number;
+  readonly inputTokens?: number;
+  readonly outputTokens?: number;
+  readonly totalTokens?: number;
+  readonly cacheReadInputTokens?: number;
+  readonly cacheWriteInputTokens?: number;
+}
+
 export interface RuntimeRunStatus {
+  readonly usage?: RuntimeRunUsage;
   readonly remoteRunId: string;
   readonly status: "running" | "completed" | "failed" | "cancelled";
   /**

@@ -10,6 +10,118 @@ engine and exposes it through the `@zhujun/agentloop` entry point only.
   `apps/agentloop-multi-runtime` for the multi-runtime application.
 - Bundled Skills live in `@zhujun/agentloop-skills`.
 
+Tools may opt into the versioned output protocol without changing their existing
+payload fields. Import `defineToolOutput` and add `toolOutput` alongside those
+fields (for MCP, inside `structuredContent`):
+
+```ts
+toolOutput: defineToolOutput({
+  operation: { status: "succeeded" },
+  content: { completeness: "partial", scope: { selection: "current-page" } },
+  continuation: { state: "ready", actions: [{ name: "next_page", arguments: { cursor } }] },
+})
+```
+
+Runtime exposes `ToolReceipt` using the existing Action/Result identity. Operation
+success, content completeness and task acceptance are independent. Domain data
+belongs in namespaced extensions; continuations never grant access or execute
+automatically. Legacy tools keep their output format and minimal operation outcome.
+
+Model planning now submits `agentloop.planDraft/v1`: local leaf keys, objectives,
+canonical target ownership, selected Skills/capabilities, semantic inputs and
+additional receipts. Deterministic planners may call `compilePlanDraft(draft, task)`
+without a model request. Runtime compiles the full execution contract and still
+requires Admission; legacy v2/v3 proposals remain readable during migration.
+Optional `TaskSpec.executionContexts` carries scoped, versioned host constraints
+or advisory references into persisted step bindings and the read-only
+`ToolExecutionContext.grant.executionContexts`. This adds no tool or data authority;
+domain tools must enforce their own current authorization and semantic contracts.
+Technical recovery may explicitly add `additionalInputResultRefs` while inheriting
+the original business contract; Result handoff authorization remains leaf-specific.
+See the repository's `docs/data-agent-planning-recovery-adaptation-20261206.md`
+and `docs/kernel-planning-recovery-implementation-results-20261206.md` for migration
+and verification boundaries.
+
+## Kernel architecture
+
+AgentLoop combines goal-driven orchestration, evidence-driven execution and
+Runtime-owned state transitions:
+
+```text
+User goal → Goal Loop / Round planning → Plan admission → Dependency scheduler
+  → Step Agent Loop: current state → model → Tool → committed evidence
+  → Assessment → bounded repair / recovery / next Step
+  → Round Result → next Round or Terminal Committer
+```
+
+The Goal Loop keeps global goals and open gaps across Rounds. Each Plan describes
+the current Round; the Step loop advances one admitted leaf at a time. Its
+`loopStepFrame` identifies the current action and conditions for the next action
+inside that Step. Models propose plans, operations and completion candidates;
+Runtime owns authorization, commits and terminal transitions. Assessment follows
+the host's configured evaluation policy. A successful Tool or an existing file
+alone does not establish completion.
+
+`RunService.assessmentMode` defaults to `"auto_approve"`; select `"model"` for
+independent model assessment. New Runs persist their policy and always use the
+admitted goal evaluation contract. There is no legacy receipt-shape evaluator or
+opt-in switch. Assessment records alone are not proof of independent semantic review.
+
+Current context is derived from `CanonicalRunState`, committed Actions/Results
+and versioned work products. `CurrentDecisionView` presents current gaps,
+evidence, delivery bindings and candidate readiness; `DecisionWorkingSet` carries
+bounded exact observations and provenance-checked model interpretations.
+Execution, assessment and recovery consume projections of those same records.
+A historical statement cannot override a later committed outcome, and a check
+on old bytes cannot validate a new artifact version. Request/observation identity
+uses verified producer declarations; unknown semantics remain unknown rather
+than being inferred from business field names.
+
+Tools, assessed Steps and published Run outputs share Runtime Result identities
+and authorized `read_result` access. Dependency and prior-work bindings preserve
+provenance across Steps, Rounds and Runs. Skill discovery exposes a catalog;
+execution loads exact instructions whose active scope, installation and authority
+are checked separately from historical loading. Summaries cannot authorize a
+Skill, grant a Tool or accept a deliverable.
+
+The headless engine exposes model, Tool/MCP, execution strategy, persistence,
+history and archive contracts. Durable Actions, checkpoints, HIL and Steer inputs
+support recovery under the existing effect/replay policy; unknown effects do not
+authorize blind replay. Desktop and cloud applications supply authentication,
+HTTP routing and UI around these contracts.
+
+See the source repository's [technical overview](../../README.md#内核技术概览),
+[decision working set](../../docs/KERNEL-DECISION-WORKING-SET.md) and
+[observation identity contract](../../docs/kernel-context-observation-identity-20261204.md).
+
+## Context projection and compaction
+
+`ContextAssembler` first projects current evidence, committed write receipts and
+large Result references, then prunes or summarizes history when capacity requires
+it. Completed exchanges may leave native history only when evidence lifecycle,
+authorized history access and adapter capabilities permit it. Exact current read
+windows, pending calls, unknown effects and required continuation remain protected.
+Canonical events and Results stay available through their original identities.
+
+Compaction works on complete exchanges, incrementally summarizes older history
+and admits the complete next invocation before committing a replacement summary,
+history boundary or epoch. It accepts only a smaller usable projection; failure
+preserves the previous state. Summary generation and reduction have bounded
+budgets, durable attempt diagnostics and usage accounting. A summary is a
+continuation aid, not an authority or a guarantee of semantic losslessness.
+
+Input capacity includes rules, exact Skill instructions, Runtime state, Tool
+schemas, retained messages and protocol continuation, with output reserve and a
+safety margin deducted from the window. Planning, recovery and assessment use
+their own projections and input admission; they do not inherit all execution
+compaction behavior. Built-in adapters also check the final SDK/transport body
+before HTTP dispatch. Estimates are heuristic, not provider tokenization.
+
+These mechanisms do not guarantee constant input size or successful convergence
+for every long task. See [compaction contracts](../../docs/RUNTIME-CONTEXT-COMPACTION.md),
+[phase budgets](../../docs/phase-input-budget-results-20261205.md) and the
+[known recovery budget case](../../docs/run-e3b1bb9e-context-budget-diagnosis-20261206.md).
+
 ## Prefix caching layouts
 
 Configure `promptLayout` on `RunService` (or `AgentLoopOptions` for a direct
@@ -30,14 +142,19 @@ system/developer Runtime state. Explicit Runtime selection supplies that state
 contract, including when an old model profile used user-envelope placement.
 
 Inputs without structured prompt sections still use the complete legacy form.
-Planning/recovery/assessment calls without sections therefore remain legacy.
+Built-in recovery and Step/revision assessment paths now construct paired
+content/sections and apply phase input admission; old or custom unsegmented
+requests remain legacy. Invalid or mismatched sections are rejected explicitly.
 Skill changes, revocation, history release and compaction can rebuild the prefix;
 the layout never pins obsolete evidence or permissions. SDK encodings that lose
 the privileged Runtime tail are rejected before dispatch. Verify the endpoint's
 support and business workflow before enabling; cache hits do not guarantee lower
-latency and still consume context capacity. See
-`docs/history-prefix-implementation-results-20261205.md` in the source repository
-for provider measurements and compatibility boundaries.
+latency and still consume context capacity. Diagnostics distinguish prefix
+continuity from provider-reported cache hits, and explicit zero from unreported
+cache usage. Layout selection does not itself prove a cache hit. See
+[provider measurements](../../docs/history-prefix-implementation-results-20261205.md)
+and [Runtime configuration](../../docs/runtime-prompt-layout-configuration-results-20261205.md)
+for compatibility and validation boundaries.
 
 ## Reasoning history and evidence
 
@@ -369,12 +486,11 @@ Verification requirements follow current Runtime target bindings, never file for
 alone. See [light delivery implementation](../../docs/ARTIFACT-LIGHT-DELIVERY-IMPLEMENTATION-20261128.md)
 for regression evidence and release limitations.
 
-`RunService({ enableGoalEvaluationContract: true, ... })` pins
-`agentloop.goalEvaluationContract/v1` on new Runs. The default is disabled while
-release acceptance remains incomplete. A persisted Run keeps its original
-`evaluationContractVersion` through restart; absence means the legacy evaluation
-path and cannot be silently upgraded by a replacement host. This is an internal
-acceptance data contract, not a network protocol.
+New Runs always pin `agentloop.goalEvaluationContract/v1`; every admitted leaf
+uses that contract for physical checks and semantic assessment. Historical records
+remain readable. Runs without the contract are not migrated and cannot continue
+through a removed evaluator; start a new Run. This is an internal acceptance
+contract, not a network protocol.
 
 Admission binds each requested artifact check to declared ready verifier
 capabilities. Runtime propagates the frozen contract digest through the grant,

@@ -1,3 +1,4 @@
+import { startDesktopPresence } from './client-presence.js';
 const $ = id => document.getElementById(id);
 const labels = { preference: '偏好', fact: '事实', 'experience.episode': '任务记录', 'experience.task_group': '经验组', 'experience.procedure': '可复用方法', 'experience.knowledge': '任务知识',
   active: '已启用', superseded: '已替代', deleted: '已删除', queued: '等待处理', processing: '处理中', succeeded: '已成功', failed: '待重试', dead_letter: '重试耗尽',
@@ -182,6 +183,7 @@ $('jobs-search').onsubmit = event => { event.preventDefault(); jobOffset = 0; vo
 $('run-search').onsubmit = event => { event.preventDefault(); runRuntime = undefined; void task(loadRun); };
 await task(async () => {
   const session = await api('/api/session'); accountId = session.accountId; $('account').textContent = session.user.displayName || session.user.email;
+  startDesktopPresence(session.csrfToken);
   const params = new URLSearchParams(location.search); $('run-query').value = params.get('run') || ''; runRuntime = params.get('runtimeId') || undefined;
   await showTab(['library', 'jobs', 'run'].includes(params.get('view')) ? params.get('view') : params.has('run') ? 'run' : 'library');
 });

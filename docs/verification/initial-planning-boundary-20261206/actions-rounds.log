@@ -1,0 +1,313 @@
+✖ a blocked source follows the canonical Recovery chain with its failed Result: stop (84.295542ms)
+✖ a blocked source follows the canonical Recovery chain with its failed Result: alternate (32.863917ms)
+✔ artifact repair stagnation creates one canonical Gap and Recovery completes a different construction plan (172.466041ms)
+✖ revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can complete (14.569791ms)
+✖ revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can stop (15.00525ms)
+✖ a recovery exception reports later committed receipts rather than the original leaf's stale draft (13.938041ms)
+✔ repeated prepare rejection enters canonical Recovery with prior Results and ordered evidence (74.678333ms)
+✔ planning failure waits and resumes the same Run after reopening the database (97.069416ms)
+✔ a safe model stream interrupted after emission enters recovery_required (19.986125ms)
+✔ safe model stream recovery resumes the interrupted Step from committed evidence (32.613417ms)
+✔ two delivery targets execute in separate Rounds and final Result aggregates both Round Results (51.649167ms)
+✔ next-Round planning failure waits and resumes the same Run (37.330792ms)
+✔ intent failure resumes the original Run without changing its frozen clock (23.257292ms)
+✔ an interrupted claimed planning recovery resumes after reconciliation (36.320291ms)
+✔ rejecting a planning retry cancels the original Run without granting more budget (10.282542ms)
+✔ a second planning failure terminates rather than asking or retrying indefinitely (16.954333ms)
+✔ cancellation during planning recovery cannot admit a late Plan (28.108125ms)
+✔ planning recovery rebases its current authorized Skill catalog after reopen: unrelated-update (51.681583ms)
+✔ planning recovery rebases its current authorized Skill catalog after reopen: selected-update (47.603667ms)
+✔ planning recovery rebases its current authorized Skill catalog after reopen: revoked (20.662708ms)
+✔ planning recovery rebases its current authorized Skill catalog after reopen: added (34.852959ms)
+✔ planning recovery rebases its current authorized Skill catalog after reopen: legacy-versions (45.990292ms)
+✔ failed conversation intent resolution preserves its own bounded model-call budget (7.522ms)
+✔ initial planning failure retains its structured boundary in the durable Run events (6.085916ms)
+✖ canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=false) (19.144917ms)
+✖ canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=true) (31.217375ms)
+✖ a canonical synthesis gap allows a corrected answer from unchanged observations (10.960334ms)
+✔ criterion provenance rejects foreign intents, invented quotes and unowned targets without weakening the criterion (0.584291ms)
+✔ an unjustified extra proof obligation cannot reopen a canonical Gap for a matching reply (2.659958ms)
+✔ unchanged observations allow a corrected candidate while exact duplicates reuse rejection (duplicate=false) (1.234458ms)
+✔ unchanged observations allow a corrected candidate while exact duplicates reuse rejection (duplicate=true) (0.81925ms)
+✔ Recovery parsing preserves result criteria, original source identities and user provenance (1.101375ms)
+✔ Recovery parsing treats a null sourceConstraint as absent while rejecting malformed constraints (0.490291ms)
+✔ Recovery parsing rejects delivery criteria that Admission derives from target ownership (0.149667ms)
+✖ an invalid Recovery response commits a stopped Outcome and retains the open Gap (11.0685ms)
+✔ assessment profile schema upgrade preserves complete historical observations and indexes (13.552459ms)
+✔ postgres profile migration replaces only the profile constraint and is idempotent (0.180833ms)
+✖ tidb profile migration replaces only the profile constraint and is idempotent (0.422917ms)
+✖ an accepted file receipt cannot route a requested content property through rule-only assessment (40.155042ms)
+✔ Recovery projects editable criteria separately and Admission alone restores delivery obligations (2.043958ms)
+✔ planning retry refreshes a real directory package without invalidating unrelated work: unrelated (49.429834ms)
+✔ planning retry refreshes a real directory package without invalidating unrelated work: selected (45.545375ms)
+✔ SQLite recovery handoff survives reopen and rejects scope or owner escalation (55.787542ms)
+✔ recovery handoff fails closed for foreign owner, failed producer and payload mismatch (19.748875ms)
+✔ duplicate ids report all exact paths without mutating distinct work (7.543625ms)
+✔ duplicate Step ids corrected: bounded automatic correction preserves the original Result (119.597917ms)
+✔ duplicate Step ids exhausted: bounded automatic correction preserves the original Result (34.390917ms)
+✔ only structural rejections omit historical payloads; assessment keeps its evidence context (7.768625ms)
+✔ identity edits preserve distinct work and reject business-field edits; tamper=false (1.26625ms)
+✔ identity edits preserve distinct work and reject business-field edits; tamper=true (0.996875ms)
+✔ a replacement leaf receives only selected native exchanges from a mixed prior batch (3.932292ms)
+✔ repair ancestry replays disjoint Step exchanges with the exact committed Result identity (0.295583ms)
+✔ recovery preserves Step-scoped rejection decisions without replaying drafts as answers (0.105167ms)
+✔ recovery reconstructs early-dispatched tool calls whose turn never committed (0.141125ms)
+✔ recovery preserves execution failure budgets and progress markers (0.278875ms)
+✔ recovery preserves returned command operation failure separately from invocation completion (0.093875ms)
+✔ recovery marks orphan early-dispatched tool calls without an outcome as unfinished (0.0515ms)
+✔ recovery keeps the committed assistant path unchanged when the full checkpoint is present (0.078833ms)
+✔ recovery preserves committed provider reasoning continuation (0.081792ms)
+✔ recovery restores hidden provider reasoning from the private checkpoint field (0.089375ms)
+✔ recovery preserves tool failure phase for prepare and execute failures (0.092541ms)
+✔ recovery keeps truncated or malformed tool calls out of the provider transcript (1.183125ms)
+✔ recovery resolves selected HIL options from the persisted waiting-request snapshot (0.661125ms)
+✔ recovery keeps the legacy raw HIL value when historical events lack a request snapshot (0.069916ms)
+✔ recovery restores the durable decision ledger without converting it into a mutable user turn (0.3275ms)
+✔ new Result identities cannot make identical assessed facts count as Round progress (1.843042ms)
+✔ initial Round survives reopening and cannot admit a Plan after cancellation (45.922208ms)
+✔ Round creation rolls back with its Run (6.98675ms)
+✔ Round history and next-Round guards are durable (5.873042ms)
+✔ repeating the same unresolved Round state is rejected before creation (6.00825ms)
+✔ multi-Plan migration repairs child foreign keys left on the legacy parent (31.873417ms)
+✔ planning budget persists across reopen and cannot be enlarged or spent concurrently beyond its limit (20.707209ms)
+✔ a rolled-back planning turn does not consume budget (8.324833ms)
+✔ a replacement planning lease fences stale owners before admission (8.234ms)
+✔ multi-Plan migration preserves historical Plans and current Plan lookup (7.27375ms)
+✔ a completed Round can create exactly one next planning Round (5.788959ms)
+✔ Plan binding uses the latest planning Round instead of hardcoded Round 1 (3.045792ms)
+✔ Action failures preserve the explicit pre-effect boundary and otherwise fail closed (17.181583ms)
+✔ a command spawn failure records not_started instead of an unknown unsafe effect (22.509125ms)
+✔ operation-failure receipts distinguish a bounded observed effect from an unbounded command (8.406959ms)
+✔ an expired dispatched Action is fenced and reported as execution authority loss without waiting_recovery (7.46125ms)
+✔ terminal Runs fence new Actions from a stale executor (5.807167ms)
+✔ a resolved tool Action records a returned nonzero exit as operation failure (10.039458ms)
+✔ recovery reconciliation does not mark a freshly created actionless Run as legacy incomplete (3.319792ms)
+✔ old actionless running Runs are reported as interrupted without creating waiting_recovery (7.1715ms)
+✔ reconciliation reports a pre-canonical Run stranded after a succeeded resolver Action (8.217625ms)
+✔ scoped reconciliation cannot interrupt a Run owned by another Runtime Host (4.357875ms)
+✔ legacy waiting_recovery execution loss is migrated to an interruption instead of remaining user-actionable (4.09775ms)
+✔ recovery reconciliation ignores orphaned legacy Actions whose Run no longer exists (5.2405ms)
+ℹ tests 89
+ℹ suites 0
+ℹ pass 78
+ℹ fail 11
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1534.974667
+
+✖ failing tests:
+
+test at packages/agentloop/tests/candidate-recovery-chain.test.ts:15:3
+✖ a blocked source follows the canonical Recovery chain with its failed Result: stop (84.295542ms)
+  AssertionError [ERR_ASSERTION]: [{"seq":28,"type":"action.failed","data":{"actionId":"67f44e0c-c0c3-4b30-aab3-18dde623aa9e","fence":1,"effectState":"unknown","code":"TOOL_OPERATION_FAILED","resultRef":"rr_bed9afbb-8ed4-43e2-ad81-969c74995060"},"createdAt":1796567042368}]
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/candidate-recovery-chain.test.ts:88:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/candidate-recovery-chain.test.ts:15:3
+✖ a blocked source follows the canonical Recovery chain with its failed Result: alternate (32.863917ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/candidate-recovery-chain.test.ts:90:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/candidate-recovery-chain.test.ts:174:3
+✖ revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can complete (14.569791ms)
+  AssertionError [ERR_ASSERTION]: []
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/candidate-recovery-chain.test.ts:282:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/candidate-recovery-chain.test.ts:174:3
+✖ revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can stop (15.00525ms)
+  AssertionError [ERR_ASSERTION]: []
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/candidate-recovery-chain.test.ts:281:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/candidate-recovery-chain.test.ts:302:1
+✖ a recovery exception reports later committed receipts rather than the original leaf's stale draft (13.938041ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/candidate-recovery-chain.test.ts:342:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/goal-loop-contract.test.ts:651:3
+✖ canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=false) (19.144917ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'Only the first total is known. Draft 1.'
+  - 'The difference is 20.'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:768:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Only the first total is known. Draft 1.',
+    expected: 'The difference is 20.',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/goal-loop-contract.test.ts:651:3
+✖ canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=true) (31.217375ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'Only the first total is known. Draft 1.'
+  - 'The difference is 20.'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:768:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Only the first total is known. Draft 1.',
+    expected: 'The difference is 20.',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/goal-loop-contract.test.ts:809:1
+✖ a canonical synthesis gap allows a corrected answer from unchanged observations (10.960334ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'The totals are 80 and 60.'
+  - 'The difference is 20.'
+         ^
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:836:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'The totals are 80 and 60.',
+    expected: 'The difference is 20.',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/goal-loop-contract.test.ts:960:1
+✖ an invalid Recovery response commits a stopped Outcome and retains the open Gap (11.0685ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:980:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/goal-loop-contract.test.ts:1022:3
+✖ tidb profile migration replaces only the profile constraint and is idempotent (0.422917ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /information_schema.CHECK_CONSTRAINTS/. Input:
+  
+  'SHOW CREATE TABLE skill_compliance_assessments'
+  
+      at Object.prepare (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:1034:16)
+      at tidbTableChecks (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/storage/assessment-profile-schema.ts:45:30)
+      at installAssessmentProfileSchema (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/storage/assessment-profile-schema.ts:30:13)
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:1041:11)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'SHOW CREATE TABLE skill_compliance_assessments',
+    expected: /information_schema.CHECK_CONSTRAINTS/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/goal-loop-contract.test.ts:1053:1
+✖ an accepted file receipt cannot route a requested content property through rule-only assessment (40.155042ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:1106:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

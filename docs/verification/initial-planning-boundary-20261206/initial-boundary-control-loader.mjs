@@ -1,0 +1,5 @@
+import {registerHooks} from 'node:module';
+const live='file:///Users/zhujun/coding/agentloop/packages/agentloop/';
+const before='file:///private/tmp/initial-planning-boundary-before-20261206/';
+const selected=new Set(["file:///Users/zhujun/coding/agentloop/packages/agentloop/src/planning/contracts.ts", "file:///Users/zhujun/coding/agentloop/packages/agentloop/src/planning/planner.ts", "file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/run-service.ts", "file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/recovery-planning.ts", "file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/planning-recovery-repository.ts", "file:///Users/zhujun/coding/agentloop/packages/agentloop/src/runtime/runtime-event-query-service.ts", "file:///Users/zhujun/coding/agentloop/packages/agentloop/src/index.ts"]);
+registerHooks({resolve(specifier,context,nextResolve){const parentURL=context.parentURL?.startsWith(before)?live+context.parentURL.slice(before.length):context.parentURL;const result=nextResolve(specifier,{...context,parentURL});return selected.has(result.url)?{...result,url:before+result.url.slice(live.length)}:result;}});

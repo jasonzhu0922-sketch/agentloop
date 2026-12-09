@@ -1,0 +1,17 @@
+✔ fixed and optional planners share scoped host context; only optional planning calls the model (25.873375ms)
+✔ tool policy rejects absent, advisory, foreign-owner and stale bindings before launching a query (24.783125ms)
+✔ two technical replacements and repository reloads preserve application criteria, owner context and Result identity (15.645792ms)
+✔ source-grounded analysis compiles and persists acquisition before delivery with scoped host authority (10.127667ms)
+✖ real DataAgent analysis acquires once and delivers from prerequisite evidence (913.2765ms)
+✖ declared SQL producer preserves observations through named Skill, Python, Results and event rebuild (338.63375ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 4
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1789.717791
+✖ failing tests:
+✖ real DataAgent analysis acquires once and delivers from prerequisite evidence (913.2765ms)
+✖ declared SQL producer preserves observations through named Skill, Python, Results and event rebuild (338.63375ms)

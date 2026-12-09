@@ -1,0 +1,39 @@
+{
+  "runId": "1bf41fba-acce-471d-a30f-8954cbf7a1f3",
+  "originalPages": 6,
+  "parts": [
+    {
+      "file": "关于发布合同管理常见问题及提升合同管理质量的通知_第1份.pdf",
+      "pages": 2,
+      "sourcePages": [
+        1,
+        2
+      ],
+      "textMatches": true,
+      "pageSizeMatches": true,
+      "contentStreamMatches": true
+    },
+    {
+      "file": "关于发布合同管理常见问题及提升合同管理质量的通知_第2份.pdf",
+      "pages": 2,
+      "sourcePages": [
+        3,
+        4
+      ],
+      "textMatches": true,
+      "pageSizeMatches": true,
+      "contentStreamMatches": true
+    },
+    {
+      "file": "关于发布合同管理常见问题及提升合同管理质量的通知_第3份.pdf",
+      "pages": 2,
+      "sourcePages": [
+        5,
+        6
+      ],
+      "textMatches": true,
+      "pageSizeMatches": true,
+      "contentStreamMatches": true
+    }
+  ]
+}

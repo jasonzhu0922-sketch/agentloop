@@ -1,0 +1,40 @@
+✔ context policy preserves explicit budget strategies and defaults existing callers to legacy (16.110583ms)
+✔ headroom compacts before capacity and consumes parallel results with identities and complete values (17.350334ms)
+✔ a protected necessary result with no feasible tail fails once before calling summarizer (10.649375ms)
+✔ large fixed Runtime authority cannot be solved by message compression (2.537416ms)
+✔ schemas, Skill-sized dynamic authority and changed model limits recalculate admission (3.403875ms)
+✔ parallel read admission shares capacity and preserves source pagination and raw bytes (10.712292ms)
+✔ capacity retirement releases consumed Runtime bodies without changing semantic membership or retiring a first read (8.332583ms)
+✔ unknown large output uses a bounded projection with exact durable Result identity (3.168875ms)
+✔ read capacity accounts for the final observation identity and Result envelope (5.51325ms)
+✔ current decision evidence remains exact after a complementary metadata read even when declared carry (5.703417ms)
+✔ cancellation of compaction does not memoize a permanent same-input budget failure (13.715334ms)
+✔ complete finite command values survive the actual compaction invocation despite a kinds-only receipt (3.5135ms)
+✔ named Skill -> command -> persisted Results -> events: output rename and 62 -> 65 unrelated versions share one request/observation (154.095208ms)
+✔ explicit source values, selection boundaries and encoding preserve null/zero/empty/large integers and view gaps (456.934917ms)
+✔ actual bytes, arguments, scope, catalog version, format and columns invalidate; refresh lineage alone does not (689.248ms)
+✔ dependency mutation during command keeps effects and Result but refuses a trusted input identity (57.72675ms)
+✔ v2 parser compatibility, malformed recipes and model-forged identities preserve conservative execution (6.184916ms)
+OBSERVATION_ACTUAL_PATH {"invocations":4,"observations":2,"uniqueObservations":1,"sourceAcquisitions":1,"assessmentObservations":1,"compactionCalls":1}
+✔ actual execution shares exact observation views with Assessment and restart, without an extra maintenance turn (142.798375ms)
+✔ candidate repair: same-observation respects the declared repair prerequisite (131.184417ms)
+✔ candidate repair: changed-input respects the declared repair prerequisite (129.784375ms)
+✔ candidate repair: existing-evidence respects the declared repair prerequisite (73.007416ms)
+✔ unchanged acquisition while synthesis is pending transitions to review instead of unlimited new observations (181.449334ms)
+OBSERVATION_INPUT_ACCOUNTING [{"publications":10,"uniqueObservations":1,"originalCharacters":125140,"modelInputCharacters":18213,"estimatedInputTokens":5372,"selectedAssessmentCharacters":9053,"compactionCalls":0,"failedReductionCalls":0},{"publications":16,"uniqueObservations":1,"originalCharacters":203488,"modelInputCharacters":18218,"estimatedInputTokens":5374,"selectedAssessmentCharacters":9053,"compactionCalls":0,"failedReductionCalls":0}]
+✔ offline input accounting stays bounded as real cached publications grow by 60 percent (979.826459ms)
+✔ registered producer scope isolation and effect outcomes cannot be bypassed by identical values (0.666833ms)
+✔ an in-flight replacement restored to the same bytes is not certified, while a later identical-byte input retains content identity (199.74075ms)
+✔ producer declarations select consumed ranges and exclude call notes without any Agent-host callback (231.837875ms)
+✔ every undeclared producer is governed conservatively without an envelope hash or workspace fallback (10.384667ms)
+✔ kernel file-reader contracts capture exact inputs automatically with no application registration (15.636ms)
+✔ root value selectors exclude only kernel publication metadata and do not form a self-referential signature (0.149542ms)
+✔ an opaque producer cannot turn its own identity-shaped payload into trusted Runtime evidence (1.846666ms)
+ℹ tests 30
+ℹ suites 0
+ℹ pass 30
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3726.913375

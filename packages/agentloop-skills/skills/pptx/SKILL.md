@@ -14,6 +14,13 @@ A `.pptx` is a ZIP archive of XML files. Choose your approach by task:
 | **Edit** an existing deck, or build from a template | unzip → edit `ppt/slides/slideN.xml` → zip |
 | **Read** content | Prefer the package-owned `native-pptx inspect` executor; `markitdown deck.pptx` remains an optional text-only fallback; visual grid: `python scripts/thumbnail.py deck.pptx` |
 
+For new decks requiring multiple authoring calls, work in this order:
+
+1. Read the supplied source and choose the story it supports. Write one small, representative slide part and an assembly manifest listing only that part.
+2. Assemble → build → inspect that first slice **before drafting the remaining slides**. Preflight checks the environment; it does not exercise your spec, paths or layout. Keep the partial artifact as preparation.
+3. Extend the proven parts and manifest in small complete batches. Reassemble meaningful batches, fixing the exact reported source/version before adding more unchecked content. Use a custom generator only for a demonstrated need the package workflow cannot meet, and prove its smallest slice first.
+4. Build and inspect the complete deck, then perform artifact acceptance and rendered visual QA. Intermediate checks prove their own scope; a partial deck or valid ZIP is not the requested finished presentation.
+
 ## Scripts
 
 Paths are relative to this skill's directory. Everything else is plain Python, `node`, or shell.
@@ -36,7 +43,9 @@ For a new deck, write an `agentloop.pptxDeckSpec/v1` JSON file in the task works
 
 For decks authored across multiple calls, write independent complete JSON slide parts and an ordered assembly manifest. Never append serialized slides or comma/bracket fragments to a deck JSON document: its root and slides array may already be closed. Do not repair JSON by deleting punctuation globally.
 
-Each part (for example `parts/01.json`) is `{"schema":"agentloop.pptxSlidePart/v1","slides":[...]}` using the slide/element shape below. Keep each part small enough for one complete tool call. Give elements stable, deck-wide unique IDs. The manifest (for example `deck/assembly.json`) is:
+Keep the source-backed story and user scope. Page count and section headings are editorial choices, not reasons to invent market, competitor or other facts absent from the supplied material. Check concrete quantities, named entities, relationships, negations, comparative claims and quoted dialogue against the source. A label such as “inference” or “needs confirmation” does not justify inventing a precise duration, price or other number. Omit unsupported specifics; separate a qualitative editorial suggestion from established project facts.
+
+Each part (for example `deck/parts/01.json`) is `{"schema":"agentloop.pptxSlidePart/v1","slides":[...]}` using the slide/element shape below. Keep each part small enough for one complete tool call. Give elements stable, deck-wide unique IDs. Paths inside the manifest resolve relative to the manifest's directory: `deck/assembly.json` must use `parts/01.json`, never `deck/parts/01.json`. The manifest is:
 
 ```json
 {
@@ -62,7 +71,7 @@ For each repair, preserve the previous report, fix the generator, regenerate the
 
 `layout` is mandatory in every deck spec. Never rely on a library default: `pptxgenjs` defaults to `16:9` at **10 × 5.625 inches**, while a wide deck is **13.333 × 7.5 inches** (the usual 13.3″ × 7.5″ design canvas). Use `layout: "wide"` for coordinates designed on that canvas; use `layout: "16:9"` or `layout: "4:3"` only when the coordinates were designed for those dimensions.
 
-All elements must declare finite `x`, `y`, `w`, and `h` values with positive `w` and `h`, and the complete rectangle must stay within the selected canvas: `0 ≤ x`, `0 ≤ y`, `x + w ≤ canvas width`, and `y + h ≤ canvas height`. The adapter rejects a missing layout, negative coordinates, zero-sized elements, and any out-of-bounds rectangle before writing the file. Do not use clipped decorative circles or cards as a substitute for choosing the correct layout. The build receipt reports the resolved canvas; treat any non-zero geometry error as a failed build that must be fixed in the spec.
+All elements must declare finite `x`, `y`, `w`, and `h` values. Content boxes require positive `w` and `h`. A `shape: "LINE"` may have `h: 0` for a horizontal line or `w: 0` for a vertical line; its extents must be non-negative and cannot both be zero. The complete rectangle or line segment must stay within the selected canvas: `0 ≤ x`, `0 ≤ y`, `x + w ≤ canvas width`, and `y + h ≤ canvas height`. The adapter rejects a missing layout, negative coordinates, degenerate geometry, and out-of-bounds geometry before writing the file. Do not use clipped decorative circles or cards as a substitute for choosing the correct layout. The build receipt reports the resolved canvas; treat any geometry diagnostic as a failed build that must be fixed in the spec. Assembly diagnostics include the exact source part path, SHA-256 and local JSON pointer; use those identities rather than guessing a merged-deck line number. Repair the source generator or one complete small part, then reassemble; a successful write alone does not prove a repair.
 
 Minimal spec shape:
 
@@ -234,13 +243,12 @@ Choose colors that match your topic — don't default to generic blue. Use these
 
 ### Typography
 
-**Font names you write into the .pptx are rendered by the user's PowerPoint, not by this environment.** Your visual QA renders via LibreOffice, which substitutes fonts it doesn't have — and for some fonts the substitute has different widths, so your QA preview can show text overflow (or fit) that the real deck won't have. To keep your QA trustworthy:
+Font names in the spec do not install or embed fonts. PowerPoint and LibreOffice may substitute different fonts with different glyphs and widths. There is no universally safe font list or zero-risk title font.
 
-- **Safe fonts** (render true-to-width in QA *and* ship with Office): **Arial, Calibri, Cambria, Times New Roman, Courier New, Bookman Old Style, Century Schoolbook**. Use these for body text and anything where fit matters.
-- **Headers with personality at zero QA risk**: pair a safe-list serif header (Cambria, Bookman Old Style, Century Schoolbook) with a safe-list sans body (Calibri or Arial). You get visual contrast without giving up reliable overflow checks.
-- **If the user asks for a font outside the safe list** (e.g. Georgia or Trebuchet MS): use it where the user asked, but size those containers with extra slack (~10%) and don't trust QA text-fit on those elements — the preview of that font is approximate. If the user hasn't specified, prefer safe-list fonts for body text.
-- **QA-unreliable fonts** (substitute has different widths — overflow checks can be wrong): Georgia, Trebuchet MS, Impact, Arial Black, Garamond, Consolas, Palatino Linotype. Calibri Light substitution varies by environment; treat as QA-unreliable. Fine for titles/accents with slack; don't trust QA text-fit on these.
-- **Never default to Aptos** — Office's post-2023 default has no metric-compatible substitute here *and* is missing from older Office installs, so it's unreliable on both ends.
+- Check the actual rendering environment and the language coverage before expanding the first sample. Arial, Calibri, Bookman Old Style and similar Latin families do not establish Chinese glyph coverage. A missing Microsoft YaHei can produce missing text or squares even though the PPTX contains the correct text.
+- Use an available font that covers the slide's characters; for example, use Noto Sans SC for Chinese only when its font file is actually available to the renderer. Set the intended family on text/runs and the theme where applicable; do not rely on a missing-font fallback.
+- The Office wrapper accepts repeatable `--font-dir /absolute/authorized/font-directory`. It creates a temporary Fontconfig catalog and cache for that process, retaining the configured host catalog; it does not install fonts globally or change the PPTX. Only use font directories already supplied or authorized by the Host. No font directory is bundled with this Skill.
+- Render the representative sample and inspect both glyph coverage and text fit. `pdffonts output.pdf` can identify fonts used by the PDF, and extracted PDF text can reveal omissions, but neither proves visual quality. Leave layout slack for client substitution and state any font dependency; selecting an installed rendering font does not embed it for the recipient.
 
 | Element | Size |
 |---------|------|
@@ -283,7 +291,7 @@ markitdown output.pptx
 
 With `computer_run_command`, that fallback is `command: "markitdown", args: ["/absolute/workspace/output.pptx"]`. The executable name is not repeated in `args`, and `python3 -c "markitdown ..."` is Python source, not a shell command. Prefer `native-pptx inspect` so filenames, including non-ASCII names, are passed through one stable package interface.
 
-Check for missing content, typos, wrong order.
+Compare the final extracted slide text with the source, including quantities, names, relationships, negation scope, quotations and claims of superiority. Check missing content, typos and order. Do not equate successful text extraction with correct content or visible text.
 
 **When using templates, check for leftover placeholder text:**
 
@@ -313,9 +321,11 @@ passes them. Every failure names its fix. Fix it in the generator and rebuild.
 
 ### Visual QA
 
-Convert the slides to images (see [Converting to Images](#converting-to-images)) and inspect every one. After staring at the generating code you tend to see what you expect rather than what rendered, so look at the images fresh (a subagent works well for this if you have one). User-visible defects to look for:
+Convert the slides to images (see [Converting to Images](#converting-to-images)) and inspect every one through an actually available image observation tool. Conversion, listing filenames, reading image bytes/metadata and text extraction are not image observation. If this Host/model only accepts text and offers no image observation, report rendered visual QA as unperformed and provide the render paths for review. Never claim images were viewed, a client opened the file, or a check passed without the corresponding observation. Identify what each check actually proves and its artifact version.
 
-- **Text overflow or text cut off at a box or slide boundary — check this first.** It is the most common defect and always user-visible. (For a font the previewer renders unreliably per Typography, the preview is approximate: trust the ~10% slack you left, not its apparent fit.)
+After staring at the generating code you tend to see what you expect rather than what rendered, so look at the images fresh. User-visible defects to look for:
+
+- **Missing glyphs, squares, invisible text, overflow or text cut off at a box or slide boundary — check these first.** A font substitution makes the preview approximate; layout slack alone cannot establish that it passed.
 - **Canvas mismatch or clipped geometry.** Confirm the build receipt's resolved `canvas` matches the design spec (`wide` = 13.333 × 7.5 inches when applicable), and confirm every visible element stays inside that rectangle. A deck that opens but loses elements past the edge has failed visual QA.
 - Overlapping elements (text through shapes, lines through words, stacked elements)
 - Source citations or footers colliding with content above
@@ -340,7 +350,7 @@ pdftoppm -jpeg -r 150 output.pdf slide
 ls -1 "$PWD"/slide-*.jpg
 ```
 
-**Pass the absolute paths printed above directly to the view tool.** The `rm` clears stale images from prior runs. `pdftoppm` zero-pads based on page count: `slide-1.jpg` for decks under 10 pages, `slide-01.jpg` for 10-99, `slide-001.jpg` for 100+.
+When the Host provides a required font directory, add `--font-dir /absolute/authorized/font-directory` to the wrapper command. **Pass the absolute image paths printed above to an available image observation tool.** If none exists, record that limitation. The `rm` clears stale images from prior runs. `pdftoppm` zero-pads based on page count: `slide-1.jpg` for decks under 10 pages, `slide-01.jpg` for 10-99, `slide-001.jpg` for 100+.
 
 **After fixes, rerun all four commands above** — the PDF must be regenerated from the edited `.pptx` before `pdftoppm` can reflect your changes.
 

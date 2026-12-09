@@ -3,7 +3,7 @@ import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assertNoInferredCalendarDates, createRuntimeClock, parseRecurringTimeCondition, resolveTemporalScope, withRuntimeClock } from "../src/runtime/runtime-clock.ts";
+import { assertNoInferredCalendarDates, createRuntimeClock, parseRecurringTimeCondition, resolveTemporalScope, TemporalScopeFieldError, withRuntimeClock } from "../src/runtime/runtime-clock.ts";
 import { temporalEvidenceGap } from "../src/runtime/temporal-evidence.ts";
 import { RunService } from "../src/runtime/run-service.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
@@ -11,6 +11,25 @@ import { AppDatabase } from "../src/storage/database.ts";
 import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 import type { ModelInvocation } from "../src/runtime/contracts.ts";
 import { AppError } from "../src/shared/errors.ts";
+
+test("natural calendar periods report the exact missing offset field and accept a complete year", () => {
+  const clock = createRuntimeClock(Date.parse("2026-12-07T06:21:00.095Z"), "Asia/Shanghai");
+  const input = "查询2026年销售情况";
+  for (const [spec, pointer] of [
+    [{ expression: "2026年", basis: "runtime_clock", alignment: "calendar_year" }, "/temporalScope/startPeriodOffset"],
+    [{ expression: "2026年", basis: "runtime_clock", alignment: "calendar_year", startPeriodOffset: 0 }, "/temporalScope/endPeriodOffset"],
+  ] as const) {
+    assert.throws(() => resolveTemporalScope(spec, clock, [input]), (error: unknown) => {
+      assert.ok(error instanceof TemporalScopeFieldError);
+      assert.equal(error.diagnostics[0]?.pointer, pointer);
+      return true;
+    });
+  }
+  const resolved = resolveTemporalScope({ expression: "2026年", basis: "runtime_clock", alignment: "calendar_year",
+    startPeriodOffset: 0, endPeriodOffset: 1 }, clock, [input]);
+  assert.equal(resolved.startInclusive, "2025-12-31T16:00:00.000Z");
+  assert.equal(resolved.endExclusive, "2026-12-31T16:00:00.000Z");
+});
 
 for (const fixture of [
   ...["continue_prior", "correct_prior", "refine_prior", "challenge_prior"].map((relation) => ({ relation, priorStatus: "completed", invalidQuote: false })),

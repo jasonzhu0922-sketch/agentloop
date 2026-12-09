@@ -1,0 +1,31 @@
+✖ real DataAgent analysis acquires once and delivers from prerequisite evidence (644.887584ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1066.463208
+
+✖ failing tests:
+
+test at tests/planning-recovery-adaptation.test.ts:195:1
+✖ real DataAgent analysis acquires once and delivers from prerequisite evidence (644.887584ms)
+  AssertionError [ERR_ASSERTION]: [{"seq":83,"type":"action.failed","data":{"actionId":"c96ca22a-05cd-4360-8213-6d8a4b4a15aa","fence":1,"code":"TOOL_EXECUTION_ERROR","effectState":"unknown"},"createdAt":1796564304955},{"seq":84,"type":"tool.failed","data":{"step":2,"toolCallId":"bfab5c3d-232f-428f-ac60-a45a55d9486b","toolName":"computer_run_command","error":"TOOL_EXECUTION_ERROR: Python worker stopped; execution was not replayed","invocationStatus":"failed","operationStatus":"unknown","isError":true,"failurePhase":"execute","invokedToolName":"skill_085d0231d81745968463cbf03d9d40cf15dd5136","workProductSequence":{"seq":2,"sequenceKind":"loop_observation","sequenceScope":"75de4d6d-b641-48c3-b4e3-2fbd0397e889:v1:outcome.1"}},"createdAt":1796564304956},{"seq":94,"type":"action.failed","data":{"actionId":"52dda02d-e965-4563-9613-e1e04312537f","fence":1,"code":"INTERNAL_ERROR","effectState":"unknown"},"createdAt":1796564304967},{"seq":95,"type":"model.request.failed","data":{"phase":"execution","step":3,"contextRevision":16,"contextEpoch":0,"runtimePromptAugmentationIds":[],"request":{"protocol":"chat-completions","model":"unknown","phase":"execution","stream":true,"canonicalMessageCount":5,"toolCount":17,"toolChoice":"auto","runtimeContextPlacement":"unknown"},"durationMs":3,"code":"ERR_ASSERTION","message":"The input did not match the regular expression /topology-fixture-42/. Input: '<execution_context source=\"server\">\\n' + `{\"userAuthority\":{\"schema\":\"agentloop.userAuthority/v1\",\"instruction\":\"The or..."},"createdAt":1796564304968},{"seq":96,"type":"run.failed","data":{"runId":"d810d522-c133-4ed5-8614-654d94c75b80","planId":"75de4d6d-b641-48c3-b4e3-2fbd0397e889","code":"INTERNAL_ERROR","message":"Run failed"},"createdAt":1796564304970}]
+  + actual - expected
+  
+  + 'failed'
+  - 'completed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/data-agent/tests/planning-recovery-adaptation.test.ts:273:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'failed',
+    expected: 'completed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

@@ -1,0 +1,320 @@
+✖ a blocked source follows the canonical Recovery chain with its failed Result: stop (182.923625ms)
+✖ a blocked source follows the canonical Recovery chain with its failed Result: alternate (62.943084ms)
+✔ artifact repair stagnation creates one canonical Gap and Recovery completes a different construction plan (250.912791ms)
+✖ revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can complete (23.039ms)
+✖ revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can stop (26.672ms)
+✖ a recovery exception reports later committed receipts rather than the original leaf's stale draft (53.002875ms)
+✔ repeated prepare rejection enters canonical Recovery with prior Results and ordered evidence (89.356084ms)
+WORKING_SET_REPLAY [{"steps":10,"baseline":17451,"current":10976},{"steps":100,"baseline":147053,"current":10992},{"steps":1000,"baseline":1445755,"current":11008}]
+✔ normal committed turns reconcile generic research facts, conflicts, unknowns and promises without changing user authority (7.697167ms)
+✔ rejects future handoffs and retains the exact source (0.59ms)
+✔ rejects unknown-ref handoffs and retains the exact source (0.485084ms)
+✔ rejects wrong-step handoffs and retains the exact source (0.4765ms)
+✔ rejects wrong-revision handoffs and retains the exact source (0.527917ms)
+✔ rejects absorption-with-uncommitted-evidence handoffs and retains the exact source (0.405875ms)
+✔ rejects unproven-resolution handoffs and retains the exact source (1.456542ms)
+✔ unknown effects, native reasoning, partial batches, Skills and unknown adapters cannot be released (4.383458ms)
+✔ resolved model items require new evidence; unresolved conflicts and promises cannot silently change kind (1.815583ms)
+✔ versioned code diagnostics retire on replacement/deletion and new validation binds to its observed version (1.065375ms)
+✔ fixed-task A/B replay: completed history grows 100x while the effective model working set stays bounded (192.48775ms)
+✔ research preserves necessary content and scope while exact history stays discoverable (1.005292ms)
+✔ analysis preserves necessary content and scope while exact history stays discoverable (0.631458ms)
+✔ document preserves necessary content and scope while exact history stays discoverable (0.465458ms)
+✔ history index is navigation, never evidence that a bound original Result was consumed (0.16175ms)
+✔ restart and HIL reconstruction preserve the same items, native pairs and committed effect boundaries (0.892667ms)
+✔ a resumed committed write is consumed without repeating the effect, with exact HIL still visible (14.358541ms)
+✔ native context metadata preserves exact provider arguments, is stripped from host execution, and reconstructs after restart (1.056333ms)
+✔ first decision carries an action purpose but has no reconciliation schema or authority from a previous Run answer (0.106958ms)
+✔ compact native schemas keep typed required fields while durable bounds reject oversized content (0.497041ms)
+✔ recovery planning consumes the same persisted semantic items and exact unresolved effect boundary (14.152584ms)
+✖ RunService preserves provider release capability through action and interrupt wrappers for a non-file task (96.254125ms)
+✔ failed writes retain their native boundary even when a model claims the error is absorbed (0.761042ms)
+NATIVE_60_PERCENT_REPLAY [{"steps":100,"characters":10945},{"steps":160,"characters":10950}]
+✔ RunService pins the presented native item revision and reconstructs a same-id update without an extra turn (32.611209ms)
+✔ a corrected rejected revision closes only the declaration gap and repeated reads reconcile into one stable item (0.342ms)
+✔ a renamed current finding explicitly retires the old item; stale request revisions cannot revive it (0.239166ms)
+✔ native context discriminator is syntax; missing disposition never infers content release (0.167125ms)
+✔ same-id native updates use presented versions; stale or unbound checkpoints cannot overwrite state (0.409791ms)
+✔ 60 percent more resolved native turns keep a fixed effective set and restart basis (135.654417ms)
+✔ a model can revise its interpretation of the same evidence without inventing a new observation (0.309667ms)
+✔ cd3246ea: 129554 full input tokens cannot fit a declared 128000 window; output and safety also reserve capacity (28.711959ms)
+✔ phase admission uses adapter estimate, includes protected inputs and never modifies evidence or subtracts cache (0.363542ms)
+✔ recovery: sections and admission run on the real phase entry point without telemetry too (40.446209ms)
+✔ revision: sections and admission run on the real phase entry point without telemetry too (3.031709ms)
+✔ assessment: sections and admission run on the real phase entry point without telemetry too (5.476666ms)
+✔ OpenAICompatibleModel: final SDK wire rejects oversized input before HTTP and does not retry (68.302458ms)
+✔ ResponsesModel: final SDK wire rejects oversized input before HTTP and does not retry (12.963291ms)
+✔ Responses legacy: encrypted continuation is part of admission (12.33675ms)
+✔ Responses stable-prefix-v1: encrypted continuation is part of admission (5.582209ms)
+✔ Responses history-prefix-v1: encrypted continuation is part of admission (4.38975ms)
+✔ final wire accounting includes native tail, tools, instructions and opaque continuation (0.091ms)
+✔ OpenAICompatibleModel stable-prefix-v1 recovery: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (15.180916ms)
+✔ OpenAICompatibleModel stable-prefix-v1 revision: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (3.359ms)
+✔ OpenAICompatibleModel stable-prefix-v1 assessment: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (5.374292ms)
+✔ OpenAICompatibleModel history-prefix-v1 recovery: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (1.923917ms)
+✔ OpenAICompatibleModel history-prefix-v1 revision: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (1.059208ms)
+✔ OpenAICompatibleModel history-prefix-v1 assessment: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (2.533583ms)
+✔ ResponsesModel stable-prefix-v1 recovery: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (8.906625ms)
+✔ ResponsesModel stable-prefix-v1 revision: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (0.917042ms)
+✔ ResponsesModel stable-prefix-v1 assessment: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (6.376417ms)
+✔ ResponsesModel history-prefix-v1 recovery: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (4.362875ms)
+✔ ResponsesModel history-prefix-v1 revision: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (0.833625ms)
+✔ ResponsesModel history-prefix-v1 assessment: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (7.018167ms)
+✔ assessment: a successful authorized history read is budgeted on the very next attempt, with its complete receipt (1.3785ms)
+✔ recovery graph repair retains paired sections and performs admission before the correction call (0.558959ms)
+✔ Planner previews a proposal against the selected Skill capability closure (48.988083ms)
+✔ Planner records response and proposal failure boundaries without retaining model content (13.652958ms)
+✔ submit_outcome_plan uses the provider-supported strict schema subset for dynamic bindings (2.74175ms)
+✔ deterministic response plan owns every canonical conversation delivery target (0.470625ms)
+✔ Admission scopes artifact evidence to the leaf that owns the workspace target (1.334625ms)
+✔ ModelPlanner honors the configured contract-repair turn limit while preserving the default (3.009208ms)
+✔ ModelPlanner rejects an unsafe configured planning turn limit (0.083333ms)
+✔ Planner schema exposes no sourceConstraint namespace when canonical inputs contain only a ToolSource (1.438834ms)
+✔ externally grounded data analysis cannot collapse acquisition and delivery into one leaf (38.733917ms)
+✔ source-grounded lookup permits research Rounds while preserving one canonical delivery target (1.32275ms)
+✔ Recovery Planner rejects duplicate criteria for the shared Runtime correction loop (5.740042ms)
+✔ Recovery Planner retains referenced evidence outside the recent event window (6.868833ms)
+✔ Recovery Planner rejects a blocking execution method for the shared Runtime correction loop (35.76525ms)
+✔ Recovery Planner requires a complete plan revision for revise_plan (1.704709ms)
+▶ webpage summary provenance is Runtime-bound and both live paraphrases are rejected as model fields
+  ✔ model omits the Runtime-owned field (17.052125ms)
+  ✔ 向用户提供该网页内容的中文摘要 (3.733542ms)
+  ✔ 输出为中文摘要 (2.38375ms)
+✔ webpage summary provenance is Runtime-bound and both live paraphrases are rejected as model fields (23.782959ms)
+✔ Planner repairs independent basis and target-ownership violations without dropping prerequisite provenance (4.131041ms)
+✔ bounded acquisition preserves an unverified fact as a gap without approving an incomplete final answer (2.1575ms)
+▶ Planner stops repeated ownership failures and respects the total turn budget across distinct failures
+  ✔ same violation stops early (2.265042ms)
+  ✔ different violations cannot exceed turn limit (1.036709ms)
+✔ Planner stops repeated ownership failures and respects the total turn budget across distinct failures (3.509708ms)
+✔ Recovery resubmits explicit ownership and downstream fact provenance through Plan admission (7.250666ms)
+✔ Planner repair uses a bound prior Result instead of recreating its fact-acquisition leaf (2.093042ms)
+✔ a bound-Result producer leaves ToolSource selection to canonical Runtime intent (0.62925ms)
+✔ Planner retains a current source capability without a model-owned ToolSource binding (0.43225ms)
+✔ Planner rejects a ToolSource ID masquerading as a visible directory (0.335334ms)
+✔ File delivery composes domain work and preserves optional source selection (database workflow) (1.158625ms)
+✔ File delivery composes domain work and preserves optional source selection (web alternative) (0.514791ms)
+✔ the discovered PPTX Skill loads by identity and its actual native tools build and inspect an editable deck (632.133125ms)
+✔ oversized recovery automatically rebuilds historical payloads while preserving current authority and unknown effects (59.610833ms)
+✔ recovery reads the exact offered tail without replay, and cannot access unoffered payloads (12.762833ms)
+✔ irreducible protected evidence stops after bounded representation repair without changing a contract (75.202959ms)
+✔ OpenAICompatibleModel: a final-wire overflow returns to recovery; actual SDK body preserves history-prefix authority (46.18125ms)
+✔ ResponsesModel: a final-wire overflow returns to recovery; actual SDK body preserves history-prefix authority (35.888917ms)
+✔ SQLite recovery handoff survives reopen and rejects scope or owner escalation (226.14475ms)
+✔ recovery handoff fails closed for foreign owner, failed producer and payload mismatch (43.826875ms)
+✔ recovery revision parse: preserves the goal, diagnoses candidates and commits consistently (239.646584ms)
+✔ recovery revision admission: preserves the goal, diagnoses candidates and commits consistently (51.08525ms)
+✔ recovery revision assessment: preserves the goal, diagnoses candidates and commits consistently (52.019083ms)
+✔ recovery revision assessment-format: preserves the goal, diagnoses candidates and commits consistently (43.837541ms)
+✔ recovery revision exhaustion: preserves the goal, diagnoses candidates and commits consistently (27.599459ms)
+✔ recovery revision commit: preserves the goal, diagnoses candidates and commits consistently (25.728417ms)
+✔ recovery revision stale: preserves the goal, diagnoses candidates and commits consistently (26.571458ms)
+✔ recovery revision cancel: preserves the goal, diagnoses candidates and commits consistently (28.298542ms)
+✔ candidate reservations are serialized and survive reopening the database (15.770791ms)
+✔ recovery feedback names criterion ownership and the canonical target allocation (0.498625ms)
+✔ a second failed repair corrects illegal parent and rewritten Step drafts before completing from the original Result (110.005875ms)
+✔ interrupted recovery exposes authorized unselected Skills and resumes after reopening; pending=false (66.982958ms)
+✔ interrupted recovery exposes authorized unselected Skills and resumes after reopening; pending=true (56.304541ms)
+✔ duplicate ids report all exact paths without mutating distinct work (15.928709ms)
+✔ duplicate Step ids corrected: bounded automatic correction preserves the original Result (268.718958ms)
+✔ duplicate Step ids exhausted: bounded automatic correction preserves the original Result (42.477917ms)
+✔ only structural rejections omit historical payloads; assessment keeps its evidence context (6.398208ms)
+✔ identity edits preserve distinct work and reject business-field edits; tamper=false (1.961ms)
+✔ identity edits preserve distinct work and reject business-field edits; tamper=true (1.230958ms)
+✔ a replacement leaf receives only selected native exchanges from a mixed prior batch (3.45125ms)
+✔ repair ancestry replays disjoint Step exchanges with the exact committed Result identity (0.492375ms)
+✔ recovery preserves Step-scoped rejection decisions without replaying drafts as answers (1.02125ms)
+✔ recovery reconstructs early-dispatched tool calls whose turn never committed (0.348916ms)
+✔ recovery preserves execution failure budgets and progress markers (0.590834ms)
+✔ recovery preserves returned command operation failure separately from invocation completion (0.20375ms)
+✔ recovery marks orphan early-dispatched tool calls without an outcome as unfinished (0.107209ms)
+✔ recovery keeps the committed assistant path unchanged when the full checkpoint is present (0.167167ms)
+✔ recovery preserves committed provider reasoning continuation (0.155542ms)
+✔ recovery restores hidden provider reasoning from the private checkpoint field (0.170584ms)
+✔ recovery preserves tool failure phase for prepare and execute failures (0.139583ms)
+✔ recovery keeps truncated or malformed tool calls out of the provider transcript (0.116416ms)
+✔ recovery resolves selected HIL options from the persisted waiting-request snapshot (0.301334ms)
+✔ recovery keeps the legacy raw HIL value when historical events lack a request snapshot (0.080917ms)
+✔ recovery restores the durable decision ledger without converting it into a mutable user turn (0.522291ms)
+✔ ordinary evidence-input actions preserve byte lineage without opting into computation (673.679583ms)
+✔ explicit computation declaration keeps command computation validation strict (149.116417ms)
+✔ ordinary workflow input mutation preserves execution facts but rejects trusted workflow provenance (60.625042ms)
+✔ partial declared workflow receipts retain satisfied, caveated and failed kinds independently (54.797083ms)
+✔ invalid parameters report precise pointers and not_started before any command or workflow evidence (7.501209ms)
+✔ Skill tools cannot bypass canonical command policy or Run, step, Skill and command grants (25.235959ms)
+✔ mutated packages, traversal and symlink escapes are rejected before effect (14.104375ms)
+✔ the configured Host transport receives exactly the resolved standard request with the same evidence pipeline (7.810375ms)
+✔ strict manifests reject legacy declarations, invalid schemas, placeholders, collisions and unsafe optional layouts (7.420459ms)
+✔ large workflow receipts preserve an exact object pointer and action provenance in the existing Result projection (0.5775ms)
+✔ normal model turns carry prepare diagnostics, preserve canonical file/workflow facts and replay the same interface without a second execution (126.291333ms)
+✔ structured actions retain native timeout, cancellation, unsafe replay and unknown Host effect boundaries (275.149917ms)
+✖ an OS-sandboxed Skill action never invokes the configured Host transport (12.613958ms)
+✔ a structured action obeys exact committed decision inputs using manifest templates rather than script or flag heuristics (56.522042ms)
+✔ explicit package action identity disambiguates equivalent argv without publishing another action's workflow receipt (55.678792ms)
+✔ cancelled-before-launch actions prove not_started and never enter Host transport (5.252583ms)
+✔ a formal Skill output binds the real version in one execution, leaving support files unbound (56.375ms)
+✔ formal output missing stays unbound (50.795292ms)
+✔ formal output failed stays unbound (43.996458ms)
+✔ formal multi-file output advances same-path versions atomically and preserves an unchanged attachment (96.033667ms)
+✔ one formal Skill execution is bound and independently verified before the next model decision (67.626291ms)
+✔ named Skill -> command -> persisted Result -> history survives restart (streaming=true) (81.09525ms)
+✔ named Skill -> command -> persisted Result -> history survives restart (streaming=false) (70.855791ms)
+✔ an executor ID fails explicitly and offers only current-step Skill identities for correction (81.46875ms)
+✔ final ordinary requests expand only committed loaded Skills and keep their entire action set (114.200042ms)
+✔ final streaming requests expand only committed loaded Skills and keep their entire action set (78.846ms)
+✔ request snapshot rejects load plus an unseen sibling action (ordinary) (74.434541ms)
+✔ request snapshot rejects load plus an unseen sibling action (streaming) (69.7275ms)
+✔ a not-found load leaves the final model catalog unexpanded (13.307708ms)
+✔ a policy-denied load leaves the final model catalog unexpanded (11.74175ms)
+✔ a cancelled load leaves the final model catalog unexpanded (9.95475ms)
+✔ recovered formal load facts survive absence of native Skill messages and keep package/owner/Run/Plan/Step boundaries (33.387834ms)
+✔ a rejected persistence commit cannot activate its successful-looking load output (18.879542ms)
+✔ shared context protocol remains present exactly once in the actual request while domain schemas and evidence semantics survive (13.661375ms)
+✔ an actual admitted compaction can remove the loader body without revoking the formal action directory (20.91725ms)
+✔ the chat-completions wire preserves compact native envelopes and the single full shared protocol (67.765042ms)
+✔ the responses wire preserves compact native envelopes and the single full shared protocol (5.628041ms)
+✔ a committed default switch unloads the previous tools and reloading switches back (ordinary) (124.286459ms)
+ℹ {"contract":"A-use-switch-B-use-switch-A","streaming":false,"requests":[{"turn":1,"tools":3,"skillTools":0,"schemaCharacters":8428},{"turn":2,"tools":6,"skillTools":3,"schemaCharacters":10804},{"turn":3,"tools":6,"skillTools":3,"schemaCharacters":10804},{"turn":4,"tools":6,"skillTools":3,"schemaCharacters":10819},{"turn":5,"tools":6,"skillTools":3,"schemaCharacters":10819},{"turn":6,"tools":6,"skillTools":3,"schemaCharacters":10819},{"turn":7,"tools":6,"skillTools":3,"schemaCharacters":10804}]}
+✔ a committed default switch unloads the previous tools and reloading switches back (streaming) (125.440666ms)
+ℹ {"contract":"A-use-switch-B-use-switch-A","streaming":true,"requests":[{"turn":1,"tools":3,"skillTools":0,"schemaCharacters":8428},{"turn":2,"tools":6,"skillTools":3,"schemaCharacters":10804},{"turn":3,"tools":6,"skillTools":3,"schemaCharacters":10804},{"turn":4,"tools":6,"skillTools":3,"schemaCharacters":10819},{"turn":5,"tools":6,"skillTools":3,"schemaCharacters":10819},{"turn":6,"tools":6,"skillTools":3,"schemaCharacters":10819},{"turn":7,"tools":6,"skillTools":3,"schemaCharacters":10804}]}
+✔ failed switching (unknown) preserves the previous active tool set (13.9675ms)
+✔ failed switching (denied) preserves the previous active tool set (17.950833ms)
+✔ failed switching (cancelled) preserves the previous active tool set (12.923542ms)
+✔ failed switching (commit-rejected) preserves the previous active tool set (18.343541ms)
+✔ explicit retention composes active Skills; omitting it later releases the others without erasing their Results (19.231042ms)
+✔ inactive or duplicate retention is rejected before loading and cannot reactivate a retired Skill (14.110666ms)
+✔ a revoked or replaced current Skill never resurrects a previously unloaded Skill during recovery (14.309333ms)
+✔ switching to a knowledge-only Skill unloads the former package tools (9.533084ms)
+✔ batched loads execute in source order and cannot retain tools retired by an earlier switch (ordinary) (11.707166ms)
+✔ batched loads execute in source order and cannot retain tools retired by an earlier switch (streaming) (10.130375ms)
+✔ HIL recovery after a switch restores only the selected Skill tools and keeps all historical load evidence (10.519667ms)
+✔ a queued old action cannot start after its Skill was switched out (ordinary) (10.06025ms)
+✔ a queued old action cannot start after its Skill was switched out (streaming) (8.501541ms)
+ℹ tests 186
+ℹ suites 0
+ℹ pass 179
+ℹ fail 7
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2989.423458
+
+✖ failing tests:
+
+test at packages/agentloop/tests/candidate-recovery-chain.test.ts:15:3
+✖ a blocked source follows the canonical Recovery chain with its failed Result: stop (182.923625ms)
+  AssertionError [ERR_ASSERTION]: [{"seq":28,"type":"action.failed","data":{"actionId":"ec56775c-9724-4a28-865f-871c6ee8c9d2","fence":1,"effectState":"unknown","code":"TOOL_OPERATION_FAILED","resultRef":"rr_eaab5f6b-8f2b-45a0-b032-d58364c58dd5"},"createdAt":1796537134681}]
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/candidate-recovery-chain.test.ts:88:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/candidate-recovery-chain.test.ts:15:3
+✖ a blocked source follows the canonical Recovery chain with its failed Result: alternate (62.943084ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/candidate-recovery-chain.test.ts:90:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/candidate-recovery-chain.test.ts:174:3
+✖ revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can complete (23.039ms)
+  AssertionError [ERR_ASSERTION]: []
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/candidate-recovery-chain.test.ts:282:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/candidate-recovery-chain.test.ts:174:3
+✖ revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can stop (26.672ms)
+  AssertionError [ERR_ASSERTION]: []
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/candidate-recovery-chain.test.ts:281:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/candidate-recovery-chain.test.ts:302:1
+✖ a recovery exception reports later committed receipts rather than the original leaf's stale draft (53.002875ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/candidate-recovery-chain.test.ts:342:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/decision-working-set.test.ts:297:1
+✖ RunService preserves provider release capability through action and interrupt wrappers for a non-file task (96.254125ms)
+  TypeError: Cannot read properties of undefined (reading 'phase')
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/decision-working-set.test.ts:330:23)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7)
+
+test at packages/agentloop/tests/skill-action-tools.test.ts:344:1
+✖ an OS-sandboxed Skill action never invokes the configured Host transport (12.613958ms)
+  AssertionError [ERR_ASSERTION]: sandbox-exec: sandbox_apply: Operation not permitted
+  
+  
+  71 !== 0
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/skill-action-tools.test.ts:349:35)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 71,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

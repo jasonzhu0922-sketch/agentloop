@@ -1,0 +1,32 @@
+✔ stream artifact remains readable before terminal SQL projection and before archive projection (10.121417ms)
+✔ partial archive projection keeps remaining stream identities usable (2.937667ms)
+✔ archive corruption, version ambiguity and descriptor conflicts never use live content (6.638708ms)
+✔ pending artifacts require an owner-scoped Run and exact artifact identity (1.506792ms)
+✔ completed history row without artifact descriptors must not return Artifact 404 (0.823584ms)
+✔ installed Kernel reaches the next model decision for an undeclared large computation (37.09075ms)
+✔ report planning context exposes domain workflow without granting execution (1.709834ms)
+✔ report planning context follows the authorized Skill catalog (0.179916ms)
+✔ directory Skill is a reusable source provider, not a report producer (0.144208ms)
+✔ mixed report Skills are not promoted to separate source prerequisites (0.183542ms)
+✔ planning contracts are bounded and Skill-owned (0.149209ms)
+✔ report plan seed preserves canonical facts and minimal workflow (0.340417ms)
+✔ resolver model receives report-specific planning contract (0.32625ms)
+✔ report Skill catalog discovers future packages without a host code change (16.4445ms)
+✔ assignable local extensions exclude Kernel skills, private skills and identity lookalikes (0.415875ms)
+✔ prepay report declares one independently bound DOCX per company (4.410833ms)
+✔ shared directory Skill owns directory actions and report Skills do not duplicate them (5.256291ms)
+✔ report descriptions stay within domain ownership (11.540417ms)
+✔ hr-report defaults analytical delivery to a bound HTML artifact (4.586834ms)
+✔ enterprise query exposes source operations instead of connector implementation names (1.275333ms)
+✔ formal output slots preserve report sets and exclude data/analysis actions (2.632042ms)
+✔ enterprise report keeps JSON as an auxiliary result rather than a delivery target (1.748166ms)
+✔ active Skill instructions describe business contracts without pinning Kernel tools (5.761583ms)
+✔ every report Skill passes installed Kernel package identity and manifest loading (54.650417ms)
+ℹ tests 24
+ℹ suites 0
+ℹ pass 24
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 567.612042

@@ -1,5 +1,5 @@
 import { promptDiagnosticsFromError } from "./prompt-cache-diagnostics.ts";
-import { publicAssistantContent } from "./internal-runtime-markup.ts";
+import { mayContinueRuntimeContextEcho, publicAssistantContent } from "./internal-runtime-markup.ts";
 import { AppError } from "../shared/errors.ts";
 import type {
   ModelAdapter,
@@ -41,6 +41,8 @@ export interface ModelStreamingOptions {
    * user-facing assistant draft.
    */
   readonly responseVisibility?: "public" | "internal";
+  /** Original server-owned provenance retained when the request is safely rewritten. */
+  readonly protectedRuntimeContext?: import("./internal-runtime-markup.ts").RuntimeContextProvenance;
   /** Keep provider reasoning internal for phases such as planning. */
   readonly suppressReasoningContent?: boolean;
   /** Invoked when one tool call's arguments are confirmed complete. */
@@ -212,7 +214,8 @@ export async function completeWithStreaming(options: ModelStreamingOptions): Pro
       type: "assistant.streaming",
       data: {
         ...base,
-        content: publicAssistantContent(partialContent),
+        content: mayContinueRuntimeContextEcho(partialContent, options.protectedRuntimeContext ?? invocation.runtimeContext)
+          ? "" : publicAssistantContent(partialContent),
         ...(partialReasoningContent.length === 0 ? {} : { reasoningContent: partialReasoningContent }),
         toolCalls: snapshot(),
       },

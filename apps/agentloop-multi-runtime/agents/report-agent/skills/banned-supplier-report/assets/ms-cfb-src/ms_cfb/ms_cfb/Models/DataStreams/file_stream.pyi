@@ -1,0 +1,9 @@
+from ms_cfb.Models.DataStreams.stream_base import StreamBase as StreamBase
+from typing import BinaryIO, TypeVar
+
+T = TypeVar('T', bound='FileStream')
+
+class FileStream(StreamBase):
+    def __init__(self, file_path: str) -> None: ...
+    def stream_size(self) -> int: ...
+    def to_file(self, target: BinaryIO) -> None: ...

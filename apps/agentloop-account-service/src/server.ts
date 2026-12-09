@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { IdentityError, type IdentityService, type IdentitySession } from "@zhujun/agentloop-identity";
 import { accountAdminRequest, type AccountAdministration } from "./admin-api.ts";
+import type { ClientPresence } from "./client-presence.ts";
 
 function json(response: ServerResponse, status: number, body?: unknown) {
   response.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store",
@@ -31,7 +32,7 @@ async function credentials(request: IncomingMessage, registering: boolean): Prom
   return { email, password, ...(displayName === undefined ? {} : { displayName: displayName as string }) };
 }
 /** Deploy behind an HTTPS ingress. No Router, Runtime, business APIs, cookies or credential logs. */
-export function createAccountServer(identity: Pick<IdentityService, "register" | "login" | "authenticate" | "revoke"> & Partial<Pick<IdentityService, "createAccount" | "changePassword" | "updateProfile">>, options: { administration?: AccountAdministration } = {}) {
+export function createAccountServer(identity: Pick<IdentityService, "register" | "login" | "authenticate" | "revoke"> & Partial<Pick<IdentityService, "createAccount" | "changePassword" | "updateProfile">>, options: { administration?: AccountAdministration; presence?: ClientPresence } = {}) {
   if (options.administration && (options.administration.serviceToken.length < 32 || options.administration.serviceToken.length > 512)) throw new Error("account_admin_service_token_invalid");
   // Fixed-size per-process abuse protection. Ingress must impose shared rate/body/time limits in production.
   let windowStart = Date.now(), attempts = 0, inFlight = 0;
@@ -66,6 +67,13 @@ export function createAccountServer(identity: Pick<IdentityService, "register" |
         const principal = await identity.authenticate(request.headers.authorization);
         await options.administration?.users.assertEnabled(principal);
         json(response, 200, { user: { id: principal.userId, email: principal.email, displayName: principal.displayName }, tenant: { id: principal.tenantId } }); return;
+      }
+      if (request.method === "POST" && path === "/v1/auth/presence") {
+        const principal = await identity.authenticate(request.headers.authorization);
+        await options.administration?.users.assertEnabled(principal);
+        if (!options.presence) throw new IdentityError(503, "client_presence_unavailable");
+        await options.presence.report(request.headers.authorization, await readCredentialsBody(request));
+        json(response, 204); return;
       }
       if (request.method === "POST" && path === "/v1/auth/profile") {
         await identity.authenticate(request.headers.authorization);

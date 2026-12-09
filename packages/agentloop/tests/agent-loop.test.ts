@@ -10,6 +10,7 @@ import { formatPracticePromptAugmentation } from "../src/runtime/dynamic-prompt.
 import { resolvePracticeProfileResolution, type PracticeProfileCatalog } from "../src/runtime/practice-profiles.ts";
 import { observedSourceKindsFromToolEvidence } from "../src/runtime/source-family-observation.ts";
 import { createStepExecutionStrategyProfile, type StepExecutionStrategy } from "../src/runtime/step-execution-strategy.ts";
+import { renderPromptBlocks } from "../src/runtime/prompt-sections.ts";
 import { classifyTaskIntent, understandTask } from "../src/runtime/task-intent.ts";
 import { inferOperationProfile } from "../src/runtime/operation-profiles.ts";
 import {
@@ -3730,7 +3731,7 @@ test("repeated prepare-stage argument rejection produces a recoverable Step boun
     executionMode: "exclusive",
     replaySafe: false,
     parse: (value) => {
-      const record = value as { mode?: string; overwrite?: boolean };
+      const record = (typeof value === "string" ? JSON.parse(value) : value) as { mode?: string; overwrite?: boolean };
       if (record.mode !== undefined && record.overwrite !== undefined) {
         throw new AppError("BAD_REQUEST", "mode and overwrite cannot both be set; use exactly one", 400);
       }
@@ -3745,16 +3746,15 @@ test("repeated prepare-stage argument rejection produces a recoverable Step boun
     limits: TEST_MODEL_LIMITS,
     complete: async (request) => {
       calls += 1;
-      if (calls > 1) {
-        assert.match(request.runtimeContext?.content ?? "", /runtime_tool_argument_repair/);
-      }
       return {
         content: "",
         finishReason: "tool_calls",
         toolCalls: [{
           id: `write-invalid-${calls}`,
           name: "computer_write_file",
-          arguments: { path: "report.md", content: "hello\n", mode: "create", overwrite: false },
+          arguments: calls === 1
+            ? { path: "report.md", content: "hello\n", mode: "create", overwrite: false }
+            : JSON.stringify({ overwrite: false, mode: "create", content: "hello\n", path: "report.md" }),
         }],
       };
     },
@@ -3785,16 +3785,53 @@ test("repeated prepare-stage argument rejection produces a recoverable Step boun
       && error.details?.reason === "repeated_prepare_rejection"
       && error.details?.repairExhausted === true
       && (error.details?.failedBoundary as any)?.suggestedRepairShape === "repair_leaf"
-      && (error.details?.failedBoundary as any)?.unmetCriteria?.[0]?.criterionId === "valid_tool_invocation",
+      && (error.details?.failedBoundary as any)?.unmetCriteria?.[0]?.contractIssue.includes("rejected twice"),
   );
 
-  assert.equal(calls, 4); // One terminal report after the no-progress stop.
+  assert.equal(calls, 3); // Two identical attempts stop before another action call; the last turn reports the boundary.
   assert.equal(executions, 0);
   const noProgress = events.filter((event) => event.type === "loop.no_progress");
-  assert.equal(noProgress.length, 2);
+  assert.equal(noProgress.length, 1);
   assert.equal(noProgress.at(-1)?.data.stalled, true);
   assert.equal(persistedBoundary.stepId, "write-report");
   assert.equal(persistedBoundary.repairPrerequisite, "new_observation");
+});
+
+test("a structured no-effect Skill handler rejection stops identical retries after one correction turn", async () => {
+  let modelCalls = 0;
+  let executions = 0;
+  const diagnostic = { schema: "agentloop.actionInputDiagnostic/v1", stage: "handler", schemaVersion: "agentloop.skillExecutors/v2",
+    action: { skillId: "fixture-skill", executorId: "reader", actionId: "lookup" }, code: "handler_contract_mismatch",
+    jsonPointer: "/request/keys", category: "unknown_field", allowedStructure: { allowedFields: ["request", "queries"] },
+    executed: false, sideEffect: "none", safeToRetry: true, repairScope: "/request/keys" };
+  const tool: RuntimeTool<unknown> = {
+    name: "skill_fixture_lookup", description: "Read fixture", schemaVersion: "agentloop.skillExecutors/v2",
+    skillActionIdentity: { skillId: "fixture-skill", packageHash: "a".repeat(64), executorId: "reader", actionId: "lookup" },
+    inputSchema: { type: "object" }, executionMode: "exclusive", replaySafe: true, effect: "read",
+    parse: value => typeof value === "string" ? JSON.parse(value) : value,
+    execute: async () => { executions++; return { exitCode: 2, stderr: "handler rejected", actionInputDiagnostic: diagnostic }; },
+  };
+  const model: ModelAdapter = { limits: TEST_MODEL_LIMITS, complete: async () => {
+    modelCalls++;
+    return modelCalls <= 2 ? { content: "", finishReason: "tool_calls", toolCalls: [{ id: `lookup-${modelCalls}`,
+      name: tool.name, arguments: modelCalls === 1 ? { request: "retain", keys: ["confirmed"] }
+        : JSON.stringify({ keys: ["confirmed"], request: "retain" }) }] }
+      : { content: "The action contract needs repair.", finishReason: "stop", toolCalls: [] };
+  } };
+  const events: RuntimeEvent[] = [];
+  const grant = makeGrant([tool.name]);
+  const state = createCanonicalRunState({ runId: grant.runId, userInput: "look up fixture", understanding: understandTask({ objective: "look up fixture", toolNames: [tool.name] }) });
+  let persistedBoundary: any;
+  await assert.rejects(() => runAgentLoop({ runId: grant.runId, systemPrompt: "Lookup fixture", input: "look up fixture", model,
+    tools: new ToolRegistry([tool]), grant, maxSteps: 8, currentDecisionContext: () => ({ canonicalState: state, stepId: "lookup" }),
+    onLocalRepairExhausted: async failure => { persistedBoundary = failure.failedBoundary; }, emit: event => { events.push(event); },
+  }), (error: unknown) => error instanceof AppError && error.code === "STEP_NOT_COMPLETED"
+    && error.details?.reason === "repeated_prepare_rejection");
+  assert.equal(executions, 2, "two identical handler attempts are sufficient to stop the retry path");
+  assert.equal(events.filter(event => event.type === "loop.no_progress").length, 1);
+  const failed = events.find(event => event.type === "tool.completed");
+  assert.equal(failed?.data.operationStatus, "failed");
+  assert.equal(persistedBoundary.stepId, "lookup");
 });
 
 test("a rejected assessed candidate grants bounded tool repair grace", async () => {
@@ -6494,6 +6531,7 @@ test("a no-tool candidate with provider reasoning or presentation markup is reje
     '<div class="toolResultsOverride" render="collapse"><span>Read the source</span></div>',
     '<current_turn_state source="server">{"schema":"agentloop.currentTurnState/v1","nextAction":"submit_completion_candidate","candidateReadiness":{"readyForAssessment":true}}</current_turn_state>',
     '{"schema":"agentloop.currentTurnState/v1","decisionWorkingSet":{"instruction":"private execution context"}}',
+    '<plan_revision_decision>{"decision":"replace","addedSteps":[]}</plan_revision_decision>',
   ]) {
     let assessments = 0;
     const events: RuntimeEvent[] = [];
@@ -6948,33 +6986,77 @@ test("streaming turns emit live deltas before the durable assistant checkpoint",
   assert.equal(events.some((event) => event.type === "tool.completed"), true);
 });
 
-test("streamed current-turn state is withheld while the raw candidate remains available for repair", async () => {
+test("streamed current-turn state is withheld and the Run fails safely", async () => {
   const events: RuntimeEvent[] = [];
   const grant = makeGrant([]);
   const echo = '<current_turn_state source="server">{"schema":"agentloop.currentTurnState/v1","decisionWorkingSet":{"instruction":"PRIVATE-CONTEXT"}}</current_turn_state>';
-  let calls = 0;
-  const result = await runAgentLoop({
+  await assert.rejects(runAgentLoop({
     runId: grant.runId, systemPrompt: "Answer directly.", input: "把文件合并", grant,
     tools: new ToolRegistry([]), maxSteps: 2, emit: event => { events.push(event); },
     model: {
       limits: TEST_MODEL_LIMITS,
       complete: async () => { throw new Error("stream expected"); },
       streamComplete: async (_request, sink) => {
-        const content = ++calls === 1 ? echo : "已合并两份 PDF，共 4 页。";
+        const content = echo;
         for (const text of content) await sink({ type: "text_delta", text });
         return { content, toolCalls: [], finishReason: "stop" };
       },
     },
-    evaluateCandidate: async context => {
-      assert.equal(context.output, "已合并两份 PDF，共 4 页。");
-      return { approved: true, feedback: "Automatically approved" };
-    },
-  });
-  assert.equal(result.output, "已合并两份 PDF，共 4 页。");
+  }), error => error instanceof AppError && error.code === "STEP_NOT_COMPLETED");
   const live = events.filter(event => event.type === "assistant.streaming");
   assert.ok(live.length > 0);
   for (const event of live) assert.doesNotMatch(String(event.data.content), /current_turn_state|currentTurnState|PRIVATE-CONTEXT/);
-  assert.equal(events.find(event => event.type === "candidate.rejected")?.data.output, echo);
+  assert.equal(events.find(event => event.type === "candidate.rejected")?.data.output, "本次答复包含内部运行信息，已隐藏。");
+  assert.equal(events.some(event => ["candidate.approved", "loop.completed"].includes(event.type)), false);
+});
+
+test("server-owned prompt provenance permits one rewrite without the protected body and then fails safely", async () => {
+  const events: RuntimeEvent[] = [];
+  const grant = makeGrant([]);
+  const internalJson = JSON.stringify({ schema: "conversation.reuse/v1", privateEvidence: "PRIVATE-REUSE-EVIDENCE-317bd8bd" });
+  const protectedBody = `<server_context kind="reuse">\n${internalJson}\n</server_context>`;
+  const runtimePrompt = renderPromptBlocks([
+    { key: "runtime.base", content: "Use available runtime context to answer the user." },
+    { key: "runtime.reuse", content: protectedBody, stability: "dynamic" },
+  ]);
+  let calls = 0;
+  let requestsWithProtectedBody = 0;
+  await assert.rejects(runAgentLoop({
+    runId: grant.runId, grant, systemPrompt: "Answer the user.",
+    runtimeContext: { phase: "execution", ...runtimePrompt }, input: "Summarize the prior result.",
+    tools: new ToolRegistry([]), maxSteps: 2, candidateRepairAssessmentLimit: 3,
+    model: { limits: TEST_MODEL_LIMITS, complete: async request => {
+      calls += 1;
+      if (request.runtimeContext?.content.includes(internalJson)) requestsWithProtectedBody += 1;
+      return { content: protectedBody, toolCalls: [], finishReason: "stop" };
+    } },
+    emit: event => { events.push(event); },
+  }), error => error instanceof AppError && error.code === "STEP_NOT_COMPLETED");
+  assert.ok(calls <= 4);
+  assert.equal(requestsWithProtectedBody, 1, "only the first request may contain the protected JSON body");
+  assert.equal(events.some(event => event.type === "assistant.streaming" && String(event.data.content).includes("PRIVATE-REUSE-EVIDENCE-317bd8bd")), false);
+  assert.equal(events.find(event => event.type === "assistant.committed")?.data.content, "");
+  assert.equal(events.find(event => event.type === "candidate.rejected")?.data.output, "本次答复包含内部运行信息，已隐藏。");
+  assert.equal(events.find(event => event.type === "candidate.repair_limit_blocked")?.data.output, "本次答复包含内部运行信息，已隐藏。");
+  assert.equal(events.some(event => ["candidate.approved", "loop.completed"].includes(event.type)), false);
+  assert.equal(events.some(event => JSON.stringify(event.data).includes("PRIVATE-REUSE-EVIDENCE-317bd8bd")), false,
+    JSON.stringify(events.filter(event => JSON.stringify(event.data).includes("PRIVATE-REUSE-EVIDENCE-317bd8bd"))));
+});
+
+test("ordinary conclusions derived from server-owned evidence remain deliverable", async () => {
+  const grant = makeGrant([]);
+  const internalJson = JSON.stringify({ schema: "conversation.reuse/v1", approvedTotal: 42, privateEvidence: "PRIVATE-DERIVATION-ONLY" });
+  const runtimePrompt = renderPromptBlocks([
+    { key: "runtime.base", content: "Use available runtime context." },
+    { key: "runtime.reuse", content: `<server_context>\n${internalJson}\n</server_context>`, stability: "dynamic" },
+  ]);
+  const result = await runAgentLoop({
+    runId: grant.runId, grant, systemPrompt: "Answer the user.", runtimeContext: { phase: "execution", ...runtimePrompt },
+    input: "What was the approved total?", tools: new ToolRegistry([]), maxSteps: 1,
+    model: { limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "The approved total was 42.", toolCalls: [], finishReason: "stop" }) },
+    evaluateCandidate: async () => ({ approved: true, feedback: "Supported answer." }),
+  });
+  assert.equal(result.output, "The approved total was 42.");
 });
 
 test("assistant checkpoints persist provider reasoning continuation", async () => {

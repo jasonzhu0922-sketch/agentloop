@@ -1,0 +1,18 @@
+✔ examples follow operation source, including a live and mock mix within one connector (1.318417ms)
+✔ example catalog respects the current authorized Skill selection (0.987333ms)
+✔ turn budgets are optional when the environment is unset (0.591875ms)
+✔ turn budgets accept configured values within the Runtime ceiling (0.092667ms)
+✔ turn budgets reject malformed and out-of-range values (0.72925ms)
+✔ installed Kernel reaches the next model decision for an undeclared large computation (102.299875ms)
+✔ an empty business result completes the Run without claiming a formal report (1826.424125ms)
+✔ turn budgets are optional when the environment is unset (1.295167ms)
+✔ turn budgets accept configured values within the Runtime ceiling (0.126334ms)
+✔ turn budgets reject malformed and out-of-range values (0.504875ms)
+ℹ tests 10
+ℹ suites 0
+ℹ pass 10
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3294.983292

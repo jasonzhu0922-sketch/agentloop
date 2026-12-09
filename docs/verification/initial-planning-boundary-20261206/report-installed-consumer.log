@@ -1,0 +1,15 @@
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report (1180.3965ms)
+✔ real Kernel delivery, HIL, idempotency and restart: banned-supplier-report (1013.705125ms)
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report catalog and Chinese report filename (1197.471875ms)
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report catalog and Chinese report filename typed actions (1175.551208ms)
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report catalog and Chinese report filename typed actions existing-file recovery (1127.444167ms)
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report catalog and Chinese report filename typed actions authenticated operator (1726.208291ms)
+✔ installed Report Agent starts HTTP and completes/reopens a new SQLite Run without Runtime Redis or TiDB (877.420084ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 9226.699125

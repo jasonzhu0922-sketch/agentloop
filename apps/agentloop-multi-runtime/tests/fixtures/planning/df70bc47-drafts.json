@@ -1,0 +1,552 @@
+{
+  "runId": "df70bc47-d60a-4ccb-a747-5dbe129bd3aa",
+  "userInput": "生成宝钢股份10月份的预付账款超期提示报告",
+  "draftsByEventSeq": {
+    "44": {
+      "schema": "agentloop.planDraft/v2",
+      "shape": "fact_then_produce",
+      "leaves": [
+        {
+          "key": "ledger-dir-202510",
+          "role": "fact_acquisition",
+          "objective": "通过 ledger-directory 固定接口查询该公司目录在报告期间内的可用账套，解析出“宝钢股份”对应的正式公司代码/账套代码。精确记录：匹配到的公司名称与代码、该期间内实际存在数据的账套（若该期间无数据则回退到最近一个有数据的 YYYYMM 并记录实际期间）、返回记录数、source.ctool_id 与 dataMode。不得凭名称相似性猜测代码，不得把 SECOND_INNER_CODE_GL/companyInnerCode 当作报告接口的 companyCode。本叶仅产出供下游报告叶使用的源事实，不生成任何报告文件。",
+          "targetIds": [],
+          "dependsOn": [],
+          "requiredFacts": [
+            {
+              "id": "baosteel-company-code",
+              "description": "“宝钢股份”在指定报告期间内对应账套的正式公司代码/账套代码（原样保留目录返回值），以及该期间是否确实存在数据；若无数据则为最近有数据的 YYYYMM 及其代码。",
+              "evidenceKinds": [
+                "source_summary",
+                "record_counts"
+              ],
+              "basis": {
+                "kind": "necessary_condition",
+                "targetIds": [
+                  "prepay-overdue-report-baosteel-oct"
+                ],
+                "rationale": "prepay-overdue-report 需要按公司代码/账套取数；用户只给出公司名称，未提供代码，且“10月份”缺少可解析年份，因此必须先用目录确定正式代码与有效期间，否则无法产生正确的超期明细。"
+              }
+            },
+            {
+              "id": "period-datamode-provenance",
+              "description": "目录查询所使用的完整 YYYYMM 期间、返回记录数、source.ctool_id 与 dataMode 标记，须原样传递给下游报告叶。",
+              "evidenceKinds": [
+                "source_summary",
+                "explicit_caveats"
+              ],
+              "basis": {
+                "kind": "necessary_condition",
+                "targetIds": [
+                  "prepay-overdue-report-baosteel-oct"
+                ],
+                "rationale": "报告 Skill 要求保留期间、来源标识与 dataMode，以判断数据是否为模拟数据并确保报告口径与目录一致。"
+              }
+            }
+          ],
+          "resultRequirements": [
+            {
+              "id": "directory-result-for-report",
+              "description": "已发布的目录 Result，包含可供报告叶直接使用的公司代码/账套代码、有效 YYYYMM 期间、记录数、source.ctool_id 与 dataMode。",
+              "basis": {
+                "kind": "necessary_condition",
+                "targetIds": [
+                  "prepay-overdue-report-baosteel-oct"
+                ],
+                "rationale": "下游交付叶依赖此 Result 作为取数入参；缺失时报告无法绑定正确账套。"
+              },
+              "blocking": true
+            }
+          ],
+          "receipts": [
+            "source_summary",
+            "record_counts",
+            "explicit_caveats"
+          ],
+          "caveatPolicy": "mark_unverified_facts",
+          "execution": {
+            "kind": "skills",
+            "bindings": [
+              {
+                "skillId": "discovered:ledger-directory",
+                "role": "source_provider",
+                "reason": "唯一被授权按期间查询可用账套与公司目录的 source provider，用于把“宝钢股份”这一未解析名称及缺少年份的“10月份”转换为报告接口所需的正式代码与完整 YYYYMM 期间。"
+              }
+            ]
+          }
+        },
+        {
+          "key": "prepay-report-delivery",
+          "role": "produce",
+          "objective": "加载 discovered:prepay-overdue-report 正文后，使用其声明的确定性入口（固定 Connector 取数 + 超期计算 + 阈值 + 正文生成）为“宝钢股份”生成 10 月份预付账款超期提示报告，并按目标格式写出 DOCX 工作区产物、绑定终端交付目标。严格遵循该 Skill 正文规定的动作顺序、参数命名与回执结构：期间与公司/账套代码取自上游目录 Result 并原样使用；模型不得自行计算金额、改写数值或补造超期明细。若该期间无数据，按 Skill 契约如实说明而不是伪造结果。在同一叶内完成取数、生成与对该产物的验收记录，不要先产出候选文件再另建叶重复核验。",
+          "targetIds": [
+            "prepay-overdue-report-baosteel-oct"
+          ],
+          "dependsOn": [
+            "ledger-dir-202510"
+          ],
+          "requiredFacts": [
+            {
+              "id": "overdue-detail-period-scope",
+              "description": "报告中列示的预付账款超期明细所属的确切业务期间（YYYYMM）与账套/公司口径，须与目录确认的有效期间一致。",
+              "evidenceKinds": [
+                "source_summary"
+              ],
+              "basis": {
+                "kind": "user_requirement",
+                "targetIds": [
+                  "prepay-overdue-report-baosteel-oct"
+                ],
+                "rationale": "用户明确要求报告对象为宝钢股份、业务期间为10月份，报告的期间与账套口径是答案的核心条件。"
+              }
+            },
+            {
+              "id": "overdue-items-and-threshold",
+              "description": "由 Skill 确定性入口计算得到的超期判定阈值、超期笔数与金额等明细结果，保持源值不被改写。",
+              "evidenceKinds": [
+                "artifact_acceptance"
+              ],
+              "basis": {
+                "kind": "user_requirement",
+                "targetIds": [
+                  "prepay-overdue-report-baosteel-oct"
+                ],
+                "rationale": "“超期提示报告”的实质内容即超期明细与提示结论，必须由业务取数与计算入口给出。"
+              }
+            },
+            {
+              "id": "data-mode-caveat",
+              "description": "取数回执中的 dataMode 标记；仅当回执明确 dataMode=mock 时才可在报告中说明为演示/模拟数据，live 或缺失时不得添加模拟标签。",
+              "evidenceKinds": [
+                "explicit_caveats"
+              ],
+              "basis": {
+                "kind": "necessary_condition",
+                "targetIds": [
+                  "prepay-overdue-report-baosteel-oct"
+                ],
+                "rationale": "避免对数据来源性质作出误导性表述，dataMode 由源回执权威决定。"
+              }
+            }
+          ],
+          "resultRequirements": [
+            {
+              "id": "docx-artifact-delivered",
+              "description": "工作区中存在与该目标绑定的非空 DOCX 报告文件，路径可观察。",
+              "basis": {
+                "kind": "user_requirement",
+                "targetIds": [
+                  "prepay-overdue-report-baosteel-oct"
+                ],
+                "rationale": "用户要求生成报告，交付面为 workspace_artifact，格式为 docx。"
+              },
+              "blocking": true
+            },
+            {
+              "id": "report-content-scoped",
+              "description": "报告正文覆盖宝钢股份对应账套在确认期间内的预付账款超期明细与超期提示结论，且数值来自 Skill 确定性入口。",
+              "basis": {
+                "kind": "user_requirement",
+                "targetIds": [
+                  "prepay-overdue-report-baosteel-oct"
+                ],
+                "rationale": "报告的主体内容需与用户指定的公司与业务期间一致，否则不构成所请求的答案。"
+              },
+              "blocking": true
+            }
+          ],
+          "receipts": [
+            "artifact_path",
+            "artifact_non_empty",
+            "artifact_acceptance",
+            "format_matches_request",
+            "source_summary",
+            "explicit_caveats"
+          ],
+          "caveatPolicy": "mark_unverified_facts",
+          "execution": {
+            "kind": "skills",
+            "bindings": [
+              {
+                "skillId": "discovered:prepay-overdue-report",
+                "role": "primary_builder",
+                "reason": "该 Skill 拥有预付账款超期提示的取数、超期计算、阈值与正文生成的确定性入口，并负责产出正式 DOCX 报告。"
+              },
+              {
+                "skillId": "discovered:ledger-directory",
+                "role": "support",
+                "reason": "本 Skill 声明 ledger-directory 为必需 companion，用于校验/复用上游目录返回的公司代码与有效期间。"
+              }
+            ],
+            "additionalCapabilityIds": [
+              "skill_source_provider.api.discovered:prepay-overdue-report",
+              "workspace_artifact_write",
+              "artifact_acceptance"
+            ]
+          }
+        }
+      ],
+      "roundScope": {
+        "kind": "prerequisite",
+        "targetIds": [
+          "prepay-overdue-report-baosteel-oct"
+        ],
+        "purpose": "在生成报告前，先把用户给出的公司名称“宝钢股份”和缺少可解析年份的“10月份”解析为目录接口认可的正式公司/账套代码与完整 YYYYMM 有效期间。",
+        "completionBoundary": "目录接口针对候选期间返回了明确的匹配记录（含公司代码/账套代码、期间、记录数、source.ctool_id、dataMode），或明确返回该范围内不存在名为宝钢股份的账套/该期间无数据；此时本前置轮结束。",
+        "continuation": "将解析出的公司代码与有效 YYYYMM 期间（或“无匹配账套/无数据”的结论）连同 dataMode 一起作为 Runtime Result 交给报告交付叶 prepay-report-delivery，由其按 prepay-overdue-report 正文生成 DOCX；若目录无匹配账套，则据实说明未能定位账套并保持目标未完成，不伪造报告内容。"
+      }
+    },
+    "60": {
+      "leaves": [
+        {
+          "key": "ledger-dir-period",
+          "role": "fact_acquisition",
+          "objective": "通过 discovered:ledger-directory 固定接口查询可用账套与公司目录，把用户给出的公司名称“宝钢股份”解析为该期间内目录认可的正式公司代码/账套代码。精确记录：匹配到的公司名称与代码、实际用于报告的完整 YYYYMM 期间（若该期间无数据则回退到最近一个有数据的 YYYYMM 并如实记录）、返回记录数、source.ctool_id 与 dataMode。不得凭名称相似性猜测代码；不得把 SECOND_INNER_CODE_GL/companyInnerCode 当作报告接口的 companyCode。本叶仅产出供下游报告叶使用的源事实，不生成任何报告文件。",
+          "targetIds": [],
+          "dependsOn": [],
+          "execution": {
+            "kind": "skills",
+            "bindings": [
+              {
+                "skillId": "discovered:ledger-directory",
+                "role": "source_provider",
+                "reason": "唯一被授权按期间查询可用账套与公司目录的 source provider，用于将未解析的公司名称转换为报告接口所需的正式代码与完整 YYYYMM 期间。"
+              }
+            ]
+          },
+          "requiredFacts": [
+            {
+              "id": "baosteel-company-code",
+              "description": "“宝钢股份”在目标报告期间内对应账套的正式公司代码/账套代码（原样保留目录返回值），以及该期间是否确实存在数据；若无数据则为最近有数据的 YYYYMM 及其代码。",
+              "evidenceKinds": [
+                "source_summary",
+                "record_counts"
+              ],
+              "basis": {
+                "kind": "necessary_condition",
+                "targetIds": [
+                  "prepay-overdue-report-baosteel-oct"
+                ],
+                "rationale": "prepay-overdue-report 需按公司代码/账套取数；用户只给出公司名称而未提供代码，且“10月份”缺少可解析年份，须先由目录确定正式代码与有效期间，否则无法产生正确的超期明细。"
+              }
+            },
+            {
+              "id": "period-datamode-provenance",
+              "description": "目录查询所使用的完整 YYYYMM 期间、返回记录数、source.ctool_id 与 dataMode 标记，须原样传递给下游报告叶。",
+              "evidenceKinds": [
+                "source_summary",
+                "explicit_caveats"
+              ],
+              "basis": {
+                "kind": "necessary_condition",
+                "targetIds": [
+                  "prepay-overdue-report-baosteel-oct"
+                ],
+                "rationale": "报告 Skill 要求保留期间、来源标识与 dataMode，以判定数据是否为模拟数据并确保报告口径与目录一致。"
+              }
+            }
+          ],
+          "receipts": [
+            "source_summary",
+            "record_counts",
+            "explicit_caveats"
+          ],
+          "caveatPolicy": "mark_unverified_facts",
+          "resultRequirements": []
+        },
+        {
+          "key": "prepay-report-delivery",
+          "role": "produce",
+          "objective": "加载 discovered:prepay-overdue-report 正文后，使用其声明的确定性入口（固定 Connector 取数 + 超期计算 + 阈值 + 正文生成）为“宝钢股份”生成 10 月份预付账款超期提示报告，并按目标格式写出 DOCX 工作区产物、绑定终端交付目标 prepay-overdue-report-baosteel-oct。严格遵循该 Skill 正文规定的动作顺序、参数命名与回执结构：期间与公司/账套代码取自上游目录 Result 并原样使用；模型不得自行计算金额、改写数值或补造超期明细。若该期间无数据，按 Skill 契约如实说明而非伪造结果。在同一叶内完成取数、生成与该产物的验收记录，不要先产出候选文件再另建叶重复核验。",
+          "targetIds": [
+            "prepay-overdue-report-baosteel-oct"
+          ],
+          "dependsOn": [
+            "ledger-dir-period"
+          ],
+          "execution": {
+            "kind": "skills",
+            "bindings": [
+              {
+                "skillId": "discovered:prepay-overdue-report",
+                "role": "primary_builder",
+                "reason": "该 Skill 拥有预付账款超期提示的取数、超期计算、阈值与正文生成的确定性入口，并负责产出正式 DOCX 报告。"
+              },
+              {
+                "skillId": "discovered:ledger-directory",
+                "role": "support",
+                "reason": "本 Skill 声明 ledger-directory 为必需 companion，用于校验/复用上游目录返回的公司代码与有效期间。"
+              }
+            ],
+            "additionalCapabilityIds": [
+              "skill_source_provider.api.discovered:prepay-overdue-report",
+              "workspace_artifact_write",
+              "artifact_acceptance"
+            ]
+          },
+          "requiredFacts": [
+            {
+              "id": "overdue-detail-period-scope",
+              "description": "报告中列示的预付账款超期明细所属的确切业务期间（YYYYMM）与账套/公司口径，须与目录确认的有效期间一致。",
+              "evidenceKinds": [
+                "source_summary"
+              ],
+              "basis": {
+                "kind": "user_requirement",
+                "targetIds": [
+                  "prepay-overdue-report-baosteel-oct"
+                ],
+                "rationale": "用户明确要求报告对象为宝钢股份、业务期间为10月份，报告的期间与账套口径是答案的核心条件。"
+              }
+            },
+            {
+              "id": "overdue-items-and-threshold",
+              "description": "由 Skill 确定性入口计算得到的超期判定阈值、超期笔数与金额等明细结果，保持源值不被改写。",
+              "evidenceKinds": [
+                "source_summary",
+                "artifact_acceptance"
+              ],
+              "basis": {
+                "kind": "user_requirement",
+                "targetIds": [
+                  "prepay-overdue-report-baosteel-oct"
+                ],
+                "rationale": "“超期提示报告”的实质内容即超期明细与提示结论，必须由业务取数与计算入口给出。"
+              }
+            },
+            {
+              "id": "data-mode-caveat",
+              "description": "取数回执中的 dataMode 标记；仅当回执明确 dataMode=mock 时才可说明为演示/模拟数据，live 或缺失时不得添加模拟标签。",
+              "evidenceKinds": [
+                "explicit_caveats"
+              ],
+              "basis": {
+                "kind": "necessary_condition",
+                "targetIds": [
+                  "prepay-overdue-report-baosteel-oct"
+                ],
+                "rationale": "避免对数据来源性质作出误导性表述，dataMode 由源回执权威决定。"
+              }
+            }
+          ],
+          "receipts": [
+            "artifact_path",
+            "artifact_non_empty",
+            "format_matches_request",
+            "source_summary",
+            "explicit_caveats"
+          ],
+          "caveatPolicy": "mark_unverified_facts",
+          "resultRequirements": [
+            {
+              "id": "docx-artifact-delivered",
+              "description": "工作区中存在与该目标绑定的非空 DOCX 报告文件，路径可观察。",
+              "basis": {
+                "kind": "user_requirement",
+                "targetIds": [
+                  "prepay-overdue-report-baosteel-oct"
+                ],
+                "rationale": "用户要求生成报告，交付面为 workspace_artifact，格式为 docx。"
+              },
+              "blocking": true,
+              "checks": [
+                "format_matches_request",
+                "artifact_openable"
+              ]
+            },
+            {
+              "id": "report-content-scoped",
+              "description": "报告正文覆盖宝钢股份对应账套在确认期间内的预付账款超期明细与超期提示结论，且数值来自 Skill 确定性入口。",
+              "basis": {
+                "kind": "user_requirement",
+                "targetIds": [
+                  "prepay-overdue-report-baosteel-oct"
+                ],
+                "rationale": "报告主体内容需与用户指定的公司与业务期间一致，否则不构成所请求的答案。"
+              },
+              "blocking": true
+            }
+          ]
+        }
+      ],
+      "schema": "agentloop.planDraft/v2",
+      "shape": "fact_then_produce"
+    },
+    "77": {
+      "roundScope": null,
+      "leaves": [
+        {
+          "key": "ledger-dir-period",
+          "role": "fact_acquisition",
+          "targetIds": [],
+          "dependsOn": [],
+          "objective": "通过 discovered:ledger-directory 固定接口查询可用账套与公司目录，把用户给出的公司名称“宝钢股份”解析为该期间内目录认可的正式公司代码/账套代码。精确记录：匹配到的公司名称与代码、实际用于报告的完整 YYYYMM 期间（若该期间无数据则回退到最近一个有数据的 YYYYMM 并如实记录）、返回记录数、source.ctool_id 与 dataMode。不得凭名称相似性猜测代码；不得把 SECOND_INNER_CODE_GL/companyInnerCode 当作报告接口的 companyCode。本叶仅产出供下游报告叶使用的源事实，不生成任何报告文件。",
+          "execution": {
+            "kind": "skills",
+            "bindings": [
+              {
+                "skillId": "discovered:ledger-directory",
+                "role": "source_provider",
+                "reason": "唯一被授权按期间查询可用账套与公司目录的 source provider，用于将未解析的公司名称转换为报告接口所需的正式代码与完整 YYYYMM 期间。"
+              }
+            ]
+          },
+          "requiredFacts": [
+            {
+              "id": "baosteel-company-code",
+              "description": "“宝钢股份”在目标报告期间内对应账套的正式公司代码/账套代码（原样保留目录返回值），以及该期间是否确实存在数据；若无数据则为最近有数据的 YYYYMM 及其代码。",
+              "evidenceKinds": [
+                "source_summary",
+                "record_counts"
+              ],
+              "basis": {
+                "kind": "necessary_condition",
+                "targetIds": [
+                  "prepay-overdue-report-baosteel-oct"
+                ],
+                "rationale": "prepay-overdue-report 需按公司代码/账套取数；用户只给出公司名称而未提供代码，且“10月份”缺少可解析年份，须先由目录确定正式代码与有效期间，否则无法产生正确的超期明细。"
+              }
+            },
+            {
+              "id": "period-datamode-provenance",
+              "description": "目录查询所使用的完整 YYYYMM 期间、返回记录数、source.ctool_id 与 dataMode 标记，须原样传递给下游报告叶。",
+              "evidenceKinds": [
+                "source_summary",
+                "explicit_caveats"
+              ],
+              "basis": {
+                "kind": "necessary_condition",
+                "targetIds": [
+                  "prepay-overdue-report-baosteel-oct"
+                ],
+                "rationale": "报告 Skill 要求保留期间、来源标识与 dataMode，以判定数据是否为模拟数据并确保报告口径与目录一致。"
+              }
+            }
+          ],
+          "receipts": [
+            "source_summary",
+            "record_counts",
+            "explicit_caveats"
+          ],
+          "caveatPolicy": "mark_unverified_facts",
+          "resultRequirements": []
+        },
+        {
+          "key": "prepay-report-delivery",
+          "role": "produce",
+          "targetIds": [
+            "prepay-overdue-report-baosteel-oct"
+          ],
+          "dependsOn": [
+            "ledger-dir-period"
+          ],
+          "objective": "加载 discovered:prepay-overdue-report 正文后，使用其声明的确定性入口（固定 Connector 取数 + 超期计算 + 阈值 + 正文生成）为“宝钢股份”生成 10 月份预付账款超期提示报告，并按目标格式写出 DOCX 工作区产物、绑定终端交付目标 prepay-overdue-report-baosteel-oct。严格遵循该 Skill 正文规定的动作顺序、参数命名与回执结构：期间与公司/账套代码取自上游目录 Result 并原样使用；模型不得自行计算金额、改写数值或补造超期明细。若该期间无数据，按 Skill 契约如实说明而非伪造结果。在同一叶内完成取数、生成与该产物的验收记录，不要先产出候选文件再另建叶重复核验。",
+          "execution": {
+            "kind": "skills",
+            "bindings": [
+              {
+                "skillId": "discovered:prepay-overdue-report",
+                "role": "primary_builder",
+                "reason": "该 Skill 拥有预付账款超期提示的取数、超期计算、阈值与正文生成的确定性入口，并负责产出正式 DOCX 报告。"
+              },
+              {
+                "skillId": "discovered:ledger-directory",
+                "role": "support",
+                "reason": "本 Skill 声明 ledger-directory 为必需 companion，用于校验/复用上游目录返回的公司代码与有效期间。"
+              }
+            ],
+            "additionalCapabilityIds": [
+              "skill_source_provider.api.discovered:prepay-overdue-report",
+              "workspace_artifact_write",
+              "artifact_acceptance"
+            ]
+          },
+          "requiredFacts": [
+            {
+              "id": "overdue-detail-period-scope",
+              "description": "报告中列示的预付账款超期明细所属的确切业务期间（YYYYMM）与账套/公司口径，须与目录确认的有效期间一致。",
+              "evidenceKinds": [
+                "source_summary"
+              ],
+              "basis": {
+                "kind": "user_requirement",
+                "targetIds": [
+                  "prepay-overdue-report-baosteel-oct"
+                ],
+                "rationale": "用户明确要求报告对象为宝钢股份、业务期间为10月份，报告的期间与账套口径是答案的核心条件。"
+              }
+            },
+            {
+              "id": "overdue-items-and-threshold",
+              "description": "由 Skill 确定性入口计算得到的超期判定阈值、超期笔数与金额等明细结果，保持源值不被改写。",
+              "evidenceKinds": [
+                "source_summary",
+                "artifact_acceptance"
+              ],
+              "basis": {
+                "kind": "user_requirement",
+                "targetIds": [
+                  "prepay-overdue-report-baosteel-oct"
+                ],
+                "rationale": "“超期提示报告”的实质内容即超期明细与提示结论，必须由业务取数与计算入口给出。"
+              }
+            },
+            {
+              "id": "data-mode-caveat",
+              "description": "取数回执中的 dataMode 标记；仅当回执明确 dataMode=mock 时才可说明为演示/模拟数据，live 或缺失时不得添加模拟标签。",
+              "evidenceKinds": [
+                "explicit_caveats"
+              ],
+              "basis": {
+                "kind": "necessary_condition",
+                "targetIds": [
+                  "prepay-overdue-report-baosteel-oct"
+                ],
+                "rationale": "避免对数据来源性质作出误导性表述，dataMode 由源回执权威决定。"
+              }
+            }
+          ],
+          "receipts": [
+            "artifact_path",
+            "artifact_non_empty",
+            "artifact_acceptance",
+            "source_summary",
+            "explicit_caveats"
+          ],
+          "caveatPolicy": "mark_unverified_facts",
+          "resultRequirements": [
+            {
+              "id": "docx-artifact-delivered",
+              "description": "工作区中存在与该目标绑定的非空 DOCX 报告文件，路径可观察，且文件可正常打开阅读。",
+              "blocking": true,
+              "basis": {
+                "kind": "user_requirement",
+                "targetIds": [
+                  "prepay-overdue-report-baosteel-oct"
+                ],
+                "rationale": "用户要求生成报告，交付面为 workspace_artifact，格式为 docx。"
+              },
+              "checks": [
+                "artifact_openable"
+              ]
+            },
+            {
+              "id": "report-content-scoped",
+              "description": "报告正文覆盖宝钢股份对应账套在确认期间内的预付账款超期明细与超期提示结论，且数值来自 Skill 确定性入口。",
+              "blocking": true,
+              "basis": {
+                "kind": "user_requirement",
+                "targetIds": [
+                  "prepay-overdue-report-baosteel-oct"
+                ],
+                "rationale": "报告主体内容需与用户指定的公司与业务期间一致，否则不构成所请求的答案。"
+              }
+            }
+          ]
+        }
+      ],
+      "schema": "agentloop.planDraft/v2",
+      "shape": "fact_then_produce"
+    }
+  }
+}

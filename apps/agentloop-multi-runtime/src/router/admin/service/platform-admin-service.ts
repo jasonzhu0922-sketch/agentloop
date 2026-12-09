@@ -1,3 +1,6 @@
+import type { AgentCapabilityPort } from "../../../shared/agent-capability-contracts.ts";
+import type { AdminRunTrackingPort } from "../ports/runs.ts";
+import { parseAdminRunQuery } from "./run-tracking-service.ts";
 import type { IntegrationProbeService } from "../../settings/integration-probe-service.ts";
 import type { IntegrationSettingsService } from "../../settings/integration-settings-service.ts";
 import type { AgentRegistry } from "../../../platform/registry.ts";
@@ -9,9 +12,23 @@ import type { ModelCatalogService } from "../../models/model-catalog-service.ts"
 import type { RunSettingsService } from "../../settings/run-settings-service.ts";
 
 /** Account service establishes identity. Deployment assigns administrators; the request never assigns roles. */
-export async function platformAdminRequest(registry: AgentRegistry, principal: Principal, administrators: readonly { tenantId: string; userId: string }[], method: string | undefined, path: string, body?: unknown, canActivate?: (agentId: string, releaseId: string) => Promise<boolean>, accounts?: { client: AccountUserAdministrationPort; authorization?: string }, operations?: () => Promise<PlatformOperationsPort>, models?: Pick<ModelCatalogService, "adminSnapshot" | "save">, runSettings?: RunSettingsService, integrations?: IntegrationSettingsService, probes?: IntegrationProbeService): Promise<unknown> {
+export async function platformAdminRequest(registry: AgentRegistry, principal: Principal, administrators: readonly { tenantId: string; userId: string }[], method: string | undefined, path: string, body?: unknown, canActivate?: (agentId: string, releaseId: string) => Promise<boolean>, accounts?: { client: AccountUserAdministrationPort; authorization?: string }, operations?: () => Promise<PlatformOperationsPort>, models?: Pick<ModelCatalogService, "adminSnapshot" | "save">, runSettings?: RunSettingsService, integrations?: IntegrationSettingsService, probes?: IntegrationProbeService, runs?: AdminRunTrackingPort, capabilities?: AgentCapabilityPort): Promise<unknown> {
   if (!administrators.some(actor => actor.tenantId === principal.tenantId && actor.userId === principal.userId)) throw new PlatformError("platform_admin_required", 403);
   const pathname = new URL(path, "http://platform.local").pathname;
+  const capabilityMatch = pathname.match(/^\/v1\/platform\/admin\/agents\/([^/]+)\/capabilities$/);
+  if (capabilityMatch) {
+    if (method !== "GET") throw new PlatformError("method_not_allowed", 405);
+    if (!capabilities) throw new PlatformError("agent_capabilities_unavailable", 503);
+    return capabilities.detail(decodeURIComponent(capabilityMatch[1]));
+  }
+  if (pathname === "/v1/platform/admin/runs" || pathname.startsWith("/v1/platform/admin/runs/")) {
+    if (!runs) throw new PlatformError("run_tracking_unavailable", 503);
+    if (method !== "GET") throw new PlatformError("method_not_allowed", 405);
+    if (pathname === "/v1/platform/admin/runs") return runs.list(parseAdminRunQuery(new URL(path, "http://platform.local")));
+    const id = pathname.slice("/v1/platform/admin/runs/".length);
+    if (!/^[a-zA-Z0-9_-]{1,191}$/.test(id)) throw new PlatformError("invalid_run_query", 400);
+    return runs.detail(id);
+  }
   if (pathname === "/v1/platform/admin/integrations/probe") {
     if (!probes) throw new PlatformError("integration_probe_not_configured", 503);
     if (method !== "POST") throw new PlatformError("method_not_allowed", 405);
@@ -45,6 +62,7 @@ export async function platformAdminRequest(registry: AgentRegistry, principal: P
   if (method === "GET" && path === "/v1/platform/admin") return {
     integrations: integrations ? await integrations.adminSnapshot() : undefined,
     agents: await registry.list("manifest"), releases: await registry.list("release"), deployments: await registry.list("deployment"),
+    builtinAgents: await registry.builtinAgent("general-agent").then(agent => agent ? [agent] : []),
     userAgentAccess: await registry.userAgentAccess(),
     agentSettings: await Promise.all((await registry.list<import("../../../platform/contracts.ts").AgentManifest>("manifest")).map(agent => registry.agentSettings(agent.agentId))),
     authorizationOptions: await Promise.all((await registry.list<import("../../../platform/contracts.ts").AgentManifest>("manifest")).map(agent => registry.authorizationOptions(agent.agentId))),

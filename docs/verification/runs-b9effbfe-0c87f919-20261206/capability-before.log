@@ -1,0 +1,49 @@
+✔ Planner does not preserve an aggregation process as a completion evidence requirement (29.342667ms)
+✔ Planner rejects the removed derived aggregation evidence kind (13.272166ms)
+✖ the real data-analysis package owns regional sales acquisition and passes first-turn Planner and final Admission without an HR source (3.04275ms)
+✖ ordinary relevance does not force an independent HR provider beside a selected sales workflow (1.006291ms)
+✔ lookup_lite source recovery preserves the declaring Skill rather than borrowing another database or web source (0.349166ms)
+✔ source_grounded source recovery preserves the declaring Skill rather than borrowing another database or web source (0.069792ms)
+✔ strict_user_source source recovery preserves the declaring Skill rather than borrowing another database or web source (0.099333ms)
+✔ source recovery without a selected channel exposes database and web producers without inventing a URL requirement (0.127209ms)
+✔ source recovery honors explicit ToolSource, uploaded-file and visible-directory identities (0.203708ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 7
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 966.3605
+
+✖ failing tests:
+
+test at packages/agentloop/tests/planner-capability-recovery.test.ts:201:1
+✖ the real data-analysis package owns regional sales acquisition and passes first-turn Planner and final Admission without an HR source (3.04275ms)
+  Error [AppError]: Skill package directory does not exist
+      at badRequest (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/shared/errors.ts:46:10)
+      at file:///Users/zhujun/coding/agentloop/packages/agentloop/src/skills/skill-package.ts:88:11
+      at async inspectSkillPackage (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/skills/skill-package.ts:87:16)
+      at async customSkill (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/planner-capability-recovery.test.ts:197:22)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/planner-capability-recovery.test.ts:202:20)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    code: 'BAD_REQUEST',
+    status: 400,
+    details: undefined
+  }
+
+test at packages/agentloop/tests/planner-capability-recovery.test.ts:263:1
+✖ ordinary relevance does not force an independent HR provider beside a selected sales workflow (1.006291ms)
+  Error [AppError]: Skill package directory does not exist
+      at badRequest (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/shared/errors.ts:46:10)
+      at file:///Users/zhujun/coding/agentloop/packages/agentloop/src/skills/skill-package.ts:88:11
+      at async inspectSkillPackage (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/skills/skill-package.ts:87:16)
+      at async customSkill (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/planner-capability-recovery.test.ts:197:22)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/planner-capability-recovery.test.ts:264:20)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    code: 'BAD_REQUEST',
+    status: 400,
+    details: undefined
+  }

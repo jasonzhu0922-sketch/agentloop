@@ -1,0 +1,32 @@
+{
+  "modelKey": "deepseek-v4-flash",
+  "runId": "7f6a9dd5-28ee-4b4d-8846-16781e8d5ae4",
+  "status": "completed",
+  "scope": "Isolated full RunService with synthetic uploaded source and current kernel/PPTX package; no shared service or vendor change.",
+  "modelCalls": 19,
+  "inputTokens": 1315388,
+  "outputTokens": 26172,
+  "budgetRepairs": [],
+  "directory": "/tmp/kernel-guidance-live-6gdE2F",
+  "failures": [
+    {
+      "seq": 423,
+      "type": "tool.failed",
+      "toolName": "computer_patch_file"
+    },
+    {
+      "seq": 445,
+      "type": "tool.rejected",
+      "toolName": "computer_patch_file"
+    }
+  ],
+  "durationMs": 152531,
+  "modelRequestCount": 19,
+  "usageCoverage": 19,
+  "cacheReportedRequests": 19,
+  "cacheReadInputTokens": 650496,
+  "planningRejections": 0,
+  "earlySliceFollowed": false,
+  "visualAcceptance": "failed in local render: Chinese glyphs absent; no claim of source text loss or usable delivery",
+  "notes": "No formal plan recovery or capacity repair naturally triggered. Source and current native build chain exercised; first-slice guidance not followed."
+}

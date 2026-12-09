@@ -1,5 +1,14 @@
 import { appendDynamicPromptSection } from "./prompt-sections.ts";
 import type { ModelInvocation } from "./contracts.ts";
+import { planDiagnostic, type PlanDiagnostic } from "../planning/plan-diagnostics.ts";
+
+/** Parser-owned locations, not diagnostics inferred from an error message. */
+export class TemporalScopeFieldError extends Error {
+  readonly diagnostics: readonly PlanDiagnostic[];
+  constructor(message: string, field: string, value: unknown, expected: string) {
+    super(message); this.diagnostics = [planDiagnostic(`temporalScope.${field}`, value, expected)];
+  }
+}
 
 /** One immutable reference instant per Run, not a moving date per model phase. */
 export interface RuntimeClock {
@@ -155,18 +164,34 @@ export function resolveTemporalScope(value: unknown, clock: RuntimeClock, userIn
   let end: number;
   if (spec.basis === "runtime_clock") {
     if (timeZone !== clock.timeZone && !userInputs.some((input) => input.includes(timeZone))) throw new Error("A different temporal timeZone must be explicitly requested by the user");
-    if (!["calendar_month", "calendar_year", "calendar_quarter", "rolling_year"].includes(String(spec.alignment)) && (spec.startMonthOffset !== undefined || spec.endMonthOffset !== undefined)) throw new Error("Month offsets require calendar_month alignment");
+    if (!["calendar_month", "calendar_year", "calendar_quarter", "rolling_year"].includes(String(spec.alignment)) && (spec.startMonthOffset !== undefined || spec.endMonthOffset !== undefined)) throw new TemporalScopeFieldError(
+      "Month offsets require calendar_month alignment", "alignment", spec.alignment,
+      "calendar_month for the submitted natural-month offsets; preserve the quoted expression, offsets, clock and all other intent fields");
     const obviousUnit = /^(今年|本年|去年|明年|this year|last year|next year)$/iu.test(expression) ? "calendar_year"
       : /^(本季度|上季度|下季度|this quarter|last quarter|next quarter)$/iu.test(expression) ? "calendar_quarter" : undefined;
-    if (obviousUnit && spec.alignment !== obviousUnit) throw new Error(`The quoted calendar expression requires ${obviousUnit}, not ${String(spec.alignment)}; select its calendar unit instead of calculating month offsets`);
+    if (obviousUnit && spec.alignment !== obviousUnit) throw new TemporalScopeFieldError(`The quoted calendar expression requires ${obviousUnit}, not ${String(spec.alignment)}; select its calendar unit instead of calculating month offsets`,
+      "alignment", spec.alignment, `the calendar unit ${obviousUnit} required by the preserved quote`);
     if (["calendar_year", "calendar_quarter", "rolling_year"].includes(String(spec.alignment))) {
       if (["startDayOffset", "endDayOffset", "startMonthOffset", "endMonthOffset", "startSecondOffset", "endSecondOffset"].some(key => spec[key] !== undefined)) throw new Error("Calendar units use period offsets only");
       if (spec.endAtReferenceInstant !== undefined && typeof spec.endAtReferenceInstant !== "boolean") throw new Error("endAtReferenceInstant must be boolean");
       const rolling = spec.alignment === "rolling_year";
-      if (rolling && (spec.startPeriodOffset !== undefined || spec.endPeriodOffset !== undefined || spec.endAtReferenceInstant !== undefined)) throw new Error("rolling_year is the prior local calendar anniversary through the reference instant");
+      if (rolling && (spec.startPeriodOffset !== undefined || spec.endPeriodOffset !== undefined || spec.endAtReferenceInstant !== undefined)) {
+        const field = spec.startPeriodOffset !== undefined ? "startPeriodOffset" : spec.endPeriodOffset !== undefined ? "endPeriodOffset" : "endAtReferenceInstant";
+        throw new TemporalScopeFieldError("rolling_year is the prior local calendar anniversary through the reference instant", field,
+          spec[field], "omit calendar offsets and endAtReferenceInstant for rolling_year");
+      }
       const offsets = rolling ? [] : [spec.startPeriodOffset, ...(spec.endAtReferenceInstant === true ? [] : [spec.endPeriodOffset])];
+      if (!rolling && (!Number.isSafeInteger(spec.startPeriodOffset) || Math.abs(Number(spec.startPeriodOffset)) > 1000)) throw new TemporalScopeFieldError(
+        "Calendar periods require an integer startPeriodOffset", "startPeriodOffset", spec.startPeriodOffset,
+        "an integer from -1000 to 1000; preserve the quoted interval and all other intent fields");
+      if (!rolling && spec.endAtReferenceInstant === true && spec.endPeriodOffset !== undefined) throw new TemporalScopeFieldError(
+        "Use either endPeriodOffset or endAtReferenceInstant", "endPeriodOffset", spec.endPeriodOffset,
+        "omit endPeriodOffset when endAtReferenceInstant is true");
+      if (!rolling && spec.endAtReferenceInstant !== true
+        && (!Number.isSafeInteger(spec.endPeriodOffset) || Math.abs(Number(spec.endPeriodOffset)) > 1000)) throw new TemporalScopeFieldError(
+          "Calendar periods require an integer endPeriodOffset or endAtReferenceInstant=true", "endPeriodOffset", spec.endPeriodOffset,
+          "an integer from -1000 to 1000, or set endAtReferenceInstant=true when the user requested a range through now");
       if (!offsets.every(offset => Number.isSafeInteger(offset) && Math.abs(Number(offset)) <= 1000)) throw new Error("Calendar periods require integer startPeriodOffset/endPeriodOffset");
-      if (spec.endAtReferenceInstant === true && spec.endPeriodOffset !== undefined) throw new Error("Use either endPeriodOffset or endAtReferenceInstant");
       const instant = Date.parse(clock.anchorDateTimeIso);
       const [year, month, day] = localDateAt(instant, timeZone).split("-").map(Number) as [number, number, number];
       if (rolling) {
@@ -244,7 +269,7 @@ export function reviseTemporalScope(previous: ResolvedTemporalScope | undefined,
 /** Shared resolver/recovery contract: models select a unit, Runtime computes bounds. */
 export const TEMPORAL_SCOPE_SPEC_SCHEMA = {
           type: "object", additionalProperties: false,
-          description: "A revisable interpretation of the quoted time requirement, never user confirmation. Use calendar_year and period offsets for natural years, calendar_quarter for quarters, rolling_year for the prior calendar anniversary through now. Use runtime_clock with calendar_month and integer month offsets for natural-month scopes, calendar_day and day offsets for day scopes, or elapsed_seconds for elapsed durations. Never approximate calendar months with fixed day counts. Use user_explicit and RFC3339 bounds for explicitly dated intervals. Omit for recurring conditions without a continuous interval; use recurringTime instead.",
+          description: "A revisable interpretation of the quoted time requirement, never user confirmation. For calendar_year/calendar_quarter require integer startPeriodOffset and either integer endPeriodOffset or endAtReferenceInstant=true (never both); offsets are relative to the Runtime clock. rolling_year is the prior local calendar anniversary through now and takes no offsets. Use runtime_clock with calendar_month and integer month offsets for natural-month scopes, calendar_day and day offsets for day scopes, or elapsed_seconds for elapsed durations. Never approximate calendar months with fixed day counts. Use user_explicit and RFC3339 bounds for explicitly dated intervals. Omit for recurring conditions or requests with distinct time roles that cannot share one continuous interval; preserve those roles in effectiveGoal and userConstraints.",
           required: ["expression", "basis"],
           properties: {
             expression: { type: "string", minLength: 1, maxLength: 240, description: "Verbatim contiguous quote from the user's time requirement, preserving spaces and punctuation. Do not paraphrase or append derived dates or interpretation." },
@@ -257,7 +282,7 @@ export const TEMPORAL_SCOPE_SPEC_SCHEMA = {
             endDayOffset: { type: "integer", minimum: -366000, maximum: 366000, description: "Exclusive local-day boundary: 0=START of today (excludes today), +1=START of tomorrow (includes today). Omit when endAtReferenceInstant=true." },
             startMonthOffset: { type: "integer", minimum: -12000, maximum: 12000, description: "For calendar_month: inclusive local month start relative to the reference month (0=current month). N month buckets including the current month start at -(N-1); N completed months start at -N and end at endMonthOffset=0. Choose according to the user's scope, never a downstream stage's preference." },
             endMonthOffset: { type: "integer", minimum: -12000, maximum: 12000, description: "For calendar_month: exclusive local month start, 0=START of current month, 1=START of next month. Omit when endAtReferenceInstant=true." },
-            endAtReferenceInstant: { type: "boolean", description: "For a calendar-day or calendar-month window through now, use true and omit the matching end offset. Runtime ends at the immutable Run reference instant, preserving the partial current period." },
+            endAtReferenceInstant: { type: "boolean", description: "For a calendar-day, calendar-month, calendar-year or calendar-quarter interval the user asks to carry through now, use true and omit the matching end offset. Runtime ends at the immutable Run reference instant, preserving the partial current period." },
             startSecondOffset: { type: "integer" }, endSecondOffset: { type: "integer" },
             startInclusive: { type: "string" }, endExclusive: { type: "string" },
           },

@@ -1,0 +1,25 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mkdtemp, writeFile, rm, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { loadLocalLaunchEnvironment } from '../scripts/local-launch-environment.mjs';
+import { localServiceEnvironment } from '../scripts/local-service-environment.mjs';
+const exec = promisify(execFile);
+test('ordinary Node launch loads configured business Hosts before choosing defaults, preserving explicit overrides and child authority boundaries', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'launch-environment-')); t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, '.env'), `AGENT_HOST_CONFIG_PATHS='["report-host.json"]'\nPORT=9900\nRUNTIME_DISPATCH_TOKEN=synthetic-service-token\nACCOUNT_ADMIN_SERVICE_TOKEN=synthetic-admin-token\nPLATFORM_MODEL_CATALOG_ENABLED=1\nLLM_PROVIDER_ENV_FILE=provider.env\n`);
+  await writeFile(join(root, 'provider.env'), 'PORT=9901\nPROVIDER_SETTING=present\n');
+  const environment = { PORT: '9902' }; loadLocalLaunchEnvironment(root, environment);
+  assert.equal(environment.PORT, '9902'); assert.equal(environment.PROVIDER_SETTING, 'present');
+  assert.deepEqual(JSON.parse(environment.AGENT_HOST_CONFIG_PATHS), ['report-host.json']);
+  const child = localServiceEnvironment('host', environment);
+  assert.equal(child.ACCOUNT_ADMIN_SERVICE_TOKEN, undefined); assert.equal(child.RUNTIME_DISPATCH_TOKEN, 'synthetic-service-token');
+  const moduleUrl = new URL('../scripts/local-launch-environment.mjs', import.meta.url).href;
+  const result = await exec(process.execPath, ['--input-type=module', '-e', `import {loadLocalLaunchEnvironment} from ${JSON.stringify(moduleUrl)};loadLocalLaunchEnvironment(${JSON.stringify(root)});console.log(JSON.stringify({hosts:JSON.parse(process.env.AGENT_HOST_CONFIG_PATHS),port:process.env.PORT}));`], { env: { PATH: process.env.PATH } });
+  assert.deepEqual(JSON.parse(result.stdout), { hosts: ['report-host.json'], port: '9900' });
+  const launcher = await readFile(new URL('../scripts/start-local.mjs', import.meta.url), 'utf8');
+  assert.ok(launcher.indexOf('loadLocalLaunchEnvironment(appRoot)') < launcher.indexOf('process.env.AGENT_HOST_CONFIG_PATHS'));
+});

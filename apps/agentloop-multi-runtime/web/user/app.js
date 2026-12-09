@@ -29,6 +29,7 @@ import { createModelCatalog } from "./state/model-catalog.js";
 import { createModelSelection } from "./state/model-selection.js";
 import { observeAssignment } from "./api/assignment-stream.js";
 import { createRouterClient, routerProxyPath } from "../shared/api/router-client.js";
+import { startClientPresence } from "../shared/api/client-presence.js";
 
 const api = String(globalThis.AGENTLOOP_ROUTER_URL || "http://127.0.0.1:8788").replace(/\/+$/, "");
 const publicRouterUrl = String(globalThis.AGENTLOOP_ROUTER_PUBLIC_URL || (api.startsWith("http") ? api : location.origin)).replace(/\/+$/, "");
@@ -227,6 +228,7 @@ async function loadAgents() {
 }
 async function bootstrapAuthenticatedApp() {
   if (!(await restoreIdentitySession())) return;
+  startClientPresence(value => routerClient.postJson("/v1/auth/presence", value, { signal: AbortSignal.timeout(10_000) }));
   render();
   await loadAgents();
   await Promise.all([loadModels(), loadConversationPage(true)]);
@@ -1319,7 +1321,8 @@ function render() {
     const updatedAt = finiteNumber(item.updatedAt, 0) || finiteNumber(item.createdAt, 0);
     const date = updatedAt ? new Date(updatedAt) : undefined, today = new Date();
     const time = date ? date.toDateString() === today.toDateString() ? date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false }) : date.toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" }) : "";
-    return `<div class="session-wrap${active ? " is-active" : ""}"><button type="button" class="session${active ? " active" : ""}" data-session="${escapeHtml(item.id)}" ${active ? 'aria-current="true"' : ""} title="${escapeHtml(item.title)}"><span class="session-icon" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4.5 3.5h11a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H8l-4.5 3v-3a2 2 0 0 1-1-1.8V5.5a2 2 0 0 1 2-2Z"/><path d="M6.5 7.5h7M6.5 10.5h4.5" stroke-linecap="round"/></svg></span><span class="session-body"><span class="session-top"><span class="session-title">${escapeHtml(item.title)}</span><span class="session-date">${escapeHtml(time)}</span></span><span class="session-preview">${escapeHtml(preview)}</span></span></button><button type="button" class="session-delete" data-delete-session="${escapeHtml(item.id)}" aria-label="删除会话" title="删除会话"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M4 5.5h12M8 3.5h4M6 5.5l.6 11h6.8l.6-11M8.5 8.5v5M11.5 8.5v5" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>`;
+    const tooltip = [item.title, preview, time].filter(Boolean).join("\n");
+    return `<div class="session-wrap${active ? " is-active" : ""}"><button type="button" class="session${active ? " active" : ""}" data-session="${escapeHtml(item.id)}" ${active ? 'aria-current="true"' : ""} title="${escapeHtml(tooltip)}"><span class="session-title">${escapeHtml(item.title)}</span><span class="session-date">${escapeHtml(time)}</span></button><button type="button" class="session-delete" data-delete-session="${escapeHtml(item.id)}" aria-label="删除会话：${escapeHtml(item.title)}" title="删除会话"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M4 5.5h12M8 3.5h4M6 5.5l.6 11h6.8l.6-11M8.5 8.5v5M11.5 8.5v5" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>`;
   }).join("") + (canLoadMoreConversations ? `<button id="load-more-conversations" class="sessions-more" type="button" ${conversationState.loadingMore ? "disabled" : ""}>${conversationState.loadingMore ? "加载中…" : "加载更多对话"}</button>` : "");
   document.querySelectorAll("[data-session]").forEach((button) => button.addEventListener("click", () => void selectConversation(button.dataset.session)));
   $("load-more-conversations")?.addEventListener("click", () => {

@@ -1,0 +1,678 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>__TITLE__</title>
+    <style>
+    /* TOKENS — light commercial equity blueprint */
+    :root {
+      --bg: #f4f7fb;
+      --bg-2: #eaf0f7;
+      --ink: #122033;
+      --ink-2: #24364c;
+      --muted: #6b7a8f;
+      --subtle: #8b99ab;
+      --hair: #dce5ef;
+      --hair-strong: #c9d6e4;
+      --navy: #1f3a5f;
+      --steel: #466580;
+      --blue: #3f70b5;
+      --blue-soft: #eef5ff;
+      --green: #3f70b5;
+      --green-strong: #315f9f;
+      --green-soft: #eef5ff;
+      --amber: #b77a20;
+      --surface: rgba(255, 255, 255, .82);
+      --surface-strong: rgba(255, 255, 255, .96);
+      --surface-solid: #ffffff;
+      --company: #f7fbff;
+      --virtual: #f2f6fb;
+      --virtual-border: #8fa4bc;
+      --shadow-sm: 0 6px 14px rgba(20, 39, 66, .06);
+      --shadow-md: 0 10px 24px rgba(20, 39, 66, .08);
+      --shadow-node: 0 8px 14px rgba(33, 55, 84, .08);
+      --ring: rgba(63, 112, 181, .22);
+    }
+
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      background:
+        radial-gradient(circle at 12% -8%, rgba(63,112,181,.13), transparent 32%),
+        radial-gradient(circle at 88% 2%, rgba(63,112,181,.12), transparent 30%),
+        linear-gradient(180deg, #fbfdff 0%, var(--bg) 44%, var(--bg-2) 100%);
+      color: var(--ink);
+      font-family: Inter, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+      font-feature-settings: "tnum" 1, "lnum" 1;
+      text-rendering: geometricPrecision;
+      overflow: hidden;
+    }
+
+    /* LAYOUT */
+    .app { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+    .top {
+      min-height: 104px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 16px 28px;
+      padding: 18px 28px 16px;
+      border-bottom: 1px solid rgba(201, 214, 228, .76);
+      background: linear-gradient(180deg, rgba(255,255,255,.94) 0%, rgba(248,251,255,.88) 100%);
+      backdrop-filter: blur(14px) saturate(130%);
+      box-shadow: 0 1px 0 rgba(255,255,255,.9) inset, 0 12px 36px rgba(25, 46, 74, .06);
+      position: relative;
+      z-index: 8;
+    }
+    .top::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 6px;
+      background: linear-gradient(180deg, var(--navy), var(--blue));
+    }
+    .top h1 {
+      min-width: 0;
+      font-size: clamp(22px, 2.4vw, 30px);
+      line-height: 1.16;
+      margin: 0;
+      font-weight: 760;
+      letter-spacing: -.035em;
+      white-space: normal;
+      color: var(--ink);
+    }
+    .top h1::before {
+      content: "上游股权穿透 · 专业视图";
+      display: block;
+      margin: 0 0 8px;
+      font-size: 12px;
+      line-height: 1;
+      font-weight: 760;
+      letter-spacing: .12em;
+      color: var(--steel);
+    }
+    .top-stats { display: grid; grid-template-columns: repeat(3, 112px); gap: 10px; align-items: center; justify-content: end; }
+    .top-stat {
+      height: 58px;
+      border: 1px solid rgba(220,229,239,.88);
+      border-radius: 18px;
+      background: linear-gradient(180deg, #fff 0%, #f7faff 100%);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: 0 15px;
+      box-shadow: var(--shadow-sm);
+      min-width: 0;
+      position: relative;
+      overflow: hidden;
+    }
+    .top-stat b { font-size: 24px; line-height: 1; font-weight: 780; letter-spacing: -.04em; color: var(--navy); }
+    .top-stat span { margin-top: 6px; font-size: 12px; line-height: 1; color: var(--muted); font-weight: 720; }
+    .main { display: grid; grid-template-columns: 1fr; min-height: 0; }
+    .stage {
+      position: relative;
+      overflow: hidden;
+      background: linear-gradient(180deg, #edf3fa 0%, #e4edf7 100%);
+    }
+
+    /* TOOLING */
+    .tools {
+      position: absolute;
+      left: 22px;
+      top: 18px;
+      z-index: 5;
+      display: flex;
+      gap: 6px;
+      background: rgba(255,255,255,.86);
+      border: 1px solid rgba(220,229,239,.9);
+      border-radius: 18px;
+      padding: 7px;
+      box-shadow: var(--shadow-sm);
+      backdrop-filter: blur(12px) saturate(120%);
+    }
+    .btn {
+      border: 1px solid transparent;
+      background: transparent;
+      border-radius: 13px;
+      padding: 8px 12px;
+      font-size: 12px;
+      font-weight: 760;
+      color: var(--ink-2);
+      cursor: pointer;
+      transition: background .15s ease, border-color .15s ease, transform .15s ease, box-shadow .15s ease, color .15s ease;
+    }
+    .btn:hover { background: #fff; border-color: var(--hair); color: var(--navy); box-shadow: 0 7px 16px rgba(23,42,69,.07); }
+    .btn:active { transform: translateY(1px); }
+    .btn:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+    .readout { padding: 8px 8px; color: var(--muted); font-size: 12px; min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; font-weight: 760; }
+    .legend {
+      position: absolute;
+      left: 22px;
+      top: 80px;
+      z-index: 5;
+      background: rgba(255,255,255,.84);
+      border: 1px solid rgba(220,229,239,.9);
+      border-radius: 16px;
+      padding: 10px 13px;
+      box-shadow: var(--shadow-sm);
+      backdrop-filter: blur(12px) saturate(120%);
+    }
+    .legend div { font-size: 12px; color: var(--ink-2); display: flex; gap: 9px; align-items: center; font-weight: 720; }
+    .sw { width: 20px; height: 6px; border-radius: 999px; border: 0 !important; box-shadow: 0 0 0 3px rgba(63,112,181,.10); }
+
+    /* PANELS */
+    .note {
+      position: absolute;
+      right: 22px;
+      top: 20px;
+      z-index: 5;
+      width: 386px;
+      max-height: 58vh;
+      overflow: auto;
+      background: rgba(255,255,255,.88);
+      border: 1px solid rgba(220,229,239,.92);
+      border-radius: 22px;
+      padding: 16px 18px;
+      box-shadow: var(--shadow-md);
+      backdrop-filter: blur(14px) saturate(130%);
+      font-size: 12px;
+      color: #4e6074;
+      line-height: 1.58;
+    }
+    .note::-webkit-scrollbar { width: 8px; }
+    .note::-webkit-scrollbar-thumb { background: #cbd7e5; border-radius: 999px; }
+    .detail-title { font-size: 17px; line-height: 1.35; font-weight: 820; margin-bottom: 14px; letter-spacing: -.025em; color: var(--ink); }
+    .detail-title::after { content: ""; display: block; width: 42px; height: 3px; margin-top: 10px; border-radius: 999px; background: linear-gradient(90deg, var(--navy), var(--green)); }
+    .kv { display: grid; grid-template-columns: 92px 1fr; gap: 12px; border-top: 1px solid #edf2f7; padding: 10px 0; font-size: 12px; }
+    .kv span { color: var(--subtle); font-weight: 700; }
+    .kv b { font-weight: 640; color: #24354a; word-break: break-word; }
+    .empty { padding: 18px; border: 1px dashed #cfd9e5; border-radius: 16px; color: var(--muted); font-size: 12px; line-height: 1.7; background: linear-gradient(180deg, #fff 0%, #f8fbff 100%); }
+
+    /* GRAPH */
+    .viewport { position: absolute; inset: 0; cursor: grab; touch-action: none; z-index: 2; }
+    .viewport.drag { cursor: grabbing; }
+    svg { display: block; width: 100%; height: 100%; }
+    .grid line { stroke: rgba(117,137,160,.06); stroke-width: .6; }
+    .edge { fill: none; stroke: #9baec4; stroke-width: 1.35; marker-end: url(#arrow); opacity: .60; pointer-events: stroke; cursor: pointer; transition: opacity .15s ease, stroke-width .15s ease; }
+    .edge.main { stroke: var(--blue); stroke-width: 2.35; opacity: .96; }
+    .edge.virtual { stroke: #829ab7; stroke-dasharray: 7 5; opacity: .72; }
+    .edge.focus { stroke: var(--navy); stroke-width: 2.45; opacity: 1; filter: drop-shadow(0 0 4px rgba(31,58,95,.14)); marker-end: url(#arrowFocus); }
+    .edge.adjacent { stroke: #4c9dd7; stroke-width: 2.55; opacity: 1; filter: drop-shadow(0 0 4px rgba(76,157,215,.14)); marker-end: url(#arrowAdjacent); }
+    .edge.dim { opacity: .12; }
+    .pct {
+      font-size: 10.8px;
+      font-weight: 900;
+      fill: #2a4669;
+      paint-order: stroke;
+      stroke: rgba(255,255,255,.98);
+      stroke-width: 4.8px;
+      cursor: pointer;
+      pointer-events: all;
+      font-variant-numeric: tabular-nums;
+    }
+    .pct.band-1 { fill: #2f4f77; stroke: rgba(255,255,255,.96); }
+    .pct.band-2 { fill: #2a4669; stroke: rgba(255,255,255,.97); }
+    .pct.band-3 { fill: #234066; stroke: rgba(255,255,255,.98); }
+    .pct.band-4 { fill: #1f3a5f; stroke: rgba(255,255,255,.99); }
+    .pct.dim { opacity: .16; }
+    .pct.focus {
+      fill: #0f2c4d;
+      font-size: 11.8px;
+      font-weight: 1000;
+      stroke: rgba(255,255,255,.99);
+      stroke-width: 6.2px;
+    }
+    .pct.adjacent {
+      fill: #4c9dd7;
+      font-weight: 1000;
+      stroke: rgba(255,255,255,.99);
+      stroke-width: 5.6px;
+    }
+    .node { cursor: pointer; transition: opacity .15s ease; }
+    .node rect {
+      rx: 15;
+      stroke-width: .5;
+      filter: drop-shadow(0 2px 2px rgba(31,58,95,.07)) drop-shadow(0 7px 9px rgba(31,58,95,.09));
+      fill: #f8fbff;
+      stroke: rgba(128, 152, 181, .22);
+    }
+    .node.root rect { fill: #dcecff; stroke: rgba(47,103,182,.42); stroke-width: .65; filter: drop-shadow(0 2px 2px rgba(47,103,182,.09)) drop-shadow(0 8px 10px rgba(47,103,182,.13)); }
+    .node.main:not(.root) rect { fill: #dcecff; stroke: rgba(47,103,182,.42); stroke-width: .65; filter: drop-shadow(0 2px 2px rgba(47,103,182,.09)) drop-shadow(0 8px 10px rgba(47,103,182,.13)); }
+    .node.virtual rect { fill: #eef3f9; stroke: rgba(121, 145, 174, .42); stroke-width: .75; stroke-dasharray: 7 5; }
+    .node.related rect { fill: #ffffff; stroke: rgba(128, 152, 181, .08); stroke-width: .45; }
+    .node:hover rect,
+    .node.focus rect {
+      fill: #bfdcff;
+      stroke: #bfdcff;
+      stroke-width: .65;
+      filter: drop-shadow(0 2px 2px rgba(31,58,95,.10)) drop-shadow(0 9px 12px rgba(31,58,95,.16));
+    }
+    .node.dim { opacity: .24; }
+    .node.focus rect { stroke-width: .75; }
+    .node-title { font-size: 13px; font-weight: 820; fill: var(--ink); letter-spacing: -.01em; }
+    .node-sub { font-size: 10.5px; font-weight: 700; fill: var(--muted); letter-spacing: .01em; }
+
+    /* MINIMAP */
+    .mini {
+      position: absolute;
+      right: 22px;
+      bottom: 20px;
+      width: 220px;
+      height: 128px;
+      background: rgba(255,255,255,.86);
+      border: 1px solid rgba(220,229,239,.92);
+      border-radius: 20px;
+      box-shadow: var(--shadow-sm);
+      padding: 9px;
+      backdrop-filter: blur(12px) saturate(120%);
+      z-index: 5;
+    }
+    .mini svg { width: 100%; height: 100%; }
+    .mini-node { fill: #98aabe; }
+    .mini-main { fill: var(--blue); }
+    .mini-virtual { fill: #829ab7; }
+    .mini-view { fill: rgba(31, 58, 95, .10); stroke: var(--navy); stroke-width: 2; rx: 4; }
+
+    /* RESPONSIVE */
+    @media (max-width: 1100px) {
+      body { overflow: auto; }
+      .app { height: auto; }
+      .top { grid-template-columns: 1fr; align-items: start; padding: 16px 20px; }
+      .top-stats { grid-template-columns: repeat(3, minmax(88px, 112px)); justify-content: start; }
+      .main { grid-template-columns: 1fr; }
+      .stage { height: 72vh; min-height: 560px; }
+      .note { position: absolute; left: 18px; right: 18px; top: auto; bottom: 18px; width: auto; max-height: 34vh; }
+    }
+    @media (max-width: 760px) {
+      .top { padding: 14px 16px; }
+      .top h1 { font-size: 20px; }
+      .top h1::before { font-size: 11px; }
+      .top-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
+      .top-stat { height: 50px; padding: 0 12px; border-radius: 15px; }
+      .top-stat b { font-size: 20px; }
+      .top-stat span { font-size: 11px; }
+      .tools { left: 12px; top: 12px; transform: scale(.92); transform-origin: left top; }
+      .legend { left: 12px; top: 70px; }
+      .mini { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="top">
+      <h1>__TITLE__</h1>
+      <div class="top-stats" id="metrics"></div>
+    </header>
+    <main class="main">
+      <section class="stage">
+        <!-- LEGEND -->
+        <div class="legend">
+          <div><i class="sw" style="background:linear-gradient(90deg,#1f3a5f,#3f70b5)"></i>疑似控制路径</div>
+        </div>
+
+        <div class="tools">
+          <button class="btn" id="zoomOut">−</button>
+          <div class="readout" id="zoomText">100%</div>
+          <button class="btn" id="zoomIn">＋</button>
+          <button class="btn" id="fitBtn">适配当前大小</button>
+          <button class="btn" id="collapseAllBtn">收起全部</button>
+        </div>
+
+        <div class="note" id="detail">
+          <div class="empty">点击节点或关系查看详情。</div>
+        </div>
+
+        <div class="viewport" id="viewport">
+          <svg id="svg">
+            <defs>
+              <linearGradient id="nodeBase" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#ffffff"/>
+                <stop offset="55%" stop-color="#f7fbff"/>
+                <stop offset="100%" stop-color="#e3edf9"/>
+              </linearGradient>
+              <linearGradient id="nodeMain" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#eef6ff"/>
+                <stop offset="58%" stop-color="#dfeeff"/>
+                <stop offset="100%" stop-color="#c8ddf8"/>
+              </linearGradient>
+              <linearGradient id="nodeVirtual" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#fbfcff"/>
+                <stop offset="60%" stop-color="#f2f6fb"/>
+                <stop offset="100%" stop-color="#e3eaf2"/>
+              </linearGradient>
+              <marker id="arrow" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="4.8" markerHeight="4.8" orient="auto">
+                <path d="M0 0L9 5L0 10Z" fill="#9baec4"/>
+              </marker>
+              <marker id="arrowFocus" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+                <path d="M0 0L9 5L0 10Z" fill="#1f3a5f"/>
+              </marker>
+              <marker id="arrowAdjacent" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+                <path d="M0 0L9 5L0 10Z" fill="#4c9dd7"/>
+              </marker>
+            </defs>
+            <g id="world">
+              <g class="grid" id="grid"></g>
+              <g id="edges"></g>
+              <g id="nodes"></g>
+            </g>
+          </svg>
+        </div>
+
+        <div class="mini">
+          <svg id="minimap"></svg>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="application/json" id="model">__DATA__</script>
+  <script>
+    /* JS CONSTANTS */
+    const M = JSON.parse(document.getElementById('model').textContent);
+    const NS = 'http://www.w3.org/2000/svg';
+    const W = 230;
+    const H = 78;
+    const XG = 190;
+    const YG = 32;
+    const MX = 90;
+    const MY = 90;
+    const COLLAPSE_THRESHOLD = 10;
+
+    const baseNodeMap = new Map(M.nodes.map(n => [n.id, n]));
+    let virtualNodeMap = new Map();
+    let S = { selected: null, hover: null, expandedGroups: new Set(), t: { x: 0, y: 0, k: 1 }, L: null };
+    const world = document.getElementById('world');
+    const vp = document.getElementById('viewport');
+
+    /* JS HELPERS */
+    function esc(s) { return String(s || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m])); }
+    function val(v) { return (v === undefined || v === null || v === '' || v === '-') ? '-' : v; }
+    function kv(k, v) { return `<div class="kv"><span>${k}</span><b>${esc(val(v))}</b></div>`; }
+    function eid(a, b) { return a + '→' + b; }
+    function parsePercent(v) { const n = parseFloat(String(v || '').replace(/%/g, '')); return Number.isFinite(n) ? n : -1; }
+    function percentBand(v) { const n = parsePercent(v); if (n >= 15) return 'band-4'; if (n >= 5) return 'band-3'; if (n >= 1) return 'band-2'; return 'band-1'; }
+    function getNode(id) { return baseNodeMap.get(id) || virtualNodeMap.get(id); }
+    function nodeRelated(id) {
+      let refs = new Set();
+      M.edges.forEach(e => { if (e.source === id || e.target === id) (e.pathRefs || []).forEach(r => refs.add(r)); });
+      let ns = new Set(), es = new Set();
+      if (refs.size) {
+        M.edges.forEach(e => { if ((e.pathRefs || []).some(r => refs.has(r))) { es.add(e.id); ns.add(e.source); ns.add(e.target); } });
+      } else {
+        ns.add(id);
+        M.edges.forEach(e => { if (e.source === id || e.target === id) { es.add(e.id); ns.add(e.source); ns.add(e.target); } });
+      }
+      return { ns, es };
+    }
+    function itemRelated(id) {
+      if (!id) return { ns: new Set(), es: new Set() };
+      if (String(id).startsWith('__collapsed__:level:')) {
+        const levelKey = String(id).slice('__collapsed__:'.length);
+        const vid = '__collapsed__:' + levelKey;
+        return { ns: new Set([vid]), es: new Set([...S.L.edges.filter(e => e.source === vid || e.target === vid).map(e => e.id)]) };
+      }
+      if (String(id).includes('→')) {
+        const parts = String(id).split('→');
+        return { ns: new Set(parts), es: new Set([id]) };
+      }
+      return nodeRelated(id);
+    }
+    function nodeLevel(n) {
+      const nums = (n.levels && n.levels.length ? n.levels : [n.level || 0]).map(x => Number(x)).filter(Number.isFinite);
+      return nums.length ? Math.max(...nums) : 0;
+    }
+
+    /* VISIBILITY / COLLAPSE */
+    function buildVisible() {
+      virtualNodeMap = new Map();
+      const visibleNodeIds = new Set();
+      const visibleEdges = [];
+      const edgeMap = new Map();
+      const addVisibleNode = n => visibleNodeIds.add(n.id);
+      const addEdge = e => {
+        if (edgeMap.has(e.id)) return;
+        edgeMap.set(e.id, e);
+        visibleEdges.push(e);
+        visibleNodeIds.add(e.source);
+        visibleNodeIds.add(e.target);
+      };
+      const scoreNode = n => {
+        let score = n.isMain ? 1e9 : 0;
+        M.edges.forEach(e => { if (e.source === n.id || e.target === n.id) { score += Math.max(0, parsePercent(e.percent)) * 100 + (e.routes || 0); } });
+        return score + (n.appearances || 0);
+      };
+      const byLevel = new Map();
+      [...baseNodeMap.values()].forEach(n => {
+        const l = nodeLevel(n);
+        n.level = l;
+        (byLevel.get(l) || byLevel.set(l, []).get(l)).push(n);
+      });
+      const hiddenNodeIds = new Set();
+      [...byLevel.entries()].sort((a, b) => a[0] - b[0]).forEach(([level, levelNodes]) => {
+        const layerKey = 'level:' + level;
+        if (S.expandedGroups.has(layerKey) || levelNodes.length <= COLLAPSE_THRESHOLD) {
+          levelNodes.forEach(addVisibleNode);
+          return;
+        }
+        const sorted = levelNodes.slice().sort((a, b) => {
+          if (!!b.isMain !== !!a.isMain) return (b.isMain ? 1 : 0) - (a.isMain ? 1 : 0);
+          const sb = scoreNode(b), sa = scoreNode(a);
+          if (sb !== sa) return sb - sa;
+          return String(a.name).localeCompare(String(b.name), 'zh');
+        });
+        const keep = [];
+        sorted.forEach(n => { if (n.isMain || keep.length < COLLAPSE_THRESHOLD) keep.push(n); });
+        const keepIds = new Set(keep.map(n => n.id));
+        keep.forEach(addVisibleNode);
+        levelNodes.forEach(n => { if (!keepIds.has(n.id)) hiddenNodeIds.add(n.id); });
+        const hidden = levelNodes.filter(n => hiddenNodeIds.has(n.id));
+        if (hidden.length) {
+          const virtualId = '__collapsed__:' + layerKey;
+          const vnode = {
+            id: virtualId,
+            name: '第 ' + level + ' 层其他 ' + hidden.length + ' 个节点',
+            level,
+            levels: [level],
+            levelText: String(level),
+            appearances: hidden.length,
+            isRoot: false,
+            isMain: false,
+            isVirtual: true,
+            layerKey,
+            hiddenCount: hidden.length,
+            hiddenNodeIds: hidden.map(n => n.id),
+            entType: '', stockType: '', summary: '折叠第 ' + level + ' 层 ' + hidden.length + ' 个节点', creditNo: '', status: '', operator: '', regCapital: ''
+          };
+          virtualNodeMap.set(virtualId, vnode);
+          visibleNodeIds.add(virtualId);
+        }
+      });
+      M.edges.forEach(e => {
+        const sh = hiddenNodeIds.has(e.source), th = hiddenNodeIds.has(e.target), sv = visibleNodeIds.has(e.source), tv = visibleNodeIds.has(e.target);
+        if (!sh && !th && sv && tv) { addEdge(e); return; }
+        if (sh && !th && tv) {
+          const level = nodeLevel(baseNodeMap.get(e.source) || {}), vid = '__collapsed__:level:' + level;
+          addEdge({ id: vid + '→' + e.target, source: vid, target: e.target, percent: '', amount: '', investType: '', routes: 1, isMain: false, isVirtual: true, virtualFor: 'level:' + level, hiddenCount: 1 });
+        } else if (!sh && th && sv) {
+          const level = nodeLevel(baseNodeMap.get(e.target) || {}), vid = '__collapsed__:level:' + level;
+          addEdge({ id: e.source + '→' + vid, source: e.source, target: vid, percent: '', amount: '', investType: '', routes: 1, isMain: false, isVirtual: true, virtualFor: 'level:' + level, hiddenCount: 1 });
+        }
+      });
+      const nodes = [...baseNodeMap.values()].filter(n => visibleNodeIds.has(n.id)).concat([...virtualNodeMap.values()]);
+      return { nodes, edges: visibleEdges };
+    }
+
+    /* LAYOUT */
+    function layout(D) {
+      const by = new Map();
+      D.nodes.forEach(n => { const l = n.level || 0; (by.get(l) || by.set(l, []).get(l)).push(n); });
+      const max = Math.max(0, ...D.nodes.map(n => n.level || 0)), pos = new Map();
+      [...by.entries()].forEach(([l, a]) => {
+        a.sort((a, b) => (a.isVirtual ? 1 : 0) - (b.isVirtual ? 1 : 0) || (b.isMain ? 1 : 0) - (a.isMain ? 1 : 0) || a.name.localeCompare(b.name, 'zh'));
+        const total = a.length * H + Math.max(0, a.length - 1) * YG;
+        const y0 = MY + Math.max(0, (520 - total) / 2), x = MX + (max - l) * (W + XG);
+        a.forEach((n, i) => pos.set(n.id, { x, y: y0 + i * (H + YG) }));
+      });
+      return { ...D, pos, width: MX * 2 + (max + 1) * W + max * XG, height: Math.max(700, MY * 2 + Math.max(1, ...[...by.values()].map(a => a.length)) * (H + YG)), max };
+    }
+
+    /* RENDER */
+    function render() { S.L = layout(buildVisible()); draw(); panels(); focus(); setTimeout(mini, 0); }
+    function draw() {
+      const L = S.L;
+      edges.innerHTML = '';
+      nodes.innerHTML = '';
+      grid.innerHTML = '';
+      for (let x = 0; x < L.width + 600; x += 80) grid.appendChild(line(x, 0, x, L.height + 300));
+      for (let y = 0; y < L.height + 300; y += 80) grid.appendChild(line(0, y, L.width + 600, y));
+      L.edges.forEach(edge);
+      L.nodes.forEach(node);
+    }
+    function line(x1, y1, x2, y2) { const l = document.createElementNS(NS, 'line'); l.setAttribute('x1', x1); l.setAttribute('y1', y1); l.setAttribute('x2', x2); l.setAttribute('y2', y2); return l; }
+    function edge(e) {
+      const a = S.L.pos.get(e.source), b = S.L.pos.get(e.target);
+      if (!a || !b) return;
+      const sx = a.x + W, sy = a.y + H / 2, tx = b.x, ty = b.y + H / 2, mx = (sx + tx) / 2;
+      const p = document.createElementNS(NS, 'path');
+      p.setAttribute('d', `M ${sx} ${sy} C ${mx} ${sy}, ${mx} ${ty}, ${tx - 10} ${ty}`);
+      p.setAttribute('class', 'edge ' + (e.isMain ? 'main ' : '') + (e.isVirtual ? 'virtual' : ''));
+      p.dataset.id = e.id; p.dataset.source = e.source; p.dataset.target = e.target;
+      p.onpointerdown = ev => ev.stopPropagation();
+      p.onpointerup = ev => { ev.stopPropagation(); S.selected = e.id; S.hover = null; focus(); edgeDetail(e); };
+      p.onclick = ev => { ev.stopPropagation(); S.selected = e.id; S.hover = null; focus(); edgeDetail(e); };
+      edges.appendChild(p);
+      if (e.percent) {
+        const t = document.createElementNS(NS, 'text');
+        t.setAttribute('x', mx);
+        t.setAttribute('y', (sy + ty) / 2 - 8);
+        t.setAttribute('text-anchor', 'middle');
+        t.setAttribute('class', 'pct ' + percentBand(e.percent));
+        t.dataset.edge = e.id;
+        t.onpointerdown = ev => ev.stopPropagation();
+        t.onpointerup = ev => { ev.stopPropagation(); S.selected = e.id; S.hover = null; focus(); edgeDetail(e); };
+        t.onclick = ev => { ev.stopPropagation(); S.selected = e.id; S.hover = null; focus(); edgeDetail(e); };
+        t.textContent = e.percent;
+        edges.appendChild(t);
+      }
+    }
+    function toggleGroup(groupKey) { if (S.expandedGroups.has(groupKey)) S.expandedGroups.delete(groupKey); else S.expandedGroups.add(groupKey); S.selected = null; S.hover = null; resetDetail(); render(); }
+    function node(n) {
+      const p = S.L.pos.get(n.id), g = document.createElementNS(NS, 'g');
+      g.setAttribute('class', 'node ' + (n.isRoot ? 'root ' : '') + (n.isMain ? 'main ' : '') + (n.isVirtual ? 'virtual' : ''));
+      g.setAttribute('transform', `translate(${p.x},${p.y})`);
+      g.dataset.id = n.id;
+      g.onpointerdown = ev => ev.stopPropagation();
+      g.onpointerup = ev => { ev.stopPropagation(); if (n.isVirtual) { toggleGroup(n.layerKey); return; } S.selected = n.id; S.hover = null; focus(); detail(n); };
+      g.onclick = ev => { ev.stopPropagation(); if (n.isVirtual) { toggleGroup(n.layerKey); return; } S.selected = n.id; S.hover = null; focus(); detail(n); };
+      g.onmouseenter = () => { S.hover = n.id; focus(); };
+      g.onmouseleave = () => { S.hover = null; focus(); };
+      const r = document.createElementNS(NS, 'rect'); r.setAttribute('width', W); r.setAttribute('height', H); g.appendChild(r);
+      const tt = document.createElementNS(NS, 'text'); tt.setAttribute('x', 14); tt.setAttribute('y', 24); tt.setAttribute('class', 'node-title');
+      wrap(n.name, 15).slice(0, 2).forEach((s, i) => { const sp = document.createElementNS(NS, 'tspan'); sp.setAttribute('x', 14); sp.setAttribute('dy', i ? 16 : 0); sp.textContent = s; tt.appendChild(sp); });
+      g.appendChild(tt);
+      const sub = document.createElementNS(NS, 'text'); sub.setAttribute('x', 14); sub.setAttribute('y', H - 17); sub.setAttribute('class', 'node-sub');
+      if (n.isVirtual) sub.textContent = '点击展开本层'; else sub.textContent = n.isRoot ? '目标企业' : (val(n.stockType) === '-' ? '' : val(n.stockType));
+      g.appendChild(sub);
+      nodes.appendChild(g);
+    }
+    function wrap(s, n) { const a = []; let c = ''; for (const ch of String(s)) { c += ch; if (c.length >= n) { a.push(c); c = ''; } } if (c) a.push(c); return a; }
+    function focus() {
+      const focusId = S.hover || S.selected;
+      const r = focusId ? itemRelated(focusId) : { ns: new Set(), es: new Set() };
+      const ns = r.ns, es = r.es;
+      const focusNode = getNode(focusId);
+      const adjacentEdgeIds = new Set();
+      if (focusNode && !String(focusId).startsWith('__collapsed__:')) {
+        M.edges.forEach(e => {
+          if (e.source === focusId || e.target === focusId) adjacentEdgeIds.add(e.id);
+        });
+      }
+      document.querySelectorAll('.node').forEach(el => {
+        const id = el.dataset.id;
+        const on = !ns.size || ns.has(id);
+        el.classList.toggle('dim', !!ns.size && !on);
+        el.classList.toggle('focus', id === focusId);
+        el.classList.toggle('related', !!ns.size && on && id !== focusId && !id.startsWith('__collapsed__:'));
+      });
+      document.querySelectorAll('.edge').forEach(el => {
+        const on = !es.size || es.has(el.dataset.id);
+        el.classList.toggle('dim', !on);
+        el.classList.toggle('focus', es.has(el.dataset.id));
+        el.classList.toggle('adjacent', adjacentEdgeIds.has(el.dataset.id));
+      });
+      document.querySelectorAll('.pct').forEach(el => {
+        const on = !es.size || es.has(el.dataset.edge);
+        el.classList.toggle('dim', !on);
+        el.classList.toggle('focus', es.has(el.dataset.edge));
+      });
+    }
+
+    /* PANEL */
+    const detailEl = document.getElementById('detail');
+    function resetDetail() { detailEl.innerHTML = '<div class="empty">点击节点或关系查看详情。</div>'; }
+    function detail(n) {
+      if (!n) return;
+      detailEl.innerHTML = n.isRoot ? `<div class="detail-title">${esc(n.name)}</div>${kv('企业类型', n.entType)}${kv('股东类型', n.stockType)}${kv('所在层级', n.levelText)}${kv('风险摘要', n.summary)}${kv('统一社会信用代码', n.creditNo)}${kv('登记状态', n.status)}${kv('法定代表人', n.operator)}${kv('注册资本', n.regCapital)}` : `<div class="detail-title">${esc(n.name)}</div>${kv('企业类型', n.entType)}${kv('股东类型', n.stockType)}${kv('所在层级', n.levelText)}${kv('风险摘要', n.summary)}`;
+    }
+    function edgeDetail(e) {
+      if (e.isVirtual) {
+        detailEl.innerHTML = `<div class="detail-title">折叠层级</div>${kv('所属层级', String(e.virtualFor || '').replace('level:', ''))}${kv('状态', '点击折叠节点展开/收起本层')}`;
+        return;
+      }
+      detailEl.innerHTML = `<div class="detail-title">持股关系</div>${kv('持股比例', e.percent)}${kv('认缴/持股数', e.amount)}${kv('出资类型', e.investType)}`;
+    }
+    function panels() { metrics.innerHTML = `<div class="top-stat"><b>${M.nodes.length}</b><span>节点</span></div><div class="top-stat"><b>${M.edges.length}</b><span>关系</span></div><div class="top-stat"><b>${M.routes.length}</b><span>链路</span></div>`; }
+
+    /* VIEW */
+    function tf() { world.setAttribute('transform', `translate(${S.t.x} ${S.t.y}) scale(${S.t.k})`); zoomText.textContent = Math.round(S.t.k * 100) + '%'; }
+    function zoom(f, cx, cy) { let nk = Math.max(.18, Math.min(2.4, S.t.k * f)); S.t.x = cx - (cx - S.t.x) * (nk / S.t.k); S.t.y = cy - (cy - S.t.y) * (nk / S.t.k); S.t.k = nk; tf(); mini(); }
+    zoomIn.onclick = () => zoom(1.18, vp.clientWidth / 2, vp.clientHeight / 2);
+    zoomOut.onclick = () => zoom(.85, vp.clientWidth / 2, vp.clientHeight / 2);
+    fitBtn.onclick = fit;
+    collapseAllBtn.onclick = () => { S.expandedGroups.clear(); S.selected = null; S.hover = null; resetDetail(); render(); fit(); };
+    function fit() {
+      const L = S.L, b = vp.getBoundingClientRect(), k = Math.max(.18, Math.min(1.5, Math.min((b.width - 80) / L.width, (b.height - 80) / L.height)));
+      S.t.k = k;
+      S.t.x = (b.width - L.width * k) / 2;
+      S.t.y = (b.height - L.height * k) / 2;
+      tf();
+      mini();
+    }
+    vp.addEventListener('wheel', e => { e.preventDefault(); const r = vp.getBoundingClientRect(); zoom(e.deltaY < 0 ? 1.08 : .92, e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+    let drag = null;
+    vp.onpointerdown = e => { drag = { x: e.clientX, y: e.clientY, tx: S.t.x, ty: S.t.y, moved: false }; vp.setPointerCapture(e.pointerId); vp.classList.add('drag'); };
+    vp.onpointermove = e => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true; S.t.x = drag.tx + dx; S.t.y = drag.ty + dy; tf(); mini(); };
+    vp.onpointerup = () => { if (drag && !drag.moved) { S.selected = null; S.hover = null; focus(); resetDetail(); } drag = null; vp.classList.remove('drag'); };
+    function mini() {
+      const m = minimap, L = S.L;
+      if (!L) return;
+      m.innerHTML = '';
+      const pad = 8, w = 194, h = 106, s = Math.min((w - pad * 2) / L.width, (h - pad * 2) / L.height);
+      L.nodes.forEach(n => {
+        const p = L.pos.get(n.id);
+        if (!p) return;
+        const c = document.createElementNS(NS, 'circle');
+        c.setAttribute('cx', pad + (p.x + W / 2) * s);
+        c.setAttribute('cy', pad + (p.y + H / 2) * s);
+        c.setAttribute('r', n.isMain ? 3.2 : 2.3);
+        c.setAttribute('class', n.isVirtual ? 'mini-virtual' : (n.isMain ? 'mini-main' : 'mini-node'));
+        m.appendChild(c);
+      });
+      const b = vp.getBoundingClientRect(), inv = 1 / S.t.k, r = document.createElementNS(NS, 'rect');
+      r.setAttribute('x', pad + (-S.t.x) * inv * s);
+      r.setAttribute('y', pad + (-S.t.y) * inv * s);
+      r.setAttribute('width', b.width * inv * s);
+      r.setAttribute('height', b.height * inv * s);
+      r.setAttribute('class', 'mini-view');
+      m.appendChild(r);
+    }
+    addEventListener('resize', fit);
+    render();
+    fit();
+  </script>
+</body>
+</html>

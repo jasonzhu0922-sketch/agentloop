@@ -1,0 +1,16 @@
+[
+  "packages/agentloop/src/tools/computer-tools.ts",
+  "packages/agentloop/src/runtime/context-assembler.ts",
+  "packages/agentloop/src/runtime/step-lifecycle.ts",
+  "packages/agentloop/src/runtime/recovery-planning.ts",
+  "packages/agentloop/src/runtime/json-read-state.ts",
+  "packages/agentloop/src/runtime/agent-loop.ts",
+  "packages/agentloop/src/runtime/run-service.ts",
+  "packages/agentloop/src/runtime/decision-working-set.ts",
+  "packages/agentloop/src/planning/contracts.ts",
+  "packages/agentloop/src/planning/recovery-revision.ts",
+  "packages/agentloop/tests/recovery-revision-workflow.test.ts",
+  "packages/agentloop/tests/recovery-retained-steps.test.ts",
+  "packages/agentloop/tests/read-state-continuity.test.ts",
+  "packages/agentloop/scripts/replay-read-state.mjs"
+]

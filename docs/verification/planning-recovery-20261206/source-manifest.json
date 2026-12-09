@@ -1,0 +1,43 @@
+{
+  "baseCommit": "272e610141fd58f7bd00b16df3d445e2ac3bc75b",
+  "packaged": false,
+  "installed": false,
+  "restarted": false,
+  "files": {
+    "packages/agentloop/src/index.ts": "38f36306314581dbf00dfc7eca2e2c22b6c8a5ae4c15aebf71631f6b2fe6b0ca",
+    "packages/agentloop/src/planning/admission.ts": "054250f93441307ae471a0c38a034f98e82d471407a96b6fef0540f1586c8aaa",
+    "packages/agentloop/src/planning/contracts.ts": "aac91cf72999e3b031f871b7531edc07153b813e79a06f221cf7cf1ece53656a",
+    "packages/agentloop/src/planning/criterion-basis.ts": "4e899eb91dc279f37951d5c287be305829d88ff5bf43cc92645fc4c5193fe010",
+    "packages/agentloop/src/planning/decision-view.ts": "df22af1a3fe1d09fc7ba0b094ac96389804e63ff5b1f88dd400d9cb0ea8c90c7",
+    "packages/agentloop/src/planning/execution-context.ts": "03091cd791877d4d4acd914bc6cbe2583a6be70679370e951001f36b0713a239",
+    "packages/agentloop/src/planning/plan-diagnostics.ts": "bc66fa9db9cc4d7e4987af0f6bbb145371b26c55a8ab50e5a06484fb093ab393",
+    "packages/agentloop/src/planning/plan-draft.ts": "e80a33acd7c4db99f34fd94e6e6d270e436e0530c7c66728c8ec89b4a9e0ba66",
+    "packages/agentloop/src/planning/planning-checkpoint.ts": "50663c61369931d68e33fe76dd225b69da17b1c10f82fa2a700a3ee757ec40bf",
+    "packages/agentloop/src/planning/plan-repository.ts": "2b906ae69802c76dea085a9addd6bfa15b655418d58e655f80b60a9c653092a6",
+    "packages/agentloop/src/planning/planner.ts": "97f1f883918efdc795c95269dbf70bee9be3047c77533d332bdf3de73f68c45d",
+    "packages/agentloop/src/planning/recovery-revision.ts": "c255bb419970b300de272217eda50ddb64497097fd76197f1bf9e10725ad3fad",
+    "packages/agentloop/src/planning/step-execution-binding.ts": "e98c6fc0976ef3ff45a1733925d342181ba6cb176cddac30845e7e4868c998a6",
+    "packages/agentloop/src/runtime/contracts.ts": "bd09a2b0087d353bc8ecd220f343471a68b5609a817ec43520e471e37a5ea7ec",
+    "packages/agentloop/src/runtime/capability-grant.ts": "bf7dfccfedeb50b172d52bfc78c75b4f1171c2c77babce8c33b8e00cf1ad0aa7",
+    "packages/agentloop/src/runtime/internal-runtime-markup.ts": "bd8d19734ca814301e7d527b5a70339a7ceb56e8b2f6ef0297170f939ec12520",
+    "packages/agentloop/src/runtime/recovery-planning.ts": "7f5e403cdda27a01f4443bf0f5ef3f41be17b6ecee713c0385c210a40bca4ecb",
+    "packages/agentloop/src/runtime/run-service.ts": "aff2132a368a016607f7e5637a12eba2f997599968356e6a428dbabd90e044ce",
+    "packages/agentloop/src/runtime/runtime-event-query-service.ts": "b7b606e2ad9f678e217379761a1bfcef40eacbcb6db80e97dba93305c550ba5b",
+    "packages/agentloop/src/runtime/skill-activation.ts": "e3ad08a7a29bf3deb87f43c615e033b3f3a6aae0731c8463ae557832d1ab1061"
+  },
+  "note": "Current workspace includes unrelated uncommitted work. Hashes identify tested source files; HEAD alone is not this implementation.",
+  "baselineFiles": {
+    "recovery-planning.ts": "f03f880af27a1e905289e8c0b26abcc5260dcda6c3dcf79d866cbca66e71a5ce",
+    "run-service.ts": "8d8b0b8aceeefa4e068560ef59f8e67ac945cdec017e64bbc56b2d4fe535d0c0",
+    "runtime/recovery-planning.ts": "f03f880af27a1e905289e8c0b26abcc5260dcda6c3dcf79d866cbca66e71a5ce",
+    "runtime/skill-activation.ts": "e3d1fea058f937c7b69c453c1185e47d79c401400e617fd6cf5ad5c45c549459",
+    "runtime/run-service.ts": "8d8b0b8aceeefa4e068560ef59f8e67ac945cdec017e64bbc56b2d4fe535d0c0",
+    "planning/criterion-basis.ts": "bf77e86dbdd81717abbcda63b17e62be9674027d805bf57630d18893ab53cf0d",
+    "planning/admission.ts": "b2f1084623ef2fb4567d67ba7de77f5df964e09dc0b65b211bfdf2cb1b562993",
+    "planning/contracts.ts": "d421f7ff9447816563f152e34babb71e54f7d954cdbc369fad7ed171e3571157",
+    "planning/recovery-revision.ts": "cbf0c3a58fd9fa7997d5403efb04c581111b6c50e0d6fe2109692ea9fcd0949f",
+    "planning/plan-repository.ts": "31f2939162a997e8cb74337b9760bf16a7c93bbac225b9d1cec5fc950bab13cb",
+    "planning/step-execution-binding.ts": "c66208f7348a02b12c752933f884664c035a39ea46e9a311775d176e47fb93ab",
+    "planning/planner.ts": "4f1fa230067dfae92a06896a6c344101644232bbe98028c067c8d47138d9ac14"
+  }
+}

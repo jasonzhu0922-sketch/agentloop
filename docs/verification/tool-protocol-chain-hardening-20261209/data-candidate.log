@@ -1,0 +1,45 @@
+✔ local mapping selections bind only returned choices and keep required references aligned (12.886042ms)
+✔ committed MCP query evidence counts first acquisition, preserves reuse identity and keeps partial/error states (642.658ms)
+✔ unproven producer payloads cannot manufacture source evidence (9.661709ms)
+✔ admitted host acquisition mode accepts one MCP query and exposes complete inline rows for delivery (282.831041ms)
+✔ installed kernel and provider transport deliver an immediately usable MCP preparation without Result rereads (288.22025ms)
+✔ structured gateway rejections remain MCP errors with the original repair diagnostic (2.245167ms)
+✔ registered result reads preserve page evidence and trigger native unchanged-observation convergence (441.098875ms)
+✔ large saved result survives lost model handles and exports all rows without model pagination (248.072042ms)
+✔ registered inspection keeps structured failures and never attests unauthorized or changed source files (24.838166ms)
+✔ result inventory and export retain Run ownership and file integrity boundaries (4.642333ms)
+✔ incomplete source cannot be exported as complete (89.229958ms)
+✔ MCP navigation separates saved file pointers from the committed Runtime payload (2.3695ms)
+✔ MCP projection preserves empty, zero, NULL and incomplete inline results without inventing navigation (0.362917ms)
+✔ provider receives MCP file navigation and reads all saved rows through the installed reader (529.7085ms)
+✖ declared SQL producer preserves observations through named Skill, Python, Results and event rebuild (790.629709ms)
+✔ query producer next_read consumes immutable rows through the installed reader without acquiring data again (435.87425ms)
+✔ legacy layout migrates once from the default model, global choice wins, and model fields are removed with backup (24.905334ms)
+Data Agent HTTP failure: 前缀缓存布局无效
+✔ HTTP runtime settings drive every model in real Runs and survive reopening (1870.488791ms)
+ℹ tests 18
+ℹ suites 0
+ℹ pass 17
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3294.177666
+
+✖ failing tests:
+
+test at tests/query-observation-integration.test.ts:63:1
+✖ declared SQL producer preserves observations through named Skill, Python, Results and event rebuild (790.629709ms)
+  Error [AppError]: Python worker stopped; execution was not replayed
+      at fail (file:///Users/zhujun/coding/data-agent/src/shared-python.ts:162:23)
+      at ChildProcess.<anonymous> (file:///Users/zhujun/coding/data-agent/src/shared-python.ts:165:48)
+      at Object.onceWrapper (node:events:631:12)
+      at ChildProcess.emit (node:events:521:24)
+      at maybeClose (node:internal/child_process:1108:16)
+      at Socket.<anonymous> (node:internal/child_process:480:11)
+      at Socket.emit (node:events:509:20)
+      at Pipe.<anonymous> (node:net:350:12) {
+    code: 'TOOL_EXECUTION_ERROR',
+    status: 503,
+    details: undefined
+  }

@@ -1,0 +1,2124 @@
+{
+  "schema": "agentloop.readStateReplay/v1",
+  "offline": true,
+  "originalWireAvailable": false,
+  "sourceValuesAndNamesIncluded": false,
+  "modelExecutionPerformed": false,
+  "eventCount": 492,
+  "terminal": {
+    "seq": 492,
+    "type": "run.failed",
+    "code": "PLANNING_ERROR"
+  },
+  "originalRun": {
+    "modelRequests": 16,
+    "completedModelRequests": 16,
+    "usageCoverage": 16,
+    "usage": {
+      "inputTokens": 1249072,
+      "outputTokens": 15186,
+      "cacheReadInputTokens": 477184,
+      "inputTokensNoCache": 771888
+    },
+    "elapsedMs": 407891
+  },
+  "samples": [
+    {
+      "step": 4,
+      "beforeSeq": 135,
+      "reconstructedNotOriginalWire": true,
+      "views": [
+        {
+          "enabled": false,
+          "runtimeCharacters": 27196,
+          "providerMessageCharacters": 45259,
+          "messageCount": 7,
+          "protectedSkillCharacters": 10250,
+          "frontierCharacters": 0
+        },
+        {
+          "enabled": true,
+          "runtimeCharacters": 32915,
+          "providerMessageCharacters": 45259,
+          "messageCount": 7,
+          "protectedSkillCharacters": 10250,
+          "frontierCharacters": 5702
+        },
+        {
+          "enabled": "installed_baseline",
+          "runtimeCharacters": 27196,
+          "providerMessageCharacters": 45259,
+          "messageCount": 7,
+          "protectedSkillCharacters": 10250,
+          "frontierCharacters": 0
+        }
+      ],
+      "frontier": [
+        {
+          "pointerSha256": "00628fcc12a2a5ba925de4b670a7f66acc13c8a60fabe986c0b0711ddb1001da",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "d85af3f6f007c9b74e33da4f077b223c84ea13dd13cf537d569278fb44778d6a",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "20a16a11284fdc6929cc4076db56876c60dfba22083ba731e12fbfde9f059f69",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "154600a23382570cf6f208ebaaeed8d10ce910e5bd70e0511d4647deab0bc9c8",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "31f1a7fc0dd434b34f7fd81648d9dee17424236c609d5442f6fb8e22e1a152b3",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "ab36f1c3b9fef07af9e97443f4c487c51c3022d61fcb54218006e74cbd3b01e6",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "39e2813abcd449857f0756c9af911cef7c202751b701e4437f1af8208a309822",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "4feb4de009144457f1ef41ec4e179bff4d2f529fe7084eb8c5721cba1d46aced",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 3
+          },
+          "totalItems": 3,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "2a4f86c6f3b2e3a8af30c7c92a70bc18065591ca3ecc3462c768f77b52a64fd0",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        }
+      ]
+    },
+    {
+      "step": 5,
+      "beforeSeq": 169,
+      "reconstructedNotOriginalWire": true,
+      "views": [
+        {
+          "enabled": false,
+          "runtimeCharacters": 32780,
+          "providerMessageCharacters": 70669,
+          "messageCount": 9,
+          "protectedSkillCharacters": 10250,
+          "frontierCharacters": 0
+        },
+        {
+          "enabled": true,
+          "runtimeCharacters": 42039,
+          "providerMessageCharacters": 70669,
+          "messageCount": 9,
+          "protectedSkillCharacters": 10250,
+          "frontierCharacters": 9242
+        },
+        {
+          "enabled": "installed_baseline",
+          "runtimeCharacters": 32780,
+          "providerMessageCharacters": 70669,
+          "messageCount": 9,
+          "protectedSkillCharacters": 10250,
+          "frontierCharacters": 0
+        }
+      ],
+      "frontier": [
+        {
+          "pointerSha256": "00628fcc12a2a5ba925de4b670a7f66acc13c8a60fabe986c0b0711ddb1001da",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "d85af3f6f007c9b74e33da4f077b223c84ea13dd13cf537d569278fb44778d6a",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "20a16a11284fdc6929cc4076db56876c60dfba22083ba731e12fbfde9f059f69",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "154600a23382570cf6f208ebaaeed8d10ce910e5bd70e0511d4647deab0bc9c8",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "31f1a7fc0dd434b34f7fd81648d9dee17424236c609d5442f6fb8e22e1a152b3",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "ab36f1c3b9fef07af9e97443f4c487c51c3022d61fcb54218006e74cbd3b01e6",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "39e2813abcd449857f0756c9af911cef7c202751b701e4437f1af8208a309822",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "4feb4de009144457f1ef41ec4e179bff4d2f529fe7084eb8c5721cba1d46aced",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 3
+          },
+          "totalItems": 3,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "2a4f86c6f3b2e3a8af30c7c92a70bc18065591ca3ecc3462c768f77b52a64fd0",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "7b3fe3880b524e2fc1f3563e8bdfca7697f7782a98d9497ea8f47df6e714e690",
+          "found": true,
+          "status": "values_omitted",
+          "sourceComplete": true,
+          "valuesComplete": false,
+          "totalItems": 4,
+          "hasContinuation": true,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "c12e92ec0a365e36678cb25e4eae888a7f440fbe23e5550fed508133895393c6",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 1
+          },
+          "totalItems": 1,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "17b8e538ab8d2a8046b7e926dd57db6740ca68d01c4cda36fe2938683ec71a24",
+          "found": true,
+          "status": "values_omitted",
+          "sourceComplete": true,
+          "valuesComplete": false,
+          "totalItems": 3,
+          "hasContinuation": true,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "1641f4fe8be1931cd0d2ca1a53ec1edbb88ca2ba58972cc627d4901a63a318d4",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 2
+          },
+          "totalItems": 2,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "ffc622d317b5ccbd12b3f446ab7eda07e75d46f450fdd6b59d458a5c10d1302d",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "69b48a6395c696dd71aba4edaf150dbaee8008a09a9e4cccf73cb55a5ca4319b",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        }
+      ]
+    },
+    {
+      "step": 6,
+      "beforeSeq": 203,
+      "reconstructedNotOriginalWire": true,
+      "views": [
+        {
+          "enabled": false,
+          "runtimeCharacters": 38012,
+          "providerMessageCharacters": 97112,
+          "messageCount": 11,
+          "protectedSkillCharacters": 10250,
+          "frontierCharacters": 0
+        },
+        {
+          "enabled": true,
+          "runtimeCharacters": 47883,
+          "providerMessageCharacters": 97112,
+          "messageCount": 11,
+          "protectedSkillCharacters": 10250,
+          "frontierCharacters": 9854
+        },
+        {
+          "enabled": "installed_baseline",
+          "runtimeCharacters": 38012,
+          "providerMessageCharacters": 97112,
+          "messageCount": 11,
+          "protectedSkillCharacters": 10250,
+          "frontierCharacters": 0
+        }
+      ],
+      "frontier": [
+        {
+          "pointerSha256": "00628fcc12a2a5ba925de4b670a7f66acc13c8a60fabe986c0b0711ddb1001da",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "d85af3f6f007c9b74e33da4f077b223c84ea13dd13cf537d569278fb44778d6a",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "20a16a11284fdc6929cc4076db56876c60dfba22083ba731e12fbfde9f059f69",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "154600a23382570cf6f208ebaaeed8d10ce910e5bd70e0511d4647deab0bc9c8",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "31f1a7fc0dd434b34f7fd81648d9dee17424236c609d5442f6fb8e22e1a152b3",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "ab36f1c3b9fef07af9e97443f4c487c51c3022d61fcb54218006e74cbd3b01e6",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "39e2813abcd449857f0756c9af911cef7c202751b701e4437f1af8208a309822",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "4feb4de009144457f1ef41ec4e179bff4d2f529fe7084eb8c5721cba1d46aced",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 3
+          },
+          "totalItems": 3,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "2a4f86c6f3b2e3a8af30c7c92a70bc18065591ca3ecc3462c768f77b52a64fd0",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "c12e92ec0a365e36678cb25e4eae888a7f440fbe23e5550fed508133895393c6",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 1
+          },
+          "totalItems": 1,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "1641f4fe8be1931cd0d2ca1a53ec1edbb88ca2ba58972cc627d4901a63a318d4",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 2
+          },
+          "totalItems": 2,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "ffc622d317b5ccbd12b3f446ab7eda07e75d46f450fdd6b59d458a5c10d1302d",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "69b48a6395c696dd71aba4edaf150dbaee8008a09a9e4cccf73cb55a5ca4319b",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "7b3fe3880b524e2fc1f3563e8bdfca7697f7782a98d9497ea8f47df6e714e690",
+          "found": true,
+          "status": "values_omitted",
+          "sourceComplete": true,
+          "valuesComplete": false,
+          "totalItems": 4,
+          "hasContinuation": true,
+          "repeatedWithoutNewContent": 1,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "17b8e538ab8d2a8046b7e926dd57db6740ca68d01c4cda36fe2938683ec71a24",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 3
+          },
+          "totalItems": 3,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "a50a132bbc552dc5106fdf064e646a616481206d1951f6c8063cdcf80591739e",
+          "found": true,
+          "status": "window_available",
+          "sourceComplete": false,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 2
+          },
+          "totalItems": 4,
+          "hasContinuation": true,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        }
+      ]
+    },
+    {
+      "step": 7,
+      "beforeSeq": 238,
+      "reconstructedNotOriginalWire": true,
+      "views": [
+        {
+          "enabled": false,
+          "runtimeCharacters": 41624,
+          "providerMessageCharacters": 124111,
+          "messageCount": 13,
+          "protectedSkillCharacters": 10250,
+          "frontierCharacters": 0
+        },
+        {
+          "enabled": true,
+          "runtimeCharacters": 52128,
+          "providerMessageCharacters": 124111,
+          "messageCount": 13,
+          "protectedSkillCharacters": 10250,
+          "frontierCharacters": 10487
+        },
+        {
+          "enabled": "installed_baseline",
+          "runtimeCharacters": 41624,
+          "providerMessageCharacters": 124149,
+          "messageCount": 13,
+          "protectedSkillCharacters": 10250,
+          "frontierCharacters": 0
+        }
+      ],
+      "frontier": [
+        {
+          "pointerSha256": "00628fcc12a2a5ba925de4b670a7f66acc13c8a60fabe986c0b0711ddb1001da",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "d85af3f6f007c9b74e33da4f077b223c84ea13dd13cf537d569278fb44778d6a",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "20a16a11284fdc6929cc4076db56876c60dfba22083ba731e12fbfde9f059f69",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "154600a23382570cf6f208ebaaeed8d10ce910e5bd70e0511d4647deab0bc9c8",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "31f1a7fc0dd434b34f7fd81648d9dee17424236c609d5442f6fb8e22e1a152b3",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "ab36f1c3b9fef07af9e97443f4c487c51c3022d61fcb54218006e74cbd3b01e6",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "39e2813abcd449857f0756c9af911cef7c202751b701e4437f1af8208a309822",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "4feb4de009144457f1ef41ec4e179bff4d2f529fe7084eb8c5721cba1d46aced",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 3
+          },
+          "totalItems": 3,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "2a4f86c6f3b2e3a8af30c7c92a70bc18065591ca3ecc3462c768f77b52a64fd0",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "c12e92ec0a365e36678cb25e4eae888a7f440fbe23e5550fed508133895393c6",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 1
+          },
+          "totalItems": 1,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "1641f4fe8be1931cd0d2ca1a53ec1edbb88ca2ba58972cc627d4901a63a318d4",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 2
+          },
+          "totalItems": 2,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "ffc622d317b5ccbd12b3f446ab7eda07e75d46f450fdd6b59d458a5c10d1302d",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "69b48a6395c696dd71aba4edaf150dbaee8008a09a9e4cccf73cb55a5ca4319b",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "a50a132bbc552dc5106fdf064e646a616481206d1951f6c8063cdcf80591739e",
+          "found": true,
+          "status": "window_available",
+          "sourceComplete": false,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 2
+          },
+          "totalItems": 4,
+          "hasContinuation": true,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "7b3fe3880b524e2fc1f3563e8bdfca7697f7782a98d9497ea8f47df6e714e690",
+          "found": true,
+          "status": "values_omitted",
+          "sourceComplete": true,
+          "valuesComplete": false,
+          "totalItems": 4,
+          "hasContinuation": true,
+          "repeatedWithoutNewContent": 2,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "17b8e538ab8d2a8046b7e926dd57db6740ca68d01c4cda36fe2938683ec71a24",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 3
+          },
+          "totalItems": 3,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 1,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "a50a132bbc552dc5106fdf064e646a616481206d1951f6c8063cdcf80591739e",
+          "found": true,
+          "status": "window_available",
+          "sourceComplete": false,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 2,
+            "end": 4
+          },
+          "totalItems": 4,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        }
+      ]
+    },
+    {
+      "step": 8,
+      "beforeSeq": 271,
+      "reconstructedNotOriginalWire": true,
+      "views": [
+        {
+          "enabled": false,
+          "runtimeCharacters": 45201,
+          "providerMessageCharacters": 141970,
+          "messageCount": 15,
+          "protectedSkillCharacters": 10250,
+          "frontierCharacters": 0
+        },
+        {
+          "enabled": true,
+          "runtimeCharacters": 55705,
+          "providerMessageCharacters": 141970,
+          "messageCount": 15,
+          "protectedSkillCharacters": 10250,
+          "frontierCharacters": 10487
+        },
+        {
+          "enabled": "installed_baseline",
+          "runtimeCharacters": 45201,
+          "providerMessageCharacters": 141970,
+          "messageCount": 15,
+          "protectedSkillCharacters": 10250,
+          "frontierCharacters": 0
+        }
+      ],
+      "frontier": [
+        {
+          "pointerSha256": "00628fcc12a2a5ba925de4b670a7f66acc13c8a60fabe986c0b0711ddb1001da",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "d85af3f6f007c9b74e33da4f077b223c84ea13dd13cf537d569278fb44778d6a",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "20a16a11284fdc6929cc4076db56876c60dfba22083ba731e12fbfde9f059f69",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "154600a23382570cf6f208ebaaeed8d10ce910e5bd70e0511d4647deab0bc9c8",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "31f1a7fc0dd434b34f7fd81648d9dee17424236c609d5442f6fb8e22e1a152b3",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "ab36f1c3b9fef07af9e97443f4c487c51c3022d61fcb54218006e74cbd3b01e6",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "39e2813abcd449857f0756c9af911cef7c202751b701e4437f1af8208a309822",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "4feb4de009144457f1ef41ec4e179bff4d2f529fe7084eb8c5721cba1d46aced",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 3
+          },
+          "totalItems": 3,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "2a4f86c6f3b2e3a8af30c7c92a70bc18065591ca3ecc3462c768f77b52a64fd0",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "c12e92ec0a365e36678cb25e4eae888a7f440fbe23e5550fed508133895393c6",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 1
+          },
+          "totalItems": 1,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "1641f4fe8be1931cd0d2ca1a53ec1edbb88ca2ba58972cc627d4901a63a318d4",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 2
+          },
+          "totalItems": 2,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "ffc622d317b5ccbd12b3f446ab7eda07e75d46f450fdd6b59d458a5c10d1302d",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "69b48a6395c696dd71aba4edaf150dbaee8008a09a9e4cccf73cb55a5ca4319b",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "a50a132bbc552dc5106fdf064e646a616481206d1951f6c8063cdcf80591739e",
+          "found": true,
+          "status": "window_available",
+          "sourceComplete": false,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 2
+          },
+          "totalItems": 4,
+          "hasContinuation": true,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "a50a132bbc552dc5106fdf064e646a616481206d1951f6c8063cdcf80591739e",
+          "found": true,
+          "status": "window_available",
+          "sourceComplete": false,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 2,
+            "end": 4
+          },
+          "totalItems": 4,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "7b3fe3880b524e2fc1f3563e8bdfca7697f7782a98d9497ea8f47df6e714e690",
+          "found": true,
+          "status": "values_omitted",
+          "sourceComplete": true,
+          "valuesComplete": false,
+          "totalItems": 4,
+          "hasContinuation": true,
+          "repeatedWithoutNewContent": 3,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "17b8e538ab8d2a8046b7e926dd57db6740ca68d01c4cda36fe2938683ec71a24",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 3
+          },
+          "totalItems": 3,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 2,
+          "sourceVersionStatus": "unrevalidated"
+        }
+      ]
+    },
+    {
+      "step": 9,
+      "beforeSeq": 305,
+      "reconstructedNotOriginalWire": true,
+      "views": [
+        {
+          "enabled": false,
+          "runtimeCharacters": 49840,
+          "providerMessageCharacters": 162734,
+          "messageCount": 17,
+          "protectedSkillCharacters": 10250,
+          "frontierCharacters": 0
+        },
+        {
+          "enabled": true,
+          "runtimeCharacters": 63588,
+          "providerMessageCharacters": 162734,
+          "messageCount": 17,
+          "protectedSkillCharacters": 10250,
+          "frontierCharacters": 13731
+        },
+        {
+          "enabled": "installed_baseline",
+          "runtimeCharacters": 49840,
+          "providerMessageCharacters": 162734,
+          "messageCount": 17,
+          "protectedSkillCharacters": 10250,
+          "frontierCharacters": 0
+        }
+      ],
+      "frontier": [
+        {
+          "pointerSha256": "00628fcc12a2a5ba925de4b670a7f66acc13c8a60fabe986c0b0711ddb1001da",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "d85af3f6f007c9b74e33da4f077b223c84ea13dd13cf537d569278fb44778d6a",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "20a16a11284fdc6929cc4076db56876c60dfba22083ba731e12fbfde9f059f69",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "154600a23382570cf6f208ebaaeed8d10ce910e5bd70e0511d4647deab0bc9c8",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "31f1a7fc0dd434b34f7fd81648d9dee17424236c609d5442f6fb8e22e1a152b3",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "ab36f1c3b9fef07af9e97443f4c487c51c3022d61fcb54218006e74cbd3b01e6",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "39e2813abcd449857f0756c9af911cef7c202751b701e4437f1af8208a309822",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "4feb4de009144457f1ef41ec4e179bff4d2f529fe7084eb8c5721cba1d46aced",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 3
+          },
+          "totalItems": 3,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "2a4f86c6f3b2e3a8af30c7c92a70bc18065591ca3ecc3462c768f77b52a64fd0",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "c12e92ec0a365e36678cb25e4eae888a7f440fbe23e5550fed508133895393c6",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 1
+          },
+          "totalItems": 1,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "1641f4fe8be1931cd0d2ca1a53ec1edbb88ca2ba58972cc627d4901a63a318d4",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 2
+          },
+          "totalItems": 2,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "ffc622d317b5ccbd12b3f446ab7eda07e75d46f450fdd6b59d458a5c10d1302d",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "69b48a6395c696dd71aba4edaf150dbaee8008a09a9e4cccf73cb55a5ca4319b",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "a50a132bbc552dc5106fdf064e646a616481206d1951f6c8063cdcf80591739e",
+          "found": true,
+          "status": "window_available",
+          "sourceComplete": false,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 2
+          },
+          "totalItems": 4,
+          "hasContinuation": true,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "a50a132bbc552dc5106fdf064e646a616481206d1951f6c8063cdcf80591739e",
+          "found": true,
+          "status": "window_available",
+          "sourceComplete": false,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 2,
+            "end": 4
+          },
+          "totalItems": 4,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "7b3fe3880b524e2fc1f3563e8bdfca7697f7782a98d9497ea8f47df6e714e690",
+          "found": true,
+          "status": "values_omitted",
+          "sourceComplete": true,
+          "valuesComplete": false,
+          "totalItems": 4,
+          "hasContinuation": true,
+          "repeatedWithoutNewContent": 3,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "17b8e538ab8d2a8046b7e926dd57db6740ca68d01c4cda36fe2938683ec71a24",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 3
+          },
+          "totalItems": 3,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 2,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "0d8f90a31a2b44a45fbb9607968f660069bafd236fca4e594ca0c80520419d08",
+          "found": true,
+          "status": "window_available",
+          "sourceComplete": false,
+          "valuesComplete": true,
+          "propertyRange": {
+            "start": 0,
+            "end": 16
+          },
+          "totalItems": 33,
+          "hasContinuation": true,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "cec1e1813e6b319db0424a48faea1854da6fda3ef9ed8cd029534322debeab68",
+          "found": true,
+          "status": "window_available",
+          "sourceComplete": false,
+          "valuesComplete": true,
+          "propertyRange": {
+            "start": 0,
+            "end": 16
+          },
+          "totalItems": 33,
+          "hasContinuation": true,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "1a99ddfa6ece36bba4b8d6f29186717e78a97e79769d78b6ceace8de80ba7a33",
+          "found": true,
+          "status": "window_available",
+          "sourceComplete": false,
+          "valuesComplete": true,
+          "propertyRange": {
+            "start": 0,
+            "end": 16
+          },
+          "totalItems": 33,
+          "hasContinuation": true,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "b281b2d71928db25152b0eaa1ce854307f6adae0d7467442b1f2e6cb50b7dbc5",
+          "found": true,
+          "status": "window_available",
+          "sourceComplete": false,
+          "valuesComplete": true,
+          "propertyRange": {
+            "start": 0,
+            "end": 16
+          },
+          "totalItems": 33,
+          "hasContinuation": true,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        }
+      ]
+    },
+    {
+      "step": 10,
+      "beforeSeq": 355,
+      "reconstructedNotOriginalWire": true,
+      "views": [
+        {
+          "enabled": false,
+          "runtimeCharacters": 55167,
+          "providerMessageCharacters": 183384,
+          "messageCount": 19,
+          "protectedSkillCharacters": 10250,
+          "frontierCharacters": 0
+        },
+        {
+          "enabled": true,
+          "runtimeCharacters": 73355,
+          "providerMessageCharacters": 183384,
+          "messageCount": 19,
+          "protectedSkillCharacters": 10250,
+          "frontierCharacters": 18171
+        },
+        {
+          "enabled": "installed_baseline",
+          "runtimeCharacters": 55167,
+          "providerMessageCharacters": 183384,
+          "messageCount": 19,
+          "protectedSkillCharacters": 10250,
+          "frontierCharacters": 0
+        }
+      ],
+      "frontier": [
+        {
+          "pointerSha256": "00628fcc12a2a5ba925de4b670a7f66acc13c8a60fabe986c0b0711ddb1001da",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "d85af3f6f007c9b74e33da4f077b223c84ea13dd13cf537d569278fb44778d6a",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "20a16a11284fdc6929cc4076db56876c60dfba22083ba731e12fbfde9f059f69",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "154600a23382570cf6f208ebaaeed8d10ce910e5bd70e0511d4647deab0bc9c8",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "31f1a7fc0dd434b34f7fd81648d9dee17424236c609d5442f6fb8e22e1a152b3",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "ab36f1c3b9fef07af9e97443f4c487c51c3022d61fcb54218006e74cbd3b01e6",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "39e2813abcd449857f0756c9af911cef7c202751b701e4437f1af8208a309822",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "4feb4de009144457f1ef41ec4e179bff4d2f529fe7084eb8c5721cba1d46aced",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 3
+          },
+          "totalItems": 3,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "2a4f86c6f3b2e3a8af30c7c92a70bc18065591ca3ecc3462c768f77b52a64fd0",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "c12e92ec0a365e36678cb25e4eae888a7f440fbe23e5550fed508133895393c6",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 1
+          },
+          "totalItems": 1,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "1641f4fe8be1931cd0d2ca1a53ec1edbb88ca2ba58972cc627d4901a63a318d4",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 2
+          },
+          "totalItems": 2,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "ffc622d317b5ccbd12b3f446ab7eda07e75d46f450fdd6b59d458a5c10d1302d",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "69b48a6395c696dd71aba4edaf150dbaee8008a09a9e4cccf73cb55a5ca4319b",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "a50a132bbc552dc5106fdf064e646a616481206d1951f6c8063cdcf80591739e",
+          "found": true,
+          "status": "window_available",
+          "sourceComplete": false,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 2
+          },
+          "totalItems": 4,
+          "hasContinuation": true,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "a50a132bbc552dc5106fdf064e646a616481206d1951f6c8063cdcf80591739e",
+          "found": true,
+          "status": "window_available",
+          "sourceComplete": false,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 2,
+            "end": 4
+          },
+          "totalItems": 4,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "7b3fe3880b524e2fc1f3563e8bdfca7697f7782a98d9497ea8f47df6e714e690",
+          "found": true,
+          "status": "values_omitted",
+          "sourceComplete": true,
+          "valuesComplete": false,
+          "totalItems": 4,
+          "hasContinuation": true,
+          "repeatedWithoutNewContent": 3,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "17b8e538ab8d2a8046b7e926dd57db6740ca68d01c4cda36fe2938683ec71a24",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 3
+          },
+          "totalItems": 3,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 2,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "0d8f90a31a2b44a45fbb9607968f660069bafd236fca4e594ca0c80520419d08",
+          "found": true,
+          "status": "window_available",
+          "sourceComplete": false,
+          "valuesComplete": true,
+          "propertyRange": {
+            "start": 0,
+            "end": 16
+          },
+          "totalItems": 33,
+          "hasContinuation": true,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "cec1e1813e6b319db0424a48faea1854da6fda3ef9ed8cd029534322debeab68",
+          "found": true,
+          "status": "window_available",
+          "sourceComplete": false,
+          "valuesComplete": true,
+          "propertyRange": {
+            "start": 0,
+            "end": 16
+          },
+          "totalItems": 33,
+          "hasContinuation": true,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "1a99ddfa6ece36bba4b8d6f29186717e78a97e79769d78b6ceace8de80ba7a33",
+          "found": true,
+          "status": "window_available",
+          "sourceComplete": false,
+          "valuesComplete": true,
+          "propertyRange": {
+            "start": 0,
+            "end": 16
+          },
+          "totalItems": 33,
+          "hasContinuation": true,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "b281b2d71928db25152b0eaa1ce854307f6adae0d7467442b1f2e6cb50b7dbc5",
+          "found": true,
+          "status": "window_available",
+          "sourceComplete": false,
+          "valuesComplete": true,
+          "propertyRange": {
+            "start": 0,
+            "end": 16
+          },
+          "totalItems": 33,
+          "hasContinuation": true,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "996895b1e997867b34625a210f23fa293325c90f187bdea445e155c10b737dc4",
+          "found": false,
+          "status": "absent_in_version",
+          "sourceComplete": false,
+          "valuesComplete": false,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "fb0865ff9940405f872171a78450f4196c9a94485341a94e47d8bad06e9c69b6",
+          "found": false,
+          "status": "absent_in_version",
+          "sourceComplete": false,
+          "valuesComplete": false,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "836dff97f2d92bc77131bf856a2475f8917ed266a766c21ae1a5ac26c563f629",
+          "found": false,
+          "status": "absent_in_version",
+          "sourceComplete": false,
+          "valuesComplete": false,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "2d49d7f0f132fd8026ab85b62308d6c876c99b8cd3a8337d1a1173b67b617202",
+          "found": false,
+          "status": "absent_in_version",
+          "sourceComplete": false,
+          "valuesComplete": false,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "85b2cbfa527d29263488bffcdb616591bada4cbde4033258a1adf329e7dc8c92",
+          "found": false,
+          "status": "absent_in_version",
+          "sourceComplete": false,
+          "valuesComplete": false,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "8a9faab6c10abb438b7b7ad62084a210ad1ffd2e91aa2b132707fd8baba47a87",
+          "found": false,
+          "status": "absent_in_version",
+          "sourceComplete": false,
+          "valuesComplete": false,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "9fd16e3d9e8f6f566b026b6c6af3f903e42607cebc657e41f312e6df1e74ec11",
+          "found": false,
+          "status": "absent_in_version",
+          "sourceComplete": false,
+          "valuesComplete": false,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "0b1fb1a2c8217d652bdc94627ffd2aac78682176468e104bbfc2b65be526e38d",
+          "found": false,
+          "status": "absent_in_version",
+          "sourceComplete": false,
+          "valuesComplete": false,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "28966aa1ab5c9e92add83bacfcd729b0de6bb7d14500c2fe03cdbeb0f981a2a1",
+          "found": false,
+          "status": "absent_in_version",
+          "sourceComplete": false,
+          "valuesComplete": false,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "d264ff8e895b756ccd31983d0b4508a752d4ce8e4697dae17e931cad87c2376a",
+          "found": false,
+          "status": "absent_in_version",
+          "sourceComplete": false,
+          "valuesComplete": false,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        }
+      ]
+    },
+    {
+      "step": 11,
+      "beforeSeq": 396,
+      "reconstructedNotOriginalWire": true,
+      "views": [
+        {
+          "enabled": false,
+          "runtimeCharacters": 56804,
+          "providerMessageCharacters": 202913,
+          "messageCount": 21,
+          "protectedSkillCharacters": 10250,
+          "frontierCharacters": 0
+        },
+        {
+          "enabled": true,
+          "runtimeCharacters": 76282,
+          "providerMessageCharacters": 202913,
+          "messageCount": 21,
+          "protectedSkillCharacters": 10250,
+          "frontierCharacters": 19461
+        },
+        {
+          "enabled": "installed_baseline",
+          "runtimeCharacters": 56804,
+          "providerMessageCharacters": 202913,
+          "messageCount": 21,
+          "protectedSkillCharacters": 10250,
+          "frontierCharacters": 0
+        }
+      ],
+      "frontier": [
+        {
+          "pointerSha256": "00628fcc12a2a5ba925de4b670a7f66acc13c8a60fabe986c0b0711ddb1001da",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "d85af3f6f007c9b74e33da4f077b223c84ea13dd13cf537d569278fb44778d6a",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "20a16a11284fdc6929cc4076db56876c60dfba22083ba731e12fbfde9f059f69",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "154600a23382570cf6f208ebaaeed8d10ce910e5bd70e0511d4647deab0bc9c8",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "31f1a7fc0dd434b34f7fd81648d9dee17424236c609d5442f6fb8e22e1a152b3",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "ab36f1c3b9fef07af9e97443f4c487c51c3022d61fcb54218006e74cbd3b01e6",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "39e2813abcd449857f0756c9af911cef7c202751b701e4437f1af8208a309822",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "4feb4de009144457f1ef41ec4e179bff4d2f529fe7084eb8c5721cba1d46aced",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 3
+          },
+          "totalItems": 3,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "2a4f86c6f3b2e3a8af30c7c92a70bc18065591ca3ecc3462c768f77b52a64fd0",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "c12e92ec0a365e36678cb25e4eae888a7f440fbe23e5550fed508133895393c6",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 1
+          },
+          "totalItems": 1,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "1641f4fe8be1931cd0d2ca1a53ec1edbb88ca2ba58972cc627d4901a63a318d4",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 2
+          },
+          "totalItems": 2,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "ffc622d317b5ccbd12b3f446ab7eda07e75d46f450fdd6b59d458a5c10d1302d",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "69b48a6395c696dd71aba4edaf150dbaee8008a09a9e4cccf73cb55a5ca4319b",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "a50a132bbc552dc5106fdf064e646a616481206d1951f6c8063cdcf80591739e",
+          "found": true,
+          "status": "window_available",
+          "sourceComplete": false,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 2
+          },
+          "totalItems": 4,
+          "hasContinuation": true,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "a50a132bbc552dc5106fdf064e646a616481206d1951f6c8063cdcf80591739e",
+          "found": true,
+          "status": "window_available",
+          "sourceComplete": false,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 2,
+            "end": 4
+          },
+          "totalItems": 4,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "7b3fe3880b524e2fc1f3563e8bdfca7697f7782a98d9497ea8f47df6e714e690",
+          "found": true,
+          "status": "values_omitted",
+          "sourceComplete": true,
+          "valuesComplete": false,
+          "totalItems": 4,
+          "hasContinuation": true,
+          "repeatedWithoutNewContent": 3,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "17b8e538ab8d2a8046b7e926dd57db6740ca68d01c4cda36fe2938683ec71a24",
+          "found": true,
+          "status": "selection_available",
+          "sourceComplete": true,
+          "valuesComplete": true,
+          "itemRange": {
+            "start": 0,
+            "end": 3
+          },
+          "totalItems": 3,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 2,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "0d8f90a31a2b44a45fbb9607968f660069bafd236fca4e594ca0c80520419d08",
+          "found": true,
+          "status": "window_available",
+          "sourceComplete": false,
+          "valuesComplete": true,
+          "propertyRange": {
+            "start": 0,
+            "end": 16
+          },
+          "totalItems": 33,
+          "hasContinuation": true,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "cec1e1813e6b319db0424a48faea1854da6fda3ef9ed8cd029534322debeab68",
+          "found": true,
+          "status": "window_available",
+          "sourceComplete": false,
+          "valuesComplete": true,
+          "propertyRange": {
+            "start": 0,
+            "end": 16
+          },
+          "totalItems": 33,
+          "hasContinuation": true,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "1a99ddfa6ece36bba4b8d6f29186717e78a97e79769d78b6ceace8de80ba7a33",
+          "found": true,
+          "status": "window_available",
+          "sourceComplete": false,
+          "valuesComplete": true,
+          "propertyRange": {
+            "start": 0,
+            "end": 16
+          },
+          "totalItems": 33,
+          "hasContinuation": true,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "b281b2d71928db25152b0eaa1ce854307f6adae0d7467442b1f2e6cb50b7dbc5",
+          "found": true,
+          "status": "window_available",
+          "sourceComplete": false,
+          "valuesComplete": true,
+          "propertyRange": {
+            "start": 0,
+            "end": 16
+          },
+          "totalItems": 33,
+          "hasContinuation": true,
+          "repeatedWithoutNewContent": 0,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "996895b1e997867b34625a210f23fa293325c90f187bdea445e155c10b737dc4",
+          "found": false,
+          "status": "absent_in_version",
+          "sourceComplete": false,
+          "valuesComplete": false,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 1,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "fb0865ff9940405f872171a78450f4196c9a94485341a94e47d8bad06e9c69b6",
+          "found": false,
+          "status": "absent_in_version",
+          "sourceComplete": false,
+          "valuesComplete": false,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 1,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "836dff97f2d92bc77131bf856a2475f8917ed266a766c21ae1a5ac26c563f629",
+          "found": false,
+          "status": "absent_in_version",
+          "sourceComplete": false,
+          "valuesComplete": false,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 1,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "2d49d7f0f132fd8026ab85b62308d6c876c99b8cd3a8337d1a1173b67b617202",
+          "found": false,
+          "status": "absent_in_version",
+          "sourceComplete": false,
+          "valuesComplete": false,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 1,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "85b2cbfa527d29263488bffcdb616591bada4cbde4033258a1adf329e7dc8c92",
+          "found": false,
+          "status": "absent_in_version",
+          "sourceComplete": false,
+          "valuesComplete": false,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 1,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "8a9faab6c10abb438b7b7ad62084a210ad1ffd2e91aa2b132707fd8baba47a87",
+          "found": false,
+          "status": "absent_in_version",
+          "sourceComplete": false,
+          "valuesComplete": false,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 1,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "9fd16e3d9e8f6f566b026b6c6af3f903e42607cebc657e41f312e6df1e74ec11",
+          "found": false,
+          "status": "absent_in_version",
+          "sourceComplete": false,
+          "valuesComplete": false,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 1,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "0b1fb1a2c8217d652bdc94627ffd2aac78682176468e104bbfc2b65be526e38d",
+          "found": false,
+          "status": "absent_in_version",
+          "sourceComplete": false,
+          "valuesComplete": false,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 1,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "28966aa1ab5c9e92add83bacfcd729b0de6bb7d14500c2fe03cdbeb0f981a2a1",
+          "found": false,
+          "status": "absent_in_version",
+          "sourceComplete": false,
+          "valuesComplete": false,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 1,
+          "sourceVersionStatus": "unrevalidated"
+        },
+        {
+          "pointerSha256": "d264ff8e895b756ccd31983d0b4508a752d4ce8e4697dae17e931cad87c2376a",
+          "found": false,
+          "status": "absent_in_version",
+          "sourceComplete": false,
+          "valuesComplete": false,
+          "hasContinuation": false,
+          "repeatedWithoutNewContent": 1,
+          "sourceVersionStatus": "unrevalidated"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+✔ candidate repair keeps native authority and schema on actual SDK wire (Chat, stable-prefix-v1) (63.693458ms)
+✔ candidate repair keeps native authority and schema on actual SDK wire (Chat, history-prefix-v1) (6.897042ms)
+✔ candidate repair keeps native authority and schema on actual SDK wire (Responses, stable-prefix-v1) (11.525375ms)
+✔ candidate repair keeps native authority and schema on actual SDK wire (Responses, history-prefix-v1) (5.258042ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 619.989625

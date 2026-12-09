@@ -1,0 +1,12 @@
+✔ initial compiler correction reaches one admitted Plan and execution (reopen=false) (773.3225ms)
+ℹ {"reopen":false,"runId":"e5e05698-66d6-4198-b97e-db7186871507","loadedKernel":{"entry":"file:///private/tmp/initial-boundary-installed/node_modules/@zhujun/agentloop/dist/index.js","sha256":"56a682aa47dc6838104beb36de3e9136d3c80ddc260c204548f0468a4d0e2132","pid":72270}}
+✔ initial compiler correction reaches one admitted Plan and execution (reopen=true) (1228.293125ms)
+ℹ {"reopen":true,"runId":"544e2b38-4504-4d09-9cb9-76972b57926c","loadedKernel":{"entry":"file:///private/tmp/initial-boundary-installed/node_modules/@zhujun/agentloop/dist/index.js","sha256":"56a682aa47dc6838104beb36de3e9136d3c80ddc260c204548f0468a4d0e2132","pid":72355},"plans":1}
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2545.596709

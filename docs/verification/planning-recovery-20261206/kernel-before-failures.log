@@ -1,0 +1,748 @@
+(node:97275) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("/private/tmp/planning-before-loader.mjs", pathToFileURL("./")); register("/private/tmp/planning-before-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✖ a blocked source follows the canonical Recovery chain with its failed Result: stop (170.769625ms)
+✖ a blocked source follows the canonical Recovery chain with its failed Result: alternate (44.225167ms)
+✔ artifact repair stagnation creates one canonical Gap and Recovery completes a different construction plan (326.283792ms)
+✖ revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can complete (28.465ms)
+✖ revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can stop (27.575542ms)
+✖ a recovery exception reports later committed receipts rather than the original leaf's stale draft (24.596916ms)
+✔ repeated prepare rejection enters canonical Recovery with prior Results and ordered evidence (93.933583ms)
+(node:97276) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("/private/tmp/planning-before-loader.mjs", pathToFileURL("./")); register("/private/tmp/planning-before-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ an evidence-backed reply plans and binds data-analysis before loading its package (212.892583ms)
+✔ an evidence-backed reply plans and binds archive-query before loading its package (102.90725ms)
+✔ conversation modes retain Run authority independently of effect declarations (0.860708ms)
+✖ reply can select a generic service reader and then a visible file without becoming execute (88.578625ms)
+✖ a reply reads a bound prior Result exactly and publishes its provenance without resolver repair (53.667625ms)
+✔ reply tool calls still obey operation policies before any side effect (42.954625ms)
+✔ 126 Mail remains callable in reply without effect metadata (72.231667ms)
+✖ 126 Mail remains callable in reply after a plan revision (22.049917ms)
+(node:97277) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("/private/tmp/planning-before-loader.mjs", pathToFileURL("./")); register("/private/tmp/planning-before-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ stable general knowledge can be answered without invoking available readers (124.400875ms)
+✔ Computer Tool writes are isolated by conversation and reused by follow-up runs (217.428125ms)
+✔ uploaded source storage can be Runtime-owned while the work workspace stays shared (15.094125ms)
+✔ owner-scoped Runtime storage isolates workspaces and uploaded sources (74.767292ms)
+✔ Run visible directories are exposed as read-only planning and execution capability (67.267792ms)
+✔ Conversation visible directories persist across follow-up runs until explicitly cleared (73.061792ms)
+✔ Conversation entry classifies with Runtime-owned external context handles (53.509709ms)
+✖ a question about a prior artifact remains a direct reply despite an over-eager resolver (96.622958ms)
+✔ a structured prior-artifact transform overrides an erroneous source-research strategy (46.222416ms)
+✔ a prior-artifact transform keeps implementation artifacts out of canonical terminal deliverables (38.5845ms)
+✔ a uniquely named reusable artifact repairs resolver lineage instead of falling back to a new goal (28.294792ms)
+✔ an artifact edit can continue a failed goal while retaining the earlier artifact's producer (49.574ms)
+✔ a malformed canonical turn resolution exhausts bounded repair and never falls back (31.044583ms)
+✔ conversation resolver gives field-specific repair feedback for a missing artifact count (6.742ms)
+✔ conversation resolver reports independent malformed fields in the same repair turn (6.477583ms)
+✔ conversation resolver gives field-specific repair feedback for an invalid evidence strategy (6.2925ms)
+✔ conversation resolver repairs non-ASCII target ID using its parser rejection (8.922041ms)
+✔ conversation resolver repairs duplicate target ID using its parser rejection (8.441333ms)
+✔ conversation resolver repairs oversized purpose using its parser rejection (8.605125ms)
+✔ conversation resolver repairs invalid action using its parser rejection (8.388916ms)
+✔ conversation resolver repairs invalid semantic kind using its parser rejection (15.015625ms)
+✔ conversation resolver repairs invalid surface using its parser rejection (8.105875ms)
+✔ conversation resolver repairs oversized format using its parser rejection (7.82125ms)
+✔ conversation resolver repairs count exceeding the aggregate bound using its parser rejection (7.76775ms)
+✔ conversation resolver repairs long multi-artifact ID using its parser rejection (8.4065ms)
+✔ conversation resolver repairs inferred capability using its parser rejection (8.187292ms)
+✔ conversation resolver repairs bound strategy without a directory using its parser rejection (7.910417ms)
+✔ conversation resolver repairs empty primary directory binding using its parser rejection (9.005834ms)
+✔ conversation resolver repairs uploaded source used as a directory using its parser rejection (13.868125ms)
+✔ conversation resolver repairs missing prior Result selector using its parser rejection (7.789417ms)
+✔ conversation resolver repairs missing prior artifact selector using its parser rejection (7.471166ms)
+✔ conversation resolver repairs clarification that requests new evidence using its parser rejection (7.314ms)
+✔ conversation resolver preserves a concrete contract error after three unrepairable attempts (6.614ms)
+✔ a new-goal resolver exposes only Runtime-issued candidates and repairs invented prior selectors (6.911333ms)
+✔ a prior Result continuation does not turn historical ToolSource provenance into a new acquisition requirement (20.292416ms)
+✔ a refresh-sources continuation retains an explicitly named ToolSource requirement (14.595542ms)
+✔ conversation resolver publishes Action-bound model lifecycle telemetry with its non-stream deadline (8.014584ms)
+✔ conversation resolver publishes an Action-bound failed model request before its Action fails (4.416ms)
+✔ Conversation resolver atomically binds only the visible directory selected as primary data (13.929875ms)
+✔ clarification turns do not misrepresent their intentionally tool-free step as an unavailable integration (13.879958ms)
+✔ non-executable artifact deliverables are repaired before Planner admission (11.683333ms)
+✔ persistent non-executable artifact deliverables fall back to a safe clarification (12.700625ms)
+✔ Generic Run execution does not opt into conversation intent classification (22.726208ms)
+✔ reply delivery targets remain canonical through planning, assessment, and terminal commit (14.526584ms)
+✖ a resource-free artifact conversation turn fails closed after using the canonical Resolver contract (14.29225ms)
+✔ Uploaded sources are bound to a run and read through source tools (21.237083ms)
+✔ Uploaded source query matches separated search terms instead of one literal phrase (19.635834ms)
+✔ Uploaded CID-font PDFs with ToUnicode maps become readable source chunks (26.674625ms)
+(node:97278) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("/private/tmp/planning-before-loader.mjs", pathToFileURL("./")); register("/private/tmp/planning-before-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ candidate claims enumerate the canonical surfaces without letting prose replace file identity (6.637ms)
+✔ a partial multi-file command keeps its bound target through later read/verify observations (4.61475ms)
+✔ Run delivery persists every target and repairs only the unresolved surface (no repair) (198.886708ms)
+✖ Run delivery persists every target and repairs only the unresolved surface (figure) (84.03125ms)
+✖ Run delivery persists every target and repairs only the unresolved surface (findings) (68.206875ms)
+✔ Run delivery persists every target and repairs only the unresolved surface (separate sequential producers) (110.612542ms)
+✖ Run delivery persists every target and repairs only the unresolved surface (findings, direct recovery) (70.736042ms)
+✖ Run delivery persists every target and repairs only the unresolved surface (figure, direct recovery) (57.12475ms)
+✔ a retired producer's acceptance follows the current physical identity (modified) (0.492584ms)
+✔ a retired producer's acceptance follows the current physical identity (deleted) (0.178ms)
+✔ a retired producer's acceptance follows the current physical identity (hashless_write) (0.103792ms)
+✔ a retired producer's acceptance follows the current physical identity (same_content_write) (0.086083ms)
+✔ a retired producer's acceptance follows the current physical identity (same_content_read) (0.078875ms)
+✔ Plan with one logical report delivers its execution-selected main file and attachments through TerminalCommitter (141.551375ms)
+(node:97279) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("/private/tmp/planning-before-loader.mjs", pathToFileURL("./")); register("/private/tmp/planning-before-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ the failure-report provider sees committed observations without assistant tool scaffolding (29.763292ms)
+✔ budget exit reports current work against the goal in one extra tool-free turn (18.943083ms)
+✔ no_progress exit reports current work against the goal in one extra tool-free turn (11.969125ms)
+✔ recoverable leaf defers reporting until the Run owner actually chooses failure (1.979334ms)
+✔ exhausted assessment adds exactly one tool-free report without reassessment or completion (1.400458ms)
+✔ failure reporting handles empty without exposing rejected drafts or claiming success (1.685916ms)
+✔ failure reporting handles tool without exposing rejected drafts or claiming success (0.853292ms)
+✔ failure reporting handles dsml_text without exposing rejected drafts or claiming success (0.951292ms)
+✔ failure reporting handles length without exposing rejected drafts or claiming success (0.726958ms)
+✔ failure reporting handles provider_error without exposing rejected drafts or claiming success (1.082ms)
+✔ failure reporting handles cancelled without exposing rejected drafts or claiming success (0.940541ms)
+✔ failed Run persists its report in both snapshot and Outcome, never a delivery receipt (93.840042ms)
+✔ budget failure persists a goal-oriented summary without changing the original failure code (31.124834ms)
+✔ terminal recovery feedback uses the latest technical boundary and retained observations instead of a stale draft (60.011375ms)
+(node:97280) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("/private/tmp/planning-before-loader.mjs", pathToFileURL("./")); register("/private/tmp/planning-before-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ terminal outputs use plan order, omit empty text and keep Markdown intact (22.53875ms)
+✔ identical terminal outputs remain separate independent deliveries (2.374708ms)
+✔ one terminal output retains its original whitespace and Markdown bytes (0.201208ms)
+✔ only active terminal leaves contribute text after step retirement (0.306084ms)
+✔ Run completion persists readable output without an extra model summary (2 terminals, 结果 A) (173.546541ms)
+✔ Run completion persists readable output without an extra model summary (2 terminals, 相同结果) (60.741709ms)
+✔ Run completion persists readable output without an extra model summary (1 terminals, ## 单个结果
+
+正文) (32.043792ms)
+✔ independent accepted artifact targets and unique final links survive completion (recovery=false) (147.114ms)
+✖ independent accepted artifact targets and unique final links survive completion (recovery=true) (111.593542ms)
+(node:97281) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("/private/tmp/planning-before-loader.mjs", pathToFileURL("./")); register("/private/tmp/planning-before-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ HIL recovery registers the canonical terminal outcome once; unavailable Memory=false (148.767209ms)
+✔ HIL recovery registers the canonical terminal outcome once; unavailable Memory=true (41.868833ms)
+✔ recovery proposals let Admission derive delivery-target criteria exactly once (0.570875ms)
+✖ an assessment gap cannot become a Recovery approval even when it carries extensive evidence (286.28525ms)
+✖ an unknown unsafe Action does not create a Recovery approval (32.827875ms)
+✖ a Recovery Planner cannot turn an unverified result into a user approval (23.450667ms)
+✔ HumanLoopRepository persists a typed request and accepts exactly one schema-valid response (3.229875ms)
+✔ an empty optional selection does not create an exact decision (4.501417ms)
+✖ accepted selection, form and confirmation survive resume, independent assessment and replacement repair steps (86.0475ms)
+✔ generic request_human_loop Tool stops the loop before a completion candidate (1.678333ms)
+✔ request_human_loop exposes its typed response and resume contracts to the model (0.11525ms)
+✔ a malformed request_human_loop call retries once but cannot bypass the HIL gate (2.0745ms)
+✔ a repeatedly malformed request_human_loop call fails closed after its bounded repair (1.551208ms)
+✔ a server-promoted Skill command HIL signal pauses before the next model call (0.701584ms)
+✔ a copied HIL object in computer_read_file content is not a Runtime control signal (1.070417ms)
+✔ a resumed Step that pauses again creates a new HIL Recovery Action for that Step (48.536833ms)
+✖ resumed Human-in-the-Loop artifact delivery updates canonical targets before terminal commit (141.768625ms)
+✔ a required rejection reason is validated before the Human Loop answer is committed (2.881208ms)
+✔ HIL resumes with freshly validated memory after service recreation: retained (28.781333ms)
+✔ HIL resumes with freshly validated memory after service recreation: replaced (21.429333ms)
+✔ HIL resumes with freshly validated memory after service recreation: revoked (21.189792ms)
+✔ HIL resumes with freshly validated memory after service recreation: unavailable (24.899584ms)
+(node:97282) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("/private/tmp/planning-before-loader.mjs", pathToFileURL("./")); register("/private/tmp/planning-before-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ Evidence strength, output format and available web tools do not select the source channel (7.73125ms)
+✔ Run resolves a structured preference before committing Local Memory (41.974458ms)
+✖ a response cannot pass assessment with a false Memory receipt when the commit was not saved (85.910958ms)
+✔ response assessment receives confirmed local Memory facts used by the reply (56.364083ms)
+✔ Memory settlement uses the committed Runtime result reference (0.0965ms)
+✔ explicit Skill selection survives support, QA, source and absent role metadata (3.843042ms)
+✔ source-grounded lookup does not nominate every no-artifact primary builder (10.517791ms)
+✔ planning Memory suggestions are applied before Skill selection but only for eligible catalog Skills (0.65925ms)
+✔ recovery plan projection retains canonical delivery target ownership (0.067708ms)
+✔ failed-boundary repair leaf preserves the original artifact and source contract (0.20925ms)
+✔ RunService makes Simplified Chinese the default user-facing execution language (62.515917ms)
+✔ RunService enforces the configured model-turn budget for each Plan step (66.820625ms)
+✔ RunService rejects unsafe configured per-Step turn budgets (1.213125ms)
+✔ hidden reasoning is absent from public Run events but retained for recovery (34.318459ms)
+(node:97283) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("/private/tmp/planning-before-loader.mjs", pathToFileURL("./")); register("/private/tmp/planning-before-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✖ same-Run recovery preserves an evidence conflict until a repaired observation resolves it (130.292042ms)
+✖ api role lookup delivers the user goal after exact Result consumption and assessment (123.894292ms)
+✖ local_script role lookup delivers the user goal after exact Result consumption and assessment (247.061375ms)
+✖ api inventory comparison delivers the user goal after exact Result consumption and assessment (43.79575ms)
+✖ local_script inventory comparison delivers the user goal after exact Result consumption and assessment (154.769584ms)
+✔ partial source observations keep complementary acquisition available until the user facts are answered (41.565584ms)
+✖ fact acquisition synthesizes its owned facts before a delivery Step consumes the assessed Result (51.113833ms)
+✔ source receipts and non-empty fabricated claims cannot bypass semantic assessment or restart repair indefinitely (44.937791ms)
+✖ unverified source-boundary prose enters canonical recovery instead of Result publication (repair=true) (20.207541ms)
+✖ unverified source-boundary prose enters canonical recovery instead of Result publication (repair=false) (20.468709ms)
+✖ automatic repair reuses committed Results and keeps one bounded GoalGap (approve=true) (20.200625ms)
+✖ automatic repair reuses committed Results and keeps one bounded GoalGap (approve=false) (18.564667ms)
+✔ restored retrieval attempts consume the same budgets when content is scoped=false (1.989375ms)
+✔ restored retrieval attempts consume the same budgets when content is scoped=true (1.159917ms)
+ℹ tests 150
+ℹ suites 0
+ℹ pass 119
+ℹ fail 31
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2256.719292
+
+✖ failing tests:
+
+test at packages/agentloop/tests/candidate-recovery-chain.test.ts:15:3
+✖ a blocked source follows the canonical Recovery chain with its failed Result: stop (170.769625ms)
+  AssertionError [ERR_ASSERTION]: [{"seq":28,"type":"action.failed","data":{"actionId":"5c7cb028-5666-425b-ad86-463517403966","fence":1,"effectState":"unknown","code":"TOOL_OPERATION_FAILED","resultRef":"rr_fe4fa763-7f29-4fca-9df2-d26518e755f5"},"createdAt":1796543689767}]
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/candidate-recovery-chain.test.ts:88:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/candidate-recovery-chain.test.ts:15:3
+✖ a blocked source follows the canonical Recovery chain with its failed Result: alternate (44.225167ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/candidate-recovery-chain.test.ts:90:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/candidate-recovery-chain.test.ts:174:3
+✖ revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can complete (28.465ms)
+  AssertionError [ERR_ASSERTION]: []
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/candidate-recovery-chain.test.ts:282:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/candidate-recovery-chain.test.ts:174:3
+✖ revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can stop (27.575542ms)
+  AssertionError [ERR_ASSERTION]: []
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/candidate-recovery-chain.test.ts:281:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/candidate-recovery-chain.test.ts:302:1
+✖ a recovery exception reports later committed receipts rather than the original leaf's stale draft (24.596916ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/candidate-recovery-chain.test.ts:342:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/conversation-read-tools.test.ts:130:1
+✖ reply can select a generic service reader and then a visible file without becoming execute (88.578625ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/conversation-read-tools.test.ts:176:101)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/conversation-read-tools.test.ts:192:1
+✖ a reply reads a bound prior Result exactly and publishes its provenance without resolver repair (53.667625ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  false !== true
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/conversation-read-tools.test.ts:231:77)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/conversation-read-tools.test.ts:279:3
+✖ 126 Mail remains callable in reply after a plan revision (22.049917ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + []
+  - [
+  -   'count',
+  -   'search',
+  -   'read'
+  - ]
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/conversation-read-tools.test.ts:352:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [],
+    expected: [ 'count', 'search', 'read' ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/conversation-workspace.test.ts:290:1
+✖ a question about a prior artifact remains a direct reply despite an over-eager resolver (96.622958ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'running'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/conversation-workspace.test.ts:341:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'running',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/conversation-workspace.test.ts:1354:1
+✖ a resource-free artifact conversation turn fails closed after using the canonical Resolver contract (14.29225ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'running'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/conversation-workspace.test.ts:1368:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'running',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/delivery-target-lifecycle.test.ts:115:3
+✖ Run delivery persists every target and repairs only the unresolved surface (figure) (84.03125ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/delivery-target-lifecycle.test.ts:205:14)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/delivery-target-lifecycle.test.ts:115:3
+✖ Run delivery persists every target and repairs only the unresolved surface (findings) (68.206875ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/delivery-target-lifecycle.test.ts:205:14)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/delivery-target-lifecycle.test.ts:115:3
+✖ Run delivery persists every target and repairs only the unresolved surface (findings, direct recovery) (70.736042ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  
+    assert.ok(plan.steps.find((step) => step.id === "mixed")?.retiredAt)
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/delivery-target-lifecycle.test.ts:215:40)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/delivery-target-lifecycle.test.ts:115:3
+✖ Run delivery persists every target and repairs only the unresolved surface (figure, direct recovery) (57.12475ms)
+  AssertionError [ERR_ASSERTION]: accepted files are not regenerated
+  
+  1 !== 2
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/delivery-target-lifecycle.test.ts:206:14)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/final-plan-output.test.ts:123:3
+✖ independent accepted artifact targets and unique final links survive completion (recovery=true) (111.593542ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + '已淘汰步骤的旧正文\n\n[first file](first.html)\n\n[second file](second.html)'
+  - '结果 A\n\n[第一份](first.html)\n\n结果 B\n\n[second file](second.html)'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/final-plan-output.test.ts:190:14)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '已淘汰步骤的旧正文\n\n[first file](first.html)\n\n[second file](second.html)',
+    expected: '结果 A\n\n[第一份](first.html)\n\n结果 B\n\n[second file](second.html)',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/human-loop.test.ts:123:1
+✖ an assessment gap cannot become a Recovery approval even when it carries extensive evidence (286.28525ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/human-loop.test.ts:154:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/human-loop.test.ts:161:1
+✖ an unknown unsafe Action does not create a Recovery approval (32.827875ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/human-loop.test.ts:201:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/human-loop.test.ts:208:1
+✖ a Recovery Planner cannot turn an unverified result into a user approval (23.450667ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/human-loop.test.ts:235:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/human-loop.test.ts:278:1
+✖ accepted selection, form and confirmation survive resume, independent assessment and replacement repair steps (86.0475ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 2
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/human-loop.test.ts:368:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/human-loop.test.ts:648:1
+✖ resumed Human-in-the-Loop artifact delivery updates canonical targets before terminal commit (141.768625ms)
+  Error: Timed out waiting for Human-in-the-Loop request for deliver-report
+      at waitForHumanLoop (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/human-loop.test.ts:816:9)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/human-loop.test.ts:691:21)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7)
+
+test at packages/agentloop/tests/run-service-language.test.ts:104:1
+✖ a response cannot pass assessment with a false Memory receipt when the commit was not saved (85.910958ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + '好的，我已经记住了，我叫玄武。'
+  - '我理解你希望称呼我为玄武，但这次没有保存成功。'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/run-service-language.test.ts:169:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '好的，我已经记住了，我叫玄武。',
+    expected: '我理解你希望称呼我为玄武，但这次没有保存成功。',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/source-evidence-recovery.test.ts:24:1
+✖ same-Run recovery preserves an evidence conflict until a repaired observation resolves it (130.292042ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  1 !== 2
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/source-evidence-recovery.test.ts:74:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/source-evidence-recovery.test.ts:99:1
+✖ api role lookup delivers the user goal after exact Result consumption and assessment (123.894292ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/source-evidence-recovery.test.ts:191:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/source-evidence-recovery.test.ts:99:1
+✖ local_script role lookup delivers the user goal after exact Result consumption and assessment (247.061375ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/source-evidence-recovery.test.ts:191:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/source-evidence-recovery.test.ts:99:1
+✖ api inventory comparison delivers the user goal after exact Result consumption and assessment (43.79575ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/source-evidence-recovery.test.ts:191:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/source-evidence-recovery.test.ts:99:1
+✖ local_script inventory comparison delivers the user goal after exact Result consumption and assessment (154.769584ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/source-evidence-recovery.test.ts:191:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/source-evidence-recovery.test.ts:262:1
+✖ fact acquisition synthesizes its owned facts before a delivery Step consumes the assessed Result (51.113833ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + []
+  - [
+  -   'fact_acquisition',
+  -   'deliver'
+  - ]
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/source-evidence-recovery.test.ts:319:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [],
+    expected: [ 'fact_acquisition', 'deliver' ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/source-evidence-recovery.test.ts:408:3
+✖ unverified source-boundary prose enters canonical recovery instead of Result publication (repair=true) (20.207541ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/source-evidence-recovery.test.ts:475:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/source-evidence-recovery.test.ts:408:3
+✖ unverified source-boundary prose enters canonical recovery instead of Result publication (repair=false) (20.468709ms)
+  AssertionError [ERR_ASSERTION]: []
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/source-evidence-recovery.test.ts:474:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/source-evidence-recovery.test.ts:496:3
+✖ automatic repair reuses committed Results and keeps one bounded GoalGap (approve=true) (20.200625ms)
+  AssertionError [ERR_ASSERTION]: []
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/source-evidence-recovery.test.ts:551:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/source-evidence-recovery.test.ts:496:3
+✖ automatic repair reuses committed Results and keeps one bounded GoalGap (approve=false) (18.564667ms)
+  AssertionError [ERR_ASSERTION]: []
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/source-evidence-recovery.test.ts:549:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

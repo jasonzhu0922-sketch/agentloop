@@ -1,0 +1,64 @@
+{
+  "head": "272e610141fd58f7bd00b16df3d445e2ac3bc75b",
+  "files": {
+    "packages/agentloop/src/planning/plan-diagnostics.ts": {
+      "before": "bc66fa9db9cc4d7e4987af0f6bbb145371b26c55a8ab50e5a06484fb093ab393",
+      "current": "b902362315d81b2abe44221224639938f9a5f99a3e6e275e595e499e5added90"
+    },
+    "packages/agentloop/src/planning/plan-draft.ts": {
+      "before": "e80a33acd7c4db99f34fd94e6e6d270e436e0530c7c66728c8ec89b4a9e0ba66",
+      "current": "fc69f38eb6b837f6dc8e9a4f21e0479a988d2d8d25fab64c97264d3140c72a58"
+    },
+    "packages/agentloop/src/planning/planner.ts": {
+      "before": "97f1f883918efdc795c95269dbf70bee9be3047c77533d332bdf3de73f68c45d",
+      "current": "bb3d4176883499a2c70ccf30f1b08ca9af842d79287b382cf1bd51b578c71420"
+    },
+    "packages/agentloop/src/runtime/execution-context-policy.ts": {
+      "before": "7a2b936abcd72070031a29155bff78b2dcff984abc96d1365528dd02444f7a21",
+      "current": "3756bfda8d0b91f3cedd12f0f43eb4c1f0474099a4c1432edc9fadbcc408f197"
+    },
+    "packages/agentloop/src/runtime/recovery-context.ts": {
+      "before": "e9a7b000994fb503f35b028390cba2958afbbe64149c70eaf92c21029c40a73b",
+      "current": "caf3fb4ee189f82ae720644ec87e7d097e8f77b1eb43c4e4dd97735567fc7537"
+    },
+    "packages/agentloop/src/runtime/recovery-planning.ts": {
+      "before": "7f5e403cdda27a01f4443bf0f5ef3f41be17b6ecee713c0385c210a40bca4ecb",
+      "current": "7bddad83c9fbaf1fd453bb70fa18fae589cc6542e229f0bcc7d20e0cae90a456"
+    },
+    "packages/agentloop/src/runtime/run-service.ts": {
+      "before": "0b3cbb4c8d4b9c220d56860d7ec36d40615333157bf3f3d22b84619c3ee85166",
+      "current": "e61e098b6c69937b696a18668579690e09093db635c41a1d39c388baff66e750"
+    },
+    "packages/agentloop/tests/goal-loop-contract.test.ts": {
+      "before": "edf23368f316357a73eef03153eb44a117d6d0470a63895fc5c0829f0fd0304c",
+      "current": "d0c017f9ef1af31de9ace14a488f3611aaf8d033ee4a446bd715a798c47f81de"
+    },
+    "packages/agentloop/tests/plan-draft-continuity.test.ts": {
+      "before": "733885be7538d011bc8b79aa6e2674e18c95ee59560caaac6d19ceeef5dae69d",
+      "current": "157a121e79fbe170111f24a02be8bd05350772ae985c0fa44860b0aacc88e709"
+    },
+    "packages/agentloop/tests/pptx-workflow-contract.test.ts": {
+      "before": "08d363c5db33aa963354f20646398aea4cfdbc857da0ce495e7f5aa364d71d58",
+      "current": "08d363c5db33aa963354f20646398aea4cfdbc857da0ce495e7f5aa364d71d58"
+    },
+    "packages/agentloop/tests/recovery-context-budget.test.ts": {
+      "before": "a0f2a6a631d4331316e432154085b194fe2b3e4add1a43f4e272f2e3c9e0c421",
+      "current": "ae6500478ee02c47d210f644d667813dd02a4498ca8c734374a42a2ce418e3eb"
+    },
+    "packages/agentloop-skills/skills/pptx/SKILL.md": {
+      "before": "d5a28d4eeabe1b5666bc876e86f813db533e5edb9daa60d1a0261f31dc9dec1b",
+      "current": "11f17af53fdf1808484f501d244c3d967cefe7f45f2ae17ed19b25eb5d4d2bfb"
+    }
+  },
+  "note": "Per-file snapshots before this task edits. run-service and goal tests were captured later when run473 arrived. Same-file concurrent source-grounding/read-error refinements may appear in the integrated diff; do not treat this as an exclusive commit or a frozen full-workspace baseline. No install, service restart, push or release.",
+  "buildChecks": {
+    "packages/agentloop/src/planning/plan-draft.ts": "fc69f38eb6b837f6dc8e9a4f21e0479a988d2d8d25fab64c97264d3140c72a58",
+    "packages/agentloop/src/planning/plan-diagnostics.ts": "b902362315d81b2abe44221224639938f9a5f99a3e6e275e595e499e5added90",
+    "packages/agentloop/src/planning/planner.ts": "bb3d4176883499a2c70ccf30f1b08ca9af842d79287b382cf1bd51b578c71420",
+    "packages/agentloop/src/runtime/run-service.ts": "e61e098b6c69937b696a18668579690e09093db635c41a1d39c388baff66e750",
+    "packages/agentloop/src/runtime/recovery-context.ts": "caf3fb4ee189f82ae720644ec87e7d097e8f77b1eb43c4e4dd97735567fc7537",
+    "packages/agentloop/src/runtime/recovery-planning.ts": "7bddad83c9fbaf1fd453bb70fa18fae589cc6542e229f0bcc7d20e0cae90a456",
+    "packages/agentloop/src/runtime/execution-context-policy.ts": "3756bfda8d0b91f3cedd12f0f43eb4c1f0474099a4c1432edc9fadbcc408f197",
+    "packages/agentloop-skills/skills/pptx/SKILL.md": "11f17af53fdf1808484f501d244c3d967cefe7f45f2ae17ed19b25eb5d4d2bfb"
+  }
+}

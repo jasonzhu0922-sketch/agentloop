@@ -1,0 +1,21 @@
+{
+  "passed": true,
+  "checks": [
+    "served shared assets",
+    "collapsed latest tool lifecycle",
+    "running pulse and reduced motion",
+    "live long tool name at 1280 and 390 widths",
+    "no prose boundary blank lines and normal text-to-tool gap at both widths",
+    "chronological process",
+    "single tool row",
+    "native details state",
+    "history DOM identity",
+    "message click boundary",
+    "selected text",
+    "HIL draft and in-flight submit preservation",
+    "terminal folding",
+    "artifact expansion",
+    "1280 and 390 width overflow"
+  ],
+  "errors": []
+}

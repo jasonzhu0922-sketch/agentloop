@@ -1,0 +1,31 @@
+{
+  "packageDeclaration": "file:vendor/zhujun-agentloop-0.1.0-local-98048536d686.tgz",
+  "files": {
+    "runtime/agent-loop": {
+      "source": "a58ac01ab766202d648a2b4d5c523e5e9631b20d5a95007fdf92742da2f57a0a",
+      "built": "b264ae7d00d0bb000a5de5253bf42fc6cf1b9318c84d190c3b5fa9f470963743",
+      "installed": "b264ae7d00d0bb000a5de5253bf42fc6cf1b9318c84d190c3b5fa9f470963743"
+    },
+    "runtime/recovery-planning": {
+      "source": "7bddad83c9fbaf1fd453bb70fa18fae589cc6542e229f0bcc7d20e0cae90a456",
+      "built": "684dd2b8e6ce7dfea77b288adda54ebb1d4ea1cd27e17891848e433a9c2c8e05",
+      "installed": "684dd2b8e6ce7dfea77b288adda54ebb1d4ea1cd27e17891848e433a9c2c8e05"
+    },
+    "planning/recovery-revision": {
+      "source": "c255bb419970b300de272217eda50ddb64497097fd76197f1bf9e10725ad3fad",
+      "built": "2d73e224a6d6c149a3628645247c6f69dd730c5e3357d8539b1fc74a9974b980",
+      "installed": "2d73e224a6d6c149a3628645247c6f69dd730c5e3357d8539b1fc74a9974b980"
+    },
+    "runtime/runtime-clock": {
+      "source": "f4caf43270f7b18bdcaf81f01acb1c07e6c9cbd06aa15097ccd301f8135f71ac",
+      "built": "fdd1b3e8e46e5e770513e8e4f2e71d387687b72c491e7c6875bc7687127ad1c2",
+      "installed": "fdd1b3e8e46e5e770513e8e4f2e71d387687b72c491e7c6875bc7687127ad1c2"
+    },
+    "runtime/run-service": {
+      "source": "e9ba799d8be130221d84b4ce74d6331d0e96872529ee6174072071543221ebe8",
+      "built": "8f32936594357950f54275aa1a3376466992d6037b8b27e3bb4575a6b26ac53c",
+      "installed": "17ea40a12e57814bc8d58c16cdb1569b5b2213b1c956c708ba963aa8ee03853a"
+    }
+  },
+  "scope": "Read-only current five-file comparison, not historical process identity or whole-package verification"
+}

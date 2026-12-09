@@ -11,7 +11,7 @@ export function staticFilePath(pathname) {
     "/change-password": "shared/auth/change-password.html",
     "/platform-admin": "admin/platform-admin.html", "/admin": "admin/platform-admin.html",
     "/admin/users": "admin/users.html",
-    ...Object.fromEntries(["administrators", "models", "mcp", "search", "evaluation", "agents", "releases", "runtimes", "access", "audit"].map(page => [`/admin/${page}`, "admin/platform-admin.html"])),
+    ...Object.fromEntries(["administrators", "models", "mcp", "search", "evaluation", "agents", "releases", "runs", "runtimes", "access", "audit"].map(page => [`/admin/${page}`, "admin/platform-admin.html"])),
     "/cloud-models": "admin/cloud-models.html", "/cloud-models/": "admin/cloud-models.html",
     "/cloud-skills": "admin/cloud-skills.html", "/cloud-skills/": "admin/cloud-skills.html",
     "/cloud-mcp": "admin/cloud-mcp.html", "/cloud-mcp/": "admin/cloud-mcp.html",

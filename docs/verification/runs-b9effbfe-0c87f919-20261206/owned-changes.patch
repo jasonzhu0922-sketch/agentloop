@@ -1,0 +1,110 @@
+--- before/packages/agentloop/src/planning/plan-draft.ts
++++ after/packages/agentloop/src/planning/plan-draft.ts
+@@ -91,7 +91,12 @@
+     : draft.leaves.some(leaf => (leaf.role ?? (leaf.targetIds.length ? "deliver" : "fact_acquisition")) === "fact_acquisition") ? "fact_then_produce"
+     : draft.leaves.some(leaf => leaf.dependsOn?.length) ? "pipeline" : "multi_deliverable");
+   return { schema: "agentloop.outcomePlan/v3", goal, shape, roundScope: draft.roundScope ?? null,
+-    leaves: draft.leaves.map(({ key, inputs, receipts, caveatPolicy, ...leaf }) => ({ ...leaf, id: keyMap.get(key),
++    leaves: draft.leaves.map(({ key, inputs, receipts, caveatPolicy, ...leaf }) => {
++      // Facts already declare their evidence demand. receipts adds to that
++      // demand; omitting it must not erase grounding before Admission binds
++      // producers or reuses evidence through dependency edges.
++      const requiredKinds = [...new Set([...(leaf.requiredFacts ?? []).flatMap(fact => fact.evidenceKinds), ...(receipts ?? [])])];
++      return { ...leaf, id: keyMap.get(key),
+       dependsOn: (leaf.dependsOn ?? []).map(key => keyMap.get(key)),
+       role: leaf.role ?? (leaf.targetIds.length ? "deliver" : "fact_acquisition"),
+       skillBindings: leaf.skillBindings ?? [], requiredCapabilities: leaf.requiredCapabilities ?? [],
+@@ -100,6 +105,6 @@
+         .map(input => ({ schema: "agentloop.resultRef/v1", resultId: input.id })) }),
+       ...(!inputs?.some(input => input.kind !== "result") ? {} : { sourceConstraint: { bindings: ["uploaded_source", "visible_directory"]
+         .map(kind => ({ kind, ids: inputs.filter(input => input.kind === kind).map(input => input.id) })).filter(binding => binding.ids.length) } }),
+-      ...(!receipts?.length ? {} : { evidenceContract: { requiredKinds: receipts, caveatPolicy: caveatPolicy ?? "none" } }),
+-    })) };
++      ...(!requiredKinds.length ? {} : { evidenceContract: { requiredKinds, caveatPolicy: caveatPolicy ?? "none" } }),
++    }; }) };
+ }
+--- before/packages/agentloop/src/runtime/recovery-context.ts
++++ after/packages/agentloop/src/runtime/recovery-context.ts
+@@ -8,6 +8,12 @@
+ 
+ const READ_NAME = "read_recovery_evidence";
+ const MAX_READS = 8;
++function evidenceReadError(message: string, reason: string, reads: number, requestedReads: number): AppError {
++  return new AppError("PLANNING_ERROR", message, 422, {
++    recoveryStage: "evidence_read", recoveryEvidenceReadFailure: true, reason,
++    reads, requestedReads, maxReads: MAX_READS,
++  });
++}
+ const readTool = {
+   name: READ_NAME,
+   description: "Read an exact window of an offered recovery payload. Independent reads may share one response, up to remainingReads in recoveryEvidenceAccess. Submit the final decision separately after reading. Read-only; never executes recorded actions; only offered pointers are readable.",
+@@ -162,9 +168,15 @@
+         strategy: "recovery_evidence_windows", attempt: reportedRepairLevel + 1,
+         runtimeContextCharacters: invocation.runtimeContext?.content.length, offeredReads: input.context.hasReads } });
+     }
+-    if (response.finishReason !== "tool_calls" || !response.toolCalls.length || response.toolCalls.some(call => call.name !== READ_NAME)) return response;
+-    if (response.toolCalls.length > MAX_READS - reads) throw new AppError("PLANNING_ERROR", "Recovery evidence read budget exceeded; submit one decision using the consumed evidence", 422);
+-    if (new Set(response.toolCalls.map(call => call.id)).size !== response.toolCalls.length) throw new AppError("PLANNING_ERROR", "Recovery evidence reads require distinct tool call identities", 422);
++    if (response.finishReason !== "tool_calls" || !response.toolCalls.length) return response;
++    const requestedReads = response.toolCalls.filter(call => call.name === READ_NAME).length;
++    if (!requestedReads) return response;
++    if (requestedReads !== response.toolCalls.length) throw evidenceReadError(
++      "Recovery evidence reads and a decision must be submitted in separate responses", "mixed_read_and_decision", reads, requestedReads);
++    if (requestedReads > MAX_READS - reads) throw evidenceReadError(
++      "Recovery evidence read budget exceeded; submit one decision using the consumed evidence", "read_budget_exceeded", reads, requestedReads);
++    if (new Set(response.toolCalls.map(call => call.id)).size !== response.toolCalls.length) throw evidenceReadError(
++      "Recovery evidence reads require distinct tool call identities", "duplicate_call_identity", reads, requestedReads);
+     const assistant: ModelMessage = { role: "assistant", content: response.content, toolCalls: response.toolCalls,
+       ...(response.reasoningContent === undefined ? {} : { reasoningContent: response.reasoningContent }) };
+     // One native exchange for the whole batch: every call receives its own
+--- before/packages/agentloop/src/runtime/run-service.ts
++++ after/packages/agentloop/src/runtime/run-service.ts
+@@ -2554,11 +2554,25 @@
+         skillVersions: privateSkills.map((skill) => ({ id: skill.id, contentHash: skill.contentHash,
+           ...(skill.package === undefined ? {} : { packageHash: skill.package.packageHash }) })),
+       });
+-      if (resumePlanning !== undefined && (!Array.isArray(resumePlanning.context.skillVersions)
+-        || privateSkills.length !== resumePlanning.context.allowedSkillIds?.length
+-        || privateSkills.some((skill) => !resumePlanning.context.skillVersions!.some((version) =>
+-          version.id === skill.id && version.contentHash === skill.contentHash && version.packageHash === skill.package?.packageHash)))) {
+-        throw new AppError("CONFLICT", "Original planning Skills are no longer available at their recorded versions", 409);
++      if (resumePlanning !== undefined) {
++        const previous = resumePlanning.context.skillVersions;
++        const changed = privateSkills.filter(skill => !previous?.some(version => version.id === skill.id
++          && version.contentHash === skill.contentHash && version.packageHash === skill.package?.packageHash));
++        const removed = (resumePlanning.context.allowedSkillIds ?? []).filter(id => !privateSkills.some(skill => skill.id === id));
++        if (previous === undefined || changed.length || removed.length) {
++          // A rejected planning draft has no executable authority to pin. Rebase
++          // on the current authorized catalog, within the original Run ceiling;
++          // never revive revoked Skills or load old bodies to preserve a draft.
++          // ModelPlanner revalidates saved candidates and their decision basis.
++          planningRecoveryContext = { ...planningRecoveryContext, allowedSkillIds: privateSkills.map(skill => skill.id),
++            skillVersions: privateSkills.map(skill => ({ id: skill.id, contentHash: skill.contentHash,
++              ...(skill.package === undefined ? {} : { packageHash: skill.package.packageHash }) })) };
++          await this.planningRecovery.updateContext(runId, planningRecoveryContext, this.clock());
++          await emit({ type: "planning.catalog.rebased", data: { reason: previous === undefined ? "legacy_catalog" : "current_authorized_catalog",
++            changedCount: changed.length, removedCount: removed.length,
++            changedSkillIds: changed.slice(0, 32).map(skill => skill.id), removedSkillIds: removed.slice(0, 32),
++            originalAuthorizationCeilingPreserved: true, planningBudgetPreserved: true } });
++        }
+       }
+       let priorPreferences: InteractionMemoryProjection["preferences"];
+       if (conversationEntry && this.memory !== undefined) {
+@@ -5096,6 +5110,17 @@
+       } catch (error) {
+         if (decision !== undefined) await this.rejectRecoveryDecision(decision.id, error);
+         if (!(error instanceof AppError) || !["PLANNING_ERROR", "PLAN_NOT_ADMITTED", "ASSESSMENT_ERROR"].includes(error.code)) throw error;
++        // Evidence transport has not submitted a new Plan contract. Rebuilding
++        // the whole recovery candidate cannot repair its read budget or native
++        // call pairing, and would reset the consumed evidence exchange.
++        if (error.details?.recoveryEvidenceReadFailure === true) {
++          await this.appendRunEvent(input.run.id, { type: "recovery.evidence_read_rejected", data: {
++            actionId: input.action.id, expectedActionRevision: input.action.revision,
++            stage: "evidence_read", code: error.code, reason: error.details.reason,
++            reads: error.details.reads, requestedReads: error.details.requestedReads, maxReads: error.details.maxReads,
++          } });
++          throw error;
++        }
+         const diagnostic: RecoveryRevisionFeedback = {
+           attempt, stage: stringField(error.details, "recoveryStage") ?? stage, code: error.code,
+           feedback: stringField(error.details, "feedback") ?? error.message,

@@ -1,0 +1,20 @@
+✔ stream artifact remains readable before terminal SQL projection and before archive projection (15.871584ms)
+✔ partial archive projection keeps remaining stream identities usable (2.300542ms)
+✔ archive corruption, version ambiguity and descriptor conflicts never use live content (10.246583ms)
+✔ pending artifacts require an owner-scoped Run and exact artifact identity (1.462375ms)
+✔ completed history row without artifact descriptors must not return Artifact 404 (2.122584ms)
+✔ an empty business result completes the Run without claiming a formal report (1785.026083ms)
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report (2029.527666ms)
+✔ real Kernel delivery, HIL, idempotency and restart: banned-supplier-report (993.487084ms)
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report catalog and Chinese report filename (972.44125ms)
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report catalog and Chinese report filename typed actions (970.476792ms)
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report catalog and Chinese report filename typed actions existing-file recovery (1080.650959ms)
+✔ real Kernel delivery, HIL, idempotency and restart: prepay-overdue-report catalog and Chinese report filename typed actions authenticated operator (1609.953875ms)
+ℹ tests 12
+ℹ suites 0
+ℹ pass 12
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 8453.496833

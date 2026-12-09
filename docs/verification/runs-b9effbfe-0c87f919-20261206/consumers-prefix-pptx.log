@@ -1,0 +1,34 @@
+✔ proxy negotiates old Host and preserves NDJSON cache zero and unknown (3.838333ms)
+✔ proxy negotiates new Host and preserves NDJSON cache zero and unknown (0.346042ms)
+✔ proxy ingress rejects stale sections before model execution and never rewrites the complete content (0.129125ms)
+✔ a valid request enlarged past 16 MiB only by sections uses the complete legacy representation (43.654167ms)
+✔ stable-prefix-v1: authenticated HTTP Host validates sections before provider execution and returns actual adopted layout and cache usage (64.986541ms)
+✔ history-prefix-v1: authenticated HTTP Host validates sections before provider execution and returns actual adopted layout and cache usage (22.135ms)
+✔ Runtime policy negotiation preserves the requested layout only on a capable peer (false) (0.802542ms)
+✔ Runtime policy negotiation preserves the requested layout only on a capable peer (true) (0.231958ms)
+✔ public model settings execute responses, preserve credentials and survive reopen (348.065459ms)
+✔ public model settings execute chat-completions, preserve credentials and survive reopen (224.13625ms)
+✔ serialized settings reject stale edits and a moved endpoint cannot reuse an old key (35.385666ms)
+✔ active Run blocks model changes without discarding the saved configuration (125.310666ms)
+✔ injected host models are explicitly read-only rather than silently ignoring saved models (50.502875ms)
+✔ missing vault key never silently generates a new key for existing ciphertext (2.372125ms)
+✔ a model profile awaiting replacement credentials stays visible and cannot be used until repaired (37.93375ms)
+✔ a SQLite write failure keeps the previous catalog and removes only the uncommitted credential (78.611167ms)
+✔ post-commit cleanup failure is reported without restoring a potentially deleted old credential (29.030583ms)
+✔ draft probes reuse the saved credential without persisting edits or changing revision (31.063125ms)
+✔ failed draft probes preserve a bounded provider reason and redact the effective key (27.035833ms)
+✔ native provider kind, standard reasoning and SDK extensions survive persistence and reopening (34.32725ms)
+✔ SiliconFlow preset persists independently of model name and sends its documented thinking switch (36.453791ms)
+✔ a platform preset cannot claim a different SDK driver (22.446083ms)
+✔ stable-prefix-v1 survives configuration persistence, executes both protocols and reopens without changing old defaults (144.64525ms)
+✔ history-prefix-v1 survives configuration persistence, executes both protocols and reopens without changing old defaults (159.401125ms)
+✔ reasoning history capability survives local configuration and reopen without becoming a provider parameter (101.193625ms)
+✔ the discovered PPTX Skill loads by identity and its actual native tools build and inspect an editable deck (350.854792ms)
+ℹ tests 26
+ℹ suites 0
+ℹ pass 26
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1905.67675

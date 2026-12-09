@@ -1,4 +1,5 @@
-import { deriveJsonReadCoverage } from "./json-read-state.ts";
+import { resultReadDiagnosticFromContent, resultReadFailureSelection, type ResultReadDiagnostic } from "../tools/result-read-diagnostic.ts";
+import { deriveJsonReadCoverage, deriveJsonReadSelections } from "./json-read-state.ts";
 import { createHash } from "node:crypto";
 import type { CommittedDecisionRecords } from "./committed-decision-records.ts";
 import type { ModelMessage } from "./contracts.ts";
@@ -24,6 +25,9 @@ export interface DecisionContextItem {
   readonly version?: { path: string; versionId: string };
 }
 export interface DecisionWorkingSet {
+  /** Bounded negative observations. A diagnostic is not consumed evidence. */
+  readonly recentResultReadDiagnostics?: readonly { readonly toolCallId: string; readonly diagnostic: ResultReadDiagnostic; readonly correctionObserved?: { readonly toolCallId: string; readonly scope: "partial_selection_only" } }[];
+  readonly jsonReadState?: readonly ReturnType<typeof deriveJsonReadSelections>[];
   readonly jsonReadCoverage?: ReturnType<typeof deriveJsonReadCoverage>;
   readonly schema: "agentloop.decisionWorkingSet/v1";
   readonly items: readonly DecisionContextItem[];
@@ -131,6 +135,8 @@ export function deriveDecisionWorkingSet(input: {
   readonly evidenceEntryCharacters?: number;
   /** Effectful first consumption uses the actual native action/result continuation. */
   readonly retainUnconsumedEffects?: boolean;
+  readonly retainUnconsumedReads?: boolean;
+  readonly releaseConsumedReads?: boolean;
 }) {
   const batches = exchanges(input.messages);
   const inScope = (identity: CurrentDecisionView["identity"] | undefined) => identity?.runId === input.runId
@@ -403,7 +409,8 @@ export function deriveDecisionWorkingSet(input: {
   const carriedDetail = new Set([...absorbed].filter(id => !required.has(id)));
   const frontier = records.checkpoints.filter(checkpoint => inScope(checkpoint.basis?.identity)).at(-1);
   const unconsumed = input.retainUnconsumedEffects
-    ? new Set(frontier?.toolCalls.filter(call => frontier.basis?.toolEffects[call.name] === "write").map(call => call.id)) : undefined;
+    ? new Set(frontier?.toolCalls.filter(call => frontier.basis?.toolEffects[call.name] === "write"
+      || input.retainUnconsumedReads && frontier.basis?.toolEffects[call.name] === "read").map(call => call.id)) : undefined;
   const requiresNativeReasoning = (batch: Exchange) => batch.assistant.reasoningContent !== undefined
     && input.reasoningHistoryPolicy !== "releasable";
   const nativeRequired = new Set([
@@ -412,6 +419,7 @@ export function deriveDecisionWorkingSet(input: {
       .flatMap(batch => batch.results.map(result => result.toolCallId)),
   ]);
   const exact = deriveCurrentEvidence({ records, currentView: input.currentView, candidates, carried: carriedDetail, required,
+    releaseConsumedReads: input.releaseConsumedReads && input.releaseNativeExchanges,
     nativeToolCallIds: nativeRequired,
     materialize: input.materializeObservations === true,
     maxCharacters: input.evidenceBudgetCharacters, maxEntryCharacters: input.evidenceEntryCharacters });
@@ -553,6 +561,55 @@ export function deriveDecisionWorkingSet(input: {
     const group = coverageScopes.get(key) ?? { scope, observations: [] as CommittedDecisionRecords["observations"][number][] };
     group.observations.push(entry.result); coverageScopes.set(key, group);
   }
+  // Explicit Runtime Result handoffs authorize selected historical reads for
+  // this leaf's navigation state. They do not import sibling/model declarations
+  // or reinterpret an old permission scope as the new one.
+  const coveredCalls = new Set([...coverageScopes.values()].flatMap(group => group.observations.map(entry => entry.toolCallId)));
+  const boundIds = new Set(input.currentView?.contract.resultBindings.map(binding => binding.result.resultId) ?? []);
+  const handedOff = records.observations.filter(entry => !coveredCalls.has(entry.toolCallId) && entry.resultRef && boundIds.has(entry.resultRef.resultId)
+    && (successfulObservation({ ...entry, ...entry.executionOutcome })?.request?.sourceScope as { runId?: string } | undefined)?.runId === input.runId);
+  if (handedOff.length && referenceIdentity?.planId && referenceIdentity.stepId) {
+    const scope = { runId: input.runId, planId: referenceIdentity.planId, stepId: referenceIdentity.stepId, planVersion: referenceIdentity.planVersion };
+    coverageScopes.set("explicit_result_handoff", { scope, observations: handedOff });
+  }
+  // Bound the prompt frontier across authorization/revision groups as well;
+  // older exact selections remain in authorized history/Results.
+  let remainingReadSelections = 32;
+  const jsonReadState = [...coverageScopes.values()].reverse().flatMap(group => {
+    if (!remainingReadSelections) return [];
+    const frontier = deriveJsonReadSelections(group.observations, input.currentView?.workProducts.objects, group.scope);
+    if (!frontier.selections.length) return [];
+    const selections = frontier.selections.slice(-remainingReadSelections);
+    remainingReadSelections -= selections.length;
+    return [{ ...frontier, selections, historicalSelectionCount: frontier.historicalSelectionCount + frontier.selections.length - selections.length }];
+  }).reverse();
+  const readDiagnostics = new Map<string, { toolCallId: string; diagnostic: ResultReadDiagnostic }>();
+  for (const observation of records.observations) {
+    if (!observation.isError || !inScope(byId.get(observation.toolCallId)?.checkpoint.basis?.identity)) continue;
+    const diagnostic = resultReadDiagnosticFromContent(observation.content);
+    if (!diagnostic) continue;
+    const key = JSON.stringify(resultReadFailureSelection(diagnostic));
+    readDiagnostics.delete(key);
+    readDiagnostics.set(key, { toolCallId: observation.toolCallId, diagnostic });
+  }
+  const diagnosticsWithCorrections = [...readDiagnostics.values()].map(entry => {
+    const error = records.observations.find(item => item.toolCallId === entry.toolCallId)!;
+    const corrected = records.observations.find(item => {
+      if (item.position <= error.position || item.isError || item.name !== "read_result"
+        || !inScope(byId.get(item.toolCallId)?.checkpoint.basis?.identity)) return false;
+      const result = json(item.content), source = record(result?.source), ref = record(result?.sourceResultRef);
+      return result?.schema === "agentloop.resultRead/v1" && ref?.resultId === entry.diagnostic.resultId
+        && source?.version === entry.diagnostic.version && source?.view === entry.diagnostic.view
+        && result?.pointer === entry.diagnostic.suggestedRead?.arguments.pointer;
+    });
+    return { ...entry, ...(corrected ? { correctionObserved: { toolCallId: corrected.toolCallId, scope: "partial_selection_only" as const } } : {}) };
+  });
+  let diagnosticBudget = 12000;
+  const recentResultReadDiagnostics = diagnosticsWithCorrections.slice(-8).reverse().filter(entry => {
+    const size = JSON.stringify(entry).length;
+    if (size > diagnosticBudget) return false;
+    diagnosticBudget -= size; return true;
+  }).reverse();
   const jsonReadCoverage = [...coverageScopes.values()].flatMap(group => deriveJsonReadCoverage(group.observations, input.currentView?.workProducts.objects, group.scope));
   return {
     history: anchor,
@@ -564,7 +621,8 @@ export function deriveDecisionWorkingSet(input: {
     items: active, allItems: [...items.values()], rejections, archived,
     messages: input.messages.filter((_, index) => !omitted.has(index)),
     view: {
-      schema: "agentloop.decisionWorkingSet/v1" as const, ...(jsonReadCoverage.length ? { jsonReadCoverage } : {}), items: active, semanticSource, semanticBasisDigest, observationBasisDigest,
+      ...(recentResultReadDiagnostics.length ? { recentResultReadDiagnostics } : {}),
+      schema: "agentloop.decisionWorkingSet/v1" as const, ...(jsonReadCoverage.length ? { jsonReadCoverage } : {}), ...(jsonReadState.length ? { jsonReadState } : {}), items: active, semanticSource, semanticBasisDigest, observationBasisDigest,
       evidenceInventory: exact.inventory,
       historicalItemCount: acceptedUpdateCount - active.length, absorbedExchangeCount: releasable.length,
       retainedExchangeCount: batches.length - releasable.length, rejectionCount: rejections.length,

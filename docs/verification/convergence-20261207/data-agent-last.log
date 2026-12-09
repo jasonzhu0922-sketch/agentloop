@@ -1,0 +1,20 @@
+✔ data-agent exposes durable stream recovery and continues through kernel admission (persistent=false, askQuestion=false) (732.36ms)
+✔ data-agent exposes durable stream recovery and continues through kernel admission (persistent=true, askQuestion=false) (384.906083ms)
+✔ data-agent exposes durable stream recovery and continues through kernel admission (persistent=false, askQuestion=true) (402.257459ms)
+✔ installed kernel: real Data Agent model assessment uses global history layout and SDK input admission (844.727208ms)
+✔ installed kernel: oversized exact assessment evidence is rejected before any model call (17.714834ms)
+✔ fixed and optional planners share scoped host context; only optional planning calls the model (27.246667ms)
+✔ tool policy rejects absent, advisory, foreign-owner and stale bindings before launching a query (35.295334ms)
+✔ two technical replacements and repository reloads preserve application criteria, owner context and Result identity (12.726166ms)
+✔ source-grounded analysis compiles and persists acquisition before delivery with scoped host authority (10.720667ms)
+✔ real DataAgent analysis acquires once and delivers from prerequisite evidence (960.009708ms)
+✔ declared SQL producer preserves observations through named Skill, Python, Results and event rebuild (2381.996584ms)
+✔ real typed computation tools reject malformed ranking before execution and preserve legacy calculations (624.115584ms)
+ℹ tests 12
+ℹ suites 0
+ℹ pass 12
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2916.576666

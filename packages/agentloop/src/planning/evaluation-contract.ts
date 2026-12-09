@@ -28,8 +28,8 @@ export const ARTIFACT_REQUIREMENT_KINDS = new Set(["artifact_path", "artifact_no
 export const isArtifactRequirement = (criterion: SuccessCriterion) => ARTIFACT_REQUIREMENT_KINDS.has(criterion.id) || (criterion.checks?.length ?? 0) > 0;
 /** A frozen planner interpretation is not authority to add a user obligation. */
 export function isAdvisoryContractIssue(criterion: SuccessCriterion | undefined, assessment: Pick<CriterionAssessment, "contractIssue">): boolean {
-  return assessment.contractIssue !== undefined && criterion?.source === "planner"
-    && criterion.basis?.kind === "necessary_condition"
+  return assessment.contractIssue !== undefined && criterion !== undefined
+    && (criterion.basis === undefined || criterion.basis.kind === "necessary_condition")
     && !ARTIFACT_REQUIREMENT_KINDS.has(criterion.id) && criterion.id !== "delivery_receipt";
 }
 const stable = (value: unknown): unknown => Array.isArray(value) ? value.map(stable) : value !== null && typeof value === "object"

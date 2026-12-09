@@ -1,0 +1,19 @@
+{"output":"/private/tmp/continuous-live-bqrg1Q"}
+file:///Users/zhujun/coding/agentloop/packages/agentloop/dist/runtime/run-service.js:2917
+            throw new AppError(appError.code, appError.message, appError.status, {
+                  ^
+
+AppError: Plan for lookup_lite work must bind a capability that produces required source-grounding evidence
+    at RunService.executeInternalWithDiagnostics (file:///Users/zhujun/coding/agentloop/packages/agentloop/dist/runtime/run-service.js:2917:19)
+    at async file:///Users/zhujun/coding/agentloop/packages/agentloop/dist/runtime/run-service.js:1910:99
+    at async runtimePerformanceSpan (file:///Users/zhujun/coding/agentloop/packages/agentloop/dist/diagnostics/runtime-performance.js:254:40)
+    at async file:///Users/zhujun/coding/agentloop/packages/agentloop/dist/runtime/run-service.js:1910:24
+    at async run (file:///Users/zhujun/coding/agentloop/packages/agentloop/dist/runtime/run-service.js:1908:33)
+    at async RunService.executeInternal (file:///Users/zhujun/coding/agentloop/packages/agentloop/dist/runtime/run-service.js:1922:44)
+    at async file:///private/tmp/continuous-live.mjs:25:107 {
+  code: 'PLAN_NOT_ADMITTED',
+  status: 422,
+  details: { runId: 'e817fb26-0b04-406b-a7b0-d80a7dd76206' }
+}
+
+Node.js v26.0.0

@@ -1,0 +1,95 @@
+{
+  "schema": "agentloop.skillExecutors/v2",
+  "executors": [
+    {
+      "id": "report",
+      "description": "生成禁入供应商结算管理提示报告或统计洞察，核对流程和附件。",
+      "command": "python3",
+      "script": "scripts/run_report.py",
+      "actions": [
+        {
+          "id": "generate",
+          "description": "取数、核对并生成报告或洞察 DOCX 或统计 JSON",
+          "inputs": [
+            {
+              "name": "request",
+              "description": "Structured request object; Runtime serializes it once to JSON for the declared script.",
+              "required": true,
+              "serialization": "json",
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "companies": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 40
+                    },
+                    "minItems": 1,
+                    "maxItems": 20
+                  },
+                  "periodStart": {
+                    "type": "string",
+                    "minLength": 6,
+                    "maxLength": 6
+                  },
+                  "periodEnd": {
+                    "type": "string",
+                    "minLength": 6,
+                    "maxLength": 6
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "report",
+                      "insights"
+                    ]
+                  }
+                },
+                "required": [
+                  "companies",
+                  "periodStart",
+                  "periodEnd"
+                ]
+              }
+            },
+            {
+              "name": "output",
+              "description": "工作区内新 DOCX 或统计 JSON 路径",
+              "required": true,
+              "serialization": "text",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          ],
+          "args": [
+            "generate",
+            "--request-json",
+            "{{request}}",
+            "--output",
+            "{{output}}"
+          ],
+          "result": "包含真实状态、模式、计数和文件哈希的结构化回执",
+          "producesEvidenceKinds": [
+            "source_summary",
+            "record_counts"
+          ],
+          "effect": "write",
+          "replayPolicy": "never",
+          "deliveryOutputs": [
+            {
+              "id": "report",
+              "pathInputs": [
+                "output"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,50 @@
+{
+  "sourceRun": "ae3077ff-43b7-4eca-a7f4-3f2570d13cd5",
+  "throughSeq": 1216,
+  "selectedCalls": 16,
+  "paths": [
+    "deck/parts/01.json",
+    "deck/assembly.json",
+    "gen_deck.cjs",
+    "build/assembly-report.json"
+  ],
+  "currentObjects": [
+    {
+      "path": "build/assembly-report.json",
+      "sha256": "4e6ce04a297c6f7af50f75575e76bf27292e973424a71cc12842ba129fd121d5",
+      "presence": "present"
+    },
+    {
+      "path": "deck/assembly.json",
+      "sha256": "5d0eac0e338032da5266a7c5bc89160ecf1187b39146627bdb6446be3186aebc",
+      "presence": "present"
+    },
+    {
+      "path": "deck/parts/01.json",
+      "sha256": "63708a131706724f3c64b2b57e747d9324204613f1a0a0e3401d86699289e5e5",
+      "presence": "present"
+    },
+    {
+      "path": "gen_deck.cjs",
+      "sha256": "1b4a5451428c01d02adb32f8b5e9e132201536e49c7e4bc954c81529b3a75ca5",
+      "presence": "present"
+    }
+  ],
+  "diagnostics": [
+    {
+      "toolCallId": "call_cf9e6e16f6464a3dacf4b10b",
+      "applicability": "historical",
+      "sourceRefs": [
+        {
+          "path": "deck/assembly.json",
+          "sha256": "5d0eac0e338032da5266a7c5bc89160ecf1187b39146627bdb6446be3186aebc"
+        },
+        {
+          "path": "deck/parts/01.json",
+          "sha256": "b9f6fab41a40c10d1b570ee45026db3b6cd78dd9f570ce285541a1dd0c0bb8f8"
+        }
+      ]
+    }
+  ],
+  "boundary": "Committed-event replay only. No original files modified, external actions replayed, or artifact acceptance inferred."
+}

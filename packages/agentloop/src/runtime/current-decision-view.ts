@@ -26,6 +26,8 @@ export interface WorkProductDiagnosticFact {
   readonly toolCallId: string;
   readonly toolName: string;
   readonly diagnosticPreview: string;
+  /** Exact inputs observed by a structured producer; no prose inference. */
+  readonly sourceRefs?: readonly { readonly path: string; readonly sha256: string }[];
 }
 
 /** Complete facts, derived from committed events before any prompt truncation. */
@@ -197,10 +199,14 @@ export function deriveCurrentDecisionView(input: {
   }
   const diagnostics = (input.workProducts?.diagnostics ?? []).map((diagnostic) => {
     const issue = issueByEvidence.get(diagnostic.toolCallId);
+    const sources = diagnostic.sourceRefs?.map(ref => ({ ref, object: objects.find(object => object.path === ref.path) }));
+    const inputChanged = sources?.some(({ ref, object }) => object?.presence === "deleted"
+      || object?.sha256 !== undefined && object.sha256 !== ref.sha256);
+    const allInputsCurrent = sources?.length && sources.every(({ ref, object }) => object?.presence === "present" && object.sha256 === ref.sha256);
     return {
       ...diagnostic,
-      applicability: issue?.applicability ?? "unknown" as CurrentDiagnosticApplicability,
-      binding: issue === undefined ? "unbound" as const : "declared_version" as const,
+      applicability: issue?.applicability ?? (inputChanged ? "historical" : allInputsCurrent ? "current" : "unknown") as CurrentDiagnosticApplicability,
+      binding: issue === undefined && !sources?.length ? "unbound" as const : "declared_version" as const,
     };
   });
   const contract = {
@@ -261,6 +267,8 @@ export function deriveCurrentDecisionView(input: {
   const awaitingDecision = assessmentGaps.filter((gap) => !repairInProgressGapIds.includes(gap.id));
   const turn = state?.intent.turnResolution;
   const prepared = input.context?.boundResults;
+  const candidateDeliveriesEnabled = state?.executionProtocol?.candidateDeliveries === "artifact-ref-v1";
+  const hasRegisteredFiles = objects.some(object => (object.registeredArtifactRefs?.length ?? 0) > 0);
   const scopedPrepared = prepared !== undefined && prepared.scope.runId === input.runId
     && prepared.scope.planId === state?.plan?.id
     && prepared.scope.stepId === basis.stepId
@@ -277,7 +285,9 @@ export function deriveCurrentDecisionView(input: {
     : evidence?.pendingComputation !== undefined && (evidence.nextAction === "execute_repaired_computation" || evidence.nextAction === "repair_computation_binding") ? evidence.nextAction
     : awaitingDecision.some((gap) => gap.missingEvidenceKinds.length > 0 || gap.repairPrerequisite === "new_observation") ? "resolve_evidence_gap"
     : awaitingDecision.length > 0 ? "revise_completion_candidate"
-    : unboundDeliveryTargetIds.length > 0 && objects.some((object) => object.presence === "present") ? input.artifactRegistrationAvailable ? "register_artifacts" : "bind_delivery_target"
+    : candidateDeliveriesEnabled && unboundDeliveryTargetIds.length > 0 && hasRegisteredFiles ? "submit_completion_candidate"
+    : unboundDeliveryTargetIds.length > 0 && objects.some((object) => object.presence === "present"
+      && (input.artifactRegistrationAvailable === undefined || object.role === "candidate" || object.deliveryRelevant === true)) ? input.artifactRegistrationAvailable ? "register_artifacts" : "bind_delivery_target"
     : evidence?.nextAction ?? input.stepSemanticFrame?.phaseRole ?? "inspect_current_state";
   const blockedBy: CandidateReadiness["blockedBy"][number][] = [];
   const receiptBlockers = evidence?.evidenceDecision?.assessmentBlockers;
@@ -370,7 +380,7 @@ export function projectCurrentDecisionView(view: CurrentDecisionView): CurrentDe
     currentGap: view.currentGap,
     nextAction: view.nextAction,
     candidateReadiness: view.candidateReadiness,
-    instruction: "Follow nextAction/currentGap from this canonical revision. Read unreadResultRefs with read_result(resultId) before synthesis; metadata and drafts are not Result content. Receipts establish operations, not answer coverage. Only Assessment closes assessmentGaps. For repairInProgressGapIds, execute the current admitted completionBoundary rather than repeating plan revision or doing downstream work. Reuse sufficient evidence; acquire only missing facts. Deliver selected files with register_artifacts({files:[{path,title?}]}); no new target, observation, binding or acceptance call is required for publication. Registration does not establish business correctness. Legacy target selection only disambiguates an existing assessment contract. Reuse successful outputs. File presence alone is not delivery intent. Tools remain within the Run grant. Historical/unbound diagnostics are audit evidence, not current blockers or proof that a current file is faulty.",
+    instruction: "Follow nextAction/currentGap from this canonical revision. Read unreadResultRefs with read_result(resultId) before synthesis; metadata and drafts are not Result content. Receipts establish operations, not answer coverage. Only Assessment closes assessmentGaps. For repairInProgressGapIds, execute the current admitted completionBoundary rather than repeating plan revision or doing downstream work. Reuse sufficient evidence; acquire only missing facts. Deliver selected files with register_artifacts({files:[{path,title?}]}); no new target, observation, binding or acceptance call is required for publication. Registration does not establish business correctness. When submit_step_candidate supports deliveries, select each owned target with artifactRefs copied from registration receipts. Repair missing associations in that candidate, reusing the files. Legacy target selection remains compatible. File presence alone is not delivery intent. Tools remain within the Run grant. Historical/unbound diagnostics are audit evidence, not current blockers or proof that a current file is faulty.",
   };
 }
 

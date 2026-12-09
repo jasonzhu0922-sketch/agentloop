@@ -1,3 +1,4 @@
+import { compileGoalEvaluationContract } from "../src/planning/evaluation-contract.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -120,13 +121,17 @@ for (const correct of [true, false]) test(`independent semantic assessment recei
   const toolCalls = evidenceAt(157);
   const question = "Plot the authorized Orders=7200 source as one bar and deliver the PNG.";
   const state = deriveRuntimeStepEvidenceState({ policy, evidence: toolCalls })!;
-  const input: StepAssessmentInput = { runId: "semantic", planId: "plan", attempt: 1, assessmentProfile: "result_judged", skills: [],
+  const sourceInput: StepAssessmentInput = { runId: "semantic", planId: "plan", attempt: 1, assessmentProfile: "result_judged", skills: [],
     canonicalState: createCanonicalRunState({ runId: "semantic", userInput: question, understanding: understandTask({ objective: question }), now: 1 }),
     currentDecisionView: projectCurrentDecisionView(deriveCurrentDecisionView({ runId: "semantic", evidence: state, toolEvidence: toolCalls })),
     step: { id: "chart", kind: "leaf", position: 0, status: "running", objective: question, dependencies: [], skillIds: [], requiredCapabilities: [],
       requiredFacts: [], refinementState: "not_refinable", executionBinding: binding,
       successCriteria: [{ id: "correct-value", description: question, source: "task", verification: "model_judged", blocking: true }] },
     evidence: { candidateOutput: `Orders=${correct ? 7200 : 99999}. PNG ready.`, modelSteps: 3, toolCalls } };
+  const input: StepAssessmentInput = { ...sourceInput, step: { ...sourceInput.step, executionBinding: {
+    ...binding, evaluationContract: compileGoalEvaluationContract({ state: sourceInput.canonicalState,
+      criteria: sourceInput.step.successCriteria, targets: binding.artifactTargets ?? [], capabilities: [] }),
+  } } };
   const result = await new ModelStepAssessor({ limits: { contextWindowTokens: 1000000, maxOutputTokens: 8192 }, async complete(request) {
     assert.match(request.runtimeContext!.content, /missing_inputs/);
     assert.match(request.runtimeContext!.content, /unverified/);

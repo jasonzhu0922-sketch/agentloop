@@ -1,0 +1,107 @@
+{
+  "date": "2026-12-09",
+  "head": "272e610141fd58f7bd00b16df3d445e2ac3bc75b",
+  "note": "Final relevant file snapshots. Workspace already had unrelated uncommitted changes; these file hashes do not attribute their entire contents to this task. Baseline hook restores saved task-relevant modules; other modules remain shared workspace state.",
+  "files": [
+    {
+      "path": "packages/agentloop/src/runtime/tool-call-protocol.ts",
+      "sha256": "c73d197f8de54c2b0578c65cb1943db0b59596e98897ebd5fb135df12d870d53",
+      "bytes": 2691
+    },
+    {
+      "path": "packages/agentloop/src/runtime/tool-event-outcome.ts",
+      "sha256": "956d6c9a8ebde3e04e0d2b25493de308c8e4adac6b86fa39cbaafef1ca98c4a4",
+      "bytes": 4730
+    },
+    {
+      "path": "packages/agentloop/src/runtime/tool-result-handoff.ts",
+      "sha256": "5fd3e8f832a7e1a53d47c2a595b1e89eab1ca71a15dc6d55e3043769a29e1d62",
+      "bytes": 5326
+    },
+    {
+      "path": "packages/agentloop/src/runtime/tool-output-protocol.ts",
+      "sha256": "1310f6543d85caf072af856fe6a6f1cd65d790b3aa4e57b5677ab620f6baa17f",
+      "bytes": 9528
+    },
+    {
+      "path": "packages/agentloop/src/runtime/tool-operation-outcome.ts",
+      "sha256": "3f9626af4fc4794ce25e5b52fd223e4a94181cb97f982dc66cde013875f529c1",
+      "bytes": 4132
+    },
+    {
+      "path": "packages/agentloop/src/runtime/action-effect.ts",
+      "sha256": "373b111c04bb90cd9e82a2440dd59e054f7359c68065ed34f07dfb8ef62bcb00",
+      "bytes": 2793
+    },
+    {
+      "path": "packages/agentloop/src/runtime/agent-loop.ts",
+      "sha256": "9d0fc2adb6ad8be1855373066722e6983728bf933d4f600f199aac935e72516f",
+      "bytes": 274158
+    },
+    {
+      "path": "packages/agentloop/src/runtime/models.ts",
+      "sha256": "26df24c5d94875190e1f759d6f50b9f4ac45ee96f31e1f9a6faa328b77e5ab95",
+      "bytes": 43608
+    },
+    {
+      "path": "packages/agentloop/src/runtime/recovery-transcript.ts",
+      "sha256": "2b87c7cf9aa4916154bdfc65532c1e933bd60f150f078b4b45d096574de911e7",
+      "bytes": 29242
+    },
+    {
+      "path": "packages/agentloop/src/runtime/committed-decision-records.ts",
+      "sha256": "29a69f2f0c1443f41bb9b910d48004e188feb120b3b81687d7c78cebc89d640f",
+      "bytes": 5577
+    },
+    {
+      "path": "packages/agentloop/src/runtime/runtime-action-repository.ts",
+      "sha256": "72e15a1f0d0bbbfd2987839b364d296987a9bf13d741841cf325b9508bac3ec6",
+      "bytes": 25992
+    },
+    {
+      "path": "packages/agentloop/src/runtime/runtime-result-repository.ts",
+      "sha256": "369a502e4e9ac1ad9c688727daabaf10f2402a746cdb94fdbb8855f44ca04d18",
+      "bytes": 33186
+    },
+    {
+      "path": "packages/agentloop/src/runtime/run-service.ts",
+      "sha256": "e2dbf7b1893ed8e791cd28abce8bce70e5f5aa73a2548e78f2cccfccb26be410",
+      "bytes": 655176
+    },
+    {
+      "path": "packages/agentloop/src/tools/tool-registry.ts",
+      "sha256": "5da0a99a7cc8f591dbcf7316880490003342f7660fd7fd04519752373b9ea5c9",
+      "bytes": 32394
+    },
+    {
+      "path": "packages/agentloop/src/tools/result-tool.ts",
+      "sha256": "ffa38c2694d6a19c2dbf8764da6659b26523f79e233e68ec594c501078548e56",
+      "bytes": 28690
+    },
+    {
+      "path": "packages/agentloop/tests/tool-protocol-chain.test.ts",
+      "sha256": "1d5329065805b7c3d89a6dac766ecd1d74692320e5e9e6d581abb7afda3cdc3b",
+      "bytes": 20229
+    },
+    {
+      "path": "packages/agentloop/tests/tool-output-protocol.test.ts",
+      "sha256": "2b904731dce382f5b20a5de56063441ab3dd3b278f03564c827eff495386bfae",
+      "bytes": 18031
+    },
+    {
+      "path": "packages/agentloop/scripts/run-test-suite.mjs",
+      "sha256": "061ab8d6b3d847acd3e575eeb5b463b797d7ef1ee89347a7c4905bec72587d03",
+      "bytes": 7157
+    },
+    {
+      "path": "docs/tool-output-protocol-design-20261208.md",
+      "sha256": "e112d54c6ae8e6f45fd34fbb08edbce2d05cdaf63d63e3c55c6619daab861387",
+      "bytes": 15646
+    },
+    {
+      "path": "docs/tool-protocol-chain-hardening-results-20261209.md",
+      "sha256": "1f6a63b9e4b8eec032e69b53370754acd4f8879e06ecb7906ae1f729013d5318",
+      "bytes": 11051
+    }
+  ]
+}

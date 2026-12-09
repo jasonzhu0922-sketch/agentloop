@@ -1,0 +1,27 @@
+{
+  "gitHead": "272e610141fd58f7bd00b16df3d445e2ac3bc75b",
+  "branch": "main",
+  "files": {
+    "packages/agentloop/scripts/run-test-suite.mjs": "379ee4c06e14c85931030e9ff5c0c47d0206b4bd9aa1a3ed8865ae4c16a13694",
+    "packages/agentloop/src/computer/command-sandbox.ts": "ccd467699f337357f0139b862d29f3dc5acbb1d2591386e9b2a7c8d665e222f5",
+    "packages/agentloop/src/computer/computer-executor.ts": "bd5d0269878a07c34c4a02055687658afdfea977cb4a9f4231c09d3103d7d03a",
+    "packages/agentloop/src/index.ts": "38f36306314581dbf00dfc7eca2e2c22b6c8a5ae4c15aebf71631f6b2fe6b0ca",
+    "packages/agentloop/src/runtime/agent-loop.ts": "a58ac01ab766202d648a2b4d5c523e5e9631b20d5a95007fdf92742da2f57a0a",
+    "packages/agentloop/src/runtime/capability-grant.ts": "bf7dfccfedeb50b172d52bfc78c75b4f1171c2c77babce8c33b8e00cf1ad0aa7",
+    "packages/agentloop/src/runtime/contracts.ts": "bd09a2b0087d353bc8ecd220f343471a68b5609a817ec43520e471e37a5ea7ec",
+    "packages/agentloop/src/runtime/execution-context-policy.ts": "7a2b936abcd72070031a29155bff78b2dcff984abc96d1365528dd02444f7a21",
+    "packages/agentloop/src/runtime/recovery-transcript.ts": "6b60782b8f6bfa544cefa9a65ecd7564e605262e5a0aaa885af23d1e02ced4ef",
+    "packages/agentloop/src/runtime/run-service.ts": "aff2132a368a016607f7e5637a12eba2f997599968356e6a428dbabd90e044ce",
+    "packages/agentloop/src/runtime/skill-activation.ts": "e3ad08a7a29bf3deb87f43c615e033b3f3a6aae0731c8463ae557832d1ab1061",
+    "packages/agentloop/src/runtime/skill-invocation-policy.ts": "d110863ae1b34dea8fe2240f1645037b8d7c191b6a8672de95b048774bc4b39e",
+    "packages/agentloop/src/runtime/tool-rejection-evidence.ts": "b72043b380fa81f0ac43f42dcc5d3beff42b2c1dd07e8f113396df7e949fa2cd",
+    "packages/agentloop/src/skills/skill-context.ts": "76c08fd3074f9e472410620b60c5fceb8c79425b63352aebb773ae8d37831053",
+    "packages/agentloop/src/tools/computer-tools.ts": "651c2c4563985073e9bdc04a85800c3c05d7d6f5ead3a4ba5809b40d075ba452",
+    "packages/agentloop/src/tools/skill-action-tools.ts": "a87412a488741b43912d9cd08d23f80778c41d1838d1658dfbcf7aacc81f2060",
+    "packages/agentloop/src/tools/skill-loader.ts": "b23c2090b7fdf79e06c59188160d9e5b9b980fda74d351f5dbeb4817c21e4a7a",
+    "packages/agentloop/src/tools/tool-execution-plugin.ts": "f7792fb540c0b7fe30e39eabfb42e999da5fa248a9c6466fb53f64b7458494be",
+    "packages/agentloop/src/tools/tool-invocation-diagnostic.ts": "e7d8437cad0b615b71e83637dc7692aa5a27d26beb32122eb699c0645c9eb975",
+    "packages/agentloop/src/tools/tool-registry.ts": "eba5c99010ca689177bd3d80a17d7ced00c3a3feedd574f35b4a8487c110ac2c",
+    "packages/agentloop/tests/skill-invocation-boundary.test.ts": "14b11906fa983d44d4026b54776b020203fdd009c154177a6c8034246a0f7041"
+  }
+}

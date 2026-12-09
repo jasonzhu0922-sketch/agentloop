@@ -1,0 +1,64 @@
+✔ large row selections form exact contiguous pages instead of an omitted full window (53.28775ms)
+✔ one oversized record still advances and its complete original values are stored (5.164083ms)
+✔ root Result retains deep leaves across first model projection and later read_result (23.045583ms)
+✔ recovery correction identifies the exact invalid revision field (6.895667ms)
+✔ a delivery Gap excludes independent and downstream replacement leaves from its repair scope (1.797209ms)
+✔ recovery preserves authorized prior-round Result reads through two persisted revisions (11.484416ms)
+✔ Recovery cannot inherit a different Run's Plan or accept model-authored Result bindings (0.507583ms)
+✔ repair selects a committed tool Result without granting sibling leaves or another owner access (6.703208ms)
+✔ direct recovery reads the original query Result and delivers without querying again (101.435334ms)
+✔ planned recovery reads the original query Result and delivers without querying again (46.066542ms)
+✔ inherited-input recovery reads the original query Result and delivers without querying again (45.2445ms)
+✔ local-criteria recovery reads the original query Result and delivers without querying again (49.605334ms)
+✔ recovery retains the exact persisted definition, criteria, provenance and completed evidence (3.962041ms)
+✔ Skill revoked during independent recovery review prevents revision commit and replacement execution (35.283709ms)
+✔ a preservation claim cannot rewrite or omit completed Steps, reference foreign Steps, or bypass Admission (0.622125ms)
+✔ the model exposes the rejected preservation proposal to the Runtime coordinator without hidden retries (0.785458ms)
+✔ revised production recovers to completion without rerunning its accepted prerequisite (65.659083ms)
+✔ explicit replacements rewire unfinished dependents while preserving contracts and immutable completed facts (0.626667ms)
+✔ repair provenance never becomes parentId while an active milestone ancestor remains legal (0.47375ms)
+✔ prior time provenance repairs binding (continue_prior, prior=completed, invalidQuote=false) (41.919416ms)
+✔ prior time provenance repairs binding (correct_prior, prior=completed, invalidQuote=false) (12.699167ms)
+✔ prior time provenance repairs binding (refine_prior, prior=completed, invalidQuote=false) (11.458417ms)
+✔ prior time provenance repairs binding (challenge_prior, prior=completed, invalidQuote=false) (10.75025ms)
+✔ prior time provenance repairs binding (continue_prior, prior=failed, invalidQuote=false) (15.724041ms)
+✔ prior time provenance repairs binding (refine_prior, prior=completed, invalidQuote=true) (11.109ms)
+✔ relative calendar bounds use the Run's local date, not UTC or the model's guessed year (4.144542ms)
+✔ calendar-month scopes preserve exact month buckets across year, leap day and DST boundaries (4.357125ms)
+✔ calendar days preserve DST boundaries and historical references do not mutate the clock (1.843542ms)
+✔ calendar windows through now include the current partial day without guessed exclusive-midnight offsets (1.21ms)
+✔ coverage is interval-based for arbitrary ranges and unions; text-only and truncated receipts cannot prove zero (1.710709ms)
+✖ all model phases use one persisted clock across midnight; derived bounds remain separate from user constraints (40.566542ms)
+✔ the frozen clock is also projected into compaction invocations (0.413333ms)
+✔ recurring time condition must be grounded in the user's exact words (0.076458ms)
+✔ recurring condition survives resolver repair, persistence and model phases (date range=false) (26.050916ms)
+✔ recurring condition survives resolver repair, persistence and model phases (date range=true) (22.894084ms)
+✔ bounded resolver repair preserves validation context (simultaneous=false) (21.765208ms)
+✔ bounded resolver repair preserves validation context (simultaneous=true) (20.757542ms)
+ℹ tests 37
+ℹ suites 0
+ℹ pass 36
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 923.027959
+
+✖ failing tests:
+
+test at packages/agentloop/tests/runtime-clock.test.ts:180:1
+✖ all model phases use one persisted clock across midnight; derived bounds remain separate from user constraints (40.566542ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  
+    assert.ok(calls.some((request) => request.phase === "assessment"))
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/runtime-clock.test.ts:221:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }

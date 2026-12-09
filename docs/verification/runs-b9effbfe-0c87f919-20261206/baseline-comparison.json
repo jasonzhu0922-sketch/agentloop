@@ -1,0 +1,32 @@
+{
+  "dataWorker": {
+    "before": [
+      "✖ declared SQL producer preserves observations through named Skill, Python, Results and event rebuild",
+      "✖ real host preserves an immutable query context across two waves of typed SQL actions",
+      "✖ typed action enforces scenario and output policy",
+      "✖ typed action enforces scenario and output policy after automatic package refresh"
+    ],
+    "after": [
+      "✖ declared SQL producer preserves observations through named Skill, Python, Results and event rebuild",
+      "✖ real host preserves an immutable query context across two waves of typed SQL actions",
+      "✖ typed action enforces scenario and output policy",
+      "✖ typed action enforces scenario and output policy after automatic package refresh"
+    ],
+    "added": []
+  },
+  "otherPlanning": {
+    "before": [
+      "✖ first artifact publishes with honest optional observations and persists (csv, failed=false)",
+      "✖ first artifact publishes with honest optional observations and persists (html, failed=false)",
+      "✖ first artifact publishes with honest optional observations and persists (html, failed=true)",
+      "✖ first artifact publishes with honest optional observations and persists (txt, failed=false)"
+    ],
+    "after": [
+      "✖ first artifact publishes with honest optional observations and persists (csv, failed=false)",
+      "✖ first artifact publishes with honest optional observations and persists (html, failed=false)",
+      "✖ first artifact publishes with honest optional observations and persists (html, failed=true)",
+      "✖ first artifact publishes with honest optional observations and persists (txt, failed=false)"
+    ],
+    "added": []
+  }
+}

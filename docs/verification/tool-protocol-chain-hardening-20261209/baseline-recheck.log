@@ -1,0 +1,381 @@
+✔ OpenAICompatibleModel: stable native tool history precedes one current high-priority tail in actual SDK wire (35.772ms)
+✔ ResponsesModel: stable native tool history precedes one current high-priority tail in actual SDK wire (11.387667ms)
+✔ projection changes and user correction immediately rebuild affected history instead of keeping stale evidence for a hit (3.894125ms)
+✔ old snapshots keep complete legacy encoding; corrupt sections are never used as a history layout (0.17825ms)
+✔ OpenAICompatibleModel: no-tools convergence preserves evidence and keeps Runtime tail privileged (1.117875ms)
+✔ ResponsesModel: no-tools convergence preserves evidence and keeps Runtime tail privileged (1.807708ms)
+✔ Responses encrypted continuation stays before the actual latest user and never displaces current Runtime tail (1.624625ms)
+✔ an SDK option that removes high-priority input is rejected before HTTP dispatch, without retries (0.540208ms)
+✔ OpenAICompatibleModel: assembler estimates and sends the same layout including the tail (3.11ms)
+✔ ResponsesModel: assembler estimates and sends the same layout including the tail (1.714583ms)
+✔ registry admits explicit history layout, preserves inheritance and rejects placement conflicts (1.749625ms)
+✔ history layout preserves existing semantic projection and release decisions instead of pinning stale native exchanges (30.993958ms)
+✔ Skill update and revocation rebuild the fixed prefix immediately while current authority stays at the tail (1.685958ms)
+✔ ordinary compaction still rebuilds a bounded historical prefix and keeps the accepted summary in current state (5.163417ms)
+✔ system-only Responses history layout counts encrypted input and keeps its tail last (0.970459ms)
+✔ model request composition measures neutral context categories without copying their contents (3.306458ms)
+✔ stream projection withholds an exact echo using Runtime prompt-section provenance (2.185375ms)
+✔ safe rewrite context removes a complete nested protected payload and refreshes its section digest (0.362375ms)
+✔ OpenAICompatibleModel forwards external tool schemas without rewriting references, unions or literal values (34.323125ms)
+✔ ResponsesModel forwards external tool schemas without rewriting references, unions or literal values (9.125375ms)
+✔ OpenAICompatibleModel preserves provider request identity in json lifecycle telemetry (1.907875ms)
+✔ OpenAICompatibleModel preserves provider request identity in stream lifecycle telemetry (6.653125ms)
+✔ OpenAICompatibleModel preserves provider request identity in http-error lifecycle telemetry (3.041916ms)
+✔ OpenAICompatibleModel preserves provider request identity in invalid-json lifecycle telemetry (1.056ms)
+✔ OpenAICompatibleModel preserves provider request identity in stream-error lifecycle telemetry (1.3645ms)
+✔ OpenAICompatibleModel preserves provider request identity in no-request-id lifecycle telemetry (0.867125ms)
+✔ OpenAICompatibleModel preserves provider request identity in gateway-only-json lifecycle telemetry (0.502833ms)
+✔ OpenAICompatibleModel preserves provider request identity in gateway-only-stream lifecycle telemetry (1.394875ms)
+✔ ResponsesModel preserves provider request identity in json lifecycle telemetry (1.309625ms)
+✔ ResponsesModel preserves provider request identity in stream lifecycle telemetry (6.829166ms)
+✔ ResponsesModel preserves provider request identity in http-error lifecycle telemetry (0.42575ms)
+✔ ResponsesModel preserves provider request identity in invalid-json lifecycle telemetry (0.44775ms)
+✔ ResponsesModel preserves provider request identity in stream-error lifecycle telemetry (0.865ms)
+✔ ResponsesModel preserves provider request identity in no-request-id lifecycle telemetry (0.366208ms)
+✔ ResponsesModel preserves provider request identity in gateway-only-json lifecycle telemetry (0.369792ms)
+✔ ResponsesModel preserves provider request identity in gateway-only-stream lifecycle telemetry (1.594584ms)
+✔ OpenAI-compatible adapter maps server-configured requests and tool calls (0.875792ms)
+✔ OpenAI-compatible adapter preserves provider cache token details separately from totals (0.558875ms)
+✔ OpenAI-compatible streaming persists an anomalous finish-only SSE capture and receipt (0.984458ms)
+✔ OpenAI-compatible streaming parses and captures an unterminated final SSE event (0.752458ms)
+✔ planning streaming can keep provider reasoning internal (1.24725ms)
+✔ hidden reasoning visibility suppresses reasoning from every streamed phase (0.822291ms)
+✔ OpenAI-compatible adapter enables configured thinking only for formal Planner requests (0.877709ms)
+✔ OpenAI-compatible adapter sends configured DeepSeek thinking effort (0.484584ms)
+✔ OpenAI-compatible adapter sends none reasoning effort for Chat Completions tool calls (0.475916ms)
+✔ OpenAI-compatible adapter sends server-configured chat template kwargs (0.389625ms)
+✔ OpenAI-compatible adapter rejects provider output that exceeds the requested token budget (1.042917ms)
+✔ OpenAI-compatible streaming adapter stops cumulative deltas at the provider output boundary (10.36375ms)
+✔ Responses streaming adapter rejects a giant SSE event before JSON parsing (1.99925ms)
+✔ OpenAI-compatible adapter normalizes double-encoded object tool arguments (1.079541ms)
+✔ OpenAI-compatible adapter exposes non-object tool arguments for runtime contract repair (0.90975ms)
+✔ OpenAI-compatible adapter renders prior tool execution as non-replayable server evidence when no tools are available (0.907875ms)
+✔ OpenAI-compatible adapter does not replay native tool or reasoning protocol when tools are unavailable (1.379625ms)
+✔ OpenAI-compatible adapter can use a server-labelled user envelope only when a Provider requires it (0.574834ms)
+✔ OpenAI-compatible adapter prevents Runtime Context content from closing its server envelope (0.356542ms)
+✔ OpenAI-compatible adapter can lower constrained tool choice for reasoning-mode Providers (0.525167ms)
+✔ OpenAI-compatible adapter retries when required tool choice returns no tool calls (6.638458ms)
+✔ OpenAI-compatible adapter rejects a Responses payload instead of treating it as no message (0.50425ms)
+✔ OpenAI-compatible streaming adapter rejects Responses chunks at the protocol boundary (1.728042ms)
+✔ OpenAI-compatible adapter exposes status, request id, and a provider body preview (0.464959ms)
+✔ OpenAI-compatible adapter retries response-body transport failures within one model call (3.978458ms)
+✔ OpenAI-compatible adapter classifies exhausted response-body failures as MODEL_ERROR (1.636417ms)
+✔ OpenAI-compatible adapter retries HTTP 400 within its attempt budget and reports each retry (3.997583ms)
+✔ OpenAI-compatible adapter streams deltas and aggregates the same ModelResponse (2.64425ms)
+✔ OpenAI-compatible streaming adapter reports event-consumption failures separately from stream reads (2.367292ms)
+✔ OpenAI-compatible streaming adapter retries an unreadable stream before any emitted delta (3.482875ms)
+✔ OpenAI-compatible streaming adapter preserves a prior non-empty tool name when later deltas send an empty name (0.953417ms)
+✔ OpenAI-compatible streaming adapter preserves a prior non-empty tool name when later deltas send null (1.192542ms)
+✔ OpenAI-compatible streaming adapter normalizes double-encoded object tool arguments (0.983875ms)
+✔ OpenAI-compatible streaming adapter preserves non-string JSON tool arguments (0.755625ms)
+✔ OpenAI-compatible streaming adapter exposes malformed tool arguments for runtime contract repair (1.093709ms)
+✔ OpenAI-compatible streaming adapter retries request timeout before first chunk (13.305375ms)
+✔ Responses adapter maps input items and emits per-item tool_call_ready before completion (2.729625ms)
+✔ Responses streaming adapter preserves function calls when final response omits output (1.03625ms)
+✔ Responses streaming adapter normalizes nested-encoded object tool arguments (0.67725ms)
+✔ Responses streaming timeout extends while chunks keep arriving (78.585458ms)
+✔ Responses streaming adapter retries request timeout before first event (12.876584ms)
+✔ Responses adapter preserves provider HTTP error details for semantic complete requests (0.4215ms)
+✔ Responses adapter includes bounded provider error evidence on HTTP retries (2.130584ms)
+✔ Responses adapter rejects a Chat Completions payload instead of treating it as an empty stop (0.345167ms)
+✔ Responses streaming adapter rejects Chat Completions chunks at the protocol boundary (0.429875ms)
+✔ Responses adapter preserves final message text when completed response omits top-level output_text (1.410541ms)
+✔ Responses adapter treats observed lifecycle envelopes as normal stream events (1.236084ms)
+✔ Responses adapter fails closed when a stream ends without response.completed (0.580709ms)
+✔ Responses adapter preserves a bounded top-level error event and its private raw capture (0.76ms)
+✔ Responses adapter keeps the provider error when private raw capture fails (0.471916ms)
+✔ Responses adapter preserves failed and incomplete terminal semantics (1.620458ms)
+✔ Responses adapter requests and streams the provider reasoning summary (1.1635ms)
+✔ Responses adapter can disable reasoning without requesting a summary (0.577792ms)
+✔ Responses encrypted reasoning continuation stays private and scoped to one Run (2.160292ms)
+✔ Responses adapter keeps provider input non-empty for system-only runtime phases (0.923458ms)
+✔ Responses adapter can lower named tool choice to required for single-tool structured phases (0.861834ms)
+✔ Responses adapter returns a valid non-tool response for Planner contract validation (0.551375ms)
+✔ Responses adapter renders prior tool execution as neutral evidence when tools are unavailable (0.346042ms)
+✔ Responses adapter does not forward Chat Completions reasoning_content fields (0.31975ms)
+✔ every provider wire request ends with the tool-call-only instruction (52.340208ms)
+✔ OpenAICompatibleModel: actual SDK wire reuses exact Skill prefix and applies current identities, state, updates and revocation (19.229292ms)
+✔ ResponsesModel: actual SDK wire reuses exact Skill prefix and applies current identities, state, updates and revocation (8.145041ms)
+✔ legacy content remains byte-identical and old adapters receive complete Skill and authority (0.282ms)
+✔ history augmentation stays paired to its current legacy digest and preserves assistant statements (2.982208ms)
+✔ OpenAICompatibleModel JSON: raw cache unreported survives SDK normalization (1.213125ms)
+✔ OpenAICompatibleModel JSON: raw cache 0 survives SDK normalization (1.365375ms)
+✔ OpenAICompatibleModel JSON: raw cache 6 survives SDK normalization (0.7715ms)
+✔ OpenAICompatibleModel SSE: raw cache unreported survives SDK normalization (9.156833ms)
+✔ OpenAICompatibleModel SSE: raw cache 0 survives SDK normalization (4.784708ms)
+✔ OpenAICompatibleModel SSE: raw cache 6 survives SDK normalization (1.37125ms)
+✔ ResponsesModel JSON: raw cache unreported survives SDK normalization (2.06425ms)
+✔ ResponsesModel JSON: raw cache 0 survives SDK normalization (1.043167ms)
+✔ ResponsesModel JSON: raw cache 6 survives SDK normalization (1.126667ms)
+✔ ResponsesModel SSE: raw cache unreported survives SDK normalization (8.25475ms)
+✔ ResponsesModel SSE: raw cache 0 survives SDK normalization (2.054125ms)
+✔ ResponsesModel SSE: raw cache 6 survives SDK normalization (1.329875ms)
+✔ invalid, duplicate, stale or missing required sections are rejected, including legacy and proxy downgrade paths (0.28725ms)
+✔ registry inherits and overrides layout without leaking it to the provider and rejects inherited placement conflicts (2.071041ms)
+✔ wire comparison is bounded, scoped and detects early tool changes independently of stable instructions (3.2635ms)
+✔ durable request events include explicit cache reporting and per HTTP attempt diagnostics (6.034459ms)
+✔ time and bound-Result additions update sections and preserve legacy bytes (4.319167ms)
+✔ a replacement leaf receives only selected native exchanges from a mixed prior batch (3.102375ms)
+✔ repair ancestry replays disjoint Step exchanges with the exact committed Result identity (1.569208ms)
+✔ recovery preserves Step-scoped rejection decisions without replaying drafts as answers (0.373916ms)
+✖ recovery reconstructs early-dispatched tool calls whose turn never committed (5.219833ms)
+✔ recovery preserves execution failure budgets and progress markers (0.901416ms)
+✖ recovery preserves returned command operation failure separately from invocation completion (0.792625ms)
+✔ recovery marks orphan early-dispatched tool calls without an outcome as unfinished (0.126625ms)
+✖ recovery keeps the committed assistant path unchanged when the full checkpoint is present (0.491167ms)
+✔ recovery preserves committed provider reasoning continuation (0.330459ms)
+✔ recovery restores hidden provider reasoning from the private checkpoint field (0.406042ms)
+✖ recovery preserves tool failure phase for prepare and execute failures (0.562083ms)
+✖ recovery keeps truncated or malformed tool calls out of the provider transcript (0.509833ms)
+✔ recovery resolves selected HIL options from the persisted waiting-request snapshot (0.356958ms)
+✔ recovery keeps the legacy raw HIL value when historical events lack a request snapshot (0.060334ms)
+✔ recovery restores the durable decision ledger without converting it into a mutable user turn (0.253333ms)
+✔ single oversized item preserves original indices and exposes sized structural choices plus a content window (9.32975ms)
+✔ cumulative array size suggests an executable smaller window at the original nonzero offset (0.76ms)
+✔ missing, null, false, zero, empty text and array are distinct; JSON string is never implicitly decoded (0.584292ms)
+✔ diagnostic allowlist bounds nested fields and cannot publish credentials or arbitrary tool/file calls (0.1735ms)
+✔ tool failure -> actual next model input -> correction -> exact saved evidence/working set/recovery/wire: stable-prefix-v1 (135.766667ms)
+✔ tool failure -> actual next model input -> correction -> exact saved evidence/working set/recovery/wire: history-prefix-v1 (99.93175ms)
+✔ recoverable reads participate in existing bounded recovery with repeat (7.214959ms)
+✔ recoverable reads participate in existing bounded recovery with mixed (35.726708ms)
+✔ recoverable reads participate in existing bounded recovery with version (13.719083ms)
+✔ recoverable reads participate in existing bounded recovery with resume (10.801208ms)
+✔ legitimate reread adds no progress, different successful window does, and snapshot restoration keeps failure scopes (0.299916ms)
+✔ RunService routes stalled reads into existing review/recovery with exact diagnostics and no false completion (104.968583ms)
+ℹ tests 144
+ℹ suites 0
+ℹ pass 139
+ℹ fail 5
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1020.578625
+
+✖ failing tests:
+
+test at packages/agentloop/tests/recovery-transcript.test.ts:74:1
+✖ recovery reconstructs early-dispatched tool calls whose turn never committed (5.219833ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  ... Skipped lines
+  
+    [
+      {
+        content: 'do the thing',
+        role: 'user'
+      },
+  ...
+        toolCallId: 'call-1',
+  +     toolReceipt: {
+  +       invocation: {
+  +         status: 'completed',
+  +         toolCallId: 'call-1',
+  +         toolName: 'read_file'
+  +       },
+  +       operation: {
+  +         status: 'succeeded'
+  +       },
+  +       schema: 'agentloop.toolReceipt/v1'
+  +     }
+      }
+    ]
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/recovery-transcript.test.ts:85:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ { role: 'user', content: 'do the thing' }, { role: 'assistant', content: '', toolCalls: [Array] }, { role: 'tool', toolCallId: 'call-1', name: 'read_file', content: 'hello', toolReceipt: [Object], isError: false } ],
+    expected: [ { role: 'user', content: 'do the thing' }, { role: 'assistant', content: '', toolCalls: [Array] }, { role: 'tool', toolCallId: 'call-1', name: 'read_file', content: 'hello', isError: false } ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/recovery-transcript.test.ts:124:1
+✖ recovery preserves returned command operation failure separately from invocation completion (0.792625ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+      content: '{"exitCode":2,"stdout":"","stderr":"syntax error","fileChanges":[]}',
+      isError: true,
+      name: 'computer_run_command',
+      role: 'tool',
+      toolCallId: 'call-1',
+  +   toolReceipt: {
+  +     invocation: {
+  +       status: 'completed',
+  +       toolCallId: 'call-1',
+  +       toolName: 'computer_run_command'
+  +     },
+  +     operation: {
+  +       exitCode: 2,
+  +       reason: 'nonzero_exit_code',
+  +       status: 'failed'
+  +     },
+  +     schema: 'agentloop.toolReceipt/v1'
+  +   }
+    }
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/recovery-transcript.test.ts:151:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { role: 'tool', toolCallId: 'call-1', name: 'computer_run_command', content: '{"exitCode":2,"stdout":"","stderr":"syntax error","fileChanges":[]}', toolReceipt: { schema: 'agentloop.toolReceipt/v1', invocation: [Object], operation: [Object] }, isError: true },
+    expected: { role: 'tool', toolCallId: 'call-1', name: 'computer_run_command', content: '{"exitCode":2,"stdout":"","stderr":"syntax error","fileChanges":[]}', isError: true },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/recovery-transcript.test.ts:186:1
+✖ recovery keeps the committed assistant path unchanged when the full checkpoint is present (0.491167ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  ... Skipped lines
+  
+    [
+      {
+        content: 'do the thing',
+        role: 'user'
+      },
+  ...
+        toolCallId: 'call-1',
+  +     toolReceipt: {
+  +       invocation: {
+  +         status: 'completed',
+  +         toolCallId: 'call-1',
+  +         toolName: 'read_file'
+  +       },
+  +       operation: {
+  +         status: 'succeeded'
+  +       },
+  +       schema: 'agentloop.toolReceipt/v1'
+  +     }
+      }
+    ]
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/recovery-transcript.test.ts:197:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ { role: 'user', content: 'do the thing' }, { role: 'assistant', content: '', toolCalls: [Array] }, { role: 'tool', toolCallId: 'call-1', name: 'read_file', content: 'hello', toolReceipt: [Object], isError: false } ],
+    expected: [ { role: 'user', content: 'do the thing' }, { role: 'assistant', content: '', toolCalls: [Array] }, { role: 'tool', toolCallId: 'call-1', name: 'read_file', content: 'hello', isError: false } ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/recovery-transcript.test.ts:253:1
+✖ recovery preserves tool failure phase for prepare and execute failures (0.562083ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  ... Skipped lines
+  
+    [
+      {
+        failurePhase: 'prepare',
+        invocationStatus: 'rejected',
+        isError: true,
+  ...
+        toolName: 'write_file',
+  +     toolReceipt: {
+  +       invocation: {
+  +         status: 'rejected',
+  +         toolCallId: 'call-prepare',
+  +         toolName: 'write_file'
+  +       },
+  +       operation: {
+  +         status: 'unknown'
+  +       },
+  +       schema: 'agentloop.toolReceipt/v1'
+  +     }
+      },
+      {
+        failurePhase: 'execute',
+        invocationStatus: 'failed',
+        isError: true,
+  ...
+        toolName: 'run_step',
+  +     toolReceipt: {
+  +       invocation: {
+  +         status: 'failed',
+  +         toolCallId: 'call-execute',
+  +         toolName: 'run_step'
+  +       },
+  +       operation: {
+  +         status: 'unknown'
+  +       },
+  +       schema: 'agentloop.toolReceipt/v1'
+  +     }
+      }
+    ]
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/recovery-transcript.test.ts:273:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ { toolReceipt: [Object], toolCallId: 'call-prepare', toolName: 'write_file', result: 'invalid args', invocationStatus: 'rejected', operationStatus: 'unknown', isError: true, failurePhase: 'prepare' }, { toolReceipt: [Object], toolCallId: 'call-execute', toolName: 'run_step', result: 'spawn . EACCES', invocationStatus: 'failed', operationStatus: 'unknown', isError: true, failurePhase: 'execute' } ],
+    expected: [ { toolCallId: 'call-prepare', toolName: 'write_file', result: 'invalid args', invocationStatus: 'rejected', operationStatus: 'unknown', isError: true, failurePhase: 'prepare' }, { toolCallId: 'call-execute', toolName: 'run_step', result: 'spawn . EACCES', invocationStatus: 'failed', operationStatus: 'unknown', isError: true, failurePhase: 'execute' } ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/recovery-transcript.test.ts:295:1
+✖ recovery keeps truncated or malformed tool calls out of the provider transcript (0.509833ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  ... Skipped lines
+  
+    [
+      {
+        failurePhase: 'runtime',
+        invocationStatus: 'rejected',
+        isError: true,
+  ...
+        toolName: 'write_file',
+  +     toolReceipt: {
+  +       invocation: {
+  +         status: 'rejected',
+  +         toolCallId: 'call-partial',
+  +         toolName: 'write_file'
+  +       },
+  +       operation: {
+  +         status: 'unknown'
+  +       },
+  +       schema: 'agentloop.toolReceipt/v1'
+  +     }
+      }
+    ]
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/recovery-transcript.test.ts:319:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ { toolReceipt: [Object], toolCallId: 'call-partial', toolName: 'write_file', result: 'Tool call was not executed because the model response hit its output limit', invocationStatus: 'rejected', operationStatus: 'unknown', isError: true, failurePhase: 'runtime' } ],
+    expected: [ { toolCallId: 'call-partial', toolName: 'write_file', result: 'Tool call was not executed because the model response hit its output limit', invocationStatus: 'rejected', operationStatus: 'unknown', isError: true, failurePhase: 'runtime' } ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }

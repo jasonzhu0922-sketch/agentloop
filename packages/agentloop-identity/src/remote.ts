@@ -1,4 +1,4 @@
-import { AccountServiceClient } from "./client.ts";
+import { AccountServiceClient, type ClientPresenceReport } from "./client.ts";
 import { IdentityError } from "./service.ts";
 
 /** Same authority for Router and Desktop when the account service is deployed separately. */
@@ -26,6 +26,7 @@ export class RemoteIdentityService {
   }
   async authenticate(authorization: string | string[] | undefined) { return this.client.current(this.token(authorization)); }
   async revoke(authorization: string | string[] | undefined) { await this.client.logout(this.token(authorization)); }
+  async reportPresence(authorization: string | string[] | undefined, report: ClientPresenceReport) { await this.client.reportPresence(this.token(authorization), report); }
   async updateProfile(authorization: string | string[] | undefined, displayName: unknown) {
     if (typeof displayName !== "string") throw new IdentityError(400, "invalid_display_name");
     return this.client.updateProfile(this.token(authorization), displayName);

@@ -1,0 +1,25 @@
+✔ af08db9f: source filenames in resolver constraints cannot replace the PPT output format or builder (57.060708ms)
+✔ output format inference separates source constraints from explicit output declarations (3.305667ms)
+✔ PDF follow-ups retain their resolved format when document wording is removed from the subject (0.602208ms)
+✔ a document category without a concrete format preserves both native workflow candidates (1.449917ms)
+✔ structured document formats select their own builders without changing source-provider recall (1.945083ms)
+✔ prior PDF transformation repairs the missing native Skill binding and passes final Admission (8.915333ms)
+✔ OutcomePlan v3 binds actual Skills once per leaf and derives the legacy summary without selecting candidates (1.978167ms)
+✔ explicit Skill remains mandatory and unbound candidates fail admission (v2) (1.128959ms)
+✔ explicit Skill remains mandatory and unbound candidates fail admission (v3) (0.903166ms)
+✔ one native transformation may own three outputs without a delivery tail (prior, grouped=false) (0.903125ms)
+✔ one native transformation may own three outputs without a delivery tail (prior, grouped=true) (0.548084ms)
+✔ one native transformation may own three outputs without a delivery tail (uploaded, grouped=false) (0.784042ms)
+✔ one native transformation may own three outputs without a delivery tail (uploaded, grouped=true) (1.17325ms)
+✔ a redundant transformation tail gets exact structural feedback; the corrected one-leaf multi-output plan passes (0.592875ms)
+✔ native multi-output transformation preserves existing single_leaf admission (0.359833ms)
+✔ native multi-output transformation preserves existing recovery_patch admission (0.276542ms)
+✔ one native producer still cannot omit a requested output (0.478791ms)
+ℹ tests 17
+ℹ suites 0
+ℹ pass 17
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 511.813917

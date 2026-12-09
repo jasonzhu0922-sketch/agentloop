@@ -1,0 +1,69 @@
+skill_id: banned-supplier-report
+
+positive:
+  explicit-banned-supplier:
+    input: 生成本月禁入供应商结算管理提示。
+    expect:
+      primary: banned-supplier-report
+      support: []
+  batch-delivery:
+    input: 批量生成禁入供应商结算提示包。
+    expect:
+      primary: banned-supplier-report
+      support: []
+  company-and-period:
+    input: 生成 1001 公司 202601 至 202603 禁入供应商结算提示。
+    expect:
+      primary: banned-supplier-report
+      support: []
+  company-insights-defaults-single:
+    input: 统计宝钢股份202601至202603禁入供应商拦截金额和Top排名。
+    expect:
+      primary: banned-supplier-report
+      support: []
+  query-payment-and-rejection:
+    input: 查询1006公司202609禁入供应商拦截金额、付款金额和驳回金额。
+    expect:
+      primary: banned-supplier-report
+      support: []
+
+negative:
+  generic-report-only:
+    input: 生成一份供应商报告。
+    expect:
+      primary: null
+      support: []
+  excluded-prepay-overdue:
+    input: 生成预付账款超期提示。
+    expect:
+      primary: null
+      support: []
+  excluded-business-trip:
+    input: 生成公司差旅费用分析报告。
+    expect:
+      primary: null
+      support: []
+  excluded-generic-api-query:
+    input: 调用API查询通用报支单数据。
+    expect:
+      primary: null
+      support: []
+
+boundary:
+  offline-input:
+    input: 用上传的聚合 JSON 生成禁入供应商提示包。
+    expect:
+      primary: banned-supplier-report
+      support: []
+
+conflict:
+  adjacent-financial-report:
+    input: 同时生成禁入供应商提示和预付账款超期提示。
+    expect:
+      primary: null
+      support: []
+  api-query-with-banned-supplier:
+    input: 通过API查询202609禁入供应商拦截金额和Top排名。
+    expect:
+      primary: banned-supplier-report
+      support: []

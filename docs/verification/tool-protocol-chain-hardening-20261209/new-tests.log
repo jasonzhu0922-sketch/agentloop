@@ -1,0 +1,29 @@
+✔ declarations are opt-in, versioned, JSON exact and bounded without truncating executable identities (2.384583ms)
+✔ operation, content completeness, continuation and business acceptance remain independent (0.177459ms)
+✔ native → existing Result Store → paged reader → recovery preserves receipts (stable-prefix-v1) (115.3795ms)
+✔ native → existing Result Store → paged reader → recovery preserves receipts (history-prefix-v1) (39.836792ms)
+✔ MCP → existing Result Store → paged reader → recovery preserves receipts (stable-prefix-v1) (67.512166ms)
+✔ MCP → existing Result Store → paged reader → recovery preserves receipts (history-prefix-v1) (65.719833ms)
+✔ MCP continuations use exposed local names and cannot escape the server tool namespace (0.649791ms)
+✔ structured MCP projection keeps the normalized receipt inside the same readable JSON object (1.179666ms)
+✔ declared failures enter the existing failure budget without treating receipt repetition as progress (8.738917ms)
+✔ current evidence keeps executable receipt metadata when observation projection selects only values (0.368917ms)
+✔ duplicate batch identities are rejected before any tool effect (13.250667ms)
+✔ streamed ready identity cannot change its arguments before final response (10.646291ms)
+✔ committed Result survives history sink failure without a second model turn or a false tool failure (50.799083ms)
+✔ metadata rejection cannot overwrite a known successful command result (0.217875ms)
+✔ old events have the same conservative state in recovery receipt, evidence and current records (0.177875ms)
+✔ unknown operation stays unknown in the persisted Action outcome and effect knowledge (5.153583ms)
+✔ reconciliation uses identity across out-of-order, missing, duplicate and unknown outcomes (0.288ms)
+✔ negative facts and conflicts survive the same event interpreter in recovery and current evidence (0.261834ms)
+✔ early orphan and full assistant checkpoints produce the same operation and failure facts (0.255167ms)
+✔ actual history compaction preserves the retained current receipt and exact continuation (14.345292ms)
+✔ continuation suggestions never dispatch another tool or install their own retry/wait policy (14.970625ms)
+ℹ tests 21
+ℹ suites 0
+ℹ pass 21
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 759.663833

@@ -1,6 +1,6 @@
 # 管理端答案评估与前缀缓存配置（2026-12-06）
 
-参考 data-agent 的 `src/run-settings.ts`、`web/run-settings.js`，在 Multi Runtime 管理控制台新增 **评估管理** `/admin/evaluation`。该页面提供自动批准/模型评估，以及兼容布局、稳定指令前缀、长历史前缀；模型管理页链接至此，模型编辑项不拥有布局策略。
+参考 data-agent 的 `src/run-settings.ts`、`web/run-settings.js`，在 Multi Runtime 管理控制台新增 **运行设置** `/admin/evaluation`。该页面提供自动批准/模型评估，以及兼容布局、稳定指令前缀、长历史前缀；模型管理页链接至此，模型编辑项不拥有布局策略。
 
 ## 配置与生效
 

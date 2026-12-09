@@ -1,0 +1,20 @@
+{
+  "kernelBuild": "passed",
+  "kernelTypecheck": "passed",
+  "localRuntimeTypecheck": "passed",
+  "desktopTypecheck": "passed",
+  "multiRuntimeTypecheck": "passed",
+  "isolatedDataAgentTypecheck": "passed",
+  "dataAgentMappedCurrentKernelDeclarations": "passed",
+  "reportAgentMappedCurrentKernelDeclarations": "passed",
+  "hrAgentMappedCurrentKernelDeclarations": "passed",
+  "realModelRerun": false,
+  "consumerInstalled": false,
+  "consumerRestarted": false,
+  "businessAcceptance": false,
+  "installedDataAgentDistArchiveComparison": {
+    "filesCompared": 494,
+    "differentFiles": 0,
+    "processLoadedIdentityVerified": false
+  }
+}

@@ -1,0 +1,34 @@
+✔ installed JSON reader preserves profile, root, escaped keys and raw scalar values (46.770792ms)
+✔ copy nextRead unchanged: source continuation is version pinned and Result offsets are local (21.097583ms)
+✔ JSON selectors reject old units and oversized batches; children retain exact large definitions (6.563209ms)
+✔ generated receipt calls execute without command path aliases and retain every batch (135.443791ms)
+✔ generated long-string route reads exact original file through pinned character continuation (95.600208ms)
+✔ fixed and optional planners share scoped host context; only optional planning calls the model (30.948458ms)
+✔ tool policy rejects absent, advisory, foreign-owner and stale bindings before launching a query (36.545416ms)
+✔ two technical replacements and repository reloads preserve application criteria, owner context and Result identity (16.299958ms)
+✔ source-grounded analysis compiles and persists acquisition before delivery with scoped host authority (6.448042ms)
+✖ real DataAgent analysis acquires once and delivers from prerequisite evidence (647.83525ms)
+✖ declared SQL producer preserves observations through named Skill, Python, Results and event rebuild (240.770292ms)
+✔ trusted prior Result is required without forcing a fresh database receipt (27.920583ms)
+✔ canonical prior_artifact with a bound Result reuses the same formal input (3.800584ms)
+✔ fresh or unbound inputs retain strict sources: {"inputMode":"prior_artifact"} (0.781542ms)
+✔ fresh or unbound inputs retain strict sources: {"inputMode":"prior_artifact","evidenceStrategy":"refresh_sources"} (0.591667ms)
+✔ fresh or unbound inputs retain strict sources: {"inputMode":"none"} (0.31875ms)
+✔ fresh or unbound inputs retain strict sources: {} (0.234834ms)
+✔ fresh or unbound inputs retain strict sources: {"evidenceDemand":"source_grounded"} (0.230541ms)
+✔ fresh or unbound inputs retain strict sources: {"evidenceStrategy":"refresh_sources"} (0.182584ms)
+✔ fresh or unbound inputs retain strict sources: {"evidenceStrategy":"source_grounded"} (1.38025ms)
+✔ optional plan adapter preserves source contracts and unrelated or accepted steps (1.402542ms)
+✔ legacy layout migrates once from the default model, global choice wins, and model fields are removed with backup (26.348875ms)
+✔ HTTP runtime settings drive every model in real Runs and survive reopening (1188.483125ms)
+ℹ tests 23
+ℹ suites 0
+ℹ pass 21
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1776.40225
+✖ failing tests:
+✖ real DataAgent analysis acquires once and delivers from prerequisite evidence (647.83525ms)
+✖ declared SQL producer preserves observations through named Skill, Python, Results and event rebuild (240.770292ms)

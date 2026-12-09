@@ -1,0 +1,48 @@
+id: hr-report
+name: hr-report
+display_name: 人力资源报告
+version: 1.0.0
+description: 读取并分析人力资源法人汇总报表，输出可复核的人数、结构、占比、比较和月度变化结论，并根据分析结果生成自包含 HTML 人力资源报告；用户提供业务背景时生成带事实依据且标明为推断的业务解读。只有回执明确 dataMode=mock 时才标记模拟数据。
+owner:
+  team: 人力资源智能团队
+  contact: 人力资源智能团队
+status: pilot
+category: domain
+source: internal
+data_classification: internal
+domain: human-resources-reporting
+routing:
+  schema_version: xagent.skill-routing/v0alpha1
+  role: primary
+  specificity: 95
+  capability_statement: 对受控人力资源月度汇总数据进行组织匹配、原始取数和可复核分析。
+  intents:
+    - hr-report-query
+    - hr-report-analysis
+  domains:
+    - human-resources
+execution:
+  mode: automatic
+runtime:
+  expected_profile: local_script
+  required_capabilities: []
+  optional_capabilities: []
+tools:
+  - skill.execute
+connectors:
+  - connector_id: hr-report-eplat
+    operations:
+      - latest-period
+      - resolve-organizations
+      - query-report
+artifacts:
+  produces: ["*.html", "json", "markdown"]
+  final_product: true
+sandbox_contract:
+  reads: [SKILL_PACKAGE_DIR, HR_REPORT_ENV_FILE, HR_REPORT_EPLAT_URL, HR_REPORT_EPLAT_CLIENT_ID, HR_REPORT_EPLAT_CLIENT_SECRET, HR_REPORT_EPLAT_DATA_MODE]
+  writes: []
+security:
+  credential_policy: runtime-private
+  pii: false
+  audit_required: true
+  approval_required: false

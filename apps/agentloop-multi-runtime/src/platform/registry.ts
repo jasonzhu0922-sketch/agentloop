@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { SqlConnection } from "@zhujun/agentloop";
+import type { BuiltinAgentRegistration } from "./contracts.ts";
 import { canonicalJson, assertScope, PlatformError, LEGACY_GENERAL_SCOPE, executionScope, type AgentDeployment, type AgentExecutionScope, type AgentGrant, type AgentManifest, type AgentRelease, type AgentSummary, type AgentAuthorizationOptions, type AgentSkillSummary, type AgentExecutionBinding, type AgentSettings, type UserAgentAccess } from "./contracts.ts";
 
 /** Deployment registration is trusted administration, never a browser-selected module/path. */
@@ -32,14 +33,57 @@ export class AgentRegistry {
     assertScope({ ...release, storageDomainId: "check" });
     if (release.defaultStorageDomainId !== undefined) assertScope({ ...release, storageDomainId: release.defaultStorageDomainId });
     if (release.modelCatalogRevision !== undefined && (!Number.isSafeInteger(release.modelCatalogRevision) || release.modelCatalogRevision < 1)) throw new PlatformError("invalid_model_catalog_revision", 400);
-    if (release.schema !== "agentloop.agentRelease/v1" || !/^[a-f0-9]{64}$/.test(release.module.sha256) || !release.module.specifier || !release.kernel || !release.skills || !release.python || !release.executionConfig || !release.modelKeys.length) throw new PlatformError("invalid_release", 400);
+    if (release.schema !== "agentloop.agentRelease/v1" || !/^[a-f0-9]{64}$/.test(release.module.sha256) || !release.module.specifier || !release.kernel || !release.skills || !release.python || !release.executionConfig || !Array.isArray(release.modelKeys)) throw new PlatformError("invalid_release", 400);
     if (!await this.get("manifest", release.agentId)) throw new PlatformError("unknown_agent", 404);
     await this.put("release", releaseKey(release.agentId, release.releaseId), release, true);
+  }
+  /** Local start-local only: refresh the immutable release snapshot from repository-owned source. */
+  async registerLocalLatestRelease(release: AgentRelease, actor: string): Promise<void> {
+    assertScope({ ...release, storageDomainId: "check" });
+    if (release.agentId !== "report-agent" || !release.releaseId.startsWith("report-headless-")
+      || !release.module.specifier.startsWith("workspace:agents/report-agent")
+      || !/^[a-f0-9]{64}$/.test(release.module.sha256)) throw new PlatformError("invalid_local_latest_report_release", 400);
+    if (!await this.get("manifest", release.agentId)) throw new PlatformError("unknown_agent", 404);
+    await this.db.transaction(async () => {
+      const key = releaseKey(release.agentId, release.releaseId), prior = await this.get<AgentRelease>("release", key);
+      if (prior && canonicalJson(prior) !== canonicalJson(release)) {
+        await this.put("release", key, release);
+        await this.audit(actor, "release.local_latest_refresh", release.agentId, {
+          releaseId: release.releaseId, priorSha256: prior.module.sha256, nextSha256: release.module.sha256,
+        });
+      } else if (!prior) await this.registerRelease(release);
+    });
+  }
+  /** Register the real legacy pool without changing actors, workspaces or old Run receipts. */
+  async registerBuiltinGeneral(runtimeIds: readonly string[]): Promise<void> {
+    if (!this.legacyGeneral) return;
+    await this.db.transaction(async () => {
+      const prior = await this.get<BuiltinAgentRegistration>("builtin-agent", "general-agent");
+      // Explicit platform deployments own their identity and are never replaced by defaults.
+      if (!prior && await this.get("manifest", "general-agent")) return;
+      await this.registerAgent({ schema: "agentloop.agentManifest/v1", agentId: "general-agent", displayName: "通用助手", description: "处理写作、资料整理与日常工作。", capabilities: [] });
+      const registered = new Set((await this.list<AgentDeployment>("deployment")).map(d => d.runtimeId));
+      const next: BuiltinAgentRegistration = { schema: "agentloop.builtinAgent/v1", agentId: "general-agent", scope: LEGACY_GENERAL_SCOPE,
+        runtimeIds: [...new Set(runtimeIds)].filter(id => !registered.has(id)).sort(), defaultAccess: true };
+      await this.put("builtin-agent", "general-agent", next);
+      if (!prior) await this.audit("deployment-bootstrap", "agent.register", "general-agent", { mode: "builtin", scope: LEGACY_GENERAL_SCOPE });
+    });
+  }
+  async builtinAgent(agentId: string): Promise<BuiltinAgentRegistration | undefined> {
+    if (!this.legacyGeneral || await this.get("active", agentId)) return undefined;
+    return this.get<BuiltinAgentRegistration>("builtin-agent", agentId);
+  }
+  async enabledAgentIds(tenantId: string, userId: string): Promise<string[]> {
+    const access = (await this.userAgentAccess()).filter(row => row.tenantId === tenantId && row.userId === userId);
+    const ids = new Set(access.filter(row => row.enabled).map(row => row.agentId));
+    const builtin = await this.builtinAgent("general-agent");
+    if (builtin && !access.some(row => row.agentId === builtin.agentId)) ids.add(builtin.agentId);
+    return [...ids].sort();
   }
   async registerDeployment(deployment: AgentDeployment): Promise<void> {
     assertScope(deployment);
     const release = await this.release(deployment.agentId, deployment.releaseId);
-    if (deployment.protocolVersion !== 2 || !/^https?:\/\//.test(deployment.endpoint) || !/^[A-Z][A-Z0-9_]+$/.test(deployment.serviceTokenEnv) || deployment.modelKeys.some(key => !release.modelKeys.includes(key))) throw new PlatformError("invalid_deployment", 400);
+    if (deployment.protocolVersion !== 2 || !/^https?:\/\//.test(deployment.endpoint) || !/^[A-Z][A-Z0-9_]+$/.test(deployment.serviceTokenEnv)) throw new PlatformError("invalid_deployment", 400);
         const existing = await this.list<AgentDeployment>("deployment");
     if (existing.some(d => d.runtimeId !== deployment.runtimeId && d.endpoint === deployment.endpoint)) throw new PlatformError("runtime_endpoint_reused");
     await this.put("deployment", deployment.runtimeId, deployment, true);
@@ -90,6 +134,8 @@ export class AgentRegistry {
     const options = await this.authorizationOptions(input.agentId);
     if (input.catalogReleaseId !== undefined && input.catalogReleaseId !== options.releaseId) throw new PlatformError("agent_skill_catalog_changed");
     const prior = await this.agentSettings(input.agentId), retained = new Set(prior.skillNames);
+    // Compatibility Hosts consume MCP policy, but do not enforce v2 Skill/storage policy.
+    if (await this.builtinAgent(input.agentId) && (input.storageDomainId !== undefined || canonicalJson([...names].sort()) !== canonicalJson([...prior.skillNames].sort()))) throw new PlatformError("builtin_agent_policy_unsupported", 400);
     const available = new Set(options.skills?.map(skill => skill.name) ?? []);
     if (names.some(name => name !== "*" && !retained.has(name) && !available.has(name))) throw new PlatformError(options.skills === undefined ? "agent_skill_catalog_unavailable" : "unknown_agent_skill", 400);
     if (input.mcpServerKeys !== undefined) {
@@ -122,7 +168,7 @@ export class AgentRegistry {
     const valid = (values: unknown): values is string[] => Array.isArray(values) && values.length <= 512 && values.every(id => typeof id === "string" && ids.has(id)) && new Set(values).size === values.length;
     if (!valid(input.agentIds) || input.expectedAgentIds !== undefined && !valid(input.expectedAgentIds)) throw new PlatformError("invalid_agent_selection", 400);
     await this.db.transaction(async () => {
-      const before = (await this.userAgentAccess()).filter(access => access.tenantId === input.tenantId && access.userId === input.userId && access.enabled).map(access => access.agentId).sort();
+      const before = await this.enabledAgentIds(input.tenantId, input.userId);
       if (input.expectedAgentIds !== undefined && canonicalJson([...input.expectedAgentIds].sort()) !== canonicalJson(before)) throw new PlatformError("user_agents_revision_conflict");
       const selected = new Set(input.agentIds), previous = new Set(before);
       for (const agentId of ids) {
@@ -133,6 +179,8 @@ export class AgentRegistry {
     });
   }
   async authorizationOptions(agentId: string): Promise<AgentAuthorizationOptions> {
+    const builtin = await this.builtinAgent(agentId);
+    if (builtin) return { agentId, releaseId: builtin.scope.releaseId };
     const active = await this.get<{ releaseId: string; enabled: boolean }>("active", agentId);
     if (!active) return { agentId, configurationIssue: "agent_not_published" };
     const release = await this.release(agentId, active.releaseId);
@@ -192,7 +240,16 @@ export class AgentRegistry {
     });
   }
   async authorize(tenantId: string, userId: string, scope: AgentExecutionScope): Promise<void> {
-    if (this.legacyGeneral && canonicalJson(executionScope(scope)) === canonicalJson(LEGACY_GENERAL_SCOPE) && !await this.get("manifest", "general-agent")) return;
+    if (this.legacyGeneral && canonicalJson(executionScope(scope)) === canonicalJson(LEGACY_GENERAL_SCOPE)) {
+      const builtin = await this.builtinAgent(scope.agentId);
+      if (builtin) {
+        const access = await this.get<UserAgentAccess>("agent-access", grantKey(tenantId, userId, scope.agentId));
+        const grant = await this.get<AgentGrant>("grant", grantKey(tenantId, userId, scope.agentId));
+        if (!(access?.enabled ?? grant?.enabled ?? builtin.defaultAccess)) throw new PlatformError("agent_not_authorized", 403);
+        return;
+      }
+      if (!await this.get("manifest", "general-agent")) return;
+    }
     const active = await this.get<{ releaseId: string; enabled: boolean }>("active", scope.agentId);
     const grant = await this.get<AgentGrant>("grant", grantKey(tenantId, userId, scope.agentId));
     const access = await this.get<UserAgentAccess>("agent-access", grantKey(tenantId, userId, scope.agentId));
@@ -212,7 +269,10 @@ export class AgentRegistry {
   }
 
   async resolve(tenantId: string, userId: string, agentId: string): Promise<AgentExecutionScope> {
-    if (agentId === "general-agent" && this.legacyGeneral && !await this.get("active", agentId)) return LEGACY_GENERAL_SCOPE;
+    if (agentId === "general-agent" && this.legacyGeneral && !await this.get("active", agentId)) {
+      await this.authorize(tenantId, userId, LEGACY_GENERAL_SCOPE);
+      return LEGACY_GENERAL_SCOPE;
+    }
     const active = await this.get<{ releaseId: string; enabled: boolean }>("active", agentId);
     const grant = await this.get<AgentGrant>("grant", grantKey(tenantId, userId, agentId));
     if (!active) throw new PlatformError("unknown_agent", 404);

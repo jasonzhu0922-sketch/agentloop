@@ -1,0 +1,401 @@
+{
+  "schema": "agentloop.contextHeadroomLiveComparison/v1",
+  "model": "DeepSeek-V4-flash-GC",
+  "modelKey": "model-3eba18f1",
+  "question": "最近一年各生产线的计划产量和合格产量趋势",
+  "isolation": "Separate SQLite, workspace and query-memory snapshots; same configured model and Skill directory; production install unchanged.",
+  "limitations": [
+    "Single samples, stochastic different SQL/tool paths. Not a causal speed benchmark.",
+    "Source/catalog read through existing Skill. Rows/SQL can differ despite same catalog.",
+    "No increase to default rollout; preliminary candidates are retained, not discarded."
+  ],
+  "trials": [
+    {
+      "runId": "7bf00cc7-5c67-4864-9fb0-7452da9ff61c",
+      "strategy": "legacy",
+      "status": "completed",
+      "durationMs": 174254,
+      "modelRequests": 15,
+      "toolCalls": 16,
+      "inputTokens": 887766,
+      "outputTokens": 8283,
+      "compaction": [],
+      "privateRoot": "/private/tmp/agentloop-headroom-live-legacy-1796605898049",
+      "eventsSha256": "87d2d31cfffdbb343b033899d5f7fc1724934ecc26806adad150336ba35fab5b",
+      "toolErrors": [
+        {
+          "seq": 163,
+          "name": "computer_run_command",
+          "error": "{\"exitCode\":1,\"signal\":null,\"stdout\":\"{\\\"status\\\":\\\"rejected\\\",\\\"error\\\":{\\\"code\\\":\\\"query_plan_rejected\\\",\\\"message\\\":\\\"Every SQL source must be included in the verified query context\\\",\\\"diagnostic\\\":{\\\"phase\\\":\\\"query.plan\\\",\\\"code\\\":\\\"query_source_unbound\\\",\\\"human_loop_allowed\\\":false,\\\"recover"
+        },
+        {
+          "seq": 201,
+          "name": "computer_run_command",
+          "error": "{\"exitCode\":1,\"signal\":null,\"stdout\":\"{\\\"status\\\":\\\"gateway_error\\\",\\\"error\\\":\\\"Selected measure has no unique metric binding\\\",\\\"diagnostic\\\":{\\\"phase\\\":\\\"knowledge.validate\\\",\\\"code\\\":\\\"semantic_ref_binding_missing\\\",\\\"exception_type\\\":\\\"KnowledgeRequestError\\\",\\\"selected_ref\\\":{\\\"kind\\\":\\\"measure"
+        },
+        {
+          "seq": 230,
+          "name": "computer_run_command",
+          "error": "None"
+        },
+        {
+          "seq": 270,
+          "name": "computer_run_command",
+          "error": "{\"exitCode\":1,\"signal\":null,\"stdout\":\"{\\\"status\\\":\\\"gateway_error\\\",\\\"error\\\":\\\"Selected measure has no unique metric binding\\\",\\\"diagnostic\\\":{\\\"phase\\\":\\\"knowledge.validate\\\",\\\"code\\\":\\\"semantic_ref_binding_missing\\\",\\\"exception_type\\\":\\\"KnowledgeRequestError\\\",\\\"selected_ref\\\":{\\\"kind\\\":\\\"measure"
+        }
+      ],
+      "catalogRevisions": [
+        "65cbdd935acea1857ff4a83a64b7a7da5ce0de2cafa53ae4ee195ca56ec362b3"
+      ],
+      "datasetRowHashes": [
+        {
+          "fileSha256": "7b8144a2bdd33949ead94d3e6fb72655f395ca782ace44dca2c3dccaa6f94b4f",
+          "rowsSha256": "78ef2b4eddc61cea9053e4dfdbe94c912cfb8d48fd19b5d4378b9df6e7ea5499",
+          "params": [
+            "2025-12-07",
+            "2026-12-07"
+          ]
+        },
+        {
+          "fileSha256": "a8d5544b3114cc85870dffade77b8e6dcd7a3c351d5729df2b9d2ebd9d01052d",
+          "rowsSha256": "7e7c21b335a71b7a499e19fc144622c70f2ce957c03eeaf866b24e9fbe7dca71",
+          "params": [
+            "2025-12-07",
+            "2026-12-07"
+          ]
+        }
+      ],
+      "chartValidation": [],
+      "compactionCommitted": 0,
+      "correctness": "not accepted as full business validation; chart values checked where present; narrative and SQL semantics need independent review"
+    },
+    {
+      "runId": "68243279-9836-4d52-b104-71237c8bf63c",
+      "strategy": "headroom-v1",
+      "status": "failed",
+      "durationMs": 336665,
+      "modelRequests": 15,
+      "toolCalls": 9,
+      "inputTokens": 894373,
+      "outputTokens": 11221,
+      "compaction": [],
+      "privateRoot": "/private/tmp/agentloop-headroom-live-headroom-v1-1796605872376",
+      "eventsSha256": "e042f9e3c74e410e24fa7383bd6e0dae38f1c81b1243fe575e85a69f574c22ea",
+      "toolErrors": [
+        {
+          "seq": 128,
+          "name": "computer_read_file",
+          "error": "BAD_REQUEST: Context read capacity cannot contain the minimum JSON receipt; batch selectors or increase the model window"
+        },
+        {
+          "seq": 199,
+          "name": "computer_read_file",
+          "error": "BAD_REQUEST: Context read capacity cannot contain the minimum JSON receipt; batch selectors or increase the model window"
+        },
+        {
+          "seq": 307,
+          "name": "computer_read_file",
+          "error": "BAD_REQUEST: Context read capacity cannot contain the minimum JSON receipt; batch selectors or increase the model window"
+        },
+        {
+          "seq": 342,
+          "name": "computer_read_file",
+          "error": "BAD_REQUEST: Context read capacity cannot contain the minimum JSON receipt; batch selectors or increase the model window"
+        }
+      ],
+      "catalogRevisions": [],
+      "datasetRowHashes": [],
+      "chartValidation": [],
+      "compactionCommitted": 0,
+      "correctness": "not accepted as full business validation; chart values checked where present; narrative and SQL semantics need independent review"
+    },
+    {
+      "runId": "101d75c5-7dd6-4516-9527-69dc46de75e8",
+      "strategy": "headroom-v1",
+      "status": "completed",
+      "durationMs": 153157,
+      "modelRequests": 13,
+      "toolCalls": 15,
+      "inputTokens": 641613,
+      "outputTokens": 7768,
+      "compaction": [
+        {
+          "durationMs": 28515,
+          "usage": {
+            "inputTokens": 15903,
+            "outputTokens": 1858,
+            "cacheReadInputTokens": 0,
+            "inputTokensNoCache": 15903
+          }
+        }
+      ],
+      "privateRoot": "/private/tmp/agentloop-headroom-live-headroom-v1-1796606238833",
+      "eventsSha256": "ff7b9bfe69b694aa14b8c76c208097462d9152934cf4f246e525773452f30087",
+      "toolErrors": [
+        {
+          "seq": 198,
+          "name": "read_result",
+          "error": "BAD_REQUEST: pointer does not exist: /dataset/rows"
+        },
+        {
+          "seq": 200,
+          "name": "read_result",
+          "error": "BAD_REQUEST: pointer does not exist: /dataset/rows"
+        }
+      ],
+      "catalogRevisions": [
+        "65cbdd935acea1857ff4a83a64b7a7da5ce0de2cafa53ae4ee195ca56ec362b3"
+      ],
+      "datasetRowHashes": [
+        {
+          "fileSha256": "cc051554f9b5d7f5ea0c8bfe5d547c7e53f69b1c2f2bbf18ea906a8f6d370b16",
+          "rowsSha256": "78ef2b4eddc61cea9053e4dfdbe94c912cfb8d48fd19b5d4378b9df6e7ea5499",
+          "params": [
+            "2025-12-07",
+            "2026-12-07"
+          ]
+        },
+        {
+          "fileSha256": "e5ba8c35dca3a6c38117c78b9ac15f9e099fd022f1ec474b15b6784e95ac9a73",
+          "rowsSha256": "7e7c21b335a71b7a499e19fc144622c70f2ce957c03eeaf866b24e9fbe7dca71",
+          "params": [
+            "2025-12-07",
+            "2026-12-07"
+          ]
+        }
+      ],
+      "chartValidation": [
+        {
+          "title": "各生产线计划产量月度趋势（2025-12至2026-11）",
+          "values": 96,
+          "matches": [
+            {
+              "sourceFileSha256": "cc051554f9b5d7f5ea0c8bfe5d547c7e53f69b1c2f2bbf18ea906a8f6d370b16",
+              "field": "good_qty",
+              "mismatchedValues": 88
+            },
+            {
+              "sourceFileSha256": "e5ba8c35dca3a6c38117c78b9ac15f9e099fd022f1ec474b15b6784e95ac9a73",
+              "field": "planned_qty",
+              "mismatchedValues": 0
+            }
+          ]
+        },
+        {
+          "title": "各生产线合格产量月度趋势（2025-12至2026-11）",
+          "values": 96,
+          "matches": [
+            {
+              "sourceFileSha256": "cc051554f9b5d7f5ea0c8bfe5d547c7e53f69b1c2f2bbf18ea906a8f6d370b16",
+              "field": "good_qty",
+              "mismatchedValues": 0
+            },
+            {
+              "sourceFileSha256": "e5ba8c35dca3a6c38117c78b9ac15f9e099fd022f1ec474b15b6784e95ac9a73",
+              "field": "planned_qty",
+              "mismatchedValues": 88
+            }
+          ]
+        }
+      ],
+      "compactionCommitted": 1,
+      "correctness": "not accepted as full business validation; chart values checked where present; narrative and SQL semantics need independent review"
+    },
+    {
+      "runId": "e70a427f-0ea7-48a1-8e2b-0efe15b3ee85",
+      "strategy": "headroom-v1",
+      "status": "completed",
+      "durationMs": 264301,
+      "modelRequests": 19,
+      "toolCalls": 20,
+      "inputTokens": 1064047,
+      "outputTokens": 15354,
+      "compaction": [
+        {
+          "durationMs": 37215,
+          "usage": {
+            "inputTokens": 39047,
+            "outputTokens": 2526,
+            "cacheReadInputTokens": 0,
+            "inputTokensNoCache": 39047
+          }
+        },
+        {
+          "durationMs": 35939,
+          "usage": {
+            "inputTokens": 10726,
+            "outputTokens": 2822,
+            "cacheReadInputTokens": 0,
+            "inputTokensNoCache": 10726
+          }
+        },
+        {
+          "durationMs": 31980,
+          "usage": {
+            "inputTokens": 3935,
+            "outputTokens": 2500,
+            "cacheReadInputTokens": 0,
+            "inputTokensNoCache": 3935
+          }
+        }
+      ],
+      "privateRoot": "/private/tmp/agentloop-headroom-live-headroom-v1-1796606551511",
+      "eventsSha256": "efeea32ae41248a827d987ef55ba7b4f74b04b47c0c56401b0cb4e66c8db127a",
+      "toolErrors": [
+        {
+          "seq": 132,
+          "name": "read_result",
+          "error": "BAD_REQUEST: pointer does not exist: /decision/query_contexts"
+        }
+      ],
+      "catalogRevisions": [
+        "65cbdd935acea1857ff4a83a64b7a7da5ce0de2cafa53ae4ee195ca56ec362b3"
+      ],
+      "datasetRowHashes": [
+        {
+          "fileSha256": "275d1f2253fcb1d5d5675c694d6ee84a4ce41f173e79a27e190f59e14914000f",
+          "rowsSha256": "78ef2b4eddc61cea9053e4dfdbe94c912cfb8d48fd19b5d4378b9df6e7ea5499",
+          "params": [
+            "2025-12-07",
+            "2026-12-07"
+          ]
+        },
+        {
+          "fileSha256": "76b2f9432652e4ae9164055f9d32dd08cd89e92cd1b2dcc46ec1c964716e7c8f",
+          "rowsSha256": "7e7c21b335a71b7a499e19fc144622c70f2ce957c03eeaf866b24e9fbe7dca71",
+          "params": [
+            "2025-12-07",
+            "2026-12-07"
+          ]
+        }
+      ],
+      "chartValidation": [],
+      "compactionCommitted": 2,
+      "correctness": "not accepted as full business validation; chart values checked where present; narrative and SQL semantics need independent review"
+    },
+    {
+      "runId": "fef8036b-f708-4764-8185-6e55468aead1",
+      "strategy": "headroom-v1",
+      "status": "completed",
+      "durationMs": 208759,
+      "modelRequests": 18,
+      "toolCalls": 14,
+      "inputTokens": 1046241,
+      "outputTokens": 9537,
+      "compaction": [],
+      "privateRoot": "/private/tmp/agentloop-headroom-live-headroom-v1-1796606942856",
+      "eventsSha256": "521a6a1dfddcf58b495761ba473385897b1092932cf0ef26f7584cb69d786172",
+      "toolErrors": [
+        {
+          "seq": 202,
+          "name": "computer_run_command",
+          "error": "{\"exitCode\":1,\"signal\":null,\"stdout\":\"{\\\"status\\\": \\\"output_error\\\", \\\"error\\\": \\\"Cannot persist complete data evidence\\\"}\\n\",\"stderr\":\"\",\"stdoutRef\":{\"path\":\".agentloop/tool-results/de/debed29cc8a25ed76567d1282aed0fbb92a915613c162b1bad09ec80c4c791ab.stdout.txt\",\"sha256\":\"debed29cc8a25ed76567d1282ae"
+        }
+      ],
+      "catalogRevisions": [
+        "65cbdd935acea1857ff4a83a64b7a7da5ce0de2cafa53ae4ee195ca56ec362b3"
+      ],
+      "datasetRowHashes": [
+        {
+          "fileSha256": "4555437b9c6a7f73af088dabe5b7edb1f85cb29c53f830b8aa4577418a69fad5",
+          "rowsSha256": "09318911caf404755af74ca05c82c879c73fdb77b5cd8801ae38a3e2c19ef9fe",
+          "params": [
+            "2025-12-07",
+            "2026-12-08",
+            "2025-12-07",
+            "2026-12-08"
+          ]
+        }
+      ],
+      "chartValidation": [
+        {
+          "title": "各生产线计划产量月度趋势（2025-12至2026-11）",
+          "values": 96,
+          "matches": [
+            {
+              "sourceFileSha256": "4555437b9c6a7f73af088dabe5b7edb1f85cb29c53f830b8aa4577418a69fad5",
+              "field": "good_qty",
+              "mismatchedValues": 84
+            },
+            {
+              "sourceFileSha256": "4555437b9c6a7f73af088dabe5b7edb1f85cb29c53f830b8aa4577418a69fad5",
+              "field": "planned_qty",
+              "mismatchedValues": 0
+            }
+          ]
+        },
+        {
+          "title": "各生产线合格产量月度趋势（2025-12至2026-11）",
+          "values": 96,
+          "matches": [
+            {
+              "sourceFileSha256": "4555437b9c6a7f73af088dabe5b7edb1f85cb29c53f830b8aa4577418a69fad5",
+              "field": "good_qty",
+              "mismatchedValues": 0
+            },
+            {
+              "sourceFileSha256": "4555437b9c6a7f73af088dabe5b7edb1f85cb29c53f830b8aa4577418a69fad5",
+              "field": "planned_qty",
+              "mismatchedValues": 84
+            }
+          ]
+        }
+      ],
+      "compactionCommitted": 0,
+      "correctness": "not accepted as full business validation; chart values checked where present; narrative and SQL semantics need independent review"
+    },
+    {
+      "runId": "a4ec0ccd-9df4-4e9c-bf40-04ad08096e43",
+      "strategy": "headroom-v1",
+      "status": "completed",
+      "durationMs": 139686,
+      "modelRequests": 12,
+      "toolCalls": 12,
+      "inputTokens": 681786,
+      "outputTokens": 5284,
+      "compaction": [],
+      "privateRoot": "/private/tmp/agentloop-headroom-live-headroom-v1-1796608768624",
+      "eventsSha256": "bfcec78eaae1cfe602e64126b8cb6c3df61ca58b054807129199e7daa57a61dc",
+      "datasetRowHashes": [
+        {
+          "fileSha256": "48247779bd262dc863fc1bc39cf2d40cae8f0414dcdc3a1004c6c1e51f02b5d7",
+          "rowsSha256": "78ef2b4eddc61cea9053e4dfdbe94c912cfb8d48fd19b5d4378b9df6e7ea5499",
+          "params": [
+            "2025-12-07",
+            "2026-12-07"
+          ],
+          "catalogRevision": "65cbdd935acea1857ff4a83a64b7a7da5ce0de2cafa53ae4ee195ca56ec362b3"
+        },
+        {
+          "fileSha256": "9c013be4f109c72744b4c30e967b81a7d14eebbe82da4fc73476163bf5cb457a",
+          "rowsSha256": "7e7c21b335a71b7a499e19fc144622c70f2ce957c03eeaf866b24e9fbe7dca71",
+          "params": [
+            "2025-12-07",
+            "2026-12-07"
+          ],
+          "catalogRevision": "65cbdd935acea1857ff4a83a64b7a7da5ce0de2cafa53ae4ee195ca56ec362b3"
+        }
+      ],
+      "compactionCommitted": 0,
+      "toolErrors": [
+        {
+          "seq": 140,
+          "name": "read_result",
+          "error": "BAD_REQUEST: pointer does not exist: /decision/query_contexts"
+        },
+        {
+          "seq": 287,
+          "name": "read_result",
+          "error": "BAD_REQUEST: pointer does not exist: /dataset/rows"
+        },
+        {
+          "seq": 289,
+          "name": "read_result",
+          "error": "BAD_REQUEST: pointer does not exist: /dataset/rows"
+        }
+      ],
+      "correctness": "FAIL: final answer contains two all-null placeholder series and omits per-line data. Runtime completion is not business acceptance. No compaction in this sample.",
+      "kernelAssemblerSha256": "6cf0c079d9b7d673e0c90149a8e60b21760f685540fdf62a42718a857a03992b"
+    }
+  ]
+}

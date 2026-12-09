@@ -1,0 +1,100 @@
+{
+  "sourceContractTests": {
+    "pass": 53,
+    "fail": 0
+  },
+  "packedCandidateContractTests": {
+    "pass": 53,
+    "fail": 0
+  },
+  "boundaryCompatibilityTests": {
+    "pass": 145,
+    "fail": 2,
+    "bothFailuresReproducedOnOriginalPackage": true
+  },
+  "runtimeProxyAndLocalConfigTests": {
+    "pass": 25,
+    "fail": 0
+  },
+  "consumerTests": {
+    "candidate": {
+      "pass": 14,
+      "fail": 10
+    },
+    "installedBaseline": {
+      "pass": 14,
+      "fail": 10
+    },
+    "sameFailingTestNames": true
+  },
+  "builds": {
+    "kernel": "passed",
+    "localRuntime": "passed",
+    "desktop": "passed",
+    "dataAgentAgainstCandidateTypes": "passed",
+    "multiRuntime": "failed: 28 existing diagnostics in unchanged files; normalized diagnostics unchanged from first check"
+  },
+  "errorVolume": [
+    {
+      "pointer": "/dataset/rows",
+      "baselineErrorCharacters": 50,
+      "candidateModelErrorCharacters": 1396,
+      "diagnosticCharacters": 1310,
+      "measurement": "characters; not provider tokens"
+    },
+    {
+      "pointer": "/content",
+      "baselineErrorCharacters": 292,
+      "candidateModelErrorCharacters": 1337,
+      "diagnosticCharacters": 968,
+      "measurement": "characters; not provider tokens"
+    }
+  ],
+  "diagnosticBounds": {
+    "onePublicDiagnosticCharacters": 20000,
+    "workingSetDiagnosticsCharacters": 12000,
+    "workingSetMaxEntries": 8
+  },
+  "liveModel": {
+    "scope": "targeted read recovery, original configured model/directory/saved data; narrower context/tools than original full Run",
+    "result": "failed evidence consumption acceptance",
+    "model": {
+      "key": "model-3eba18f1",
+      "providerModel": "DeepSeek-V4-flash-GC",
+      "limits": {
+        "contextWindowTokens": 128000,
+        "maxOutputTokens": 16384
+      },
+      "promptLayout": "history-prefix-v1",
+      "configuration": "original consumer model document and environment; credentials omitted",
+      "boundary": "targeted read recovery only; same saved directory/data and model settings; narrower read-only tools and task context than original full business Run"
+    },
+    "providerRequests": 5,
+    "toolCalls": 5,
+    "elapsedMs": 34123,
+    "providerUsage": {
+      "inputTokens": 87486,
+      "outputTokens": 916,
+      "cacheReadInputTokens": 43008,
+      "inputTokensNoCache": 44478
+    },
+    "detailCoverage": "5/5",
+    "datasetRowsConsumed": 0,
+    "resultReceiptUniqueCharacterWindows": 2,
+    "repeatedReceiptWindows": 2,
+    "readErrors": 1,
+    "sqlExecuted": 0
+  },
+  "candidate": {
+    "filename": "zhujun-agentloop-0.1.0-result-read-recovery-7448c656fda7.tgz",
+    "sha256": "7448c656fda74be9a8b941f66fb0d0e34eda7655c64bc3744e3ef1359bdf23d7"
+  },
+  "status": {
+    "implemented": true,
+    "packaged": true,
+    "consumerInstalled": false,
+    "consumerRestarted": false,
+    "published": false,
+    "businessAccepted": false
+  }
+}

@@ -1,0 +1,17 @@
+✔ planning failure waits and resumes the same Run after reopening the database (90.825458ms)
+✔ next-Round planning failure waits and resumes the same Run (63.885959ms)
+✔ rejecting a planning retry cancels the original Run without granting more budget (10.5975ms)
+✔ a second planning failure terminates rather than asking or retrying indefinitely (16.217958ms)
+✔ planning recovery rebases its current authorized Skill catalog after reopen: unrelated-update (66.007584ms)
+✔ planning recovery rebases its current authorized Skill catalog after reopen: selected-update (75.972542ms)
+✔ planning recovery rebases its current authorized Skill catalog after reopen: revoked (54.824208ms)
+✔ planning recovery rebases its current authorized Skill catalog after reopen: added (51.971834ms)
+✔ planning recovery rebases its current authorized Skill catalog after reopen: legacy-versions (81.742625ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1069.926208

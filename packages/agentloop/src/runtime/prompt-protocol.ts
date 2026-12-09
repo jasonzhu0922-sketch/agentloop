@@ -8,6 +8,8 @@ import { assertModelPromptSections } from "./prompt-sections.ts";
  */
 export type RuntimeContextPlacement = "system" | "user-envelope";
 
+const TOOL_CALL_ONLY_INSTRUCTION = "如果你是要调用工具就不要输出正文，直接调用就可以。";
+
 export interface OpenAICompatiblePrompt {
   readonly messages: readonly Record<string, unknown>[];
   readonly promptLayout: PromptLayout;
@@ -26,11 +28,13 @@ export function encodeOpenAICompatiblePrompt(
   const context = invocation.runtimeContext === undefined
     ? undefined
     : formatRuntimeContext(invocation.runtimeContext);
-  const systemContent = adopted === "history-prefix-v1" ? historyPrefixSystem(invocation)
+  const baseSystemContent = adopted === "history-prefix-v1" ? historyPrefixSystem(invocation)
     : adopted === "stable-prefix-v1" ? stablePrefixSystem(invocation)
     : placement === "system" && context !== undefined
     ? `${invocation.systemPrompt}\n\n${context}`
     : invocation.systemPrompt;
+  const systemContent = adopted === "history-prefix-v1" ? baseSystemContent
+    : appendToolCallOnlyInstruction(baseSystemContent);
   // A convergence turn deliberately exposes no callable tools. Replaying the
   // provider-native function protocol from earlier execution turns can make a
   // provider continue that protocol as plain text, even though the Runtime has
@@ -56,9 +60,13 @@ export function encodeOpenAICompatiblePrompt(
   if (adopted === "history-prefix-v1") {
     // A provider-native high-priority message, never a synthetic user turn.
     // Canonical messages and current state are not persisted in this wire order.
-    messages.push({ role: "system", content: dynamicSystem(invocation) });
+    messages.push({ role: "system", content: appendToolCallOnlyInstruction(dynamicSystem(invocation)) });
   }
   return { messages, promptLayout: adopted };
+}
+
+function appendToolCallOnlyInstruction(content: string): string {
+  return `${content}\n\n${TOOL_CALL_ONLY_INSTRUCTION}`;
 }
 
 function stablePrefixSystem(invocation: ModelInvocation): string {

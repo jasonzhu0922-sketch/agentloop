@@ -1,7 +1,9 @@
+import { AgentCapabilityService } from "./admin/service/agent-capability-service.ts";
 import { IntegrationProbeService } from "./settings/integration-probe-service.ts";
 import { IntegrationSettingsService } from "./settings/integration-settings-service.ts";
 import { RunSettingsService } from "./settings/run-settings-service.ts";
 import { IsolatedArtifactCatalog } from "./artifacts/isolated-artifact-catalog.ts";
+import { RunTrackingService } from "./admin/service/run-tracking-service.ts";
 import { platformAdminRequest } from "./admin/service/platform-admin-service.ts";
 import { AccountUserClient } from "./admin/infrastructure/account-user-client.ts";
 import { ModelCatalogService, modelCatalogEncryptionKey } from "./models/model-catalog-service.ts";
@@ -43,7 +45,10 @@ const database = await openStateDatabase(stateDatabaseConfigFromEnvironment({
 await migrateRouterState(database);
 const platformConfig = process.env.AGENT_PLATFORM_CONFIG_PATH ? await readPlatformConfig(resolve(appRoot, process.env.AGENT_PLATFORM_CONFIG_PATH)) : undefined;
 const registry = new AgentRegistry(database, platformConfig?.legacyGeneral ?? true);
-if (platformConfig) await registerPlatformConfig(registry, platformConfig);
+if (platformConfig) await registerPlatformConfig(registry, platformConfig, {
+  localLatestReportAgent: process.env.AGENTLOOP_LOCAL_LATEST_REPORT_AGENT === "1",
+});
+await registry.registerBuiltinGeneral(config.runtimes.map(runtime => runtime.id));
 const deployments = await registry.list<AgentDeployment>("deployment");
 const store = new ControlPlaneStore(database, registry);
 await store.ready();
@@ -100,7 +105,7 @@ const server = createRouterHttpServer(router, {
   platformAdmin: (principal, method, path, body, authorization) => platformAdminRequest(registry, principal, administrators, method, path, body,
     async (agentId, releaseId) => { for (const deployment of deployments.filter(d => d.agentId === agentId && d.releaseId === releaseId)) if (await store.deploymentReady(deployment.runtimeId)) return true; return false; },
     accountUsers ? { client: accountUsers, authorization } : undefined,
-    () => store.adminOperations(positiveInteger(process.env.RUNTIME_HEARTBEAT_TTL_MS, 15_000)), modelCatalog, runSettings, integrations, integrationProbes),
+    () => store.adminOperations(positiveInteger(process.env.RUNTIME_HEARTBEAT_TTL_MS, 15_000)), modelCatalog, runSettings, integrations, integrationProbes, new RunTrackingService(store, router), new AgentCapabilityService(registry, () => store.adminOperations(positiveInteger(process.env.RUNTIME_HEARTBEAT_TTL_MS, 15_000)), runtimeServices.agentCapabilities)),
   authorizeConversation: (tenant, user, conversation, agent, bind) => bind ? store.bindUploadSession(tenant, user, conversation, agent ?? "general-agent") : store.authorizeConversation(tenant, user, conversation, agent),
   ...runtimeServices.api,
   // Comma-separated explicit origins allow localhost and 127.0.0.1 during local development.

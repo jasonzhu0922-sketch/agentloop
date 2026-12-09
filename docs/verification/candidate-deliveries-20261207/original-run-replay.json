@@ -1,0 +1,28 @@
+{
+  "sourceRun": "4a080140-93d9-4a28-9ecd-609010514d6b",
+  "registrationSeq": 367,
+  "assessmentSeq": 387,
+  "originalClaimCount": 0,
+  "replayedClaimCount": 3,
+  "targets": [
+    {
+      "id": "split-part-1",
+      "status": "accepted",
+      "path": "split_part_1.pdf"
+    },
+    {
+      "id": "split-part-2",
+      "status": "accepted",
+      "path": "split_part_2.pdf"
+    },
+    {
+      "id": "split-part-3",
+      "status": "accepted",
+      "path": "split_part_3.pdf"
+    }
+  ],
+  "decision": {
+    "kind": "complete_goal"
+  },
+  "boundary": "Read-only event/state replay with an explicit candidate mapping; no original Run, files or service changed. Uses original auto_approve assessment; does not validate original answer quality."
+}

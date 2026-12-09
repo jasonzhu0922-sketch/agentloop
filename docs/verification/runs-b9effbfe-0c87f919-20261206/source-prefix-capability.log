@@ -1,0 +1,117 @@
+✔ OpenAICompatibleModel: stable native tool history precedes one current high-priority tail in actual SDK wire (43.447042ms)
+✔ ResponsesModel: stable native tool history precedes one current high-priority tail in actual SDK wire (14.346792ms)
+✔ projection changes and user correction immediately rebuild affected history instead of keeping stale evidence for a hit (4.395375ms)
+✔ old snapshots keep complete legacy encoding; corrupt sections are never used as a history layout (0.452292ms)
+✔ OpenAICompatibleModel: no-tools convergence preserves evidence and keeps Runtime tail privileged (3.026333ms)
+✔ ResponsesModel: no-tools convergence preserves evidence and keeps Runtime tail privileged (1.035333ms)
+✔ Responses encrypted continuation stays before the actual latest user and never displaces current Runtime tail (2.532708ms)
+✔ an SDK option that removes high-priority input is rejected before HTTP dispatch, without retries (1.4285ms)
+✔ OpenAICompatibleModel: assembler estimates and sends the same layout including the tail (4.568042ms)
+✔ ResponsesModel: assembler estimates and sends the same layout including the tail (2.139292ms)
+✔ registry admits explicit history layout, preserves inheritance and rejects placement conflicts (2.278625ms)
+✔ history layout preserves existing semantic projection and release decisions instead of pinning stale native exchanges (34.758541ms)
+✔ Skill update and revocation rebuild the fixed prefix immediately while current authority stays at the tail (0.974709ms)
+✔ ordinary compaction still rebuilds a bounded historical prefix and keeps the accepted summary in current state (6.797541ms)
+✔ system-only Responses history layout counts encrypted input and keeps its tail last (1.189334ms)
+✔ Planner does not preserve an aggregation process as a completion evidence requirement (26.649625ms)
+✔ Planner rejects the removed derived aggregation evidence kind (8.015375ms)
+✖ the real data-analysis package owns regional sales acquisition and passes first-turn Planner and final Admission without an HR source (2.609083ms)
+✖ ordinary relevance does not force an independent HR provider beside a selected sales workflow (1.024542ms)
+✔ lookup_lite source recovery preserves the declaring Skill rather than borrowing another database or web source (0.347792ms)
+✔ source_grounded source recovery preserves the declaring Skill rather than borrowing another database or web source (0.079417ms)
+✔ strict_user_source source recovery preserves the declaring Skill rather than borrowing another database or web source (0.059958ms)
+✔ source recovery without a selected channel exposes database and web producers without inventing a URL requirement (0.120584ms)
+✔ source recovery honors explicit ToolSource, uploaded-file and visible-directory identities (0.251292ms)
+✔ Planner previews a proposal against the selected Skill capability closure (28.915583ms)
+✔ Planner records response and proposal failure boundaries without retaining model content (3.507542ms)
+✔ PlanDraft uses a stable optional-field schema and validates concrete bindings in compilation (2.770375ms)
+✔ deterministic response plan owns every canonical conversation delivery target (1.1325ms)
+✔ Admission scopes artifact evidence to the leaf that owns the workspace target (2.234208ms)
+✔ ModelPlanner honors the configured contract-repair turn limit while preserving the default (7.809708ms)
+✔ ModelPlanner rejects an unsafe configured planning turn limit (0.229166ms)
+✔ Planner keeps ToolSources outside concrete input namespaces when no upload is authorized (3.375583ms)
+✔ externally grounded data analysis cannot collapse acquisition and delivery into one leaf (19.331125ms)
+✔ source-grounded lookup permits research Rounds while preserving one canonical delivery target (2.422916ms)
+✔ Recovery Planner rejects duplicate criteria for the shared Runtime correction loop (4.821708ms)
+✔ Recovery Planner retains referenced evidence outside the recent event window (2.904292ms)
+✔ Recovery Planner rejects a blocking execution method for the shared Runtime correction loop (13.091458ms)
+✔ Recovery Planner requires a complete plan revision for revise_plan (0.774417ms)
+▶ webpage summary provenance is Runtime-bound and both live paraphrases are rejected as model fields
+  ✔ model omits the Runtime-owned field (1.476958ms)
+  ✔ 向用户提供该网页内容的中文摘要 (1.583542ms)
+  ✔ 输出为中文摘要 (1.861708ms)
+✔ webpage summary provenance is Runtime-bound and both live paraphrases are rejected as model fields (5.90125ms)
+✔ Planner repairs independent basis and target-ownership violations without dropping prerequisite provenance (1.955084ms)
+✔ bounded acquisition preserves an unverified fact as a gap without approving an incomplete final answer (2.680458ms)
+▶ Planner stops repeated ownership failures and respects the total turn budget across distinct failures
+  ✔ same violation stops early (2.744583ms)
+  ✔ different violations cannot exceed turn limit (1.737875ms)
+✔ Planner stops repeated ownership failures and respects the total turn budget across distinct failures (4.704333ms)
+✔ Recovery resubmits explicit ownership and downstream fact provenance through Plan admission (9.941834ms)
+✔ Planner repair uses a bound prior Result instead of recreating its fact-acquisition leaf (3.330125ms)
+✔ a bound-Result producer leaves ToolSource selection to canonical Runtime intent (1.0905ms)
+✔ Planner retains a current source capability without a model-owned ToolSource binding (0.669334ms)
+✔ Planner rejects a ToolSource ID masquerading as a visible directory (0.527583ms)
+✔ File delivery composes domain work and preserves optional source selection (database workflow) (1.291958ms)
+✔ File delivery composes domain work and preserves optional source selection (web alternative) (0.552375ms)
+✔ OpenAICompatibleModel: actual SDK wire reuses exact Skill prefix and applies current identities, state, updates and revocation (63.476167ms)
+✔ ResponsesModel: actual SDK wire reuses exact Skill prefix and applies current identities, state, updates and revocation (16.664792ms)
+✔ legacy content remains byte-identical and old adapters receive complete Skill and authority (1.169459ms)
+✔ history augmentation stays paired to its current legacy digest and preserves assistant statements (2.810292ms)
+✔ OpenAICompatibleModel JSON: raw cache unreported survives SDK normalization (1.970584ms)
+✔ OpenAICompatibleModel JSON: raw cache 0 survives SDK normalization (2.791125ms)
+✔ OpenAICompatibleModel JSON: raw cache 6 survives SDK normalization (1.274584ms)
+✔ OpenAICompatibleModel SSE: raw cache unreported survives SDK normalization (5.8655ms)
+✔ OpenAICompatibleModel SSE: raw cache 0 survives SDK normalization (2.314875ms)
+✔ OpenAICompatibleModel SSE: raw cache 6 survives SDK normalization (1.157125ms)
+✔ ResponsesModel JSON: raw cache unreported survives SDK normalization (1.961ms)
+✔ ResponsesModel JSON: raw cache 0 survives SDK normalization (0.866375ms)
+✔ ResponsesModel JSON: raw cache 6 survives SDK normalization (0.383708ms)
+✔ ResponsesModel SSE: raw cache unreported survives SDK normalization (5.691209ms)
+✔ ResponsesModel SSE: raw cache 0 survives SDK normalization (2.275792ms)
+✔ ResponsesModel SSE: raw cache 6 survives SDK normalization (2.712584ms)
+✔ invalid, duplicate, stale or missing required sections are rejected, including legacy and proxy downgrade paths (0.574084ms)
+✔ registry inherits and overrides layout without leaking it to the provider and rejects inherited placement conflicts (1.532667ms)
+✔ wire comparison is bounded, scoped and detects early tool changes independently of stable instructions (1.690417ms)
+✔ durable request events include explicit cache reporting and per HTTP attempt diagnostics (7.429292ms)
+✔ time and bound-Result additions update sections and preserve legacy bytes (7.862208ms)
+ℹ tests 75
+ℹ suites 0
+ℹ pass 73
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 846.358833
+
+✖ failing tests:
+
+test at packages/agentloop/tests/planner-capability-recovery.test.ts:201:1
+✖ the real data-analysis package owns regional sales acquisition and passes first-turn Planner and final Admission without an HR source (2.609083ms)
+  Error [AppError]: Skill package directory does not exist
+      at badRequest (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/shared/errors.ts:46:10)
+      at file:///Users/zhujun/coding/agentloop/packages/agentloop/src/skills/skill-package.ts:88:11
+      at async inspectSkillPackage (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/skills/skill-package.ts:87:16)
+      at async customSkill (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/planner-capability-recovery.test.ts:197:22)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/planner-capability-recovery.test.ts:202:20)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    code: 'BAD_REQUEST',
+    status: 400,
+    details: undefined
+  }
+
+test at packages/agentloop/tests/planner-capability-recovery.test.ts:263:1
+✖ ordinary relevance does not force an independent HR provider beside a selected sales workflow (1.024542ms)
+  Error [AppError]: Skill package directory does not exist
+      at badRequest (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/shared/errors.ts:46:10)
+      at file:///Users/zhujun/coding/agentloop/packages/agentloop/src/skills/skill-package.ts:88:11
+      at async inspectSkillPackage (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/skills/skill-package.ts:87:16)
+      at async customSkill (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/planner-capability-recovery.test.ts:197:22)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/planner-capability-recovery.test.ts:264:20)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    code: 'BAD_REQUEST',
+    status: 400,
+    details: undefined
+  }

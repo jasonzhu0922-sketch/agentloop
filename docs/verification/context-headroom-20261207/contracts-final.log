@@ -1,0 +1,169 @@
+✔ ContextAssembler rejects an unclosed ToolCall instead of cutting an invalid provider transcript (1.645ms)
+✔ ContextAssembler projects structured Tool evidence instead of raw read content (11.367833ms)
+✔ ContextAssembler retains bounded JSON and Result reads across complementary tool calls (3.575167ms)
+✖ large JSON projections retain complete small query values within one shared budget (6.4475ms)
+✔ ContextAssembler keeps the latest bounded read_result window exact for completion preparation (1.11975ms)
+✔ ContextAssembler carries bounded tool-provided delivery facts with the durable content reference (0.856458ms)
+✔ ContextAssembler carries existing Result selectors for file continuation without creating a second identity (1.015083ms)
+✔ ContextAssembler preserves the existing file Result navigation after compaction (22.223667ms)
+✔ ContextAssembler bounds oversized tool-provided delivery facts (3.782667ms)
+✔ ContextAssembler exposes a durable aggregation result reference without inlining groups (0.633167ms)
+✔ ContextAssembler preserves a bounded web-page preview in structured evidence (0.374125ms)
+✔ web source text beyond navigation reaches execution and assessment with truthful completeness (2000) (19.025542ms)
+✔ web source text beyond navigation reaches execution and assessment with truthful completeness (15000) (5.145709ms)
+✔ ContextAssembler preserves structured MCP route facts in projected evidence (1.229125ms)
+✔ ContextAssembler preserves uploaded source chunk content and read_source semantics (1.059708ms)
+✔ ContextAssembler keeps search evidence groups and limits source ref samples (2.725791ms)
+✔ ContextAssembler projects large directory listings as structured counts (2.678375ms)
+✔ ContextAssembler projects generic written artifact receipts before raw inspection enters context (0.439708ms)
+✔ ContextAssembler projects generic written artifact receipts before file samples enter context (0.289042ms)
+✔ ContextAssembler preserves the exact completed write and its native result for the next action (0.437625ms)
+✔ native write exchanges compact as complete exchanges and preserve the latest write (5.6855ms)
+✔ ContextAssembler defers proactive compaction after artifact evidence while context fits (1.132625ms)
+✔ ContextAssembler keeps projected file workflow context below a large model budget (0.763542ms)
+✔ ContextAssembler projects artifact acceptance receipts without losing caveated evidence kinds (1.38675ms)
+✔ ContextAssembler projects artifact acceptance JSON emitted on command stdout (0.572917ms)
+✔ ContextAssembler summarizes structured evidence as a receipt ledger (8.243375ms)
+✔ ContextAssembler reduces an overlong persisted summary before treating compaction as successful (1.661709ms)
+✔ completion repair keeps the best valid summary above the target when the protected context has room (2.381083ms)
+✔ a malformed reduction preserves an admissible valid summary without repeating the same failed input (1.834ms)
+✔ failed compaction preserves the accepted summary, epoch, and newly acquired transcript (11.098708ms)
+✔ replacement compaction budgets the new summary without double counting the old summary (1.298542ms)
+✔ compaction rejects a summary whose actual projected invocation exceeds the budget without committing it (1.587375ms)
+✔ a large closed exchange is split without losing trailing receipts and intermediate summaries stay bounded (18.717166ms)
+✔ length-truncated compaction preserves the original transcript and does not retry unchanged input and limits (3.630417ms)
+✔ ContextAssembler rejects an unstructured refusal without synthesizing a replacement summary (2.727417ms)
+✔ ContextAssembler skips failed proactive compaction when context still fits the model (1.631833ms)
+✔ ContextAssembler summarizes an oversized terminal candidate instead of retaining an over-budget tail (2.402167ms)
+✔ ContextAssembler projects large ToolResults before they pollute the next model turn (3.32625ms)
+✔ ContextAssembler preserves requested workspace line bodies through execution and assessment projection (0.3825ms)
+✔ ContextAssembler delivers a large explicit file read before aging it into a revision receipt (0.825792ms)
+✔ explicit selected JSON values survive an oversized envelope before first consumption and after restart (2.177709ms)
+✔ an explicit next-decision read that exceeds capacity fails visibly rather than silently omitting values (5.20225ms)
+✔ ContextAssembler applies step prompt projection thresholds to large ToolResult previews (1.181666ms)
+✔ ContextAssembler expands the default projection when the model has input headroom (4.894209ms)
+✔ the Loop prunes old Tool output and compacts complete exchanges while protecting the selected Skill body (18.740916ms)
+✔ context policy preserves explicit budget strategies and defaults existing callers to legacy (83.660791ms)
+✔ RunService persists complete compaction attempts before validation and exposes only diagnostic references (194.393542ms)
+✔ headroom compacts before capacity and consumes parallel results with identities and complete values (53.638209ms)
+✔ a protected necessary result with no feasible tail fails once before calling summarizer (23.678667ms)
+✔ large fixed Runtime authority cannot be solved by message compression (7.333ms)
+✔ schemas, Skill-sized dynamic authority and changed model limits recalculate admission (8.460667ms)
+✔ parallel read admission shares capacity and preserves source pagination and raw bytes (81.460583ms)
+✔ capacity retirement releases consumed Runtime bodies without changing semantic membership or retiring a first read (14.483542ms)
+✔ unknown large output uses a bounded projection with exact durable Result identity (4.645375ms)
+✔ read capacity accounts for the final observation identity and Result envelope (14.593375ms)
+✔ current decision evidence remains exact after a complementary metadata read even when declared carry (12.13025ms)
+✔ a deterministic minimum read capacity failure stops before another model turn (37.193625ms)
+✔ copied nextRead consumes omitted nested values before later rows: stable-prefix-v1 (1081.313584ms)
+✔ copied nextRead consumes omitted nested values before later rows: history-prefix-v1 (639.402125ms)
+✔ secondary projection chooses the same pinned continuation without rewriting source pagination (0.9225ms)
+✔ reloaded history projection continues exact escaped text and can select unrelated small values directly (96.136542ms)
+EMPTY_UPDATES_60_PERCENT [{"observations":100,"beforeCharacters":327774,"afterCharacters":13531},{"observations":160,"beforeCharacters":549559,"afterCharacters":13532}]
+OBSOLETE_VERSIONS_60_PERCENT [15978,15979]
+✔ code: empty semantic updates transfer exact content and provenance on the very next decision (15.769875ms)
+✔ research: empty semantic updates transfer exact content and provenance on the very next decision (1.05225ms)
+✔ analysis: empty semantic updates transfer exact content and provenance on the very next decision (2.012125ms)
+✔ document: empty semantic updates transfer exact content and provenance on the very next decision (0.759875ms)
+✔ 100 to 160 empty-update reads of one immutable selection remain bounded without model summaries (588.942875ms)
+✔ scope, windows, versions, failed conditions and distinct conflicts are never coalesced by value (4.07025ms)
+✔ current file hash retires consumed old reads, while a new unconsumed stale read remains explicit (3.825292ms)
+✔ unknown effects, reasoning, provider requirements and incomplete batch identities keep native protocol (3.097625ms)
+✔ oversized exact evidence remains native without a truncated state entry or fixed-prompt budget failure (1.089ms)
+✔ an unconsumed effect retains its native call/result once, then releases without duplicating its receipt (1.432833ms)
+✔ one oversized batch member retains the entire native batch without duplicating a sibling (1.149084ms)
+✔ committed frontier distinguishes pre-action pending prose from completed and unknown effects (1.365792ms)
+✔ active semantic findings keep their exact source content; oversized dependencies stay native (3.034209ms)
+✔ 100 to 160 consumed obsolete file versions stay bounded while unresolved canonical issues survive (255.810334ms)
+✔ restart including receipt-before-assistant reconstructs exact evidence and preserves HIL without replaying effects (2.219792ms)
+✔ a real loop consumes exact empty-update evidence with no maintenance turn or repeated tool effect (11.134375ms)
+✔ request-bound short references carry content explicitly and survive streamed receipt-first restart (7.067458ms)
+✔ new requests expose one current-item disposition without manual revision or action-completion state (0.24375ms)
+✔ exact Result identity binds to its unique visible producer; ambiguous identities and call-ID collisions do not bind (0.869541ms)
+✔ native arguments are the sole state input; retired lifecycle inputs are rejected atomically (2.129667ms)
+✔ a new finding can retire an obsolete observation explicitly, while a version-bound issue requires its presented version (2.4685ms)
+✔ foreign, invented, future and ambiguous references cannot be accepted as context evidence (1.196417ms)
+✔ retain and omitted disposition preserve bodies; contradictory disposition rejects the whole declaration (1.17175ms)
+✔ a finding can explicitly resolve a presented issue with new successful evidence, without another action (1.093625ms)
+✔ stale, failed, unknown and unpresented resolution evidence leaves the original issue current atomically (1.056625ms)
+✔ a stable unknown item can become a current finding only with an explicit self-resolution and new evidence (0.349542ms)
+✔ reasoning and uncertain write effects remain native even with an explicit carry disposition (0.273583ms)
+CONTENT_LIFECYCLE_60_PERCENT [{"steps":100,"characters":6675},{"steps":160,"characters":6678}]
+✔ RunService binds only cited visible references before execution; normal business turns resolve old issues (161.464292ms)
+✔ 60 percent more carried observations keep content, authority and restart basis without opaque-ID absorption lists (229.078375ms)
+✔ OpenAICompatibleModel: stable native tool history precedes one current high-priority tail in actual SDK wire (49.143ms)
+✔ ResponsesModel: stable native tool history precedes one current high-priority tail in actual SDK wire (11.65525ms)
+✔ projection changes and user correction immediately rebuild affected history instead of keeping stale evidence for a hit (3.548208ms)
+✔ old snapshots keep complete legacy encoding; corrupt sections are never used as a history layout (0.243375ms)
+✔ OpenAICompatibleModel: no-tools convergence preserves evidence and keeps Runtime tail privileged (0.974083ms)
+✔ ResponsesModel: no-tools convergence preserves evidence and keeps Runtime tail privileged (8.12175ms)
+✔ Responses encrypted continuation stays before the actual latest user and never displaces current Runtime tail (1.512125ms)
+✔ an SDK option that removes high-priority input is rejected before HTTP dispatch, without retries (0.696ms)
+✔ OpenAICompatibleModel: assembler estimates and sends the same layout including the tail (6.063667ms)
+✔ ResponsesModel: assembler estimates and sends the same layout including the tail (3.1995ms)
+✔ registry admits explicit history layout, preserves inheritance and rejects placement conflicts (2.889583ms)
+✔ history layout preserves existing semantic projection and release decisions instead of pinning stale native exchanges (31.849042ms)
+✔ Skill update and revocation rebuild the fixed prefix immediately while current authority stays at the tail (2.386166ms)
+✔ ordinary compaction still rebuilds a bounded historical prefix and keeps the accepted summary in current state (10.796167ms)
+✔ system-only Responses history layout counts encrypted input and keeps its tail last (0.63025ms)
+✔ OpenAICompatibleModel: actual SDK wire reuses exact Skill prefix and applies current identities, state, updates and revocation (96.916208ms)
+✔ ResponsesModel: actual SDK wire reuses exact Skill prefix and applies current identities, state, updates and revocation (24.484125ms)
+✔ legacy content remains byte-identical and old adapters receive complete Skill and authority (2.323375ms)
+✔ history augmentation stays paired to its current legacy digest and preserves assistant statements (2.21525ms)
+✔ OpenAICompatibleModel JSON: raw cache unreported survives SDK normalization (1.826833ms)
+✔ OpenAICompatibleModel JSON: raw cache 0 survives SDK normalization (0.641042ms)
+✔ OpenAICompatibleModel JSON: raw cache 6 survives SDK normalization (0.398917ms)
+✔ OpenAICompatibleModel SSE: raw cache unreported survives SDK normalization (4.524625ms)
+✔ OpenAICompatibleModel SSE: raw cache 0 survives SDK normalization (2.149334ms)
+✔ OpenAICompatibleModel SSE: raw cache 6 survives SDK normalization (1.782042ms)
+✔ ResponsesModel JSON: raw cache unreported survives SDK normalization (1.136542ms)
+✔ ResponsesModel JSON: raw cache 0 survives SDK normalization (0.818708ms)
+✔ ResponsesModel JSON: raw cache 6 survives SDK normalization (1.678167ms)
+✔ ResponsesModel SSE: raw cache unreported survives SDK normalization (13.526167ms)
+✔ ResponsesModel SSE: raw cache 0 survives SDK normalization (2.89225ms)
+✔ ResponsesModel SSE: raw cache 6 survives SDK normalization (2.97875ms)
+✔ invalid, duplicate, stale or missing required sections are rejected, including legacy and proxy downgrade paths (0.381917ms)
+✔ registry inherits and overrides layout without leaking it to the provider and rejects inherited placement conflicts (2.006209ms)
+✔ wire comparison is bounded, scoped and detects early tool changes independently of stable instructions (3.153709ms)
+✔ durable request events include explicit cache reporting and per HTTP attempt diagnostics (3.860333ms)
+✔ time and bound-Result additions update sections and preserve legacy bytes (10.274458ms)
+ℹ tests 126
+ℹ suites 0
+ℹ pass 125
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2477.953625
+
+✖ failing tests:
+
+test at packages/agentloop/tests/context-assembler.test.ts:107:1
+✖ large JSON projections retain complete small query values within one shared budget (6.4475ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+  +   complete: false,
+      nextOffset: null,
+      offset: 0,
+      readState: undefined,
+      resultPointer: '/queries/0/value',
+      returned: 1,
+  +   sourceComplete: false,
+      sourcePointer: '/sections/0',
+      totalItems: 1,
+      value: undefined,
+      valueOmitted: undefined
+    }
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/context-assembler.test.ts:139:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { sourcePointer: '/sections/0', resultPointer: '/queries/0/value', offset: 0, returned: 1, totalItems: 1, nextOffset: null, complete: false, sourceComplete: false, valueOmitted: undefined, readState: undefined, value: undefined },
+    expected: { sourcePointer: '/sections/0', resultPointer: '/queries/0/value', offset: 0, returned: 1, totalItems: 1, nextOffset: null, readState: undefined, value: undefined, valueOmitted: undefined },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }

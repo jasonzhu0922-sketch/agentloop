@@ -1,0 +1,552 @@
+{
+  "schema": "agentloop.contextHeadroomReplay/v1",
+  "runId": "a7a041f9-93a0-4cd6-957f-d770c19645aa",
+  "mode": "offline_calibrated_component_replay",
+  "limitations": [
+    "No archived full system/schema/provider request; fixed cost calibrated from mutually exclusive composition components. Last boundary additionally uses the preceding known assembled-token delta (unchanged schemas/Skill). This approximation does not reproduce the archived 107670 protected cost exactly and must not be reported as an exact failure reproduction.",
+    "Synthetic structured summary is a test fixture, not model quality evidence.",
+    "No tools/database/model executed. Separate real-model Run required."
+  ],
+  "installedAssemblerSha256": "a78bbf54ff5ba55800c68a7baef897b57045a6cd179c641af413fdd28c8068c9",
+  "baseline": {
+    "status": "failed",
+    "durationMs": 110728,
+    "modelRequests": 11,
+    "tools": 10,
+    "inputTokens": 792266,
+    "outputTokens": 4312,
+    "compactionRequests": 0
+  },
+  "rows": [
+    {
+      "step": 1,
+      "canonicalMessageCount": 1,
+      "fixedCalibrationTokens": 36188,
+      "archivedInputTokens": 42734,
+      "providerFramingCalibrationTokens": 0,
+      "nativeResultCharacters": 0,
+      "installed": {
+        "status": "assembled",
+        "tokens": 37432,
+        "epoch": 0,
+        "summaries": 0,
+        "requiredValues": 0,
+        "exactValues": 0
+      },
+      "frozen": {
+        "status": "assembled",
+        "tokens": 37432,
+        "epoch": 0,
+        "summaries": 0,
+        "requiredValues": 0,
+        "exactValues": 0
+      },
+      "headroom": {
+        "status": "assembled",
+        "tokens": 37432,
+        "epoch": 0,
+        "summaries": 0,
+        "requiredValues": 0,
+        "exactValues": 0,
+        "budget": {
+          "strategy": "headroom-v1",
+          "fixedTokens": 37536,
+          "necessaryEvidenceTokens": 32,
+          "fixedBreakdown": {
+            "authorityAndBaseRuntimeTokens": 36287,
+            "toolSchemaTokens": 0,
+            "protectedSkillsAndDynamicRuntimeTokens": 1249,
+            "protectedSkillCharacters": 0,
+            "materializedEvidenceCharacters": 0
+          },
+          "retainedTokens": 37568,
+          "summaryReserveTokens": 401,
+          "growthReserveTokens": 16384,
+          "safetyMarginTokens": 4096,
+          "outputReserveTokens": 16384,
+          "usableInputTokens": 107520,
+          "protectedTailStart": 1,
+          "firstKeptMessageIndex": 0,
+          "readCapacityTokens": 53303
+        }
+      }
+    },
+    {
+      "step": 2,
+      "canonicalMessageCount": 3,
+      "fixedCalibrationTokens": 56012,
+      "archivedInputTokens": 64159,
+      "providerFramingCalibrationTokens": 0,
+      "nativeResultCharacters": 10360,
+      "installed": {
+        "status": "assembled",
+        "tokens": 63040,
+        "epoch": 0,
+        "summaries": 0,
+        "requiredValues": 0,
+        "exactValues": 0
+      },
+      "frozen": {
+        "status": "assembled",
+        "tokens": 63040,
+        "epoch": 0,
+        "summaries": 0,
+        "requiredValues": 0,
+        "exactValues": 0
+      },
+      "headroom": {
+        "status": "assembled",
+        "tokens": 63040,
+        "epoch": 0,
+        "summaries": 0,
+        "requiredValues": 0,
+        "exactValues": 0,
+        "budget": {
+          "strategy": "headroom-v1",
+          "fixedTokens": 58473,
+          "necessaryEvidenceTokens": 32,
+          "fixedBreakdown": {
+            "authorityAndBaseRuntimeTokens": 56111,
+            "toolSchemaTokens": 0,
+            "protectedSkillsAndDynamicRuntimeTokens": 2362,
+            "protectedSkillCharacters": 0,
+            "materializedEvidenceCharacters": 0
+          },
+          "retainedTokens": 58505,
+          "summaryReserveTokens": 1304,
+          "growthReserveTokens": 20540,
+          "safetyMarginTokens": 4096,
+          "outputReserveTokens": 16384,
+          "usableInputTokens": 107520,
+          "protectedTailStart": 3,
+          "firstKeptMessageIndex": 0,
+          "readCapacityTokens": 26792
+        }
+      }
+    },
+    {
+      "step": 3,
+      "canonicalMessageCount": 5,
+      "fixedCalibrationTokens": 57575,
+      "archivedInputTokens": 69259,
+      "providerFramingCalibrationTokens": 0,
+      "nativeResultCharacters": 17290,
+      "installed": {
+        "status": "assembled",
+        "tokens": 68180,
+        "epoch": 0,
+        "summaries": 0,
+        "requiredValues": 0,
+        "exactValues": 0
+      },
+      "frozen": {
+        "status": "assembled",
+        "tokens": 68180,
+        "epoch": 0,
+        "summaries": 0,
+        "requiredValues": 0,
+        "exactValues": 0
+      },
+      "headroom": {
+        "status": "assembled",
+        "tokens": 68180,
+        "epoch": 0,
+        "summaries": 0,
+        "requiredValues": 0,
+        "exactValues": 0,
+        "budget": {
+          "strategy": "headroom-v1",
+          "fixedTokens": 60376,
+          "necessaryEvidenceTokens": 31,
+          "fixedBreakdown": {
+            "authorityAndBaseRuntimeTokens": 57674,
+            "toolSchemaTokens": 0,
+            "protectedSkillsAndDynamicRuntimeTokens": 2702,
+            "protectedSkillCharacters": 0,
+            "materializedEvidenceCharacters": 0
+          },
+          "retainedTokens": 60407,
+          "summaryReserveTokens": 1610,
+          "growthReserveTokens": 20541,
+          "safetyMarginTokens": 4096,
+          "outputReserveTokens": 16384,
+          "usableInputTokens": 107520,
+          "protectedTailStart": 5,
+          "firstKeptMessageIndex": 0,
+          "readCapacityTokens": 21346
+        }
+      }
+    },
+    {
+      "step": 4,
+      "canonicalMessageCount": 7,
+      "fixedCalibrationTokens": 55028,
+      "archivedInputTokens": 69223,
+      "providerFramingCalibrationTokens": 0,
+      "nativeResultCharacters": 17351,
+      "installed": {
+        "status": "assembled",
+        "tokens": 65693,
+        "epoch": 0,
+        "summaries": 0,
+        "requiredValues": 0,
+        "exactValues": 0
+      },
+      "frozen": {
+        "status": "assembled",
+        "tokens": 65693,
+        "epoch": 0,
+        "summaries": 0,
+        "requiredValues": 0,
+        "exactValues": 0
+      },
+      "headroom": {
+        "status": "assembled",
+        "tokens": 65693,
+        "epoch": 0,
+        "summaries": 0,
+        "requiredValues": 0,
+        "exactValues": 0,
+        "budget": {
+          "strategy": "headroom-v1",
+          "fixedTokens": 60685,
+          "necessaryEvidenceTokens": 32,
+          "fixedBreakdown": {
+            "authorityAndBaseRuntimeTokens": 55127,
+            "toolSchemaTokens": 0,
+            "protectedSkillsAndDynamicRuntimeTokens": 5558,
+            "protectedSkillCharacters": 0,
+            "materializedEvidenceCharacters": 6829
+          },
+          "retainedTokens": 60717,
+          "summaryReserveTokens": 1641,
+          "growthReserveTokens": 20540,
+          "safetyMarginTokens": 4096,
+          "outputReserveTokens": 16384,
+          "usableInputTokens": 107520,
+          "protectedTailStart": 7,
+          "firstKeptMessageIndex": 0,
+          "readCapacityTokens": 23802
+        }
+      }
+    },
+    {
+      "step": 5,
+      "canonicalMessageCount": 9,
+      "fixedCalibrationTokens": 50564,
+      "archivedInputTokens": 75532,
+      "providerFramingCalibrationTokens": 0,
+      "nativeResultCharacters": 30427,
+      "installed": {
+        "status": "assembled",
+        "tokens": 67589,
+        "epoch": 0,
+        "summaries": 0,
+        "requiredValues": 1,
+        "exactValues": 0
+      },
+      "frozen": {
+        "status": "assembled",
+        "tokens": 67589,
+        "epoch": 0,
+        "summaries": 0,
+        "requiredValues": 1,
+        "exactValues": 0
+      },
+      "headroom": {
+        "status": "assembled",
+        "tokens": 66752,
+        "epoch": 0,
+        "summaries": 0,
+        "requiredValues": 1,
+        "exactValues": 1,
+        "budget": {
+          "strategy": "headroom-v1",
+          "fixedTokens": 57195,
+          "necessaryEvidenceTokens": 4755,
+          "fixedBreakdown": {
+            "authorityAndBaseRuntimeTokens": 50663,
+            "toolSchemaTokens": 0,
+            "protectedSkillsAndDynamicRuntimeTokens": 6532,
+            "protectedSkillCharacters": 0,
+            "materializedEvidenceCharacters": 6829
+          },
+          "retainedTokens": 61950,
+          "summaryReserveTokens": 2000,
+          "growthReserveTokens": 20540,
+          "safetyMarginTokens": 4096,
+          "outputReserveTokens": 16384,
+          "usableInputTokens": 107520,
+          "protectedTailStart": 7,
+          "firstKeptMessageIndex": 0,
+          "readCapacityTokens": 22384
+        }
+      }
+    },
+    {
+      "step": 6,
+      "canonicalMessageCount": 11,
+      "fixedCalibrationTokens": 50963,
+      "archivedInputTokens": 80510,
+      "providerFramingCalibrationTokens": 0,
+      "nativeResultCharacters": 41118,
+      "installed": {
+        "status": "assembled",
+        "tokens": 73046,
+        "epoch": 0,
+        "summaries": 0,
+        "requiredValues": 4,
+        "exactValues": 4
+      },
+      "frozen": {
+        "status": "assembled",
+        "tokens": 73046,
+        "epoch": 0,
+        "summaries": 0,
+        "requiredValues": 4,
+        "exactValues": 4
+      },
+      "headroom": {
+        "status": "assembled",
+        "tokens": 73046,
+        "epoch": 0,
+        "summaries": 0,
+        "requiredValues": 4,
+        "exactValues": 4,
+        "budget": {
+          "strategy": "headroom-v1",
+          "fixedTokens": 64346,
+          "necessaryEvidenceTokens": 3898,
+          "fixedBreakdown": {
+            "authorityAndBaseRuntimeTokens": 51062,
+            "toolSchemaTokens": 0,
+            "protectedSkillsAndDynamicRuntimeTokens": 13284,
+            "protectedSkillCharacters": 0,
+            "materializedEvidenceCharacters": 19804
+          },
+          "retainedTokens": 68244,
+          "summaryReserveTokens": 2000,
+          "growthReserveTokens": 20540,
+          "safetyMarginTokens": 4096,
+          "outputReserveTokens": 16384,
+          "usableInputTokens": 107520,
+          "protectedTailStart": 7,
+          "firstKeptMessageIndex": 0,
+          "readCapacityTokens": 16090
+        }
+      }
+    },
+    {
+      "step": 7,
+      "canonicalMessageCount": 14,
+      "fixedCalibrationTokens": 52000,
+      "archivedInputTokens": 89749,
+      "providerFramingCalibrationTokens": 0,
+      "nativeResultCharacters": 60942,
+      "installed": {
+        "status": "assembled",
+        "tokens": 82584,
+        "epoch": 0,
+        "summaries": 0,
+        "requiredValues": 0,
+        "exactValues": 0
+      },
+      "frozen": {
+        "status": "assembled",
+        "tokens": 82584,
+        "epoch": 0,
+        "summaries": 0,
+        "requiredValues": 0,
+        "exactValues": 0
+      },
+      "headroom": {
+        "status": "assembled",
+        "tokens": 72842,
+        "epoch": 0,
+        "summaries": 0,
+        "requiredValues": 0,
+        "exactValues": 0,
+        "budget": {
+          "strategy": "headroom-v1",
+          "fixedTokens": 60045,
+          "necessaryEvidenceTokens": 31,
+          "fixedBreakdown": {
+            "authorityAndBaseRuntimeTokens": 52099,
+            "toolSchemaTokens": 0,
+            "protectedSkillsAndDynamicRuntimeTokens": 7946,
+            "protectedSkillCharacters": 0,
+            "materializedEvidenceCharacters": 6829
+          },
+          "retainedTokens": 60076,
+          "summaryReserveTokens": 2000,
+          "growthReserveTokens": 23205,
+          "safetyMarginTokens": 4096,
+          "outputReserveTokens": 16384,
+          "usableInputTokens": 107520,
+          "protectedTailStart": 14,
+          "firstKeptMessageIndex": 0,
+          "readCapacityTokens": 16294
+        }
+      }
+    },
+    {
+      "step": 8,
+      "canonicalMessageCount": 16,
+      "fixedCalibrationTokens": 51949,
+      "archivedInputTokens": 94616,
+      "providerFramingCalibrationTokens": 0,
+      "nativeResultCharacters": 74564,
+      "installed": {
+        "status": "assembled",
+        "tokens": 87791,
+        "epoch": 0,
+        "summaries": 0,
+        "requiredValues": 0,
+        "exactValues": 0
+      },
+      "frozen": {
+        "status": "assembled",
+        "tokens": 87791,
+        "epoch": 0,
+        "summaries": 0,
+        "requiredValues": 0,
+        "exactValues": 0
+      },
+      "headroom": {
+        "status": "assembled",
+        "tokens": 78049,
+        "epoch": 0,
+        "summaries": 0,
+        "requiredValues": 0,
+        "exactValues": 0,
+        "budget": {
+          "strategy": "headroom-v1",
+          "fixedTokens": 59830,
+          "necessaryEvidenceTokens": 31,
+          "fixedBreakdown": {
+            "authorityAndBaseRuntimeTokens": 52048,
+            "toolSchemaTokens": 0,
+            "protectedSkillsAndDynamicRuntimeTokens": 7782,
+            "protectedSkillCharacters": 0,
+            "materializedEvidenceCharacters": 6829
+          },
+          "retainedTokens": 59861,
+          "summaryReserveTokens": 2000,
+          "growthReserveTokens": 23205,
+          "safetyMarginTokens": 4096,
+          "outputReserveTokens": 16384,
+          "usableInputTokens": 107520,
+          "protectedTailStart": 16,
+          "firstKeptMessageIndex": 0,
+          "readCapacityTokens": 11087
+        }
+      }
+    },
+    {
+      "step": 9,
+      "canonicalMessageCount": 18,
+      "fixedCalibrationTokens": 52172,
+      "archivedInputTokens": 99924,
+      "providerFramingCalibrationTokens": 0,
+      "nativeResultCharacters": 86504,
+      "installed": {
+        "status": "assembled",
+        "tokens": 93388,
+        "epoch": 0,
+        "summaries": 0,
+        "requiredValues": 0,
+        "exactValues": 0
+      },
+      "frozen": {
+        "status": "assembled",
+        "tokens": 93388,
+        "epoch": 0,
+        "summaries": 0,
+        "requiredValues": 0,
+        "exactValues": 0
+      },
+      "headroom": {
+        "status": "assembled",
+        "tokens": 78196,
+        "epoch": 1,
+        "summaries": 1,
+        "requiredValues": 0,
+        "exactValues": 0,
+        "budget": {
+          "strategy": "headroom-v1",
+          "fixedTokens": 64608,
+          "necessaryEvidenceTokens": 31,
+          "fixedBreakdown": {
+            "authorityAndBaseRuntimeTokens": 52271,
+            "toolSchemaTokens": 0,
+            "protectedSkillsAndDynamicRuntimeTokens": 12337,
+            "protectedSkillCharacters": 0,
+            "materializedEvidenceCharacters": 20350
+          },
+          "retainedTokens": 64639,
+          "summaryReserveTokens": 2000,
+          "growthReserveTokens": 23205,
+          "safetyMarginTokens": 4096,
+          "outputReserveTokens": 16384,
+          "usableInputTokens": 107520,
+          "protectedTailStart": 18,
+          "firstKeptMessageIndex": 3,
+          "readCapacityTokens": 10940
+        }
+      }
+    },
+    {
+      "step": 10,
+      "canonicalMessageCount": 21,
+      "fixedCalibrationTokens": 52172,
+      "archivedInputTokens": null,
+      "providerFramingCalibrationTokens": 6536,
+      "nativeResultCharacters": 105444,
+      "installed": {
+        "status": "assembled",
+        "tokens": 99072,
+        "epoch": 1,
+        "summaries": 1,
+        "requiredValues": 2,
+        "exactValues": 2
+      },
+      "frozen": {
+        "status": "assembled",
+        "tokens": 99072,
+        "epoch": 1,
+        "summaries": 1,
+        "requiredValues": 2,
+        "exactValues": 2
+      },
+      "headroom": {
+        "status": "assembled",
+        "tokens": 80007,
+        "epoch": 1,
+        "summaries": 1,
+        "requiredValues": 2,
+        "exactValues": 2,
+        "budget": {
+          "strategy": "headroom-v1",
+          "fixedTokens": 73145,
+          "necessaryEvidenceTokens": 6773,
+          "fixedBreakdown": {
+            "authorityAndBaseRuntimeTokens": 58807,
+            "toolSchemaTokens": 0,
+            "protectedSkillsAndDynamicRuntimeTokens": 14338,
+            "protectedSkillCharacters": 0,
+            "materializedEvidenceCharacters": 18668
+          },
+          "retainedTokens": 79918,
+          "summaryReserveTokens": 2000,
+          "growthReserveTokens": 23205,
+          "safetyMarginTokens": 4096,
+          "outputReserveTokens": 16384,
+          "usableInputTokens": 107520,
+          "protectedTailStart": 18,
+          "firstKeptMessageIndex": 16,
+          "readCapacityTokens": 9129
+        }
+      }
+    }
+  ]
+}

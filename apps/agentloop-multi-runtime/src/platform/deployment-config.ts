@@ -22,9 +22,12 @@ export async function readPlatformConfig(path: string): Promise<AgentPlatformCon
   if (config.schema !== "agentloop.platformConfig/v1" || typeof config.legacyGeneral !== "boolean" || !["agents", "releases", "deployments", "grants", "initialActive"].every(key => Array.isArray(config[key]))) throw new PlatformError("invalid_platform_config", 400);
   return config;
 }
-export async function registerPlatformConfig(registry: AgentRegistry, config: AgentPlatformConfig): Promise<void> {
+export async function registerPlatformConfig(registry: AgentRegistry, config: AgentPlatformConfig, options: { localLatestReportAgent?: boolean } = {}): Promise<void> {
   for (const agent of config.agents) await registry.registerAgent(agent);
-  for (const release of config.releases) await registry.registerRelease(release);
+  for (const release of config.releases) {
+    if (options.localLatestReportAgent && release.agentId === "report-agent") await registry.registerLocalLatestRelease(release, "local-latest-report-agent");
+    else await registry.registerRelease(release);
+  }
   for (const deployment of config.deployments) {
     if (!Number.isSafeInteger(deployment.maxConcurrentRuns) || deployment.maxConcurrentRuns < 1) throw new PlatformError("invalid_runtime_capacity", 400);
     await registry.registerDeployment(deployment);

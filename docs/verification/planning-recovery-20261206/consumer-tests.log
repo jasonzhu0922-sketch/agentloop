@@ -1,0 +1,30 @@
+✔ Skill load diagnostics stay out of the conversation while actual configuration failures remain readable (1.424ms)
+✔ successful replies remain free of Skill load warnings after history replay (0.200459ms)
+✔ Multi Runtime uses Desktop ordered process, one row per call and chronological steer (0.695667ms)
+✔ routine execution events stay in history without adding placeholder rows between tools (0.296208ms)
+✔ Multi Runtime collapsed tool summary refreshes from replayed live events and stops on termination (0.340041ms)
+✔ terminal answer collapses process and shows three files, final first, with retained stage files (0.98725ms)
+✔ HIL is inline in its own assistant turn and requires explicit choice and rejection reason (0.157709ms)
+✔ history replay restores all event positions and Plan state beyond bounded browser cache (1.452917ms)
+✔ internal model responses never replace user-facing state or reasoning (0.079834ms)
+✔ cloud Web and Desktop replay hide legacy Runtime state without losing terminal or Plan status (4.155417ms)
+✔ cloud Web and Desktop hide a legacy intermediate control response while keeping the real final answer (0.512416ms)
+✔ Router conversation history projects an old cached state echo without rewriting its stored record (8.935042ms)
+✔ run settings persist, reject stale/invalid writes, preserve legacy defaults and audit only accepted changes (43.385875ms)
+✔ authenticated admin save reaches Host startup and real Runs, while old Hosts and Runs keep their settings (235.824834ms)
+✔ old Router fallback is explicit; auth and invalid settings never silently fall back (0.539541ms)
+✔ saved prefix policy rejects a later incompatible model and v2 Hosts require their exact deployment binding (5.869208ms)
+✔ conversation state resets index and paging without touching transport state (1.005042ms)
+✔ saved uploaded Skill declarations reach the Runtime catalog after restart without rewriting package bytes (78.9375ms)
+✔ a bad bundled Skill leaves the Runtime ready, diagnosed, and able to complete a Run (86.04075ms)
+✔ a corrupted bound upload cannot prevent reopen, and repair preserves its original binding (156.969125ms)
+✔ invalid custom sources remain visible for repair and do not erase Runtime bindings (31.741083ms)
+✔ an unavailable bound Skill does not block other edits or unbinding, and cannot be newly bound (33.795291ms)
+ℹ tests 22
+ℹ suites 0
+ℹ pass 22
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 715.227

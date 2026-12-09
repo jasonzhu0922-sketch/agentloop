@@ -17,6 +17,17 @@ export const MODEL_CRITERION_BASIS_SCHEMA = {
   },
 } as const;
 
+export const MODEL_FACT_BASIS_SCHEMA = { ...MODEL_CRITERION_BASIS_SCHEMA, properties: {
+  ...MODEL_CRITERION_BASIS_SCHEMA.properties,
+  kind: { type: "string", enum: ["user_requirement", "necessary_condition"] },
+} } as const;
+
+export function parseModelFactBasis(value: unknown, name: string, state: CanonicalRunState): CriterionBasis {
+  const basis = parseModelCriterionBasis(value, name, state);
+  if (basis.kind === "execution_method") throw badRequest(`${name}.kind cannot be execution_method for a required fact`);
+  return basis;
+}
+
 export function parseModelCriterionBasis(value: unknown, name: string, state: CanonicalRunState): CriterionBasis {
   const record = requireRecord(value, name);
   const unexpected = Object.keys(record).filter((key) => !Object.hasOwn(MODEL_CRITERION_BASIS_SCHEMA.properties, key));

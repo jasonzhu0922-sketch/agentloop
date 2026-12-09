@@ -1,0 +1,22 @@
+{
+  "scope": "Workspace files at diagnostic time; loaded process bytes were not captured. dist built 2026-12-07 06:37:56 before Host start 06:38:04.",
+  "sha256": {
+    "packages/agentloop/dist/planning/plan-diagnostics.js": "4459a1e96d9568ddba2312d9181e50363d2261295f083cfe1eaacb26388432f0",
+    "packages/agentloop/dist/runtime/tool-progress-policy.js": "2e3f7c8ac77883e7514227a1b7ad263adecad53eba36bde9fef0efe9c1514641",
+    "packages/agentloop/dist/computer/computer-executor.js": "6cfeac31478a414a3d3d79acf0d59a281845482e2896c1064b3f0801372d12c1",
+    "packages/agentloop/dist/planning/plan-draft.js": "ee83243f71c66ab26b89b97d59f733291f325ce3eb75e738819ac12ed1646665",
+    "packages/agentloop/dist/runtime/recovery-planning.js": "0501b8c318d44d85f037c6f02136d9e578edc875c339b4d9296732180c9db388",
+    "packages/agentloop/src/runtime/agent-loop.ts": "33c22f4989663883613a877365caa5d03e41a6dd799ec1d6fb9a227d6d4b98ff",
+    "packages/agentloop/src/runtime/current-decision-view.ts": "781689aaacc39e0a62f7aaa6bdbbd879e370dce8eeeca82579cd8ba93ed7e6c5",
+    "packages/agentloop/src/runtime/step-execution-strategy.ts": "ec24ce75f0cbc8dfee07d00e5233f4c8bb66878746c14d21a3ecb6f5db4f4cf9",
+    "packages/agentloop/src/planning/step-execution-binding.ts": "e98c6fc0976ef3ff45a1733925d342181ba6cb176cddac30845e7e4868c998a6",
+    "packages/agentloop/dist/runtime/context-assembler.js": "a78bbf54ff5ba55800c68a7baef897b57045a6cd179c641af413fdd28c8068c9",
+    "packages/agentloop/dist/runtime/decision-working-set.js": "7e2c18a197c43634d0d18f8fea24f0539a508c6581f578fd765177b2ca942f12",
+    "packages/agentloop/dist/runtime/skill-activation.js": "a75e74e06bd22ae6288f754c89eeb1184b09c7716ad1890506b86f2fcf4be7b4",
+    "packages/agentloop/dist/runtime/step-execution-strategy.js": "ef1771d738c5054bd825be64d8249f5173b88cf7748dc92da711934c27a9ec7a",
+    "packages/agentloop/dist/planning/planner.js": "9dcf24529e2a503d419eaf14ffa6963fdb14ecaadb57e1d928448b51df519b16",
+    "packages/agentloop/src/runtime/decision-context-transport.ts": "63321e6cd5ef3e3fcbf2d23a0b0e3aeb1f3e171dd53dc1d8b366aa11cca8404d",
+    "packages/agentloop/src/runtime/operation-profiles.ts": "568b64acf9e4f58b1b2ea636626ee83de614fffbda197b7c12ade69b88be64d2",
+    "packages/agentloop/src/runtime/decision-working-set.ts": "b5429d4adad5a1dd657d1322426a6fd29a91f5234aaf2c4d6d05df1b8cae20dd"
+  }
+}

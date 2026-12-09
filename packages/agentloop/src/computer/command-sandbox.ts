@@ -15,7 +15,11 @@ export interface SandboxedCommand {
   readonly backend: "macos-seatbelt" | "linux-bubblewrap";
 }
 function unavailable(): never {
-  throw new AppError("TOOL_POLICY_DENIED", "command_sandbox_unavailable", 503);
+  throw new AppError("TOOL_POLICY_DENIED", "command_sandbox_unavailable", 503, {
+    policyCode: "command_sandbox_unavailable",
+    invocationDiagnostic: { code: "command_sandbox_unavailable", phase: "preflight" },
+    executionReceipt: { schema: "agentloop.toolExecutionReceipt/v1", startState: "not_started", completionState: "not_started", effectScope: "none" },
+  });
 }
 function quote(path: string): string {
   if (!isAbsolute(path) || /[\x00-\x1f]/u.test(path)) throw new TypeError("sandbox_path_invalid");
@@ -39,11 +43,14 @@ export async function sandboxCommand(input: {
   readonly workspaceRoot: string;
   readonly readOnlyRoots: readonly string[];
   readonly policy: CommandSandboxPolicy;
+  /** Package trees callable only through a different authorized interface. */
+  readonly deniedReadRoots?: readonly string[];
   readonly platform?: NodeJS.Platform;
 }): Promise<SandboxedCommand> {
   const platform = input.platform ?? process.platform;
   if (platform !== "darwin" && platform !== "linux") unavailable();
   const root = await realpath(input.workspaceRoot);
+  const deniedReadRoots = await Promise.all((input.deniedReadRoots ?? []).map(path => realpath(path)));
   const scratch = await privateDirectory(root, ".agentloop-sandbox");
   const home = await privateDirectory(scratch, "home");
   const temporary = await privateDirectory(scratch, "tmp");
@@ -79,6 +86,7 @@ export async function sandboxCommand(input: {
       ...systemRoots.map(path => `(allow file-read* (subpath ${quote(path)}))`),
       ...readOnlyRoots.map(path => `(allow file-read* (subpath ${quote(path)}))`),
       `(allow file-read* file-write* (subpath ${quote(root)}))`,
+      ...deniedReadRoots.map(path => `(deny file-read* (subpath ${quote(path)}))`),
     ].join("\n");
     return { command: "/usr/bin/sandbox-exec", args: ["-p", profile, input.command, ...input.args], environment, backend: "macos-seatbelt" };
   }
@@ -89,6 +97,11 @@ export async function sandboxCommand(input: {
   for (const path of [...new Set([...systemRoots, ...readOnlyRoots])]) {
     try { await access(path); args.push("--ro-bind", path, path); } catch { /* Optional OS layout. */ }
   }
-  args.push("--bind", root, root, "--chdir", root, "--", input.command, ...input.args);
+  args.push("--bind", root, root);
+  if (deniedReadRoots.length) {
+    const hidden = await privateDirectory(scratch, "hidden-packages");
+    for (const path of deniedReadRoots) args.push("--ro-bind", hidden, path);
+  }
+  args.push("--chdir", root, "--", input.command, ...input.args);
   return { command: bwrap, args, environment, backend: "linux-bubblewrap" };
 }

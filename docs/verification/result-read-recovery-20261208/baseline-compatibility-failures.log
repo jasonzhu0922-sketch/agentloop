@@ -1,0 +1,91 @@
+WORKING_SET_REPLAY [{"steps":10,"baseline":17451,"current":10976},{"steps":100,"baseline":147053,"current":10992},{"steps":1000,"baseline":1445755,"current":11008}]
+✔ normal committed turns reconcile generic research facts, conflicts, unknowns and promises without changing user authority (10.995791ms)
+✔ rejects future handoffs and retains the exact source (1.087042ms)
+✔ rejects unknown-ref handoffs and retains the exact source (1.873458ms)
+✔ rejects wrong-step handoffs and retains the exact source (0.780791ms)
+✔ rejects wrong-revision handoffs and retains the exact source (0.739292ms)
+✔ rejects absorption-with-uncommitted-evidence handoffs and retains the exact source (0.495875ms)
+✔ rejects unproven-resolution handoffs and retains the exact source (0.642958ms)
+✔ unknown effects, native reasoning, partial batches, Skills and unknown adapters cannot be released (2.890334ms)
+✔ resolved model items require new evidence; unresolved conflicts and promises cannot silently change kind (0.640125ms)
+✔ versioned code diagnostics retire on replacement/deletion and new validation binds to its observed version (0.997958ms)
+✔ fixed-task A/B replay: completed history grows 100x while the effective model working set stays bounded (82.535292ms)
+✔ research preserves necessary content and scope while exact history stays discoverable (1.039458ms)
+✔ analysis preserves necessary content and scope while exact history stays discoverable (0.542875ms)
+✔ document preserves necessary content and scope while exact history stays discoverable (0.568959ms)
+✔ history index is navigation, never evidence that a bound original Result was consumed (0.279416ms)
+✔ restart and HIL reconstruction preserve the same items, native pairs and committed effect boundaries (1.106709ms)
+✔ a resumed committed write is consumed without repeating the effect, with exact HIL still visible (10.348208ms)
+✔ native context metadata preserves exact provider arguments, is stripped from host execution, and reconstructs after restart (0.851834ms)
+✔ first decision carries an action purpose but has no reconciliation schema or authority from a previous Run answer (0.097667ms)
+✔ compact native schemas keep typed required fields while durable bounds reject oversized content (0.535792ms)
+✔ recovery planning consumes the same persisted semantic items and exact unresolved effect boundary (5.789709ms)
+✖ RunService preserves provider release capability through action and interrupt wrappers for a non-file task (83.22175ms)
+✔ failed writes retain their native boundary even when a model claims the error is absorbed (0.846334ms)
+NATIVE_60_PERCENT_REPLAY [{"steps":100,"characters":10945},{"steps":160,"characters":10950}]
+✔ RunService pins the presented native item revision and reconstructs a same-id update without an extra turn (55.287666ms)
+✔ a corrected rejected revision closes only the declaration gap and repeated reads reconcile into one stable item (0.383959ms)
+✔ a renamed current finding explicitly retires the old item; stale request revisions cannot revive it (0.249709ms)
+✔ native context discriminator is syntax; missing disposition never infers content release (0.246958ms)
+✔ same-id native updates use presented versions; stale or unbound checkpoints cannot overwrite state (0.612625ms)
+✔ 60 percent more resolved native turns keep a fixed effective set and restart basis (183.109ms)
+✔ a model can revise its interpretation of the same evidence without inventing a new observation (0.379875ms)
+✔ two read entries expose one file selector with explicit units and reject ambiguous arguments (1.795792ms)
+✔ copied file continuations retain exact pages, reject changed versions and enforce root permissions (32.7765ms)
+✔ Result continuation preserves authorization identity and view without publishing a new Result (0.46675ms)
+✔ JSON receipts with patch revisions retain JSON values and versioned continuation through context projection (3.897917ms)
+✖ large JSON reads retain executable Result and source continuations across the first model projection (13.77175ms)
+ℹ tests 35
+ℹ suites 0
+ℹ pass 33
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 962.392917
+
+✖ failing tests:
+
+test at packages/agentloop/tests/decision-working-set.test.ts:297:1
+✖ RunService preserves provider release capability through action and interrupt wrappers for a non-file task (83.22175ms)
+  TypeError: Cannot read properties of undefined (reading 'phase')
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/decision-working-set.test.ts:330:23)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7)
+
+test at packages/agentloop/tests/file-read-protocol.test.ts:121:1
+✖ large JSON reads retain executable Result and source continuations across the first model projection (13.77175ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + undefined
+  - {
+  -   arguments: {
+  -     expectedSha256: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+  -     path: 'context.json',
+  -     select: {
+  -       kind: 'json',
+  -       queries: [
+  -         {
+  -           pointer: '/query_contexts/0/id'
+  -         }
+  -       ]
+  -     }
+  -   },
+  -   name: 'computer_read_file'
+  - }
+  
+      at Object.complete (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/file-read-protocol.test.ts:169:14)
+      at completeWithStreaming (file:///private/tmp/result-read-recovery-base/package/dist/runtime/model-streaming.js:138:42)
+      at async completeWithStreamingAndDispatch (file:///private/tmp/result-read-recovery-base/package/dist/runtime/agent-loop.js:3475:20)
+      at async runAgentLoop (file:///private/tmp/result-read-recovery-base/package/dist/runtime/agent-loop.js:1505:28)
+      at async TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/file-read-protocol.test.ts:131:18)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: { name: 'computer_read_file', arguments: { path: 'context.json', expectedSha256: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', select: [Object] } },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }

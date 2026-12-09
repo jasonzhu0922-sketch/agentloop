@@ -1,0 +1,42 @@
+✔ cd3246ea: 129554 full input tokens cannot fit a declared 128000 window; output and safety also reserve capacity (7.599167ms)
+✔ phase admission uses adapter estimate, includes protected inputs and never modifies evidence or subtracts cache (1.920541ms)
+✔ recovery: sections and admission run on the real phase entry point without telemetry too (20.003042ms)
+✔ revision: sections and admission run on the real phase entry point without telemetry too (2.148084ms)
+✔ assessment: sections and admission run on the real phase entry point without telemetry too (6.687958ms)
+✔ OpenAICompatibleModel: final SDK wire rejects oversized input before HTTP and does not retry (37.352583ms)
+✔ ResponsesModel: final SDK wire rejects oversized input before HTTP and does not retry (18.461875ms)
+✔ Responses legacy: encrypted continuation is part of admission (8.396708ms)
+✔ Responses stable-prefix-v1: encrypted continuation is part of admission (5.65475ms)
+✔ Responses history-prefix-v1: encrypted continuation is part of admission (9.087625ms)
+✔ final wire accounting includes native tail, tools, instructions and opaque continuation (0.115125ms)
+✔ OpenAICompatibleModel stable-prefix-v1 recovery: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (9.288375ms)
+✔ OpenAICompatibleModel stable-prefix-v1 revision: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (2.378709ms)
+✔ OpenAICompatibleModel stable-prefix-v1 assessment: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (6.686292ms)
+✔ OpenAICompatibleModel history-prefix-v1 recovery: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (2.755042ms)
+✔ OpenAICompatibleModel history-prefix-v1 revision: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (1.551416ms)
+✔ OpenAICompatibleModel history-prefix-v1 assessment: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (2.977166ms)
+✔ ResponsesModel stable-prefix-v1 recovery: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (5.800167ms)
+✔ ResponsesModel stable-prefix-v1 revision: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (1.032625ms)
+✔ ResponsesModel stable-prefix-v1 assessment: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (3.20425ms)
+✔ ResponsesModel history-prefix-v1 recovery: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (2.647459ms)
+✔ ResponsesModel history-prefix-v1 revision: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (1.315125ms)
+✔ ResponsesModel history-prefix-v1 assessment: actual phase → SDK body keeps current state privileged and supplied Skill evidence once (2.407833ms)
+✔ assessment: a successful authorized history read is budgeted on the very next attempt, with its complete receipt (1.378125ms)
+✔ recovery graph repair retains paired sections and performs admission before the correction call (0.334625ms)
+✔ LINE uses segment geometry while content boxes and out-of-canvas lines still fail (658.643209ms)
+✔ workspace cwd aliases bind to the scoped root and retain traversal/symlink rejection (104.434334ms)
+✔ real package assembly binds source pointers and intermediate progress; repeated/stale progress cannot reset the window (102.833292ms)
+✔ oversized recovery automatically rebuilds historical payloads while preserving current authority and unknown effects (31.716416ms)
+✔ recovery reads the exact offered tail without replay, and cannot access unoffered payloads (8.8695ms)
+✔ irreducible protected evidence stops after bounded representation repair without changing a contract (50.031791ms)
+✔ a final-wire overflow after a read narrows only the not-yet-delivered window and preserves its next cursor (5.603042ms)
+✔ OpenAICompatibleModel: a final-wire overflow returns to recovery; actual SDK body preserves history-prefix authority (55.793625ms)
+✔ ResponsesModel: a final-wire overflow returns to recovery; actual SDK body preserves history-prefix authority (23.461625ms)
+ℹ tests 34
+ℹ suites 0
+ℹ pass 34
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1047.199458

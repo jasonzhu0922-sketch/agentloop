@@ -75,6 +75,21 @@ test("encrypted integration settings survive reopen, retain only same-target sec
   } finally { await db.close(); await rm(root, { recursive: true, force: true }); }
 });
 
+test("local latest Report Agent refreshes the configured release snapshot on restart", async () => {
+  const database = new AppDatabase(":memory:");
+  try {
+    const registry = new AgentRegistry(database);
+    await new ControlPlaneStore(database, registry).ready();
+    await registry.registerAgent({ schema: "agentloop.agentManifest/v1", agentId: "report-agent", displayName: "Report Agent", description: "Local", capabilities: ["document"] });
+    const release = { schema: "agentloop.agentRelease/v1" as const, agentId: "report-agent", releaseId: "report-headless-local", module: { specifier: "workspace:agents/report-agent", sha256: "1".repeat(64) }, kernel: "local", skills: "1".repeat(64), python: "local", executionConfig: "local", modelKeys: ["fixture"] };
+    await registry.registerRelease(release);
+    await registry.registerLocalLatestRelease({ ...release, module: { ...release.module, sha256: "2".repeat(64) }, skills: "2".repeat(64) }, "local-test");
+    assert.equal((await registry.release("report-agent", release.releaseId)).module.sha256, "2".repeat(64));
+    assert.equal((await registry.list<any>("audit")).some(row => row.action === "release.local_latest_refresh"), true);
+    await assert.rejects(registry.registerLocalLatestRelease({ ...release, releaseId: "other-agent-r1" }, "local-test"), /invalid_local_latest_report_release/);
+  } finally { await database.close(); }
+});
+
 test("admin HTTP registration and Agent selection reach real Host MCP handshake, tool call, search POST and immediate revocation", async () => {
   const f = await integrationFixture(), accounts = new AppDatabase(":memory:"), identity = new IdentityService(accounts);
   const owner = await identity.register("integration-admin@example.test", "synthetic-long-password"), user = await identity.register("integration-user@example.test", "synthetic-long-password");

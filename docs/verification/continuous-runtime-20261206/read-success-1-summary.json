@@ -1,0 +1,28 @@
+[
+  {
+    "mode": "selective",
+    "runId": "7fa6f156-84ca-4a98-8493-043334c0b178",
+    "status": "completed",
+    "output": "observations.json 中 /records/1/reading 的值为 **271828**。",
+    "elapsedMs": 4567,
+    "modelRequests": 3,
+    "inputTokens": 55922,
+    "outputTokens": 554,
+    "readCalls": 1,
+    "failures": [],
+    "correct": true
+  },
+  {
+    "mode": "oversized",
+    "runId": "cd5007c7-5e08-4f05-a2ad-531b15638ff1",
+    "status": "completed",
+    "output": "已从 `observations.json` 用精确指针读取完毕（先按 `/records` itemCount=2 取页，再用 continuation 与精确指针补全被省略的值）：\n\n- **instrument-A**：`/records/0/id` = `instrument-A`，通道读数为 `/records/0/details/channel~134~`（即 `channel/34~`，`~1` 转义 `/`），其 `reading` = **314159**\n- **instrument-B**：`/records/1/id` = `instrument-B`，`/records/1/reading` = **271828**\n\n`description` 字段按要求忽略。",
+    "elapsedMs": 9074,
+    "modelRequests": 5,
+    "inputTokens": 117333,
+    "outputTokens": 1305,
+    "readCalls": 3,
+    "failures": [],
+    "correct": true
+  }
+]

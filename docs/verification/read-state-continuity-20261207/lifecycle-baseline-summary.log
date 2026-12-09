@@ -1,0 +1,24 @@
+✔ neutral upload evidence survives a changed method, while identity/version and explicit workflow remain authoritative (3.408458ms)
+✔ recovery selects committed source observations only for required uploads, retaining original producer identity (0.350708ms)
+✔ an unrelated bound Result cannot substitute for a required upload's acquisition route at Admission (5.15ms)
+✖ Run reviews current files when model never returns a candidate; outcome=approve (149.590458ms)
+✖ Run reviews current files when model never returns a candidate; outcome=reject (79.944583ms)
+✖ Run reviews current files when model never returns a candidate; outcome=mutate (86.3195ms)
+✖ Run reviews current files when model never returns a candidate; outcome=unavailable (83.337625ms)
+✔ file references cannot replace an unfinished conversational answer in a composite delivery (0.424417ms)
+✔ an execution stall creates a diagnostic Gap without manufacturing an Assessment (42.402417ms)
+✖ a repair changes construction capabilities and consumes the original committed upload without reacquisition (45.524583ms)
+ℹ tests 10
+ℹ suites 0
+ℹ pass 5
+ℹ fail 5
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1304.4205
+✖ failing tests:
+✖ Run reviews current files when model never returns a candidate; outcome=approve (149.590458ms)
+✖ Run reviews current files when model never returns a candidate; outcome=reject (79.944583ms)
+✖ Run reviews current files when model never returns a candidate; outcome=mutate (86.3195ms)
+✖ Run reviews current files when model never returns a candidate; outcome=unavailable (83.337625ms)
+✖ a repair changes construction capabilities and consumes the original committed upload without reacquisition (45.524583ms)

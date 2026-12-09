@@ -3,6 +3,8 @@ import test from "node:test";
 import { InMemoryResponsesReasoningContinuationStore, OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";
 import { completeWithRequestTelemetry, completeWithStreaming, modelInvocationComposition } from "../src/runtime/model-streaming.ts";
 import type { ModelStreamRawCaptureInput } from "../src/runtime/contracts.ts";
+import { assertPromptSections, renderPromptBlocks } from "../src/runtime/prompt-sections.ts";
+import { withoutStructuredRuntimePayloads } from "../src/runtime/internal-runtime-markup.ts";
 
 test("model request composition measures neutral context categories without copying their contents", () => {
   const runtimeContent = JSON.stringify({ deliveryFacts: [{ targetId: "target-a", accepted: true }], state: "ready" });
@@ -50,6 +52,42 @@ test("model request composition measures neutral context categories without copy
   });
   assert.equal(JSON.stringify(composition).includes("Use persisted facts."), false);
   assert.equal(JSON.stringify(composition).includes("rr-example"), false);
+});
+
+test("stream projection withholds an exact echo using Runtime prompt-section provenance", async () => {
+  const secret = "PRIVATE-STREAM-CONTEXT-317bd8bd";
+  const source = `<server_context kind="opaque">\n${JSON.stringify({ schema: "example.context/v1", evidence: secret })}\n</server_context>`;
+  const prompt = renderPromptBlocks([{ key: "runtime.base", content: "Use Runtime context." },
+    { key: "runtime.private", content: source, stability: "dynamic" }]);
+  const echoed = `Quoted material: ${source}`;
+  const events: Array<{ type: string; data: Readonly<Record<string, unknown>> }> = [];
+  const model = {
+    limits: { contextWindowTokens: 32_000, maxOutputTokens: 2_000 },
+    complete: async () => ({ content: echoed, finishReason: "stop" as const, toolCalls: [] }),
+    streamComplete: async (_invocation: unknown, sink: (event: { type: "text_delta"; text: string }) => Promise<void>) => {
+      for (const character of echoed) await sink({ type: "text_delta", text: character });
+      return { content: echoed, finishReason: "stop" as const, toolCalls: [] };
+    },
+  };
+  await completeWithStreaming({ model,
+    invocation: { runId: "provenance-stream", phase: "execution", systemPrompt: "System",
+      runtimeContext: { phase: "execution", ...prompt }, messages: [], tools: [] },
+    emit: event => { events.push(event); }, base: { phase: "execution" } });
+  const streaming = events.filter(event => event.type === "assistant.streaming");
+  assert.ok(streaming.length > 0);
+  assert.equal(streaming.some(event => JSON.stringify(event.data).includes(secret)), false);
+});
+
+test("safe rewrite context removes a complete nested protected payload and refreshes its section digest", () => {
+  const secret = "PRIVATE-NESTED-PAYLOAD";
+  const source = `<server_context>\n${JSON.stringify({ schema: "example.context/v1", evidence: { private: secret } })}\n</server_context>`;
+  const prompt = renderPromptBlocks([{ key: "runtime.base", content: "Use Runtime context." },
+    { key: "runtime.private", content: source, stability: "dynamic" }]);
+  const rewritten = withoutStructuredRuntimePayloads({ id: "rewrite", phase: "execution", ...prompt })!;
+  assert.equal(rewritten.content.includes(secret), false);
+  assert.equal(rewritten.promptSections?.sections.some(section => section.content.includes(secret)), false);
+  assertPromptSections(rewritten.promptSections!, rewritten.content);
+  assert.ok(rewritten.content.includes("[protected Runtime payload omitted]"));
 });
 
 for (const Model of [OpenAICompatibleModel, ResponsesModel]) {
@@ -806,6 +844,8 @@ test("OpenAI-compatible adapter renders prior tool execution as non-replayable s
           "<runtime_context source=\"server\" encoding=\"json\" snapshot_id=\"run-1:execution:context:2:0\" phase=\"execution\" supersedes=\"run-1:execution:context:1:0\">",
           "{\"schema\":\"agentloop.runtimeContext/v1\",\"snapshotId\":\"run-1:execution:context:2:0\",\"phase\":\"execution\",\"supersedesId\":\"run-1:execution:context:1:0\",\"content\":\"\\u003cexecution_context source=\\\"server\\\"\\u003e{\\\"step\\\":\\\"build\\\"}\\u003c/execution_context\\u003e\"}",
           "</runtime_context>",
+          "",
+          "如果你是要调用工具就不要输出正文，直接调用就可以。",
         ].join("\n"),
       },
       { role: "user", content: "Build a weather dashboard." },
@@ -912,7 +952,7 @@ test("OpenAI-compatible adapter can use a server-labelled user envelope only whe
     });
 
     assert.deepEqual(capturedBody?.messages, [
-      { role: "system", content: "Stable system instructions." },
+      { role: "system", content: "Stable system instructions.\n\n如果你是要调用工具就不要输出正文，直接调用就可以。" },
       { role: "user", content: "Plan a release." },
       {
         role: "user",

@@ -198,8 +198,8 @@ test("action-aware submit stage keeps production tools callable after non-setup 
 
   assert.equal(decision.toolCatalog.mode, "full");
   assert.deepEqual(decision.toolCatalog.availableToolNames, ["load_skill", "computer_write_file", "webfetch"]);
-  assert.deepEqual(decision.toolCatalog.preferredToolNames, ["load_skill", "webfetch"]);
-  assert.deepEqual(decision.toolCatalog.deprioritizedToolGroups.flatMap((group) => group.toolNames), ["computer_write_file"]);
+  assert.deepEqual(decision.toolCatalog.preferredToolNames, []);
+  assert.deepEqual(decision.toolCatalog.deprioritizedToolGroups.flatMap((group) => group.toolNames).sort(), ["computer_write_file", "load_skill", "webfetch"].sort());
 });
 
 function tools(names: readonly string[]): Array<{ name: string; description: string; inputSchema: { type: "object" } }> {

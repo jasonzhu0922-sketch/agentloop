@@ -1,0 +1,49 @@
+skill_id: prepay-overdue-report
+
+positive:
+  explicit-prepay-overdue:
+    input: 生成本月预付账款超期提示。
+    expect:
+      primary: prepay-overdue-report
+      support: []
+  region-batch:
+    input: 按华东地区批量生成预付账款超期提示。
+    expect:
+      primary: prepay-overdue-report
+      support: []
+  company-and-period:
+    input: 生成 1001 公司 202609 的预付账款超期提示。
+    expect:
+      primary: prepay-overdue-report
+      support: []
+
+negative:
+  generic-report-only:
+    input: 生成一份报告。
+    expect:
+      primary: null
+      support: []
+  excluded-banned-supplier:
+    input: 生成禁入供应商结算管理提示。
+    expect:
+      primary: null
+      support: []
+  excluded-business-trip:
+    input: 生成公司差旅费用分析报告。
+    expect:
+      primary: null
+      support: []
+
+boundary:
+  offline-input:
+    input: 用上传的 JSON 和 CSV 生成预付账款超期提示。
+    expect:
+      primary: prepay-overdue-report
+      support: []
+
+conflict:
+  adjacent-financial-report:
+    input: 帮我生成预付账款超期提示，也要差旅费用分析报告。
+    expect:
+      primary: null
+      support: []

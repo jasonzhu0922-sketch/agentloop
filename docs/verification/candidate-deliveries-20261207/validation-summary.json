@@ -1,0 +1,45 @@
+{
+  "kernelFocused": {
+    "passed": 132,
+    "failed": 0
+  },
+  "newCandidateTests": 22,
+  "stateRegression": {
+    "passed": 71,
+    "failed": 0
+  },
+  "extendedLifecycle": {
+    "passed": 49,
+    "failed": 4,
+    "baselineSameFailures": true
+  },
+  "extendedLightArtifact": {
+    "passed": 14,
+    "failed": 4,
+    "baselineSameFailures": true
+  },
+  "localAndProxy": {
+    "passed": 25,
+    "failed": 0
+  },
+  "hostDesktop": {
+    "passed": 45,
+    "failed": 0
+  },
+  "consumers": {
+    "data": 19,
+    "report": 12,
+    "hr": 3
+  },
+  "typechecks": {
+    "data": "passed",
+    "report": "passed",
+    "hr": "passed",
+    "desktop": "passed",
+    "local": "passed",
+    "multi": "passed"
+  },
+  "build": "passed",
+  "originalRun": "read-only replay, complete_goal with explicit candidate mapping",
+  "deployment": "not installed, restarted or published"
+}

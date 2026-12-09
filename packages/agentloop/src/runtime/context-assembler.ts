@@ -1,6 +1,8 @@
+import { projectToolReceipt } from "./tool-output-protocol.ts";
 import { appendDynamicPromptSection, assertPromptSections, renderPromptBlocks, type PromptBlock } from "./prompt-sections.ts";
-import { jsonQueryReadState } from "./json-read-state.ts";
-import { defaultInputSafetyMarginTokens } from "./model-input-budget.ts";
+import { jsonQueryReadState, retainedJsonQueryValues } from "./json-read-state.ts";
+import { projectJsonQueryNavigation } from "./json-read-continuation.ts";
+import { defaultInputSafetyMarginTokens, estimateModelInputTokens, inputBudget } from "./model-input-budget.ts";
 import { projectDecisionEvidence } from "./decision-evidence-projection.ts";
 import type { ActiveSkillInstructions, SkillReloadRequirement } from "./skill-activation.ts";
 import { projectEvidenceContext, EVIDENCE_CONTEXT_ENCODING_INSTRUCTION } from "./evidence-context-projection.ts";
@@ -31,6 +33,10 @@ import { completeWithRequestTelemetry } from "./model-streaming.ts";
 import { isRuntimeResultId, type RuntimeResultContextEntry, type RuntimeResultRef } from "./runtime-result.ts";
 
 export interface ContextPolicy {
+  /** Disable the bounded JSON navigation frontier for controlled comparisons. */
+  readonly jsonReadState?: boolean;
+  /** Opt-in capacity admission trial; legacy remains available for controlled comparisons. */
+  readonly budgetStrategy?: "legacy" | "headroom-v1";
   /** Controlled baseline comparison. Canonical transcript is always preserved. */
   readonly executionHistoryProjection?: "canonical" | "current";
   readonly outputReserveTokens?: number;
@@ -56,6 +62,8 @@ export interface ContextAssembly {
 }
 
 interface ResolvedContextPolicy {
+  readonly jsonReadState: boolean;
+  readonly budgetStrategy: "legacy" | "headroom-v1";
   readonly executionHistoryProjection: "canonical" | "current";
   readonly contextWindowTokens: number;
   readonly outputReserveTokens: number;
@@ -181,7 +189,14 @@ export class ContextAssembler {
   private readonly runtimeContextBase: Omit<RuntimeContextSnapshot, "id" | "supersedesId">;
   private readonly model: ModelAdapter;
   private readonly emit?: RuntimeEventSink;
-  private readonly policy: ResolvedContextPolicy;
+  private policy: ResolvedContextPolicy;
+  private readonly policyInput?: ContextPolicy;
+  private growthTokens = 0;
+  private summaryReserveTokens = 0;
+  private readCapacityTokens = 0;
+  private readForecastTokens = 0;
+  private readAccounting?: { tools: readonly ModelToolDefinition[]; context: RuntimeContextSnapshot; messages: readonly ModelMessage[] };
+  private releaseConsumedEvidence = false;
   private readonly decisionEvents?: () => readonly RuntimeEvent[];
   private readonly currentSkillInstructions?: () => readonly ActiveSkillInstructions[];
   private skillInstructions: readonly ActiveSkillInstructions[] = [];
@@ -245,6 +260,7 @@ export class ContextAssembler {
     this.currentSkillInstructions = options.currentSkillInstructions;
     this.currentSkillReloads = options.currentSkillReloads;
     this.onCompactionCommitted = options.onCompactionCommitted;
+    this.policyInput = options.policy;
     this.policy = resolvePolicy(options.model, options.policy);
   }
 
@@ -273,6 +289,7 @@ export class ContextAssembler {
     const readable = tools.some(tool => tool.name === "read_result"
       && JSON.stringify(tool.inputSchema).includes("producer_exchange") && JSON.stringify(tool.inputSchema).includes("step_history"));
     const derived = deriveDecisionWorkingSet({ runId: this.runId, messages, currentView: this.decisionView,
+      releaseConsumedReads: this.releaseConsumedEvidence,
       releaseNativeExchanges: records !== undefined && this.model.completedExchangePolicy === "releasable" && readable,
       reasoningHistoryPolicy: this.model.reasoningHistoryPolicy,
       // An effectful committed result must be consumed once beside its actual call.
@@ -281,6 +298,7 @@ export class ContextAssembler {
       // another proposal for an operation that already ran. Subsequent
       // committed decisions can release it through the ordinary projection.
       retainUnconsumedEffects: true,
+      retainUnconsumedReads: this.policy.budgetStrategy === "headroom-v1",
       materializeObservations: readable,
       // Preserve large native read windows' first-consumption protection and
       // reference lifecycle instead of pinning expanded bodies in fixed state.
@@ -299,7 +317,32 @@ export class ContextAssembler {
     const released = derived.view.semanticSource === "committed_events"
       && this.model.completedExchangePolicy === "releasable" && readable && derived.history !== undefined;
     const gaps = [...derived.view.gaps];
-    this.absorbedToolCallIds = released ? derived.archived : new Set();
+    this.absorbedToolCallIds = released ? new Set(derived.archived) : new Set();
+    if (released && this.currentSkillInstructions !== undefined) {
+      const instructions = this.currentSkillInstructions();
+      const superseded = new Set((this.decisionEvents?.() ?? []).filter(event => {
+        const activation = event.data.skillActivation as Record<string, unknown> | undefined;
+        return event.type === "tool.completed" && event.data.toolName === "load_skill" && !event.data.isError
+          && event.data.invocationStatus === "completed" && event.data.operationStatus === "succeeded"
+          && instructions.some(current => current.sourceToolCallId !== event.data.toolCallId
+            && activation?.skillId === current.activation.skillId && activation.contentHash === current.activation.contentHash
+            && activation.actorUserId === current.activation.actorUserId
+            && activation.packageHash === current.activation.packageHash && activation.runId === current.activation.runId
+            && activation.planId === current.activation.planId && activation.stepId === current.activation.stepId
+            && typeof event.data.result === "string" && digest(event.data.result) === current.bodySha256
+            && (this.decisionEvents?.() ?? []).some(commit => commit.type === "tool.result_committed"
+              && commit.data.toolCallId === event.data.toolCallId && commit.data.resultSha256 === current.bodySha256
+              && commit.data.resultCharacters === current.body.length));
+      }).map(event => String(event.data.toolCallId)));
+      for (const message of messages) {
+        if (message.role !== "assistant" || !message.toolCalls?.length
+          || message.reasoningContent !== undefined && this.model.reasoningHistoryPolicy !== "releasable") continue;
+        if (message.toolCalls.every(call => call.name === "load_skill" && superseded.has(call.id)
+          && messages.some(result => result.role === "tool" && result.toolCallId === call.id && !result.isError))) {
+          message.toolCalls.forEach(call => this.absorbedToolCallIds.add(call.id));
+        }
+      }
+    }
     if (derived.archived.size && !released) gaps.push("History remains native: an authorized Result history reader and explicit provider release support are required.");
     const next: DecisionWorkingSet = { ...derived.view, gaps,
       absorbedExchangeCount: released ? derived.view.absorbedExchangeCount : 0,
@@ -420,6 +463,8 @@ export class ContextAssembler {
     signal?: AbortSignal,
   ): Promise<ContextAssembly> {
     assertClosedToolProtocol(canonicalMessages);
+    // Limits are allowed to change across a host-selected model/window update.
+    this.policy = resolvePolicy(this.model, this.policyInput);
     this.refreshSkillInstructions();
     await this.refreshDecisionWorkingSet(canonicalMessages, tools);
     this.refreshToolResultCatalog(canonicalMessages);
@@ -428,8 +473,16 @@ export class ContextAssembler {
       - this.policy.safetyMarginTokens;
     let runtimeContext = this.currentRuntimeContext();
     let fixedTokens = this.estimateInvocationTokens(tools, runtimeContext, []);
+    if (fixedTokens >= usableInputTokens && this.policy.budgetStrategy === "headroom-v1") {
+      this.releaseConsumedEvidence = true;
+      await this.refreshDecisionWorkingSet(canonicalMessages, tools);
+      this.refreshToolResultCatalog(canonicalMessages);
+      runtimeContext = this.currentRuntimeContext();
+      fixedTokens = this.estimateInvocationTokens(tools, runtimeContext, []);
+    }
     if (fixedTokens >= usableInputTokens) {
       throw contextBudgetError("System prompt, protected Skill instructions and Tool schemas leave no message budget", {
+        ...this.capacityDiagnostics(canonicalMessages, tools, runtimeContext),
         fixedTokens,
         usableInputTokens,
         protectedSkillInstructions: this.skillInstructionDiagnostics(),
@@ -440,8 +493,23 @@ export class ContextAssembler {
       canonicalMessages, tools, runtimeContext, usableInputTokens,
     );
 
+    const headroom = this.policy.budgetStrategy === "headroom-v1";
+    if (headroom) {
+      this.refreshHeadroom(canonicalMessages, tools, runtimeContext);
+      if (estimatedInputTokens + this.growthTokens + this.summaryReserveTokens > usableInputTokens) {
+        // A message-only summary cannot shrink a materialized Runtime working
+        // set. Reproject consumed rereadable evidence at its owning lifecycle.
+        this.releaseConsumedEvidence = true;
+        await this.refreshDecisionWorkingSet(canonicalMessages, tools);
+        this.refreshToolResultCatalog(canonicalMessages);
+        runtimeContext = this.currentRuntimeContext();
+        ({ projection, estimatedInputTokens } = await this.prepareProjection(canonicalMessages, tools, runtimeContext, usableInputTokens));
+        this.refreshHeadroom(canonicalMessages, tools, runtimeContext);
+      }
+    }
+
     let compactions = 0;
-    const targetInputTokens = Math.min(usableInputTokens, this.policy.proactiveCompactionTokens);
+    const targetInputTokens = Math.min(usableInputTokens - (headroom ? this.growthTokens + this.summaryReserveTokens : 0), this.policy.proactiveCompactionTokens);
     const artifactEvidenceWithinWindow = hasArtifactEvidenceBoundary(canonicalMessages, this.firstKeptMessageIndex);
     const loadedSkillWithinWindow = hasUnprunedLoadedSkillResult(
       canonicalMessages,
@@ -450,6 +518,7 @@ export class ContextAssembler {
     );
     const deferProactiveCompaction = estimatedInputTokens > targetInputTokens
       && estimatedInputTokens <= usableInputTokens
+      && !headroom
       && this.policy.deferProactiveCompactionForArtifactEvidence
       && (artifactEvidenceWithinWindow || loadedSkillWithinWindow);
     if (deferProactiveCompaction) {
@@ -471,7 +540,7 @@ export class ContextAssembler {
       try {
         compacted = await this.compact(canonicalMessages, tools, runtimeContext, estimatedInputTokens, signal);
       } catch (error) {
-        if (estimatedInputTokens > usableInputTokens) throw error;
+        if (estimatedInputTokens > usableInputTokens || headroom) throw error;
         await this.emitEvent({
           type: "context.compaction.skipped",
           data: {
@@ -493,8 +562,35 @@ export class ContextAssembler {
       estimatedInputTokens = this.estimateInvocationTokens(tools, runtimeContext, projection);
     }
 
-    if (estimatedInputTokens > usableInputTokens) {
+    if (headroom && estimatedInputTokens + this.growthTokens + this.summaryReserveTokens > usableInputTokens) {
+      // Unknown-size tools have already committed their original Result. Only
+      // project rereadable, non-selected outputs; deliberate evidence windows
+      // remain protected until their first consumption.
+      for (let index = canonicalMessages.length - 1; index >= this.firstKeptMessageIndex; index--) {
+        const message = canonicalMessages[index];
+        if (message.role !== "tool" || message.name === "load_skill" || this.isCurrentReferenceWindow(canonicalMessages, index)) continue;
+        const ref = resultRefFromContent(message.content);
+        if (!ref) continue;
+        const record: PrunedToolResult = { toolCallId: message.toolCallId, toolName: message.name, originalCharacters: message.content.length,
+          sha256: digest(message.content), reason: "budget", resultRef: ref };
+        const previous = this.prunedToolResults.get(message.toolCallId);
+        this.prunedToolResults.set(message.toolCallId, record);
+        const nextProjection = this.buildProjection(canonicalMessages);
+        const next = this.estimateInvocationTokens(tools, runtimeContext, nextProjection);
+        if (next >= estimatedInputTokens) {
+          if (previous) this.prunedToolResults.set(message.toolCallId, previous); else this.prunedToolResults.delete(message.toolCallId);
+          continue;
+        }
+        projection = nextProjection; estimatedInputTokens = next;
+        await this.emitEvent({ type: "context.tool_outputs_projected", data: { reason: "unknown_output_capacity", toolResults: [record],
+          contentRead: false, originalPreserved: true } });
+        if (next + this.growthTokens + this.summaryReserveTokens <= usableInputTokens) break;
+      }
+    }
+
+    if (estimatedInputTokens > usableInputTokens || headroom && estimatedInputTokens + this.growthTokens + this.summaryReserveTokens > usableInputTokens) {
       throw contextBudgetError("Context remains over budget after pruning and structured compaction", {
+        ...this.capacityDiagnostics(canonicalMessages, tools, runtimeContext),
         estimatedInputTokens,
         usableInputTokens,
         contextEpoch: this.contextEpoch,
@@ -503,8 +599,13 @@ export class ContextAssembler {
         runtimeContextSha256: digest(runtimeContext.content),
         phase: runtimeContext.phase,
         firstKeptMessageIndex: this.firstKeptMessageIndex,
+        reason: "no_feasible_retention_boundary", nextAction: "batch_required_input_or_increase_capacity",
       });
     }
+    this.readCapacityTokens = headroom ? Math.max(0, usableInputTokens - estimatedInputTokens - this.summaryReserveTokens
+      - Math.min(this.model.limits.maxOutputTokens, this.policy.outputReserveTokens)) : 0;
+    this.readForecastTokens = Math.max(0, this.growthTokens - Math.min(this.model.limits.maxOutputTokens, this.policy.outputReserveTokens));
+    this.readAccounting = { tools, context: runtimeContext, messages: projection };
 
     await this.emitEvent({
       type: "context.assembled",
@@ -518,6 +619,7 @@ export class ContextAssembler {
         usableInputTokens,
         prunedToolResultCount: this.prunedToolResults.size,
         hasSummary: this.summary !== undefined,
+        ...(headroom ? { budget: { ...this.capacityDiagnostics(canonicalMessages, tools, runtimeContext), readCapacityTokens: this.readCapacityTokens } } : {}),
         skillInstructions: this.skillInstructionDiagnostics(),
         skillReloadRequired: this.skillReloads,
         executionHistoryPolicy: this.policy.executionHistoryProjection === "current" ? EXECUTION_HISTORY_POLICY : "canonical",
@@ -547,10 +649,12 @@ export class ContextAssembler {
     signal?: AbortSignal,
   ): Promise<boolean> {
     assertClosedToolProtocol(canonicalMessages);
+    this.policy = resolvePolicy(this.model, this.policyInput);
     this.refreshSkillInstructions();
     await this.refreshDecisionWorkingSet(canonicalMessages, tools);
     this.refreshToolResultCatalog(canonicalMessages);
     const runtimeContext = this.currentRuntimeContext();
+    if (this.policy.budgetStrategy === "headroom-v1") this.refreshHeadroom(canonicalMessages, tools, runtimeContext);
     const { estimatedInputTokens: estimatedTokensBefore } = await this.prepareProjection(
       canonicalMessages, tools, runtimeContext,
       this.policy.contextWindowTokens - this.policy.outputReserveTokens - this.policy.safetyMarginTokens,
@@ -697,7 +801,23 @@ export class ContextAssembler {
 
   private isCurrentReferenceWindow(messages: readonly ModelMessage[], index: number): boolean {
     const message = messages[index];
-    if (message?.role === "tool" && this.retainedContentReferenceWindowToolCallIds.has(message.toolCallId)) return true;
+    if (message?.role === "tool" && isExplicitContentRead(message)) {
+      // A consumed read can still be the exact input of the CURRENT decision.
+      // In particular carry prose like "both datasets fully read" is not the
+      // data itself. Preserve the current dependency through metadata checks
+      // and compaction, whether its native envelope is large or small.
+      const required = [...(this.workingSet?.items.flatMap(item => item.evidence) ?? []),
+        ...(this.workingSet?.currentDecision?.evidence ?? []),
+        ...(this.workingSet?.parallelDecisions?.flatMap(decision => decision.evidence) ?? [])];
+      if (required.some(ref => ref.toolCallId === message.toolCallId)) return true;
+    }
+    // Under capacity admission, consumed windows with immutable Result refs
+    // can leave the recent heuristic. Latest-batch reads still reach their
+    // first decision intact. Unknown/non-durable evidence stays protected.
+    if (this.releaseConsumedEvidence && message?.role === "tool" && resultRefFromContent(message.content)
+      && messages.slice(index + 1).some(next => next.role === "assistant")) return false;
+    if (message?.role === "tool" && this.retainedContentReferenceWindowToolCallIds.has(message.toolCallId)
+      && index >= recentProtectionStart(messages, this.firstKeptMessageIndex, this.policy.pruneProtectTokens)) return true;
     // A deliberately selected read belongs to the next decision before it can
     // age into a historical receipt. Envelope/navigation size is not a content
     // disposition. Derive this from committed exchanges so restart has the
@@ -732,12 +852,14 @@ export class ContextAssembler {
           sourceToolCallId: message.toolCallId,
           residency: current ? "active_runtime_context" : "historical_result",
           ...(current ? { activation: current.activation, bodySha256: current.bodySha256 } : {}),
-          instruction: current ? "Exact instructions are in active_skill_instructions." : "Historical load; reload to select this Skill again.",
+          instruction: current ? "Exact instructions are in active_skill_instructions."
+            : "Historical acknowledged load. Current selection and any required reload are described only by active_skill_instructions and skillReloadRequired.",
         }) });
         continue;
       }
       const pruned = this.prunedToolResults.get(message.toolCallId);
-      tail.push(pruned === undefined ? message : { ...message, content: prunedToolMarker(pruned) });
+      const content = projectToolReceipt(pruned === undefined ? message.content : prunedToolMarker(pruned), message.toolReceipt);
+      tail.push(content === message.content ? message : { ...message, content });
     }
     return tail;
   }
@@ -987,7 +1109,17 @@ export class ContextAssembler {
     signal?: AbortSignal,
   ): Promise<boolean> {
     const tailStart = this.selectTailStart(canonicalMessages, tools, runtimeContext);
-    if (tailStart === undefined || tailStart <= this.firstKeptMessageIndex) return false;
+    if (tailStart === undefined || tailStart <= this.firstKeptMessageIndex) {
+      const usable = this.policy.contextWindowTokens - this.policy.outputReserveTokens - this.policy.safetyMarginTokens;
+      if (this.policy.budgetStrategy === "headroom-v1") return false;
+      if (estimatedTokensBefore > usable) {
+        throw contextBudgetError("Context remains over budget: no feasible retention boundary; batch the required input or use a larger model window", {
+          ...this.capacityDiagnostics(canonicalMessages, tools, runtimeContext), reason: "no_feasible_retention_boundary",
+          nextAction: "batch_required_input_or_increase_capacity", firstKeptMessageIndex: this.firstKeptMessageIndex,
+        });
+      }
+      return false;
+    }
     this.compactionAttempt += 1;
     const oldFirstKept = this.firstKeptMessageIndex;
     const activeBefore = this.activeSkillNames(canonicalMessages);
@@ -1008,7 +1140,7 @@ export class ContextAssembler {
     const maxTokens = Math.floor(Math.min(
       this.policy.summaryMaxOutputTokens,
       usableInputTokens * 0.2,
-      usableInputTokens - retainedTokens - 256,
+      usableInputTokens - retainedTokens - (this.policy.budgetStrategy === "headroom-v1" ? this.growthTokens + this.summaryReserveTokens : 256),
     ));
     if (maxTokens < 1) throw contextBudgetError("Protected context leaves no summary budget", { retainedTokens, usableInputTokens });
     const budget: SummaryBudget = {
@@ -1048,7 +1180,7 @@ export class ContextAssembler {
     });
     const nextRuntimeContext = this.currentRuntimeContext({ summary: summaryResult.summary, epoch: this.contextEpoch + 1 });
     const estimatedTokensAfter = this.estimateInvocationTokens(tools, nextRuntimeContext, retainedProjection);
-    if (estimatedTokensAfter > usableInputTokens || estimatedTokensAfter >= estimatedTokensBefore) {
+    if (estimatedTokensAfter + this.growthTokens + this.summaryReserveTokens > usableInputTokens || estimatedTokensAfter >= estimatedTokensBefore) {
       const details = { estimatedTokensBefore, estimatedTokensAfter, usableInputTokens };
       await this.emitEvent({ type: "context.compaction.rejected", data: { contextEpoch: this.contextEpoch + 1, ...details } });
       const error = contextBudgetError("Context compaction did not produce a smaller usable projection", details);
@@ -1117,7 +1249,7 @@ export class ContextAssembler {
       Math.min(this.policy.preserveRecentTokens, Math.floor((usable - anchorTokens) * 0.8)),
     );
     if (tailBudget <= 0) return undefined;
-    const firstCurrentRead = canonicalMessages.findIndex((_, index) => this.isCurrentReferenceWindow(canonicalMessages, index));
+    const firstCurrentRead = canonicalMessages.findIndex((_, index) => index >= this.firstKeptMessageIndex && this.isCurrentReferenceWindow(canonicalMessages, index));
     let lastTailStart = canonicalMessages.length;
     if (firstCurrentRead >= 0) {
       lastTailStart = firstCurrentRead;
@@ -1135,12 +1267,16 @@ export class ContextAssembler {
     // empty provider-transcript tail after it has been summarized.
     if (firstCurrentRead < 0) candidates.push(canonicalMessages.length);
     const originalTokens = this.estimateInvocationTokens(tools, runtimeContext, this.buildProjection(canonicalMessages)) - baseInputTokens;
+    let feasible: number | undefined;
     for (const index of candidates) {
       const tail = this.buildProjectionFrom(canonicalMessages, index);
       const tailTokens = this.estimateInvocationTokens(tools, replacementContext, tail) - baseInputTokens;
+      const summary = this.policy.budgetStrategy === "headroom-v1" ? this.summaryReserveTokens : Math.min(this.policy.summaryTargetTokens, usable * 0.2);
+      if (baseInputTokens + tailTokens + summary + this.growthTokens + (this.policy.budgetStrategy === "headroom-v1" ? this.summaryReserveTokens : 0) >= usable) continue;
+      feasible = index;
       if (tailTokens <= tailBudget && tailTokens + this.policy.summaryTargetTokens + 256 < originalTokens) return index;
     }
-    return candidates.at(-1);
+    return feasible;
   }
 
   private async generateSummary(
@@ -1179,7 +1315,7 @@ export class ContextAssembler {
           `<conversation>\n${chunks[index]}\n</conversation>`,
           instructions,
         ].filter(Boolean).join("\n\n");
-        const response = await this.completeSummary({
+        const invocation: ModelInvocation = {
           runId: `${this.runId}:context-compaction:${this.contextEpoch + 1}:${this.compactionAttempt}:${index + 1}:${attempt + 1}`,
           systemPrompt: SUMMARY_SYSTEM_PROMPT,
           phase: "compaction",
@@ -1191,7 +1327,20 @@ export class ContextAssembler {
           messages: [{ role: "user", content: prompt }],
           tools: [],
           maxOutputTokens,
-        }, { stage: "generation", chunk: index + 1, chunkCount: chunks.length, attempt: attempt + 1, ...budget }, signal);
+        };
+        if (this.policy.budgetStrategy === "headroom-v1") {
+          const usable = summaryUsableInput(this.model, invocation, this.policy.safetyMarginTokens);
+          const estimated = estimateModelInputTokens(this.model, invocation);
+          if (estimated > usable) {
+            const size = estimateTextTokens(chunks[index]);
+            const pieces = splitSerializedGroup(chunks[index], Math.floor(size * Math.min(0.8, usable / estimated)));
+            if (pieces.length < 2) throw contextBudgetError("Minimum compaction input exceeds model capacity", { estimated, usable, reason: "summary_input_capacity" });
+            chunks.splice(index, 1, ...pieces);
+            attempt -= 1;
+            continue;
+          }
+        }
+        const response = await this.completeSummary(invocation, { stage: "generation", chunk: index + 1, chunkCount: chunks.length, attempt: attempt + 1, ...budget }, signal);
         inputTokens += response.usage?.inputTokens ?? 0;
         outputTokens += response.usage?.outputTokens ?? 0;
         if (response.finishReason === "stop" && response.toolCalls.length === 0 && isStructuredSummary(response.content)) {
@@ -1302,6 +1451,12 @@ export class ContextAssembler {
     metadata: Readonly<Record<string, unknown>>,
     signal?: AbortSignal,
   ): Promise<ModelResponse> {
+    if (this.policy.budgetStrategy === "headroom-v1") {
+      const estimatedInputTokens = estimateModelInputTokens(this.model, invocation);
+      const usableInputTokens = summaryUsableInput(this.model, invocation, this.policy.safetyMarginTokens);
+      if (estimatedInputTokens > usableInputTokens) throw contextBudgetError("Compaction request exceeds model input capacity", {
+        estimatedInputTokens, usableInputTokens, reason: "summary_input_capacity", stage: metadata.stage });
+    }
     const base = { phase: "compaction", contextEpoch: this.contextEpoch + 1, requestId: invocation.runId, ...metadata };
     // Persist the exact neutral invocation before dispatch and the complete
     // returned candidate before validation. RunService externalizes these
@@ -1349,10 +1504,81 @@ export class ContextAssembler {
       }
       return providerEstimate;
     }
-    return estimateTextTokens(this.systemPrompt)
-      + estimateTextTokens(runtimeContext.content)
-      + estimateToolDefinitions(tools)
-      + estimateMessages(messages);
+    return estimateModelInputTokens({}, invocation);
+  }
+
+  /** Worst observed exchange growth plus the next model's permitted output.
+   * New/unknown acquisitions still require tool admission; this is not an
+   * unbounded-output guarantee or a fixed fraction of the context window. */
+  private refreshHeadroom(messages: readonly ModelMessage[], tools: readonly ModelToolDefinition[], context: RuntimeContextSnapshot): void {
+    const base = this.estimateInvocationTokens(tools, context, []);
+    let largest = 0;
+    for (let index = this.firstKeptMessageIndex; index < messages.length; index++) {
+      if (messages[index].role !== "assistant") continue;
+      const assistant = messages[index] as Extract<ModelMessage, { role: "assistant" }>;
+      if (!assistant.toolCalls?.length) continue;
+      let end = index + 1;
+      while (messages[end]?.role === "tool") end++;
+      const results = this.buildProjectionFrom(messages.slice(index, end), 0).filter(message => message.role === "tool");
+      largest = Math.max(largest, this.estimateInvocationTokens(tools, context, results) - base);
+      index = end - 1;
+    }
+    this.growthTokens = Math.min(this.model.limits.maxOutputTokens, this.policy.outputReserveTokens) + largest;
+    const source = estimateMessages(messages.slice(this.firstKeptMessageIndex)) + (this.summary ? estimateTextTokens(this.summary) : 0);
+    this.summaryReserveTokens = Math.min(this.policy.summaryMaxOutputTokens, this.policy.summaryTargetTokens,
+      Math.max(estimateTextTokens(SUMMARY_FORMAT), Math.ceil(Math.sqrt(Math.max(1, source) * estimateTextTokens(SUMMARY_FORMAT)))));
+  }
+
+  /** Shared batch capacity charged by the actual invocation encoder, including
+   * observation identity, envelope and protocol framing. */
+  createReadAdmission() {
+    if (this.policy.budgetStrategy !== "headroom-v1") return undefined;
+    let remaining = this.readCapacityTokens;
+    let acquired = 0;
+    const forecast = this.readForecastTokens;
+    const accounting = this.readAccounting;
+    const cost = (content: string) => {
+      if (!accounting) return Number.POSITIVE_INFINITY;
+      const { tools, context, messages } = accounting;
+      const value = parseJsonRecord(content);
+      if (value && !value.resultRef) content = JSON.stringify({ ...value, resultRef: { schema: "agentloop.resultRef/v1", resultId: "rr_00000000-0000-4000-8000-000000000000" } });
+      const pair: ModelMessage[] = [{ role: "assistant", content: "", toolCalls: [{ id: "budget-read", name: "computer_read_file", arguments: {} }] },
+        { role: "tool", name: "computer_read_file", toolCallId: "budget-read", content, isError: false }];
+      return Math.max(1, this.estimateInvocationTokens(tools, context, [...messages, ...pair]) - this.estimateInvocationTokens(tools, context, messages));
+    };
+    const fits = (tokens: number) => tokens + Math.max(forecast, acquired + tokens) <= remaining;
+    return { fits: (content: string) => fits(cost(content)),
+      commit: (content: string) => { const tokens = cost(content); if (!fits(tokens)) return false; remaining -= tokens; acquired += tokens; return true; },
+      take: (requested: number): number => {
+      // JSON string transport can expand control characters sixfold. The
+      // shared estimator charges ASCII at 1/4 and Unicode at one token; two
+      // tokens/serialized character bounds that escaping plus role framing.
+      const available = Math.max(0, Math.min(remaining - forecast, (remaining - acquired) / 2));
+      const granted = Math.max(0, Math.min(Math.floor(requested), Math.floor(available / 2)));
+      remaining -= granted * 2;
+      acquired += granted * 2;
+      return granted;
+    } };
+  }
+
+  private capacityDiagnostics(messages: readonly ModelMessage[], tools: readonly ModelToolDefinition[], context: RuntimeContextSnapshot) {
+    const replacement = this.currentRuntimeContext({ summary: "", epoch: this.contextEpoch + 1 });
+    const fixedTokens = this.estimateInvocationTokens(tools, replacement, []);
+    const withoutTools = this.estimateInvocationTokens([], replacement, []);
+    const baseRuntimeTokens = this.estimateInvocationTokens([], { ...this.runtimeContextBase, id: "capacity-base" }, []);
+    const first = messages.findIndex((_, index) => index >= this.firstKeptMessageIndex && this.isCurrentReferenceWindow(messages, index));
+    let start = first < 0 ? messages.length : first;
+    while (start > 0 && messages[start]?.role === "tool") start--;
+    const retainedTokens = this.estimateInvocationTokens(tools, this.currentRuntimeContext({ summary: "", epoch: this.contextEpoch + 1 }), this.buildProjectionFrom(messages, start));
+    return { strategy: this.policy.budgetStrategy, fixedTokens, necessaryEvidenceTokens: Math.max(0, retainedTokens - fixedTokens),
+      fixedBreakdown: { authorityAndBaseRuntimeTokens: baseRuntimeTokens, toolSchemaTokens: fixedTokens - withoutTools,
+        protectedSkillsAndDynamicRuntimeTokens: withoutTools - baseRuntimeTokens,
+        protectedSkillCharacters: this.skillInstructions.reduce((sum, skill) => sum + skill.body.length, 0),
+        materializedEvidenceCharacters: this.workingSet?.currentEvidence?.reduce((sum, entry) => sum + entry.result.length, 0) ?? 0 },
+      retainedTokens, summaryReserveTokens: this.summaryReserveTokens, growthReserveTokens: this.growthTokens,
+      safetyMarginTokens: this.policy.safetyMarginTokens, outputReserveTokens: this.policy.outputReserveTokens,
+      usableInputTokens: this.policy.contextWindowTokens - this.policy.outputReserveTokens - this.policy.safetyMarginTokens,
+      protectedTailStart: start, firstKeptMessageIndex: this.firstKeptMessageIndex };
   }
 
   private withHistoryContext(context: RuntimeContextSnapshot, messages: readonly ModelMessage[]): RuntimeContextSnapshot {
@@ -1476,7 +1702,8 @@ export class ContextAssembler {
   }
 
   private workingSetWithExactEvidence(): Record<string, unknown> {
-    const { currentEvidence, ...state } = this.workingSet === undefined ? {} : projectDecisionWorkingSetForPrompt(this.workingSet);
+    const { currentEvidence, jsonReadState, ...baseState } = this.workingSet === undefined ? {} : projectDecisionWorkingSetForPrompt(this.workingSet);
+    const state = { ...baseState, ...(this.policy.jsonReadState && jsonReadState ? { jsonReadState } : {}) };
     const instruction = [DECISION_WORKING_SET_INSTRUCTION,
       ...(this.actionDecisionOffered || this.workingSet?.currentDecision ? [ACTION_DECISION_INSTRUCTION] : [])].join("\n");
     if (!currentEvidence?.length) return { instruction, ...state };
@@ -1532,10 +1759,15 @@ export function estimateTextTokens(value: string): number {
 }
 
 function resolvePolicy(model: ModelAdapter, input: ContextPolicy | undefined): ResolvedContextPolicy {
+  if (input?.budgetStrategy !== undefined && !["legacy", "headroom-v1"].includes(input.budgetStrategy)) throw new TypeError("Invalid context budget strategy");
   const contextWindowTokens = model.limits.contextWindowTokens;
   const requestedReserve = input?.outputReserveTokens ?? Math.max(16_384, model.limits.maxOutputTokens);
-  const outputReserveTokens = Math.min(requestedReserve, Math.floor(contextWindowTokens * 0.5));
-  const safetyMarginTokens = input?.safetyMarginTokens ?? defaultInputSafetyMarginTokens(contextWindowTokens);
+  const outputReserveTokens = input?.budgetStrategy === "headroom-v1"
+    ? Math.max(requestedReserve, model.limits.maxOutputTokens)
+    : Math.min(requestedReserve, Math.floor(contextWindowTokens * 0.5));
+  const safetyMarginTokens = input?.budgetStrategy === "headroom-v1"
+    ? Math.max(input.safetyMarginTokens ?? 0, defaultInputSafetyMarginTokens(contextWindowTokens))
+    : input?.safetyMarginTokens ?? defaultInputSafetyMarginTokens(contextWindowTokens);
   const usable = contextWindowTokens - outputReserveTokens - safetyMarginTokens;
   if (usable < 2_000) throw new TypeError("Model limits leave fewer than 2000 usable input tokens");
   const proactiveCompactionTokens = Math.min(input?.proactiveCompactionTokens ?? usable, usable);
@@ -1568,6 +1800,8 @@ function resolvePolicy(model: ModelAdapter, input: ContextPolicy | undefined): R
   }
   return {
     contextWindowTokens,
+    jsonReadState: input?.jsonReadState ?? true,
+    budgetStrategy: input?.budgetStrategy ?? "legacy",
     executionHistoryProjection: input?.executionHistoryProjection ?? "current",
     outputReserveTokens,
     safetyMarginTokens,
@@ -1581,6 +1815,11 @@ function resolvePolicy(model: ModelAdapter, input: ContextPolicy | undefined): R
     largeToolResultProjectionCharacters,
     largeToolResultPreviewCharacters,
   };
+}
+
+function summaryUsableInput(model: ModelAdapter, invocation: ModelInvocation, safetyMargin: number): number {
+  const budget = inputBudget(model.limits, invocation);
+  return model.limits.contextWindowTokens - budget.outputReserveTokens - Math.max(safetyMargin, budget.safetyMarginTokens);
 }
 
 function estimateToolDefinitions(tools: readonly ModelToolDefinition[]): number {
@@ -1736,6 +1975,25 @@ function prunedToolMarker(record: PrunedToolResult): string {
 function structuredToolEvidenceProjection(content: string, identity: RuntimeObservation): string | undefined {
   const value = parseJsonRecord(content);
   if (value === undefined) return undefined;
+  if (value.schema === "agentloop.mcpToolResult/v1") {
+    // MCP payloads may be action receipts, definitions or diagnostics, not
+    // just evidence facts. Preserve the protocol payload once, removing only
+    // exact duplicate text encodings. Canonical Results stay unchanged.
+    const raw = recordValue(value.raw);
+    if (raw === undefined) return undefined;
+    const { structuredContent, content: blocks, isError, ...metadata } = raw;
+    const encoded = structuredContent === undefined ? undefined : JSON.stringify(structuredContent);
+    const retained = Array.isArray(blocks) ? blocks.filter(block => {
+      const item = recordValue(block);
+      return encoded === undefined || item?.type !== "text" || item.text !== encoded;
+    }) : blocks;
+    return JSON.stringify(omitUndefinedDeep({
+      schema: "agentloop.contextMcpToolResult/v1", serverKey: value.serverKey, toolName: value.toolName,
+      isError: value.isError === true || isError === true,
+      structuredContent, content: retained, metadata,
+      evidenceReceipt: value.evidenceReceipt,
+    }));
+  }
   const commandView = projectCommandResult(value, identity);
   if (commandView !== undefined) return JSON.stringify(commandView);
   if (value.schema === "agentloop.contextCommandResult/v1") return undefined;
@@ -2080,7 +2338,7 @@ function structuredToolResultProjection(toolName: string, content: string, ident
     }));
   }
   if (["computer_read_file", "computer_read_json"].includes(toolName) && schema === "agentloop.jsonRead/v1") {
-    const queries = projectJsonReadQueries(value.queries);
+    const queries = projectJsonReadQueries(value.queries, value);
     return JSON.stringify(omitUndefinedDeep({
       schema: "agentloop.contextJsonRead/v1",
       resultRef: resultRefProjection(value.resultRef),
@@ -2103,30 +2361,17 @@ function structuredToolResultProjection(toolName: string, content: string, ident
   return undefined;
 }
 
-function projectJsonReadQueries(queries: unknown): Array<Record<string, unknown> | undefined> | undefined {
+function projectJsonReadQueries(queries: unknown, file: Record<string, any>): Array<Record<string, unknown> | undefined> | undefined {
   if (!Array.isArray(queries)) return undefined;
   const records = queries.map(recordValue);
-  const candidates = records.flatMap((record, index) => {
-    if (record === undefined || (!Object.hasOwn(record, "value") && !Object.hasOwn(record, "values"))) return [];
-    return [{ index, characters: JSON.stringify({ value: record.value, values: record.values }).length }];
-  });
-  // Allocate complete values from smallest to largest so a bulky query cannot
-  // evict all the small facts returned alongside it. Keep source order and
-  // pointers; the canonical Result is never rewritten or sliced here.
-  let remainingCharacters = 12_000;
-  const retained = new Set<number>();
-  for (const candidate of candidates.sort((left, right) => left.characters - right.characters || left.index - right.index)) {
-    if (candidate.characters > remainingCharacters) continue;
-    retained.add(candidate.index);
-    remainingCharacters -= candidate.characters;
-  }
+  const retained = retainedJsonQueryValues(records);
   return records.map((record, index) => record === undefined ? undefined : {
-    ...record,
+    ...projectJsonQueryNavigation(file, record, ((Object.hasOwn(record, "value") || Object.hasOwn(record, "values")) && !retained.has(index)) || record.valueOmitted === true),
     readState: jsonQueryReadState({ ...record, valueOmitted: !retained.has(index) || record.valueOmitted === true }),
     ...(Object.hasOwn(record, "value") || Object.hasOwn(record, "values") ? {
       value: retained.has(index) ? record.value : undefined,
       values: retained.has(index) ? record.values : undefined,
-      valueOmitted: !retained.has(index),
+      valueOmitted: !retained.has(index) || record.valueOmitted === true,
     } : {}),
   });
 }

@@ -1,0 +1,40 @@
+✔ Desktop login and model reads remain available with a malformed bundled Skill (383.23325ms)
+✔ Runtime settings show quarantined Skill details while retaining the ready state (8.743958ms)
+✔ proxy negotiates old Host and preserves NDJSON cache zero and unknown (3.158625ms)
+✔ proxy negotiates new Host and preserves NDJSON cache zero and unknown (0.279916ms)
+✔ proxy ingress rejects stale sections before model execution and never rewrites the complete content (0.12325ms)
+✔ a valid request enlarged past 16 MiB only by sections uses the complete legacy representation (56.73975ms)
+✔ stable-prefix-v1: authenticated HTTP Host validates sections before provider execution and returns actual adopted layout and cache usage (79.112542ms)
+✔ history-prefix-v1: authenticated HTTP Host validates sections before provider execution and returns actual adopted layout and cache usage (25.027291ms)
+✔ Runtime policy negotiation preserves the requested layout only on a capable peer (false) (0.569166ms)
+✔ Runtime policy negotiation preserves the requested layout only on a capable peer (true) (0.293292ms)
+✔ public model settings execute responses, preserve credentials and survive reopen (541.388959ms)
+✔ public model settings execute chat-completions, preserve credentials and survive reopen (287.153083ms)
+✔ serialized settings reject stale edits and a moved endpoint cannot reuse an old key (33.649791ms)
+✔ active Run blocks model changes without discarding the saved configuration (82.363ms)
+✔ injected host models are explicitly read-only rather than silently ignoring saved models (65.346292ms)
+✔ missing vault key never silently generates a new key for existing ciphertext (2.852042ms)
+✔ a model profile awaiting replacement credentials stays visible and cannot be used until repaired (49.854416ms)
+✔ a SQLite write failure keeps the previous catalog and removes only the uncommitted credential (37.973417ms)
+✔ post-commit cleanup failure is reported without restoring a potentially deleted old credential (38.822458ms)
+✔ draft probes reuse the saved credential without persisting edits or changing revision (34.382625ms)
+✔ failed draft probes preserve a bounded provider reason and redact the effective key (32.614792ms)
+✔ native provider kind, standard reasoning and SDK extensions survive persistence and reopening (37.089458ms)
+✔ SiliconFlow preset persists independently of model name and sends its documented thinking switch (42.33425ms)
+✔ a platform preset cannot claim a different SDK driver (73.082041ms)
+✔ stable-prefix-v1 survives configuration persistence, executes both protocols and reopens without changing old defaults (279.814334ms)
+✔ history-prefix-v1 survives configuration persistence, executes both protocols and reopens without changing old defaults (186.7995ms)
+✔ reasoning history capability survives local configuration and reopen without becoming a provider parameter (110.510666ms)
+✔ saved uploaded Skill declarations reach the Runtime catalog after restart without rewriting package bytes (328.009333ms)
+✔ a bad bundled Skill leaves the Runtime ready, diagnosed, and able to complete a Run (150.282584ms)
+✔ a corrupted bound upload cannot prevent reopen, and repair preserves its original binding (163.392291ms)
+✔ invalid custom sources remain visible for repair and do not erase Runtime bindings (98.511334ms)
+✔ an unavailable bound Skill does not block other edits or unbinding, and cannot be newly bound (115.0505ms)
+ℹ tests 32
+ℹ suites 0
+ℹ pass 32
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2345.352667

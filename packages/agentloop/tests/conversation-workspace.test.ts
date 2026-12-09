@@ -386,6 +386,51 @@ test("a structured prior-artifact transform overrides an erroneous source-resear
   }
 });
 
+test("6d150825: RunService retains the PPTX output when resolving an existing HTML input", async () => {
+  const workspace = await fs.mkdtemp(join(tmpdir(), "agentloop-html-to-pptx-"));
+  const database = new AppDatabase(":memory:");
+  const latest = "能把这个网页转成ppt吗？";
+  let captured: TaskSpec | undefined;
+  const initialPlanner = singleStepTestPlanner();
+  const writer = new ConversationWriteModel();
+  try {
+    const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: workspace,
+      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+        if (!request.runId.startsWith("conversation-turn:")) return writer.complete(request);
+        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve-conversion", name: "resolve_conversation_turn",
+          arguments: { mode: "execute", relation: "refine_prior", inputMode: "prior_artifact",
+            targetGoalCandidateId: "goal_candidate_1", targetArtifact: { path: "prior.html" },
+            effectiveGoal: "把已有 HTML 幻灯片转换为 PPTX，内容与页序保持一致。",
+            taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "transform_artifact", requiresExecution: true,
+              deliverables: [{ targetId: "deck", purpose: "与已有网页内容和页序一致的 PPTX", expectedArtifactCount: 1,
+                action: "create", kind: "presentation", format: "pptx", surface: "workspace_artifact" }] },
+            evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
+            memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+          } }] };
+      } }),
+      plannerFactory: () => ({ plan: async task => {
+        if (task.canonicalState.intent.userInput !== latest) return initialPlanner.plan(task);
+        captured = task;
+        throw new AppError("PLANNING_ERROR", "conversion input/output boundary captured", 422);
+      } }), assessorFactory: () => approvingTestAssessor(),
+    });
+    const prior = await runs.execute("owner", "write prior.html as initial", { allowDangerousTools: true });
+    assert.ok((await runs.processArtifacts("owner", prior.id)).some(artifact => artifact.path === "prior.html"));
+    await assert.rejects(runs.executeConversation("owner", latest, { conversationId: prior.conversationId,
+      allowDangerousTools: true }), /conversion input\/output boundary captured/);
+    assert.ok(captured);
+    assert.deepEqual(captured.canonicalState.intent.turnResolution?.targetArtifact, { runId: prior.id, path: "prior.html" });
+    assert.equal(captured.canonicalState.intent.understanding.intent.artifactKind, "presentation");
+    assert.equal(captured.canonicalState.intent.understanding.deliverable.action, "create");
+    assert.equal(captured.canonicalState.intent.understanding.format, "pptx");
+    assert.equal(captured.canonicalState.targets.deck.kind, "presentation");
+    assert.equal(captured.canonicalState.targets.deck.format, "pptx");
+    const events = await runs.events("owner", captured.runId);
+    assert.equal((events.find(event => event.type === "planning.task.understood")?.data.intent as { artifactKind: string }).artifactKind,
+      "presentation");
+  } finally { database.close(); await fs.rm(workspace, { recursive: true, force: true }); }
+});
+
 test("a prior-artifact transform keeps implementation artifacts out of canonical terminal deliverables", async () => {
   const workspace = await fs.mkdtemp(join(tmpdir(), "agentloop-terminal-deliverable-boundary-"));
   const database = new AppDatabase(":memory:");

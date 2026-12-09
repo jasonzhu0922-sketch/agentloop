@@ -1,0 +1,19 @@
+✔ context policy preserves explicit budget strategies and defaults existing callers to legacy (14.756834ms)
+✔ headroom compacts before capacity and consumes parallel results with identities and complete values (15.678333ms)
+✔ a protected necessary result with no feasible tail fails once before calling summarizer (9.65ms)
+✔ large fixed Runtime authority cannot be solved by message compression (2.333375ms)
+✔ schemas, Skill-sized dynamic authority and changed model limits recalculate admission (3.381875ms)
+✔ parallel read admission shares capacity and preserves source pagination and raw bytes (9.177042ms)
+✔ capacity retirement releases consumed Runtime bodies without changing semantic membership or retiring a first read (7.96425ms)
+✔ unknown large output uses a bounded projection with exact durable Result identity (2.42ms)
+✔ read capacity accounts for the final observation identity and Result envelope (4.694708ms)
+✔ current decision evidence remains exact after a complementary metadata read even when declared carry (4.826291ms)
+✔ a deterministic minimum read capacity failure stops before another model turn (23.818083ms)
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 320.596917

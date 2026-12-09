@@ -15,8 +15,9 @@ export interface AgentRelease {
   readonly skills: string;
   readonly python: string;
   readonly executionConfig: string;
+  /** Historical deployment metadata; platform model access uses the shared current catalog. */
   readonly modelKeys: readonly string[];
-  /** Optional central catalog reference. Existing releases retain deployment-file compatibility. */
+  /** Historical reference only; new tasks use the shared platform catalog, Runs pin their own revision. */
   readonly modelCatalogRevision?: number;
   /** Required only when this release has deployments in more than one storage domain. */
   readonly defaultStorageDomainId?: string;
@@ -41,6 +42,14 @@ export interface AgentSettings {
   readonly mcpServerKeys?: readonly string[];
   readonly skillNames: readonly string[];
   readonly revision: number;
+}
+/** Managed identity for the existing built-in Host pool; not a fabricated v2 deployment. */
+export interface BuiltinAgentRegistration {
+  readonly schema: "agentloop.builtinAgent/v1";
+  readonly agentId: "general-agent";
+  readonly scope: AgentExecutionScope;
+  readonly runtimeIds: readonly string[];
+  readonly defaultAccess: true;
 }
 export interface UserAgentAccess {
   readonly tenantId: string;

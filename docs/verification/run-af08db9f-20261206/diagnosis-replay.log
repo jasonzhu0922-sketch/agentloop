@@ -1,0 +1,22 @@
+recorded [{"name":"research","role":"primary_builder"},{"name":"docx","role":"primary_builder"}]
+without polluted format [{"name":"research","role":"primary_builder"},{"name":"pptx","role":"primary_builder"}]
+correct output format [{"name":"research","role":"primary_builder"},{"name":"pptx","role":"primary_builder"}]
+understand {"objective":"基于用户上传的《山猪祭墟》设计稿.md，制作一份用于推介这款游戏的 PPT 演示文稿。","format":"pptx","kind":"presentation","selected":["research","pptx"]}
+understand {"objective":"基于设计稿给我搞一个ppt吧，我来推介一下这个游戏","format":"pptx","kind":"presentation","selected":["research","pptx"]}
+artifact signal {
+  deliverySurface: 'workspace_artifact',
+  artifactAction: 'create',
+  artifactKind: 'document',
+  sourceNeed: 'none',
+  wantsArtifact: true,
+  wantsConversationAnswer: false,
+  signals: {
+    action: [ 'make' ],
+    artifact: [ 'format', 'artifact' ],
+    answer: [],
+    source: []
+  }
+}
+current internal guard {"detects":true,"publicProjectionIncludesTag":false}
+full current replay {"format":"pptx","kind":"presentation","selected":["research","pptx"]}
+source constraint reproduction pptx

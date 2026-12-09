@@ -116,6 +116,18 @@ const MIGRATIONS: readonly SchemaMigration[] = [{
   id: "router/0008_agent_platform_bindings",
   definition: "platform-records;immutable-task-assignment-session-bindings:v1",
   apply: installPlatformSchema,
+}, {
+  id: "router/0009_admin_run_observations",
+  definition: "mr_run_observations:assignment-model-usage-observed-at;assignment-created-index:v1",
+  apply: async (database) => {
+    const id = database.dialect === "tidb" ? "VARCHAR(191)" : "TEXT";
+    const text = database.dialect === "tidb" ? "LONGTEXT" : "TEXT";
+    await database.exec(`CREATE TABLE IF NOT EXISTS mr_run_observations (
+      assignment_id ${id} PRIMARY KEY REFERENCES mr_assignments(id) ON DELETE CASCADE,
+      model_key ${text}, usage_json ${text}, observed_at ${database.dialect === "sqlite" ? "INTEGER" : "BIGINT"} NOT NULL
+    )`);
+    await database.exec("CREATE INDEX IF NOT EXISTS mr_assignments_admin_created_idx ON mr_assignments(created_at DESC, id DESC)");
+  },
 }];
 
 async function detachPostgresDeviceIdentityForeignKeys(database: SqlConnection): Promise<void> {

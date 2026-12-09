@@ -1,0 +1,119 @@
+{
+  "criteria": [
+    {
+      "retained": [],
+      "error": "Omitting criterion core-result requires explicit criterionChanges",
+      "difference": {
+        "stepId": "old",
+        "replacementStepId": "repair",
+        "original": {
+          "id": "core-result",
+          "description": "Retain requested outcome"
+        },
+        "candidate": null
+      }
+    },
+    {
+      "retained": [
+        {
+          "stepId": "old",
+          "criterionId": "core-result"
+        }
+      ],
+      "error": "Omitting criterion requested_goal requires explicit criterionChanges",
+      "difference": {
+        "stepId": "old",
+        "replacementStepId": "repair",
+        "original": {
+          "id": "requested_goal",
+          "description": "Retain exact user goal"
+        },
+        "candidate": null
+      }
+    }
+  ],
+  "scope": "Current source, neutral synthetic source; real computer read and model-facing AgentLoop projection; no provider call or business SQL",
+  "projection": {
+    "schema": "agentloop.jsonRead/v1",
+    "valueOmitted": true,
+    "returned": 1,
+    "nextOffset": 1,
+    "readState": {
+      "schema": "agentloop.jsonQueryReadState/v1",
+      "valuesComplete": false,
+      "itemRange": {
+        "start": 0,
+        "end": 1
+      },
+      "hasMore": true,
+      "sourceComplete": false
+    },
+    "primaryNextRead": {
+      "name": "computer_read_file",
+      "arguments": {
+        "path": "source.json",
+        "expectedSha256": "ebdc1ab9d5794d24aba4ebc576f578f1c352faf8c4f02cf1f20311cd39b4fff6",
+        "select": {
+          "kind": "json",
+          "queries": [
+            {
+              "pointer": "/rows",
+              "itemOffset": 1,
+              "itemCount": 2
+            }
+          ]
+        }
+      }
+    },
+    "omittedValueReads": [
+      {
+        "name": "computer_read_file",
+        "arguments": {
+          "path": "source.json",
+          "expectedSha256": "ebdc1ab9d5794d24aba4ebc576f578f1c352faf8c4f02cf1f20311cd39b4fff6",
+          "select": {
+            "kind": "json",
+            "queries": [
+              {
+                "pointer": "/rows/0/id"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "name": "computer_read_file",
+        "arguments": {
+          "path": "source.json",
+          "expectedSha256": "ebdc1ab9d5794d24aba4ebc576f578f1c352faf8c4f02cf1f20311cd39b4fff6",
+          "select": {
+            "kind": "json",
+            "queries": [
+              {
+                "pointer": "/rows/0/fields/field0"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "name": "computer_read_file",
+        "arguments": {
+          "path": "source.json",
+          "expectedSha256": "ebdc1ab9d5794d24aba4ebc576f578f1c352faf8c4f02cf1f20311cd39b4fff6",
+          "select": {
+            "kind": "json",
+            "queries": [
+              {
+                "pointer": "/rows/0/fields/field1"
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "temporal": {
+    "error": "Month offsets require calendar_month alignment"
+  }
+}

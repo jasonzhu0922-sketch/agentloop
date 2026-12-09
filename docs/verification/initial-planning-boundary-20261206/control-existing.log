@@ -1,0 +1,198 @@
+✔ planning failure waits and resumes the same Run after reopening the database (92.912791ms)
+✔ a safe model stream interrupted after emission enters recovery_required (14.377916ms)
+✔ safe model stream recovery resumes the interrupted Step from committed evidence (26.63875ms)
+✔ two delivery targets execute in separate Rounds and final Result aggregates both Round Results (42.87575ms)
+✔ next-Round planning failure waits and resumes the same Run (32.673833ms)
+✔ intent failure resumes the original Run without changing its frozen clock (21.057ms)
+✔ an interrupted claimed planning recovery resumes after reconciliation (32.399667ms)
+✔ rejecting a planning retry cancels the original Run without granting more budget (8.630167ms)
+✔ a second planning failure terminates rather than asking or retrying indefinitely (11.912916ms)
+✔ cancellation during planning recovery cannot admit a late Plan (27.362ms)
+✔ planning recovery rebases its current authorized Skill catalog after reopen: unrelated-update (48.577375ms)
+✔ planning recovery rebases its current authorized Skill catalog after reopen: selected-update (45.032708ms)
+✔ planning recovery rebases its current authorized Skill catalog after reopen: revoked (22.714667ms)
+✔ planning recovery rebases its current authorized Skill catalog after reopen: added (41.942208ms)
+✔ planning recovery rebases its current authorized Skill catalog after reopen: legacy-versions (43.191959ms)
+✔ failed conversation intent resolution preserves its own bounded model-call budget (8.152917ms)
+✔ initial planning failure retains its structured boundary in the durable Run events (8.084583ms)
+✖ canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=false) (22.548292ms)
+✖ canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=true) (34.524917ms)
+✖ a canonical synthesis gap allows a corrected answer from unchanged observations (27.312875ms)
+✔ criterion provenance rejects foreign intents, invented quotes and unowned targets without weakening the criterion (0.673917ms)
+✔ an unjustified extra proof obligation cannot reopen a canonical Gap for a matching reply (3.784291ms)
+✔ unchanged observations allow a corrected candidate while exact duplicates reuse rejection (duplicate=false) (2.815416ms)
+✔ unchanged observations allow a corrected candidate while exact duplicates reuse rejection (duplicate=true) (0.940583ms)
+✔ Recovery parsing preserves result criteria, original source identities and user provenance (1.196292ms)
+✔ Recovery parsing treats a null sourceConstraint as absent while rejecting malformed constraints (0.525458ms)
+✔ Recovery parsing rejects delivery criteria that Admission derives from target ownership (0.166875ms)
+✖ an invalid Recovery response commits a stopped Outcome and retains the open Gap (27.956375ms)
+✔ assessment profile schema upgrade preserves complete historical observations and indexes (22.064458ms)
+✔ postgres profile migration replaces only the profile constraint and is idempotent (0.261625ms)
+✖ tidb profile migration replaces only the profile constraint and is idempotent (0.945375ms)
+✖ an accepted file receipt cannot route a requested content property through rule-only assessment (262.14025ms)
+✔ Recovery projects editable criteria separately and Admission alone restores delivery obligations (3.555292ms)
+✔ planning retry refreshes a real directory package without invalidating unrelated work: unrelated (122.160458ms)
+✔ planning retry refreshes a real directory package without invalidating unrelated work: selected (77.348542ms)
+✔ Planner previews a proposal against the selected Skill capability closure (14.027958ms)
+✔ Planner records response and proposal failure boundaries without retaining model content (3.967917ms)
+✔ PlanDraft uses a stable optional-field schema and validates concrete bindings in compilation (2.660542ms)
+✔ deterministic response plan owns every canonical conversation delivery target (0.566333ms)
+✔ Admission scopes artifact evidence to the leaf that owns the workspace target (1.25825ms)
+✔ ModelPlanner honors the configured contract-repair turn limit while preserving the default (7.257417ms)
+✔ ModelPlanner rejects an unsafe configured planning turn limit (0.099708ms)
+✔ Planner keeps ToolSources outside concrete input namespaces when no upload is authorized (2.465709ms)
+✔ externally grounded data analysis cannot collapse acquisition and delivery into one leaf (11.521833ms)
+✔ source-grounded lookup permits research Rounds while preserving one canonical delivery target (1.042042ms)
+✔ Recovery Planner rejects duplicate criteria for the shared Runtime correction loop (4.241208ms)
+✔ Recovery Planner retains referenced evidence outside the recent event window (2.06675ms)
+✔ Recovery Planner rejects a blocking execution method for the shared Runtime correction loop (1.526417ms)
+✔ Recovery Planner requires a complete plan revision for revise_plan (1.177625ms)
+▶ webpage summary provenance is Runtime-bound and both live paraphrases are rejected as model fields
+  ✔ model omits the Runtime-owned field (0.704125ms)
+  ✔ 向用户提供该网页内容的中文摘要 (1.013833ms)
+  ✔ 输出为中文摘要 (0.877208ms)
+✔ webpage summary provenance is Runtime-bound and both live paraphrases are rejected as model fields (2.811625ms)
+✔ Planner repairs independent basis and target-ownership violations without dropping prerequisite provenance (1.431709ms)
+✔ bounded acquisition preserves an unverified fact as a gap without approving an incomplete final answer (1.140875ms)
+▶ Planner stops repeated ownership failures and respects the total turn budget across distinct failures
+  ✔ same violation stops early (1.107291ms)
+  ✔ different violations cannot exceed turn limit (0.895541ms)
+✔ Planner stops repeated ownership failures and respects the total turn budget across distinct failures (2.10375ms)
+✔ Recovery resubmits explicit ownership and downstream fact provenance through Plan admission (8.274125ms)
+✔ Planner repair uses a bound prior Result instead of recreating its fact-acquisition leaf (1.976833ms)
+✔ a bound-Result producer leaves ToolSource selection to canonical Runtime intent (0.904958ms)
+✔ Planner retains a current source capability without a model-owned ToolSource binding (0.634333ms)
+✔ Planner rejects a ToolSource ID masquerading as a visible directory (0.408959ms)
+✔ File delivery composes domain work and preserves optional source selection (database workflow) (1.28075ms)
+✔ File delivery composes domain work and preserves optional source selection (web alternative) (0.571333ms)
+ℹ tests 65
+ℹ suites 0
+ℹ pass 59
+ℹ fail 6
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1633.777542
+
+✖ failing tests:
+
+test at packages/agentloop/tests/goal-loop-contract.test.ts:651:3
+✖ canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=false) (22.548292ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'Only the first total is known. Draft 1.'
+  - 'The difference is 20.'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:768:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Only the first total is known. Draft 1.',
+    expected: 'The difference is 20.',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/goal-loop-contract.test.ts:651:3
+✖ canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=true) (34.524917ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'Only the first total is known. Draft 1.'
+  - 'The difference is 20.'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:768:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Only the first total is known. Draft 1.',
+    expected: 'The difference is 20.',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/goal-loop-contract.test.ts:809:1
+✖ a canonical synthesis gap allows a corrected answer from unchanged observations (27.312875ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'The totals are 80 and 60.'
+  - 'The difference is 20.'
+         ^
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:836:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'The totals are 80 and 60.',
+    expected: 'The difference is 20.',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/goal-loop-contract.test.ts:960:1
+✖ an invalid Recovery response commits a stopped Outcome and retains the open Gap (27.956375ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:980:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/goal-loop-contract.test.ts:1022:3
+✖ tidb profile migration replaces only the profile constraint and is idempotent (0.945375ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /information_schema.CHECK_CONSTRAINTS/. Input:
+  
+  'SHOW CREATE TABLE skill_compliance_assessments'
+  
+      at Object.prepare (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:1034:16)
+      at tidbTableChecks (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/storage/assessment-profile-schema.ts:45:30)
+      at installAssessmentProfileSchema (file:///Users/zhujun/coding/agentloop/packages/agentloop/src/storage/assessment-profile-schema.ts:30:13)
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:1041:11)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1201:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+      at Test.postRun (node:internal/test_runner/test:1330:19)
+      at Test.run (node:internal/test_runner/test:1258:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'SHOW CREATE TABLE skill_compliance_assessments',
+    expected: /information_schema.CHECK_CONSTRAINTS/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/goal-loop-contract.test.ts:1053:1
+✖ an accepted file receipt cannot route a requested content property through rule-only assessment (262.14025ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/goal-loop-contract.test.ts:1106:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

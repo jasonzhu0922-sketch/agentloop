@@ -65,12 +65,9 @@ npm run test --workspace agentloop-multi-runtime
 npm run test:full --workspace agentloop-multi-runtime
 ```
 
-## 验收契约受控预览
+## 统一目标评估契约
 
-`AGENTLOOP_GOAL_EVALUATION_CONTRACT_ENABLED=true` 仅为新建 Run 启用
-`agentloop.goalEvaluationContract/v1`。默认关闭：最终版本三轮真实冒烟和
-内容语义验收尚未全部通过。已有 Run 从持久化状态读取验收契约版本，
-不能因宿主升级中途切换；这不是新增 HTTP/MCP 协议。
+新 Run 统一使用目标评估契约，旧评估及原启用开关已移除。已有 Run 不迁移；历史记录继续可读。
 
 Host 装配浏览器验证器时探测实际 Chromium 启动路径。
 `AGENTLOOP_BROWSER_EXECUTABLE_PATH` 可指定宿主上的绝对路径，容器部署
@@ -84,7 +81,7 @@ Host 装配浏览器验证器时探测实际 Chromium 启动路径。
 
 新 Run 默认使用 `auto_approve`：Runtime 写入自动通过的 assessment，不再为终态前的语义评估额外调用模型；TerminalCommitter 的当前产物、证据、交付绑定和 evaluation contract 校验仍会执行。设置 `AGENTLOOP_STEP_ASSESSMENT_MODE=model` 可让新 Run 恢复模型评估。模式会持久化在 Canonical Run State；缺少该字段的历史 Run 继续走模型评估。
 
-管理端 **评估管理**（`/admin/evaluation`）统一配置“答案评估”和“前缀缓存”，保存到 Router 的 SQL 管理库并记录审计。评估方式包括自动批准/模型评估，前缀布局包括兼容布局/稳定指令前缀/长历史前缀。保存后需重启 Runtime Host 才用于新任务；页面按有效心跳显示每个实例的实际配置，未上报、离线及待重启的实例不会显示为已生效。不会自动重启或切换正在运行的任务。
+管理端 **运行设置**（`/admin/evaluation`）统一配置“答案评估”和“前缀缓存”，保存到 Router 的 SQL 管理库并记录审计。评估方式包括自动批准/模型评估，前缀布局包括兼容布局/稳定指令前缀/长历史前缀。保存后需重启 Runtime Host 才用于新任务；页面按有效心跳显示每个实例的实际配置，未上报、离线及待重启的实例不会显示为已生效。不会自动重启或切换正在运行的任务。
 
 首次保存前继续沿用 Host 环境变量与旧模型配置，不自动调整默认策略；首次保存后中央 Runtime 配置优先于环境变量及旧模型布局（包括显式 `legacy`）。模型编辑页不能单独修改布局，旧字段保留读取兼容且不删除。非兼容布局与 `user-envelope` 冲突时拒绝保存；Host 对独立模型配置也在启动/刷新时检查。旧 Router 不支持此接口时，更新后的 Host 记录明确提示并继续原部署策略；授权失败、无效响应和网络错误不会静默降级。前缀布局只是复用条件，不保证供应商实际缓存命中。
 
@@ -111,6 +108,8 @@ npm run start:multi-runtime -- --runtimes 4
 ### MCP 配置
 
 管理控制台新增 `/admin/mcp`：登记 HTTP MCP 服务、认证、启停、信任、请求超时、协议版本、别名和能力声明；在 `/admin/agents` 的 Agent 详情中勾选该 Agent 需要的 MCP。`/admin/search` 统一配置联网搜索协议、端点和 API Key。凭据由 Router 加密保存，管理接口仅返回是否已配置；服务目标不变时，编辑留空保留已有 Key，更换目标须重新填写。先升级 Router、Web 和 Host，再配置并重启对应 Host 加载；取消选择或修改已由统一目录加载的连接，会立即阻止旧配置的后续调用。登记成功只代表保存成功，不代表外部服务已连通。MCP 目录/编辑表单和搜索页提供连接测试：选择就绪 Runtime 后，从该实例测试已保存配置或当前草稿。MCP 检查握手与工具发现，HTTP tools 支持 2025-06-18 / 2025-03-26 协商并显示实际采用版本；搜索发送一条查询；测试不保存配置、不执行业务 MCP 工具，并明确区分失败和无结果。
+
+默认兼容模式的通用助手也会在 Router 启动时正式登记为 `general-agent`，在「Agent 管理 → 通用助手 → 详情 → MCP 服务」中选择服务并保存。详情列出实际承载的通用 Runtime，新增或修改连接后重启这些 Host 加载。注册保留已有会话、用户身份、工作区和部署 Skill；管理页明确标注「内置通用配置 · 兼容执行」，不将现有 v1 Host 伪装为 v2 部署。兼容模式保留原有默认访问，用户授权页可显式撤销；已运行的 v1 Run 不因用户授权变化被强制中断。已有显式注册的通用 Agent 或关闭兼容模式的部署不会被默认注册覆盖。验证边界见[通用助手管理与 MCP 绑定记录](../../docs/builtin-general-mcp-management-20261206.md)。
 
 Router 使用 `PLATFORM_INTEGRATION_KEY_PATH`（默认 `./data/private/integrations.key`）保存 32 字节加密密钥，权限为 `0600`。密钥须持久化、独立保护；多个 Router 使用同一密钥。平台 Compose 已指向持久化的 `/state/private/integrations.key`；Kubernetes 示例要求预置 `agentloop-integration-key` Secret，字段为 `integrations.key`。已有配置的密钥丢失或错误会拒绝启动，不自动生成替代密钥。详细范围与验证见 [实现记录](../../docs/platform-integrations-management-20261206.md)。
 
@@ -359,3 +358,11 @@ Router 与 Runtime Host 启动时会各自执行其版本化 TiDB 迁移；`rebu
 管理入口 `/platform-admin` 为统一控制台，包含用户、Agent、Release、Runtime、访问授权及审计页面。用户端不提供管理跳转。账号状态/统计使用统一 account-service，实例健康和容量来自 Router 当前实际心跳。
 
 用户只拥有一个 Agent 时无需选择；获得多个 Agent 授权后，侧栏工作区入口提供搜索选择面板，手机提供顶栏入口。每个 Agent 保留自己的会话与草稿；切换不会更改已有 Run 的执行绑定。当前本机仅启动 general 兼容实例，Report/HR 需按受信任模块部署与授权后才会出现。
+
+## Report Agent 无头模块
+
+源码位于 [`agents/report-agent/`](agents/report-agent/README.md)，模块入口为 `module.mjs`。业务 Skill、Python 运行库、规划上下文和系统规则均在本仓库维护，打包、测试和 Runtime 不读取旧 Report 应用仓库。平台继续统一提供账号、模型、会话和执行宿主。
+
+`npm run package:report-agent -- <新产物目录>` 生成不可变部署包；`npm run test:report-agent` 运行离线模块/授权/沙箱/Prompt 协议验证。先按模块 README 安装独立 Python 依赖。配置、凭据和运行数据保留在包外。
+
+本机 `node scripts/start-local.mjs` 会先加载应用 `.env`（以及显式 `LLM_PROVIDER_ENV_FILE`），再解析业务 Host 部署设置；显式进程环境优先。不需要额外加 `--env-file` 才能启动已配置的业务 Host。模型清单仍由平台模型目录管理，不存放在 `.env`。

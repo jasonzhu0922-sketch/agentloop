@@ -1,0 +1,385 @@
+{
+  "schema": "agentloop.skillExecutors/v2",
+  "executors": [
+    {
+      "id": "hr-report-data",
+      "description": "Read bounded HR report rows from the configured Eplat service without accepting arbitrary SQL.",
+      "command": "python3",
+      "script": "scripts/hr_report_data.py",
+      "actions": [
+        {
+          "id": "describe-catalog",
+          "description": "Return the supported HR report dimensions, exact metric values, table grain and scope rules.",
+          "inputs": [],
+          "args": [
+            "describe-catalog"
+          ],
+          "result": "The fixed HR metric catalog and data contract.",
+          "producesEvidenceKinds": [
+            "schema_summary",
+            "explicit_caveats"
+          ],
+          "effect": "read",
+          "replayPolicy": "never"
+        },
+        {
+          "id": "latest-period",
+          "description": "Query the latest available YYYYMM period in the configured HR report view.",
+          "inputs": [],
+          "args": [
+            "latest-period"
+          ],
+          "result": "The latest period actually available from the HR report source.",
+          "producesEvidenceKinds": [
+            "source_summary",
+            "record_counts",
+            "explicit_caveats"
+          ],
+          "effect": "read",
+          "replayPolicy": "never"
+        },
+        {
+          "id": "resolve-organizations",
+          "description": "Resolve complete company names or configured aliases to approved full-company and headquarters codes.",
+          "inputs": [
+            {
+              "name": "query",
+              "description": "The original user request containing company names and any headquarters/full-company qualifier.",
+              "required": true,
+              "serialization": "text",
+              "schema": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              }
+            }
+          ],
+          "args": [
+            "resolve-organizations",
+            "--query",
+            "{{query}}"
+          ],
+          "result": "Exact organization matches plus an opaque selection token, or truthful ambiguous/no-match evidence.",
+          "producesEvidenceKinds": [
+            "source_summary",
+            "explicit_caveats"
+          ],
+          "effect": "read",
+          "replayPolicy": "never"
+        },
+        {
+          "id": "query-report",
+          "description": "Retrieve bounded raw HR report rows for approved months, exact metric values and an approved organization scope.",
+          "inputs": [
+            {
+              "name": "request-json",
+              "description": "Structured HR request with months.start/end, exact metrics, and organizationSelection or companyScope (never both); Runtime serializes it once to JSON.",
+              "required": true,
+              "serialization": "json",
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "months": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "start": {
+                        "type": "string",
+                        "minLength": 6,
+                        "maxLength": 6
+                      },
+                      "end": {
+                        "type": "string",
+                        "minLength": 6,
+                        "maxLength": 6
+                      }
+                    },
+                    "required": [
+                      "start",
+                      "end"
+                    ]
+                  },
+                  "metrics": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minItems": 1,
+                    "maxItems": 23
+                  },
+                  "organizationSelection": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "schema": {
+                        "type": "string",
+                        "enum": [
+                          "agentloop.hrOrganizationSelection/v1"
+                        ]
+                      },
+                      "codes": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 2,
+                          "maxLength": 16
+                        },
+                        "minItems": 1,
+                        "maxItems": 50
+                      },
+                      "selectionToken": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "codes",
+                      "selectionToken"
+                    ]
+                  },
+                  "companyScope": {
+                    "type": "string",
+                    "enum": [
+                      "full_company",
+                      "headquarters",
+                      "both"
+                    ]
+                  }
+                },
+                "required": [
+                  "months",
+                  "metrics"
+                ]
+              }
+            }
+          ],
+          "args": [
+            "query-report",
+            "--request-json",
+            "{{request-json}}"
+          ],
+          "result": "agentloop.hrReportData/v1 raw rows with source receipt, coverage, truncation and analysis handoff.",
+          "producesEvidenceKinds": [
+            "source_summary",
+            "record_counts",
+            "structured_extraction_artifact",
+            "explicit_caveats"
+          ],
+          "effect": "read",
+          "replayPolicy": "never"
+        }
+      ]
+    },
+    {
+      "id": "hr-report-analysis",
+      "description": "Compute reproducible HR report distributions, ratios, rankings and month changes from a persisted query-report result.",
+      "command": "python3",
+      "script": "scripts/analyze_hr_report.py",
+      "actions": [
+        {
+          "id": "analyze-report",
+          "computationInputs": ["input-file"],
+          "description": "Analyze bounded raw HR report rows while keeping company and headquarters scopes separate and refusing unsupported cross-organization totals. Use this action when no business-background interpretation was requested.",
+          "inputs": [
+            {
+              "name": "input-file",
+              "description": "Runtime-materialized JSON evidence bundle containing exactly one agentloop.hrReportData/v1 query-report result produced by this Skill.",
+              "required": true,
+              "evidenceInput": "immutable_workspace_artifact",
+              "serialization": "text",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          ],
+          "args": [
+            "analyze-report",
+            "--input-file",
+            "{{input-file}}"
+          ],
+          "result": "Per-organization metric series, complete dimension shares, workforce subset ratios, scope-separated rankings and source dataMode with deliveryFacts.",
+          "producesEvidenceKinds": [
+            "derived_aggregation",
+            "explicit_caveats"
+          ],
+          "effect": "write",
+          "replayPolicy": "never"
+        },
+        {
+          "id": "analyze-report-with-context",
+          "computationInputs": ["input-file"],
+          "description": "Analyze bounded HR rows and preserve the exact user business background plus a factCatalog for model-authored interpretation. No business inference is hardcoded by the script.",
+          "inputs": [
+            {
+              "name": "input-file",
+              "description": "Runtime-materialized JSON evidence bundle containing exactly one agentloop.hrReportData/v1 query-report result produced by this Skill.",
+              "required": true,
+              "evidenceInput": "immutable_workspace_artifact",
+              "serialization": "text",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            {
+              "name": "business-context",
+              "description": "Exact user-provided business background text; do not add facts not stated by the user.",
+              "required": true,
+              "serialization": "text",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          ],
+          "args": [
+            "analyze-report-with-context",
+            "--input-file",
+            "{{input-file}}",
+            "--business-context",
+            "{{business-context}}"
+          ],
+          "result": "Computed statistics, source dataMode, exact businessContext and stable factCatalog IDs. The model must author a receipt-bound interpretation JSON before rendering.",
+          "producesEvidenceKinds": [
+            "derived_aggregation",
+            "explicit_caveats"
+          ],
+          "effect": "write",
+          "replayPolicy": "never"
+        }
+      ]
+    },
+    {
+      "id": "hr-report-html",
+      "description": "Render the mandatory self-contained HR HTML terminal artifact from a verified analysis JSON result or supplied Markdown presentation.",
+      "command": "python3",
+      "script": "scripts/render_hr_report.py",
+      "actions": [
+        {
+          "id": "render-report",
+          "description": "Mandatory terminal action for HR statistics without requested business context. Render verified statistics and dataMode; a requested business interpretation requires render-report-with-interpretation.",
+          "inputs": [
+            {
+              "name": "input-file",
+              "description": "Runtime-materialized JSON bundle containing the analyze-report command Result (commandComputation/v1); pass the whole bundle unchanged. Also accepts persisted analysis JSON or user-provided Markdown for presentation rendering.",
+              "required": true,
+              "serialization": "text",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            {
+              "name": "output",
+              "description": "New HTML report path inside the current workspace.",
+              "required": true,
+              "serialization": "text",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          ],
+          "args": [
+            "render-report",
+            "--input-file",
+            "{{input-file}}",
+            "--output",
+            "{{output}}"
+          ],
+          "result": "agentloop.hrReportHtmlDelivery/v1 receipt with HTML path, hash and source dataMode.",
+          "producesEvidenceKinds": [
+            "structured_extraction_artifact",
+            "explicit_caveats"
+          ],
+          "effect": "write",
+          "replayPolicy": "never",
+          "deliveryOutputs": [
+            {
+              "id": "report",
+              "pathInputs": [
+                "output"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "render-report-with-interpretation",
+          "description": "Render verified statistics plus a machine-parsed, receipt-bound business interpretation. This action is allowed only after saving and structurally parsing the same interpretation JSON file; pass the validated file SHA-256 so rewrites invalidate prior validation. The CLI action is also render-report-with-interpretation; do not substitute render-report or create a wrapper script.",
+          "inputs": [
+            {
+              "name": "input-file",
+              "description": "Runtime-materialized JSON bundle containing the analyze-report command Result (commandComputation/v1); pass the whole bundle unchanged. Also accepts persisted analysis JSON or user-provided Markdown for presentation rendering.",
+              "required": true,
+              "serialization": "text",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            {
+              "name": "output",
+              "description": "New HTML report path inside the current workspace.",
+              "required": true,
+              "serialization": "text",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            {
+              "name": "interpretation-file",
+              "description": "Workspace JSON following references/business-interpretation.md; model-authored prose, bound to this exact analysis receipt and fact IDs.",
+              "required": true,
+              "serialization": "text",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            {
+              "name": "validated-interpretation-sha256",
+              "description": "SHA-256 of the complete current interpretation file after successful structural JSON validation.",
+              "required": true,
+              "serialization": "text",
+              "schema": {
+                "type": "string",
+                "minLength": 64,
+                "maxLength": 64
+              }
+            }
+          ],
+          "args": [
+            "render-report-with-interpretation",
+            "--input-file",
+            "{{input-file}}",
+            "--output",
+            "{{output}}",
+            "--interpretation-file",
+            "{{interpretation-file}}",
+            "--validated-interpretation-sha256",
+            "{{validated-interpretation-sha256}}"
+          ],
+          "result": "agentloop.hrReportHtmlDelivery/v1 receipt with HTML path, hash, dataMode and actual interpretationTopics rendered in the report.",
+          "producesEvidenceKinds": [
+            "structured_extraction_artifact",
+            "explicit_caveats"
+          ],
+          "effect": "write",
+          "replayPolicy": "never",
+          "deliveryOutputs": [
+            {
+              "id": "report",
+              "pathInputs": [
+                "output"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

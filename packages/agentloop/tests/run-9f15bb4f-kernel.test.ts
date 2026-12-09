@@ -152,7 +152,7 @@ test("accepted image plus recovered computation retains precise source gap and b
   }
 });
 
-test("changing progress envelopes and argument order cannot evade three identical prepare rejections", async t => {
+test("changing progress envelopes and argument order cannot evade repeated prepare no-progress detection", async t => {
   const root = await workspace(t); let turns = 0, executed = 0; const events: any[] = [];
   const grant = scope(root);
   await assert.rejects(() => runAgentLoop({ runId: fixture.runId, input: "chart", systemPrompt: "chart", grant,
@@ -167,8 +167,8 @@ test("changing progress envelopes and argument order cannot evade three identica
         _agentloopContext: { decision: { target: targetId, progress: `attempt ${turns}`, remaining: "identity", purpose: "inspect", evidence: [], disposition: "retain" } } } }] };
     } }, emit: event => { events.push(event); if (event.type === "tool.completed") executed++; },
   }), (error: any) => error instanceof AppError && error.details?.reason === "repeated_prepare_rejection");
-  assert.equal(events.filter(event => event.type === "tool.rejected").length, 3); assert.equal(executed, 0);
-  assert.ok(turns <= 4); assert.ok(!events.some(event => event.type === "loop.limit_exceeded"));
+  assert.equal(events.filter(event => event.type === "tool.rejected").length, 2); assert.equal(executed, 0);
+  assert.ok(turns <= 3); assert.ok(!events.some(event => event.type === "loop.limit_exceeded"));
 });
 
 test("full RunService recovery reuses an accepted PNG, reads the bound producing Result and never regenerates", async t => {

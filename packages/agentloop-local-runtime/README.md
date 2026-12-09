@@ -4,16 +4,9 @@ Shared device-local execution for embedded hosts. The package has no dependency
 on an application directory, Router protocol, browser Session, device pairing or
 cloud authentication service.
 
-## Evaluation contract preview
+## Goal evaluation contract
 
-The trusted `LocalRuntimeFactory` accepts
-`AGENTLOOP_GOAL_EVALUATION_CONTRACT_ENABLED=true` in its
-`integrationEnvironment` to pin the new evaluation contract on new Runs. It is
-disabled by default pending release acceptance. Existing Runs retain their
-stored version. `AGENTLOOP_BROWSER_EXECUTABLE_PATH` selects the actual host
-Chromium executable; launch failure is unavailable capability, not a defective
-artifact. The public single-runtime facade currently has no dedicated option
-for this preview.
+Goal evaluation contracts are mandatory for new Runs; the former enable flag and legacy evaluator have been removed. Historical Runs are not migrated.
 
 ## Completion assessment mode
 

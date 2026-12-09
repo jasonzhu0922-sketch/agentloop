@@ -1,0 +1,70 @@
+{
+  "runId": "d48d3f2f-0276-4050-8283-db27ef3fab1c",
+  "status": "completed",
+  "output": "三份 UTF-8 纯文本文件已生成并交付，内容分别准确：\n\n| 目标 | 文件 | 内容 |\n| --- | --- | --- |\n| intro（项目介绍） | `intro.txt` | 项目介绍：星灯邮局 |\n| gameplay（玩法） | `gameplay.txt` | 玩法：探索、解谜、送信 |\n| status（阶段） | `status.txt` | 阶段：概念设计 |\n\n三个文件均为 UTF-8 编码、无多余字符的单行纯文本，且已通过非空与完整性校验。",
+  "elapsedMs": 35304,
+  "candidates": [
+    {
+      "step": 6,
+      "toolCallIds": [
+        "call_0ea88f9b7f2043dba3a60f93"
+      ],
+      "protocol": "agentloop.stepCandidate/v2",
+      "output": "三份 UTF-8 纯文本文件已生成并交付，内容分别准确：\n\n| 目标 | 文件 | 内容 |\n| --- | --- | --- |\n| intro（项目介绍） | `intro.txt` | 项目介绍：星灯邮局 |\n| gameplay（玩法） | `gameplay.txt` | 玩法：探索、解谜、送信 |\n| status（阶段） | `status.txt` | 阶段：概念设计 |\n\n三个文件均为 UTF-8 编码、无多余字符的单行纯文本，且已通过非空与完整性校验。",
+      "deliveries": [
+        {
+          "targetId": "intro",
+          "artifactRefs": [
+            "ar_68de5df3363192e4f0e25e6be37265427189ff0eab000f8e1caf3eb1ef8f5f5c"
+          ]
+        },
+        {
+          "targetId": "gameplay",
+          "artifactRefs": [
+            "ar_a0e0d2486701700b67efa28bf88346baf388c19348d98ffbca9fc884e97273c9"
+          ]
+        },
+        {
+          "targetId": "status",
+          "artifactRefs": [
+            "ar_216110f5e72b93297781c26d67fa4e7365f0d1b8a95a637ac052f7ea9a3b0076"
+          ]
+        }
+      ]
+    }
+  ],
+  "nextRounds": 0,
+  "registrations": 1,
+  "assessments": [
+    {
+      "approved": true,
+      "method": "model"
+    }
+  ],
+  "contents": [
+    {
+      "path": "intro.txt",
+      "content": "项目介绍：星灯邮局"
+    },
+    {
+      "path": "status.txt",
+      "content": "阶段：概念设计"
+    },
+    {
+      "path": "gameplay.txt",
+      "content": "玩法：探索、解谜、送信"
+    }
+  ],
+  "failures": [
+    {
+      "type": "candidate.control_rejected",
+      "step": 5,
+      "toolCallIds": [
+        "call_c0e5d358206c4a80ac1510ad"
+      ],
+      "protocol": "agentloop.stepCandidate/v2",
+      "reason": "Candidate control contains unsupported fields: _agentloopContext. Allowed fields: output, deliveries. Do not attach _agentloopContext to this control."
+    }
+  ],
+  "boundary": "Real provider execution and model assessment; fixed synthetic three-target plan. No production data used and no service restarted. Not a full PDF workflow acceptance."
+}

@@ -1,0 +1,145 @@
+id: prepay-overdue-report
+name: prepay-overdue-report
+display_name: 预付账款超期报告生成
+version: 1.0.8
+description: 生成预付账款超期提示函；业务明细经固定 Connector 取数，支持单账套和地区批量聚合，多个账套按账套分别交付 DOCX，输出超期金额笔数、风险提示、DOCX 函件和批量汇总排名交付包。
+owner:
+  team: 财务智能团队
+  contact: 财务智能团队
+status: approved
+category: domain
+source: internal
+risk: medium
+data_classification: internal
+domain: prepay-overdue
+
+tags:
+  - finance
+  - prepay-overdue
+  - report-generation
+
+routing:
+  schema_version: xagent.skill-routing/v0alpha1
+  role: primary
+  specificity: 90
+  capability_statement: 对预付账款超期提示请求，按公司或地区生成 DOCX 函件或批量 ZIP 交付包。
+  consumes:
+    - type: user-question
+      object: prepay-overdue-report-request
+      required: true
+      formats: [text]
+      description: 包含预付账款超期对象以及公司、地区或期间限定条件的请求。
+  produces:
+    - type: domain-result
+      object: prepay-overdue-report-result
+      formats: [docx, zip, csv, markdown]
+      authoritative: true
+      description: 单账套 DOCX 函件；批量时为 ZIP、汇总 CSV 和排名 Markdown。
+  intents:
+    - prepay-overdue-report-generate
+  domains:
+    - financial-reporting
+  triggers:
+    strong:
+      - 预付账款超期提示
+      - 预付款超期报告
+    weak:
+      - 提示函
+      - 账套
+      - 地区批量
+    exclude:
+      - 禁入供应商结算管理提示
+      - 公司差旅费用分析报告
+  supersedes: []
+  conflicts_with: [api-query, nl2sql, reimbursement-report, reimbursement-query, finance-report-nl2sql]
+  composes_with: [ledger-directory]
+  fallback_to: []
+  decision_rules:
+    - when: 明确出现预付账款或预付款超期对象
+      priority: 100
+      action: select_primary
+    - when: 仅出现报告或批量但没有预付账款业务对象
+      priority: 90
+      action: reject_candidate
+    - when: 同时命中预付账款与相邻财务报告意图且无法确定权威交付物
+      priority: 100
+      action: clarify
+
+inputs:
+  - name: company_code
+    type: string
+    required: false
+    description: 单账套公司代码；也可由公司简称或自然语言解析。
+  - name: company_name
+    type: string
+    required: false
+    description: 公司全称或简称。
+  - name: period
+    type: string
+    required: false
+    description: YYYYMM 会计期间；未提供时按手册规则推导。
+  - name: region
+    type: string
+    required: false
+    description: 地区批量限定条件。
+
+outputs:
+  - name: report_docx
+    type: file
+    description: 单账套正式 DOCX 函件。
+  - name: batch_delivery
+    type: file
+    description: 地区批量不透明 ZIP 交付物；Agent 只交付 ZIP 本体，不解压或抽取内部 DOCX。
+
+runtime:
+  expected_profile: adapter-managed
+  required_capabilities:
+    - docx-editing
+  optional_capabilities: []
+
+tools:
+  - skill.execute
+
+connectors:
+  - connector_id: report-eplat-connector
+    ctools:
+      - YFZK_RPT01
+      - YFZK_RPT02
+
+scripts:
+  - scripts/main.py
+  - scripts/fetch_connector_inputs.py
+
+artifacts:
+  produces: ["*.docx", "*.zip", "summary.csv", "rankings.md"]
+  final_product: true
+
+sandbox_contract:
+  reads: [SKILL_PACKAGE_DIR, UPLOAD_INPUT_PATH, RUNTIME_OUTPUT_PATH, OUTPUT_DIR]
+  writes: [RUNTIME_OUTPUT_PATH, OUTPUT_DIR]
+  temp: [TEMP_DIR]
+  forbidden:
+    - SESSION_SANDBOX_ROOT_DERIVATION
+    - _meta
+
+security:
+  credential_policy: connector-runtime
+  pii: false
+  audit_required: true
+  approval_required: false
+
+tests:
+  unit:
+    - PYTHONPATH=skills/prepay-overdue-report python -m unittest skills.tests.test_prepay_aggregate
+    - PYTHONPATH=skills/prepay-overdue-report python -m unittest skills.tests.test_prepay_cli_period
+  smoke:
+    - tests/smoke.md
+  route_evals:
+    - tests/route-evals.yaml#positive.explicit-prepay-overdue
+    - tests/route-evals.yaml#positive.region-batch
+    - tests/route-evals.yaml#positive.company-and-period
+    - tests/route-evals.yaml#negative.generic-report-only
+    - tests/route-evals.yaml#negative.excluded-banned-supplier
+    - tests/route-evals.yaml#negative.excluded-business-trip
+    - tests/route-evals.yaml#boundary.offline-input
+    - tests/route-evals.yaml#conflict.adjacent-financial-report

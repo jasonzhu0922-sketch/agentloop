@@ -1,0 +1,1072 @@
+--- a/packages/agentloop/src/tools/result-tool.ts
++++ b/packages/agentloop/src/tools/result-tool.ts
+@@ -1,3 +1,4 @@
++import { createHash } from "node:crypto";
+ import { badRequest, forbidden, notFound } from "../shared/errors.ts";
+ import type { RuntimeResultRepository } from "../runtime/runtime-result-repository.ts";
+ import { isRuntimeResultId, RUNTIME_RESULT_ID_PATTERN, type RuntimeResultRef } from "../runtime/runtime-result.ts";
+@@ -46,6 +47,27 @@
+         characterOffset: { type: "integer", minimum: 0 },
+         characterLimit: { type: "integer", minimum: 1, maximum: MAX_RESULT_WINDOW_CHARACTERS },
+       },
++    },
++    observation: {
++      capture: async (context, input) => {
++        const { runId, planId, stepId, actorUserId, conversationId } = context.grant;
++        if (!planId || !stepId) throw forbidden("Runtime result access requires a Plan-step-scoped Runtime grant");
++        const record = await repository.readAuthorized({ resultId: input.resultId, runId, planId, stepId, actorUserId, conversationId });
++        if (!record) throw notFound("Runtime result");
++        const version = record.payload.sha256 ?? createHash("sha256").update(record.payload.content).digest("hex");
++        // The actual returned ranges and values below define observation
++        // equality. Requested limits alone never manufacture a new fact.
++        return { capability: RESULT_READER_NAME, recipeVersion: "runtime-result-window/v1", implementationVersion: "1",
++          arguments: { view: input.view, pointer: input.pointer },
++          dependencies: [], sourceScope: { runId, planId, stepId, conversationId, resultId: input.resultId, version,
++            view: input.view, toolCallId: input.toolCallId, assistantEventSeq: input.assistantEventSeq } };
++      },
++      selections: (_input, result: any) => [
++        { pointer: "/sourceResultRef", role: "scope" }, { pointer: "/source", role: "scope" },
++        ...["pointer", "offset", "characterOffset"].filter(key => Object.hasOwn(result, key)).map(key => ({ pointer: `/${key}`, role: "scope" as const })),
++        ...["returnedItems", "totalItems", "nextOffset", "returnedCharacters", "nextCharacterOffset"].filter(key => Object.hasOwn(result, key)).map(key => ({ pointer: `/${key}`, role: "completeness" as const })),
++        { pointer: Object.hasOwn(result, "value") ? "/value" : "/content", role: "value" },
++      ],
+     },
+     executionMode: "parallel",
+     // The selected window is bounded before JSON escaping adds transport bytes.
+@@ -123,10 +145,11 @@
+         const content = JSON.stringify(history);
+         payload = { ...record.payload, resultSchema: String(history.schema), content, contentFormat: "json", characters: content.length, bytes: Buffer.byteLength(content) };
+       }
++      const resultVersion = input.view === "result" ? record.payload.sha256 ?? createHash("sha256").update(payload.content).digest("hex") : createHash("sha256").update(payload.content).digest("hex");
+       const source = {
+         view: input.view,
+         producer: record.producer,
+-        version: record.payload.sha256,
++        version: resultVersion,
+         kind: record.kind,
+         ...(record.producer.toolName === undefined ? {} : { toolName: record.producer.toolName }),
+         ...(payload.resultSchema === undefined ? {} : { resultSchema: payload.resultSchema }),
+@@ -150,8 +173,8 @@
+       try {
+         selected = resolveJsonPointer(document, input.pointer);
+       } catch (error) {
+-        if (error instanceof Error && /pointer does not exist/u.test(error.message)) {
+-          throw jsonResultPointerDiagnostic(document, input.pointer, input.resultId);
++        if (error instanceof Error && /pointer does not exist|pointer array index is out of range/u.test(error.message)) {
++          throw jsonResultPointerDiagnostic(document, input, resultVersion);
+         }
+         throw error;
+       }
+@@ -179,7 +202,7 @@
+       }
+       const serialized = JSON.stringify(value);
+       if (serialized.length > valueCapacity) {
+-        throw oversizedJsonSelection(input.pointer, value, serialized.length, input.resultId);
++        throw oversizedJsonSelection(input, value, serialized.length, valueCapacity, resultVersion);
+       }
+       return {
+         schema: "agentloop.resultRead/v1",
+@@ -236,33 +259,64 @@
+   } };
+ }
+ 
+-function oversizedJsonSelection(pointer: string, value: unknown, characters: number, resultId: string) {
+-  const type = Array.isArray(value) ? "array" : isRecord(value) ? "object" : value === null ? "null" : typeof value;
+-  const childPointers = isRecord(value)
+-    ? Object.keys(value).slice(0, 40).map((key) => `${pointer}/${escapePointerToken(key)}`)
+-    : Array.isArray(value)
+-      ? value.slice(0, 40).map((_, index) => `${pointer}/${index}`)
+-      : [];
+-  const repair = Array.isArray(value)
+-    ? "Retry the same pointer with a smaller array limit, or select one listed child pointer. characterLimit applies only when the selected value is a string."
+-    : isRecord(value)
+-      ? "Select one of the listed child pointers. characterLimit applies only when the selected value is a string."
+-      : "Select a narrower JSON Pointer. characterLimit applies only when the selected value is a string.";
++function oversizedJsonSelection(input: ReadResultInput, value: unknown, characters: number, maximum: number, version: string) {
++  const pointer = input.pointer!;
++  const array = Array.isArray(value);
++  const blockingIndex = array ? value.findIndex(item => JSON.stringify([item]).length > maximum) : -1;
++  const reason = array ? blockingIndex >= 0 ? "array_item_too_large" : "array_window_too_large" : "object_too_large";
++  const repair = reason === "array_item_too_large"
++    ? "An individual array item exceeds the window; reducing limit cannot split that item. Select its children or page a string child."
++    : array ? "Multiple items exceed the window together. Reduce limit using the supplied bounded array window."
++      : "Select children of this object; each listed read is a partial selection, not completion of the requested content.";
++  const children = childStructure(value, pointer, array ? input.offset : 0);
++  let suggestedRead: Record<string, unknown> | undefined;
++  if (array && blockingIndex < 0) {
++    let count = 0, size = 2;
++    for (const item of value) {
++      const next = JSON.stringify(item).length + (count ? 1 : 0);
++      if (size + next > maximum) break;
++      size += next; count++;
++    }
++    if (count) suggestedRead = resultReadCall(input, pointer, { offset: input.offset, limit: count });
++  } else {
++    suggestedRead = array
++      ? boundedResultReadCall(value[blockingIndex], `${pointer}/${input.offset + blockingIndex}`, input, maximum)
++      : boundedResultReadCall(value, pointer, input, maximum);
++  }
+   return badRequest(
+-    `Selected Runtime result ${pointer} is a ${type} whose serialized value is ${characters} characters, above the ${MAX_RESULT_WINDOW_CHARACTERS}-character model window. ${repair}`,
+-    {
+-      schema: "agentloop.resultReadDiagnostic/v1",
+-      pointer,
+-      selectedType: type,
+-      selectedCharacters: characters,
+-      maximumCharacters: MAX_RESULT_WINDOW_CHARACTERS,
+-      childPointers,
+-      omittedChildPointers: Math.max(0, (Array.isArray(value) ? value.length : isRecord(value) ? Object.keys(value).length : 0) - childPointers.length),
+-      repair,
+-      recoverableRead: true,
+-      suggestedRead: boundedResultReadCall(value, pointer, resultId),
+-    },
+-  );
++    `Selected Runtime result ${pointer} is a ${jsonType(value)} whose serialized value is ${characters} characters, above the ${maximum}-character model window. ${repair} characterLimit applies only when the selected value is a string.`,
++    { schema: "agentloop.resultReadDiagnostic/v1", namespace: "runtime_result_envelope",
++      resultId: input.resultId, version, view: input.view, pointer, reason,
++      ...(input.toolCallId === undefined ? {} : { toolCallId: input.toolCallId }),
++      ...(input.assistantEventSeq === undefined ? {} : { assistantEventSeq: input.assistantEventSeq }),
++      selectedType: jsonType(value), selectedCharacters: characters, maximumCharacters: maximum,
++      ...(array ? { offset: input.offset, selectedItems: value.length,
++        ...(blockingIndex < 0 ? {} : { blockingPointer: `${pointer}/${input.offset + blockingIndex}` }) } : {}),
++      childPointers: children.map(child => child.pointer), children,
++      omittedChildPointers: Math.max(0, (array ? value.length : isRecord(value) ? Object.keys(value).length : 0) - children.length),
++      repair: repair + " characterLimit applies only when the selected value is a string.",
++      recoverableRead: suggestedRead !== undefined, suggestedRead,
++    });
++}
++
++function jsonType(value: unknown): string { return Array.isArray(value) ? "array" : value === null ? "null" : typeof value; }
++function childStructure(value: unknown, pointer: string, offset = 0) {
++  const entries = Array.isArray(value) ? value.slice(0, 16).map((item, index) => [String(offset + index), item] as const)
++    : isRecord(value) ? Object.entries(value).sort((a, b) => JSON.stringify(b[1]).length - JSON.stringify(a[1]).length).slice(0, 16) : [];
++  return entries.flatMap(([key, child]) => {
++    const childPointer = `${pointer}/${escapePointerToken(key)}`;
++    // Do not truncate a pointer into an executable but incorrect identity.
++    return childPointer.length > 2000 ? [] : [{ pointer: childPointer, selectedType: jsonType(child),
++      selectedCharacters: JSON.stringify(child).length,
++      ...(typeof child === "string" ? { stringCharacters: child.length } : {}) }];
++  });
++}
++function resultReadCall(input: ReadResultInput, pointer: string, selection: Record<string, unknown> = {}) {
++  if (pointer.length > 2000) return undefined;
++  return { name: RESULT_READER_NAME, arguments: { resultId: input.resultId,
++    ...(input.view === "result" ? {} : { view: input.view }),
++    ...(input.toolCallId === undefined ? {} : { toolCallId: input.toolCallId }),
++    ...(input.assistantEventSeq === undefined ? {} : { assistantEventSeq: input.assistantEventSeq }), pointer, ...selection } };
+ }
+ 
+ /** Provenance of an exact stored JSON read window, never a redirected read. */
+@@ -317,7 +371,7 @@
+       current = current[index];
+       continue;
+     }
+-    if (current === null || typeof current !== "object" || !(token in current)) {
++    if (current === null || typeof current !== "object" || !Object.hasOwn(current, token)) {
+       throw badRequest(`pointer does not exist: ${pointer}`);
+     }
+     current = (current as Record<string, unknown>)[token];
+@@ -335,28 +389,35 @@
+  * persisted result envelope. Keep that distinction explicit instead of
+  * silently translating arbitrary pointers.
+  */
+-function jsonResultPointerDiagnostic(document: unknown, pointer: string, resultId: string) {
++function jsonResultPointerDiagnostic(document: unknown, input: ReadResultInput, version: string) {
++  const pointer = input.pointer!;
++  const identity = { resultId: input.resultId, version, view: input.view, pointer, reason: "pointer_missing", selectedType: "missing" };
+   if (!isRecord(document) || document.schema !== "agentloop.jsonRead/v1" || !Array.isArray(document.queries)) {
+-    return badRequest(`pointer does not exist: ${pointer}`);
+-  }
+-  const queries = document.queries.filter(isRecord);
+-  const pairs = queries.slice(0, 8).map((query, index) => {
++    return badRequest(`pointer does not exist: ${pointer}`, {
++      schema: "agentloop.resultReadDiagnostic/v1", namespace: "runtime_result_envelope", ...identity,
++      children: childStructure(document, ""), childPointers: childStructure(document, "").map(child => child.pointer),
++      repair: "This pointer is absent in the authorized Runtime envelope. File pointers belong to computer_read_file; preserve the producer navigation and its authorization/version checks.",
++    });
++  }
++  const queries = document.queries;
++  const pairs = queries.slice(0, 8).flatMap((query, index) => {
++    if (!isRecord(query)) return [];
+     const sourcePointer = typeof query.sourcePointer === "string" ? query.sourcePointer
+       : typeof query.pointer === "string" ? query.pointer : "?";
+     return `${sourcePointer} -> /queries/${index}/value`;
+   });
+-  const matchingIndex = queries.findIndex((query) => query.pointer === pointer || query.sourcePointer === pointer);
++  const matchingIndex = queries.findIndex((query) => isRecord(query) && (query.pointer === pointer || query.sourcePointer === pointer));
+   if (matchingIndex >= 0) {
+     const resultPointer = `/queries/${matchingIndex}/value`;
+     return badRequest(
+       `pointer does not exist in the Runtime result envelope: ${pointer}; this is a sourcePointer. Use the supplied suggestedRead (under resultPointer ${resultPointer}) with read_result, or use computer_read_file select.kind=json with a query for that sourcePointer`,
+       {
+-        schema: "agentloop.resultReadDiagnostic/v1",
++        schema: "agentloop.resultReadDiagnostic/v1", ...identity,
+         namespace: "runtime_result_envelope",
+         sourcePointer: pointer,
+         resultPointer,
+         recoverableRead: true,
+-        suggestedRead: boundedResultReadCall(queries[matchingIndex]?.value, resultPointer, resultId),
++        suggestedRead: boundedResultReadCall(queries[matchingIndex]?.value, resultPointer, input),
+       },
+     );
+   }
+@@ -365,31 +426,26 @@
+     : "";
+   return badRequest(
+     `pointer does not exist in the Runtime result envelope: ${pointer}; read_result uses /queries/<index>/value, not the source JSON pointer.${singleQueryHint} Available sourcePointer -> resultPointer pairs: ${pairs.join("; ") || "none"}`,
+-    { schema: "agentloop.resultReadDiagnostic/v1", namespace: "runtime_result_envelope", availablePointers: pairs },
++    { schema: "agentloop.resultReadDiagnostic/v1", ...identity, namespace: "runtime_result_envelope", availablePointers: pairs },
+   );
+ }
+ 
+-/** Returns one bounded, executable descendant read, never a pointer rewrite. */
+-function boundedResultReadCall(value: unknown, pointer: string, resultId: string): Record<string, unknown> | undefined {
+-  if (typeof value === "string") {
+-    return { name: RESULT_READER_NAME, arguments: { resultId, pointer, characterOffset: 0, characterLimit: Math.min(MAX_RESULT_WINDOW_CHARACTERS, Math.max(1, value.length)) } };
+-  }
+-  let characters: number;
+-  try { characters = JSON.stringify(value).length; } catch { characters = Number.POSITIVE_INFINITY; }
+-  if (characters <= MAX_RESULT_WINDOW_CHARACTERS) {
+-    return { name: RESULT_READER_NAME, arguments: { resultId, pointer, ...(Array.isArray(value) ? { offset: 0, limit: 1 } : {}) } };
+-  }
+-  if (Array.isArray(value)) {
+-    for (let index = 0; index < value.length; index += 1) {
+-      const nested = boundedResultReadCall(value[index], `${pointer}/${index}`, resultId);
+-      if (nested !== undefined) return nested;
+-    }
+-  } else if (isRecord(value)) {
+-    for (const [key, child] of Object.entries(value)) {
+-      const nested = boundedResultReadCall(child, `${pointer}/${escapePointerToken(key)}`, resultId);
+-      if (nested !== undefined) return nested;
+-    }
+-  }
++/** Size-directed structural navigation, not a claim about semantic relevance.
++ * Small sibling fields remain visible in children; no field-name heuristics.
++ * The bounded search never parses JSON encoded strings or opens files. */
++function boundedResultReadCall(value: unknown, pointer: string, input: ReadResultInput, maximum = MAX_RESULT_WINDOW_CHARACTERS, depth = 0): Record<string, unknown> | undefined {
++  if (pointer.length > 2000 || depth > 16) return undefined;
++  if (typeof value === "string") return resultReadCall(input, pointer, { characterOffset: 0, characterLimit: Math.min(maximum, Math.max(1, value.length)) });
++  if (Array.isArray(value) && value.length && JSON.stringify([value[0]]).length <= maximum)
++    return resultReadCall(input, pointer, { offset: 0, limit: 1 });
++  if (JSON.stringify(value)?.length <= maximum) return resultReadCall(input, pointer);
++  const children = childStructure(value, pointer).sort((a, b) => b.selectedCharacters - a.selectedCharacters);
++  for (const child of children) {
++    const token = child.pointer.slice(pointer.length + 1).replace(/~1/gu, "/").replace(/~0/gu, "~");
++    const nested = boundedResultReadCall((value as any)[token], child.pointer, input, maximum, depth + 1);
++    if (nested) return nested;
++  }
++  // Extremely deep structure remains readable as exact serialized text.
+   return undefined;
+ }
+ 
+--- a/packages/agentloop/src/runtime/agent-loop.ts
++++ b/packages/agentloop/src/runtime/agent-loop.ts
+@@ -1,3 +1,4 @@
++import { boundedResultReadDiagnostic, resultReadDiagnosticFromContent, resultReadFailureSelection } from "../tools/result-read-diagnostic.ts";
+ import { toolRejectionEvidenceMessage } from "./tool-rejection-evidence.ts";
+ import { boundedInvocationDiagnostic, preEffectReceipt, type ToolInvocationDiagnostic } from "../tools/tool-invocation-diagnostic.ts";
+ import { failureEffectState } from "./action-effect.ts";
+@@ -707,7 +708,7 @@
+           || item.repairScopeStepIds?.includes(stepId) === true))));
+     return { stepId, ...(gap?.id === undefined ? {} : { gapId: gap.id }) };
+   };
+-  const executionGuardCall = (call: ModelToolCall) => {
++  const executionGuardCall = (call: ModelToolCall, content?: string) => {
+     const scope = executionGuardScope();
+     const args = call.arguments !== null && typeof call.arguments === "object" && !Array.isArray(call.arguments)
+       ? call.arguments as Record<string, unknown> : undefined;
+@@ -723,7 +724,13 @@
+     // Guard decisions are deterministic: an exact quarantined operation is
+     // blocked; any other operation is allowed. "Strategy quality" is not
+     // assessed from a fingerprint diff.
+-    return candidate;
++    const diagnostic = content === undefined || call.name !== "read_result" ? undefined : resultReadDiagnosticFromContent(content);
++    return diagnostic?.resultId && diagnostic.version ? { ...candidate, args: {
++      authorization: { actorUserId: options.grant.actorUserId, runId: options.grant.runId, planId: options.grant.planId,
++        stepId: options.grant.stepId, conversationId: options.grant.conversationId,
++        dependencies: options.runtimeContext?.resultBindings?.map(binding => binding.result.resultId).sort() },
++      selection: resultReadFailureSelection(diagnostic),
++    }, inputVersion: diagnostic.version } : candidate;
+   };
+   const guardBeforeExecute = (call: ModelToolCall): ExecutionGuardResult => executionFailureGuard.beforeExecute(executionGuardCall(call));
+   const artifactDeliveryTargetsEnabled = (options.workProductContext?.deliveryTargets?.length ?? 0) > 0;
+@@ -1739,7 +1746,7 @@
+         }
+         const provisionalEvidence = toolEvidenceFromOutcome(outcome, options.progressPolicy, options.tools.operationNameOf(outcome.call.name));
+         const guardResult = outcome.executionGuard ?? (options.signal?.aborted === true || outcome.failurePhase === "prepare" || outcome.failurePhase === "runtime" ? undefined : executionFailureGuard.observe({
+-          ...executionGuardCall(outcome.call),
++          ...executionGuardCall(outcome.call, outcome.content),
+           invocationStatus: outcome.invocationStatus,
+           failurePhase: outcome.failurePhase,
+           operationStatus: outcome.operationStatus,
+@@ -2515,7 +2522,7 @@
+     for (const outcome of outcomes) {
+       const provisionalEvidence = toolEvidenceFromOutcome(outcome, options.progressPolicy, options.tools.operationNameOf(outcome.call.name));
+       const guardResult = outcome.executionGuard ?? (options.signal?.aborted === true || outcome.failurePhase === "prepare" || outcome.failurePhase === "runtime" ? undefined : executionFailureGuard.observe({
+-        ...executionGuardCall(outcome.call),
++        ...executionGuardCall(outcome.call, outcome.content),
+         invocationStatus: outcome.invocationStatus,
+         failurePhase: outcome.failurePhase,
+         operationStatus: outcome.operationStatus,
+@@ -2645,8 +2652,9 @@
+       },
+     });
+ 
+-    const guardReview = latestExecutionGuardResults.find(result => result.shouldReview);
+-    const guardStrategyChange = latestExecutionGuardResults.find(result => result.requireStrategyChange);
++    const batchProgress = latestToolEvidence.some(item => materialProgressFromToolEvidence(item, toolEvidence.slice(0, toolEvidence.length - latestToolEvidence.length)));
++    const guardReview = batchProgress ? undefined : latestExecutionGuardResults.find(result => result.shouldReview);
++    const guardStrategyChange = batchProgress ? undefined : latestExecutionGuardResults.find(result => result.requireStrategyChange);
+     if (guardReview !== undefined || guardStrategyChange !== undefined) {
+       const selected = guardReview ?? guardStrategyChange!;
+       if (guardReview !== undefined) {
+@@ -2682,6 +2690,7 @@
+         && earlierEvidence.some(prior => successfulObservation(prior)?.signature === identity.signature)
+         && !materialProgressFromToolEvidence(item, earlierEvidence);
+     });
++    const repeatedRuntimeWindows = repeatedObservations && latestToolEvidence.every(item => item.toolName === "read_result");
+     if (repeatedObservations) {
+       const basis = observationBasis(toolEvidence);
+       const originals = latestToolEvidence.map(item => earlierEvidence.find(prior =>
+@@ -2693,13 +2702,18 @@
+         continue;
+       }
+       observationSynthesisBasis = basis;
+-      requestedConvergenceReason = "unchanged_observation_requires_synthesis";
++      // Runtime windows may still contain only a receipt or a partial source.
++      // Keep the ordinary authorized tools available for the first synthesis;
++      // unchanged repetition still enters the existing review on the next pass.
++      requestedConvergenceReason = repeatedRuntimeWindows
++        ? undefined : "unchanged_observation_requires_synthesis";
+       await emit({ type: "runtime.observation_synthesis_requested", data: { step, observationBasisDigest: basis, originalObservations: originals } });
+-      contextAssembler.setRuntimeDirective([
++      pendingStructuredObservationSynthesisDirective = [
+         "The latest calls published the same scoped observations already available from these committed Results:", JSON.stringify(originals),
+         "Reuse exact available values. For JSON reads inspect decisionWorkingSet.jsonReadState: values_omitted still needs its nextRead; absent_in_version is an observed missing pointer in that authorized file/SHA, not NULL, an empty value, another page or absence in the external source. Window completeness never proves task readiness. Preserve unmet criteria and the last useful continuation when changing strategy.",
+         "Reusing an observation or publishing another file is not independent proof or a changed evidence basis. Address the actual current gap; if it needs changed inputs, scope or a temporal proof, declare that concrete change through the producer contract. Do not repeat unchanged acquisition to obtain a different receipt.",
+-      ].join("\n"));
++      ].join("\n");
++      contextAssembler.setRuntimeDirective(pendingStructuredObservationSynthesisDirective);
+     }
+ 
+     // A formal Skill slot is an explicit publication boundary. Verify its
+@@ -3115,6 +3129,7 @@
+     const semanticArtifactReviewPending = options.progressPolicy?.autoCompleteFromEvidence === false
+       && evidenceStateAfterToolStep?.workProduct.status === "accepted";
+     const convergenceQueued = convergenceDecision.converge
++      && !repeatedRuntimeWindows
+       && missingToolEvidenceKindsAfterToolStep.length === 0
+       && !semanticArtifactReviewPending;
+     if (convergenceDecision.converge && !convergenceQueued) {
+@@ -3161,7 +3176,9 @@
+         toolEvidence,
+         progressPolicy: options.progressPolicy,
+         progressHint,
+-      }), ...(guardStrategyChange === undefined ? [] : [executionFailureDirective(guardStrategyChange)])].join("\n"));
++      }), ...(guardStrategyChange === undefined ? [] : [executionFailureDirective(guardStrategyChange)]),
++      ...(repeatedRuntimeWindows && pendingStructuredObservationSynthesisDirective ? [pendingStructuredObservationSynthesisDirective] : [])].join("\n"));
++      if (repeatedRuntimeWindows) pendingStructuredObservationSynthesisDirective = undefined;
+     }
+   }
+ 
+@@ -3699,7 +3716,7 @@
+     "<runtime_execution_failure_guard>",
+     `Current execution state: ${result.state.toUpperCase()}`,
+     ...(summary.gapId === undefined ? [] : [`Current gap: ${summary.gapId}`]),
+-    `Total command failures: ${summary.totalFailures}`,
++    `Total execution failures: ${summary.totalFailures}`,
+     `Same operation failures: ${summary.sameOperationFailures}`,
+     `Same failure family count: ${summary.sameFailureFamilyCount}`,
+     `Failure class: ${result.failureClass}`,
+@@ -3717,7 +3734,7 @@
+   outcome: ToolOutcome,
+   guardResult: ExecutionGuardResult | undefined,
+ ): Promise<void> {
+-  if (guardResult === undefined || outcome.failurePhase === "runtime" || outcome.recoverableReadError) return;
++  if (guardResult === undefined || outcome.failurePhase === "runtime") return;
+   const failed = outcome.isError || outcome.operationStatus === "failed" || outcome.operationStatus === "unknown";
+   if (!failed && !(guardResult.materialProgress && guardResult.summary.failedToolCallIds.length > 0)) return;
+   const summary = guardResult.summary;
+@@ -4266,8 +4283,9 @@
+         toolCallId: call.id, toolName: call.name, originalPreserved: true,
+       });
+     }
+-    const content = publicErrorMessage(error);
+     const diagnostics = publicErrorDetails(error);
++    const content = diagnostics.resultReadDiagnostic === undefined ? publicErrorMessage(error)
++      : JSON.stringify({ error: publicErrorMessage(error), resultReadDiagnostic: diagnostics.resultReadDiagnostic });
+     const diagnostic = diagnostics.invocationDiagnostic as ToolInvocationDiagnostic | undefined;
+     const changedActivation = diagnostic?.binding;
+     const exactActivation = error instanceof AppError ? error.details?.skillActivation as SkillActivation | undefined : undefined;
+@@ -4987,12 +5005,14 @@
+ function publicErrorDetails(error: unknown): Readonly<Record<string, unknown>> {
+   if (!(error instanceof AppError)) return {};
+   const details = error.details;
++  const resultReadDiagnostic = boundedResultReadDiagnostic(details?.resultReadDiagnostic ?? details);
+   const diagnostic = details?.invocationDiagnostic === undefined ? undefined
+     : boundedInvocationDiagnostic(details.invocationDiagnostic as ToolInvocationDiagnostic);
+   // Legacy argument diagnostics are already a public tool-schema contract.
+   // Other AppError.details may contain host secrets and are never spread.
+   return {
+     ...(details?.code === "invalid_tool_argument" ? details : {}),
++    ...(resultReadDiagnostic === undefined ? {} : { resultReadDiagnostic }),
+     ...(typeof details?.policyCode === "string" ? { policyCode: details.policyCode.slice(0, 160) } : {}),
+     ...(diagnostic === undefined ? {} : { invocationDiagnostic: boundedInvocationDiagnostic(diagnostic),
+       code: details?.code ?? diagnostic.code, phase: diagnostic.phase }),
+--- a/packages/agentloop/src/runtime/execution-failure-guard.ts
++++ b/packages/agentloop/src/runtime/execution-failure-guard.ts
+@@ -137,7 +137,7 @@
+         state: "closed",
+         materialProgress: event.type === "execution.failure_circuit_recovered" || event.data.materialProgress === true,
+       },
+-    });
++    }, eventStepId);
+   }
+   return guard.snapshot;
+ }
+@@ -176,14 +176,13 @@
+   readonly resultRef?: string;
+   readonly materialProgress?: boolean;
+   readonly userCancelled?: boolean;
+-  /** A read_result diagnostic supplied an exact bounded correction call. It is
+-   * still a Tool error, but must not consume the shared execution-failure
+-   * budget before the model can apply that correction. */
++  /** A correction exists, but repeated no-progress failures still consume the
++   * existing repair budget. The first failure leaves room for normal repair. */
+   readonly recoverableRead?: boolean;
+ }
+ 
+ export function classifyExecutionFailure(input: Pick<ExecutionGuardObservation, "operationStatus" | "exitCode" | "signal" | "reason" | "failurePhase" | "userCancelled" | "recoverableRead"> & Partial<Pick<ExecutionGuardObservation, "invocationStatus">>): ExecutionFailureClass | undefined {
+-  if (input.recoverableRead || input.userCancelled || input.reason === "cancelled" || input.failurePhase === "prepare" || input.invocationStatus === "rejected" || input.operationStatus === "succeeded") return undefined;
++  if (input.userCancelled || input.reason === "cancelled" || input.failurePhase === "prepare" || input.invocationStatus === "rejected" || input.operationStatus === "succeeded") return undefined;
+   const outcome = classifyToolOperationOutcome({
+     ...(input.operationStatus === undefined ? {} : { operationStatus: input.operationStatus }),
+     ...(input.exitCode === undefined ? {} : { exitCode: input.exitCode }),
+@@ -258,10 +257,13 @@
+     // already-recorded circuit event rather than another command failure.
+     if (identity === undefined || evidence.failurePhase === "prepare" || evidence.failurePhase === "runtime") return;
+     if (this.countedToolCallIds.has(evidence.toolCallId)) return;
+-    const key = scopeKeyFor({ gapId: identity.gapId, stepId });
++    const baseKey = scopeKeyFor({ gapId: identity.gapId, stepId });
++    const key = evidence.toolName === "read_result" && evidence.isError ? `${baseKey}/read:${identity.operationFingerprint}` : baseKey;
+     const prior = this.scopes.get(key) ?? emptyScope({ gapId: identity.gapId, ...(identity.gapId === undefined ? { stepId } : {}) });
+     this.countedToolCallIds.add(evidence.toolCallId);
+     if (identity.materialProgress) {
++      for (const [relatedKey, state] of this.scopes) if (relatedKey === baseKey || relatedKey.startsWith(`${baseKey}/read:`))
++        this.scopes.set(relatedKey, resetAfterProgress(state));
+       this.scopes.set(key, resetAfterProgress(prior));
+       return;
+     }
+@@ -285,7 +287,7 @@
+     // operation that already failed repeatedly may not repeat a side effect.
+     // Whether the model "changed strategy" is not assessed here, because a
+     // fingerprint diff cannot tell a real repair from a rename.
+-    if (scope.state !== "closed" && scope.quarantinedOperationFingerprints.includes(fingerprint)) {
++    if (scope.state !== "closed" && scope.quarantinedOperationFingerprints.includes(fingerprint) && call.toolName !== "read_result") {
+       return this.result(scope, call, "block_repeated_operation", "The operation fingerprint was quarantined after repeated execution failure.", fingerprint, family, "unknown", false);
+     }
+     if (scope.state === "open") {
+@@ -299,16 +301,21 @@
+   }
+ 
+   observe(observation: ExecutionGuardObservation): ExecutionGuardResult {
+-    const scopeKey = scopeKeyFor(observation);
+-    const prior = this.scopes.get(scopeKey) ?? emptyScope(observation);
+     const failureClass = classifyExecutionFailure(observation);
+     const fingerprint = operationFingerprint(observation);
++    const baseKey = scopeKeyFor(observation);
++    const scopeKey = observation.toolName === "read_result" && failureClass !== undefined ? `${baseKey}/read:${fingerprint}` : baseKey;
++    const scopedPrior = this.scopes.get(scopeKey) ?? emptyScope(observation);
++    const relatedFailure = observation.materialProgress ? [...this.scopes.entries()].find(([key, state]) => key.startsWith(`${baseKey}/read:`) && state.totalFailures > 0)?.[1] : undefined;
++    const prior = relatedFailure && scopedPrior.failedToolCallIds.length === 0 ? { ...scopedPrior, failedToolCallIds: relatedFailure.failedToolCallIds } : scopedPrior;
+     if (this.countedToolCallIds.has(observation.toolCallId)) {
+       return this.result(prior, observation, "continue", "The ToolCall was already observed; its failure budget was not counted twice.", fingerprint, prior.lastFailureFamilyFingerprint ?? failureFamilyFingerprint("unknown", {}), "unknown", false);
+     }
+     this.countedToolCallIds.add(observation.toolCallId);
+     if (failureClass === undefined) {
+       const materialProgress = observation.materialProgress === true;
++      if (materialProgress) for (const [key, state] of this.scopes)
++        if (key === baseKey || key.startsWith(`${baseKey}/read:`)) this.scopes.set(key, resetAfterProgress(state));
+       const next = materialProgress
+         ? resetAfterProgress(prior)
+         // A probe that produced no verified progress does not close the
+@@ -323,7 +330,7 @@
+             : "The operation did not add material progress; failure budget remains intact.",
+         fingerprint, prior.lastFailureFamilyFingerprint ?? failureFamilyFingerprint("unknown", {}), "unknown", materialProgress);
+     }
+-    const family = failureFamilyFingerprint(failureClass, observation);
++    const family = observation.toolName === "read_result" ? fingerprint : failureFamilyFingerprint(failureClass, observation);
+     const next = this.advanceFailure(prior, {
+       toolCallId: observation.toolCallId,
+       operationFingerprint: fingerprint,
+--- a/packages/agentloop/src/runtime/recovery-transcript.ts
++++ b/packages/agentloop/src/runtime/recovery-transcript.ts
+@@ -1,3 +1,4 @@
++import { boundedResultReadDiagnostic } from "../tools/result-read-diagnostic.ts";
+ import { toolRejectionEvidenceMessage } from "./tool-rejection-evidence.ts";
+ import { boundedInvocationDiagnostic, type ToolInvocationDiagnostic } from "../tools/tool-invocation-diagnostic.ts";
+ import type { AgentLoopToolEvidence, ModelMessage, ModelToolCall, RuntimeEvent } from "./contracts.ts";
+@@ -253,7 +254,8 @@
+       });
+     } else if (event.type === "tool.failed" && typeof event.data.error === "string") {
+       outcomes.set(toolCallId, {
+-        content: event.data.error,
++        content: boundedResultReadDiagnostic(event.data.resultReadDiagnostic) === undefined ? event.data.error
++          : JSON.stringify({ error: event.data.error, resultReadDiagnostic: boundedResultReadDiagnostic(event.data.resultReadDiagnostic) }),
+         ...(typeof event.data.invokedToolName === "string" && typeof event.data.toolName === "string" ? { operationToolName: event.data.toolName } : {}),
+         invocationStatus: "failed",
+         operationStatus: "unknown",
+--- a/packages/agentloop/src/runtime/decision-working-set.ts
++++ b/packages/agentloop/src/runtime/decision-working-set.ts
+@@ -1,3 +1,4 @@
++import { resultReadDiagnosticFromContent, resultReadFailureSelection, type ResultReadDiagnostic } from "../tools/result-read-diagnostic.ts";
+ import { deriveJsonReadCoverage, deriveJsonReadSelections } from "./json-read-state.ts";
+ import { createHash } from "node:crypto";
+ import type { CommittedDecisionRecords } from "./committed-decision-records.ts";
+@@ -24,6 +25,8 @@
+   readonly version?: { path: string; versionId: string };
+ }
+ export interface DecisionWorkingSet {
++  /** Bounded negative observations. A diagnostic is not consumed evidence. */
++  readonly recentResultReadDiagnostics?: readonly { readonly toolCallId: string; readonly diagnostic: ResultReadDiagnostic; readonly correctionObserved?: { readonly toolCallId: string; readonly scope: "partial_selection_only" } }[];
+   readonly jsonReadState?: readonly ReturnType<typeof deriveJsonReadSelections>[];
+   readonly jsonReadCoverage?: ReturnType<typeof deriveJsonReadCoverage>;
+   readonly schema: "agentloop.decisionWorkingSet/v1";
+@@ -580,6 +583,33 @@
+     remainingReadSelections -= selections.length;
+     return [{ ...frontier, selections, historicalSelectionCount: frontier.historicalSelectionCount + frontier.selections.length - selections.length }];
+   }).reverse();
++  const readDiagnostics = new Map<string, { toolCallId: string; diagnostic: ResultReadDiagnostic }>();
++  for (const observation of records.observations) {
++    if (!observation.isError || !inScope(byId.get(observation.toolCallId)?.checkpoint.basis?.identity)) continue;
++    const diagnostic = resultReadDiagnosticFromContent(observation.content);
++    if (!diagnostic) continue;
++    const key = JSON.stringify(resultReadFailureSelection(diagnostic));
++    readDiagnostics.delete(key);
++    readDiagnostics.set(key, { toolCallId: observation.toolCallId, diagnostic });
++  }
++  const diagnosticsWithCorrections = [...readDiagnostics.values()].map(entry => {
++    const error = records.observations.find(item => item.toolCallId === entry.toolCallId)!;
++    const corrected = records.observations.find(item => {
++      if (item.position <= error.position || item.isError || item.name !== "read_result"
++        || !inScope(byId.get(item.toolCallId)?.checkpoint.basis?.identity)) return false;
++      const result = json(item.content), source = record(result?.source), ref = record(result?.sourceResultRef);
++      return result?.schema === "agentloop.resultRead/v1" && ref?.resultId === entry.diagnostic.resultId
++        && source?.version === entry.diagnostic.version && source?.view === entry.diagnostic.view
++        && result?.pointer === entry.diagnostic.suggestedRead?.arguments.pointer;
++    });
++    return { ...entry, ...(corrected ? { correctionObserved: { toolCallId: corrected.toolCallId, scope: "partial_selection_only" as const } } : {}) };
++  });
++  let diagnosticBudget = 12000;
++  const recentResultReadDiagnostics = diagnosticsWithCorrections.slice(-8).reverse().filter(entry => {
++    const size = JSON.stringify(entry).length;
++    if (size > diagnosticBudget) return false;
++    diagnosticBudget -= size; return true;
++  }).reverse();
+   const jsonReadCoverage = [...coverageScopes.values()].flatMap(group => deriveJsonReadCoverage(group.observations, input.currentView?.workProducts.objects, group.scope));
+   return {
+     history: anchor,
+@@ -591,6 +621,7 @@
+     items: active, allItems: [...items.values()], rejections, archived,
+     messages: input.messages.filter((_, index) => !omitted.has(index)),
+     view: {
++      ...(recentResultReadDiagnostics.length ? { recentResultReadDiagnostics } : {}),
+       schema: "agentloop.decisionWorkingSet/v1" as const, ...(jsonReadCoverage.length ? { jsonReadCoverage } : {}), ...(jsonReadState.length ? { jsonReadState } : {}), items: active, semanticSource, semanticBasisDigest, observationBasisDigest,
+       evidenceInventory: exact.inventory,
+       historicalItemCount: acceptedUpdateCount - active.length, absorbedExchangeCount: releasable.length,
+--- /dev/null
++++ b/packages/agentloop/src/tools/result-read-diagnostic.ts
+@@ -0,0 +1,88 @@
++import { isRuntimeResultId } from "../runtime/runtime-result.ts";
++
++export interface ResultReadDiagnostic {
++  readonly schema: "agentloop.resultReadDiagnostic/v1";
++  readonly namespace?: "runtime_result_envelope";
++  readonly resultId?: string;
++  readonly version?: string;
++  readonly view?: string;
++  readonly pointer?: string;
++  readonly reason?: string;
++  readonly selectedType?: string;
++  readonly selectedCharacters?: number;
++  readonly maximumCharacters?: number;
++  readonly offset?: number;
++  readonly selectedItems?: number;
++  readonly blockingPointer?: string;
++  readonly toolCallId?: string;
++  readonly assistantEventSeq?: number;
++  readonly childPointers?: readonly string[];
++  readonly children?: readonly { pointer: string; selectedType: string; selectedCharacters: number; stringCharacters?: number }[];
++  readonly omittedChildPointers?: number;
++  readonly sourcePointer?: string;
++  readonly resultPointer?: string;
++  readonly availablePointers?: readonly string[];
++  readonly repair?: string;
++  readonly recoverableRead?: boolean;
++  readonly suggestedRead?: { name: "read_result"; arguments: Readonly<Record<string, unknown>> };
++}
++const record = (value: unknown): Record<string, any> | undefined => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, any> : undefined;
++const text = (value: unknown, maximum: number): value is string => typeof value === "string" && value.length <= maximum;
++const integer = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) >= 0;
++const pointer = (value: unknown): value is string => text(value, 2000) && value.startsWith("/");
++const types = ["array", "object", "string", "null", "boolean", "number", "missing"];
++
++/** Public allowlist, never a spread of AppError.details. Invalid executable
++ * identities are omitted, never truncated into another valid call. */
++export function boundedResultReadDiagnostic(value: unknown): ResultReadDiagnostic | undefined {
++  const input = record(value);
++  if (input?.schema !== "agentloop.resultReadDiagnostic/v1") return undefined;
++  const out: Record<string, any> = { schema: input.schema };
++  if (input.namespace === "runtime_result_envelope") out.namespace = input.namespace;
++  if (isRuntimeResultId(input.resultId)) out.resultId = input.resultId;
++  if (typeof input.version === "string" && /^[a-f0-9]{64}$/u.test(input.version)) out.version = input.version;
++  if (["result", "step_history", "producer_exchange"].includes(input.view)) out.view = input.view;
++  for (const key of ["pointer", "blockingPointer", "sourcePointer", "resultPointer"]) if (pointer(input[key])) out[key] = input[key];
++  if (["array_item_too_large", "array_window_too_large", "object_too_large", "pointer_missing"].includes(input.reason)) out.reason = input.reason;
++  if (types.includes(input.selectedType)) out.selectedType = input.selectedType;
++  for (const key of ["selectedCharacters", "maximumCharacters", "offset", "selectedItems", "omittedChildPointers", "assistantEventSeq"])
++    if (integer(input[key])) out[key] = input[key];
++  if (text(input.toolCallId, 200)) out.toolCallId = input.toolCallId;
++  if (text(input.repair, 1200)) out.repair = input.repair;
++  for (const key of ["childPointers", "availablePointers"]) if (Array.isArray(input[key]))
++    out[key] = input[key].slice(0, 16).filter((item: unknown) => key === "childPointers" ? pointer(item) : text(item, 4100));
++  if (Array.isArray(input.children)) out.children = input.children.slice(0, 16).flatMap((raw: unknown) => {
++    const child = record(raw);
++    return child && pointer(child.pointer) && types.includes(child.selectedType) && integer(child.selectedCharacters)
++      ? [{ pointer: child.pointer, selectedType: child.selectedType, selectedCharacters: child.selectedCharacters,
++        ...(integer(child.stringCharacters) ? { stringCharacters: child.stringCharacters } : {}) }] : [];
++  });
++  const call = record(input.suggestedRead), args = record(call?.arguments);
++  if (call?.name === "read_result" && args && isRuntimeResultId(args.resultId)
++    && (out.resultId === undefined || out.resultId === args.resultId) && pointer(args.pointer)) {
++    const clean: Record<string, unknown> = { resultId: args.resultId, pointer: args.pointer };
++    if (["step_history", "producer_exchange"].includes(args.view)) clean.view = args.view;
++    if (text(args.toolCallId, 200) && clean.view === "producer_exchange") clean.toolCallId = args.toolCallId;
++    for (const [key, min, max] of [["offset", 0, Number.MAX_SAFE_INTEGER], ["limit", 1, 200], ["characterOffset", 0, Number.MAX_SAFE_INTEGER], ["characterLimit", 1, 12000], ["assistantEventSeq", 1, Number.MAX_SAFE_INTEGER]] as const)
++      if (integer(args[key]) && args[key] >= min && args[key] <= max) clean[key] = args[key];
++    out.suggestedRead = { name: "read_result", arguments: clean };
++  }
++  out.recoverableRead = input.recoverableRead === true && out.suggestedRead !== undefined;
++  // Bound the entire transport as well as individual fields. Keep identity,
++  // reason and executable correction before optional structural detail.
++  if (JSON.stringify(out).length > 20000) { delete out.availablePointers; delete out.childPointers; delete out.children; }
++  return out as unknown as ResultReadDiagnostic;
++}
++
++export function resultReadDiagnosticFromContent(content: string): ResultReadDiagnostic | undefined {
++  try { return boundedResultReadDiagnostic(JSON.parse(content)?.resultReadDiagnostic); } catch { return undefined; }
++}
++
++/** Ineffective array-limit edits retain the same failing original item. Other
++ * windows remain distinct; permission and dependency scope is added by caller. */
++export function resultReadFailureSelection(diagnostic: ResultReadDiagnostic) {
++  return { resultId: diagnostic.resultId, version: diagnostic.version, view: diagnostic.view,
++    toolCallId: diagnostic.toolCallId, assistantEventSeq: diagnostic.assistantEventSeq,
++    reason: diagnostic.reason, pointer: diagnostic.blockingPointer ?? diagnostic.pointer,
++    ...(diagnostic.blockingPointer ? {} : { offset: diagnostic.offset, selectedItems: diagnostic.selectedItems }) };
++}
+--- a/packages/agentloop/tests/execution-failure-guard.test.ts
++++ b/packages/agentloop/tests/execution-failure-guard.test.ts
+@@ -35,10 +35,10 @@
+   assert.equal(classifyExecutionFailure({ operationStatus: "failed", exitCode: null, signal: "SIGTERM", failurePhase: "operation" }), "terminated");
+   assert.equal(classifyExecutionFailure({ operationStatus: "unknown", failurePhase: "prepare" }), undefined);
+   assert.equal(classifyExecutionFailure({ operationStatus: "failed", reason: "cancelled", userCancelled: true }), undefined);
+-  assert.equal(classifyExecutionFailure({ operationStatus: "unknown", failurePhase: "execute", recoverableRead: true }), undefined);
+-});
+-
+-test("a structured read_result correction remains visible without consuming the shared failure budget", () => {
++  assert.equal(classifyExecutionFailure({ operationStatus: "unknown", failurePhase: "execute", recoverableRead: true }), "execution_error");
++});
++
++test("a structured read_result correction gets a bounded repair opportunity and participates in failure accounting", () => {
+   const guard = new ExecutionFailureGuard();
+   const result = guard.observe({
+     ...call({ toolName: "read_result", toolCallId: "correct-pointer" }),
+@@ -47,7 +47,7 @@
+     recoverableRead: true,
+     result: "BAD_REQUEST: sourcePointer; use suggestedRead",
+   });
+-  assert.equal(result.summary.totalFailures, 0);
++  assert.equal(result.summary.totalFailures, 1);
+   assert.equal(result.state, "closed");
+   assert.equal(result.shouldRecover, false);
+ });
+--- a/packages/agentloop/tests/runtime-result-contract.test.ts
++++ b/packages/agentloop/tests/runtime-result-contract.test.ts
+@@ -258,7 +258,7 @@
+     );
+     assert.ok(suggested);
+     const corrected = await reader.execute({ grant }, reader.parse(suggested.arguments)) as Record<string, any>;
+-    assert.equal(corrected.value, 1);
++    assert.equal(corrected.content, "大".repeat(12_000), "size-directed navigation reads content, not the first short metadata field");
+     const payload = await reader.execute({ grant }, reader.parse({ resultId: ref.resultId, pointer: "/rows/0/payload", characterLimit: 12_000 })) as Record<string, any>;
+     assert.equal(payload.pointerApplied, true);
+     assert.equal(payload.returnedCharacters, 12_000);
+--- /dev/null
++++ b/packages/agentloop/tests/result-read-recovery.test.ts
+@@ -0,0 +1,355 @@
++import assert from "node:assert/strict";
++import test from "node:test";
++import { createHash } from "node:crypto";
++import { promises as fs } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { createResultTool } from "../src/tools/result-tool.ts";
++import { boundedResultReadDiagnostic, resultReadFailureSelection } from "../src/tools/result-read-diagnostic.ts";
++import { AppError } from "../src/shared/errors.ts";
++import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
++import { runAgentLoop } from "../src/runtime/agent-loop.ts";
++import { ToolRegistry } from "../src/tools/tool-registry.ts";
++import { ComputerExecutor } from "../src/computer/computer-executor.ts";
++import { createComputerTools } from "../src/tools/computer-tools.ts";
++import { AppDatabase } from "../src/storage/database.ts";
++import { RuntimeActionRepository } from "../src/runtime/runtime-action-repository.ts";
++import { RuntimeResultRepository } from "../src/runtime/runtime-result-repository.ts";
++import { createRuntimeResult } from "../src/runtime/runtime-result.ts";
++import { reconstructRecoveryTranscript } from "../src/runtime/recovery-transcript.ts";
++import { reconstructExecutionFailureGuardState, ExecutionFailureGuard } from "../src/runtime/execution-failure-guard.ts";
++import { createRuntimeObservation } from "../src/runtime/observation-identity.ts";
++import { materialProgressFromToolEvidence } from "../src/runtime/execution-progress.ts";
++import { ContextAssembler } from "../src/runtime/context-assembler.ts";
++import { OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";
++import { ModelRecoveryPlanner } from "../src/runtime/recovery-planning.ts";
++import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
++import { understandTask } from "../src/runtime/task-intent.ts";
++import { RunService } from "../src/runtime/run-service.ts";
++import { SkillService } from "../src/skills/skill-service.ts";
++import { TEST_MODEL_LIMITS, singleStepTestPlanner, approvingTestAssessor } from "./runtime-test-helpers.ts";
++
++const resultId = "rr_12345678-1234-4234-8234-123456789abc";
++const sha = (value: string) => createHash("sha256").update(value).digest("hex");
++const grant = createCapabilityGrant({ actorUserId: "reader", runId: "read-run", planId: "read-plan", stepId: "read-step", depth: 0,
++  allowedToolNames: ["read_result", "computer_read_file", "show_receipt", "private_error"], allowedSkillIds: [] });
++const parse = (content: string) => JSON.parse(content.split("\n\n")[0]!);
++function fixture(value: unknown) {
++  const content = JSON.stringify(value);
++  const tool = createResultTool({ readAuthorized: async () => ({ ref: { schema: "agentloop.resultRef/v1", resultId },
++    kind: "tool", producer: {}, payload: { content, contentFormat: "json", sha256: sha(content), characters: content.length, bytes: Buffer.byteLength(content) } }) } as any);
++  const read = (args: any) => tool.execute({ grant }, tool.parse({ resultId, ...args })) as Promise<any>;
++  return { tool, read };
++}
++async function diagnosis(read: (args: any) => Promise<any>, args: any) {
++  try { await read(args); assert.fail("expected a read error"); } catch (error) {
++    assert.ok(error instanceof AppError); assert.equal(error.code, "BAD_REQUEST");
++    return boundedResultReadDiagnostic(error.details)!;
++  }
++}
++
++test("single oversized item preserves original indices and exposes sized structural choices plus a content window", async () => {
++  const exact = "原文😀\n\\\"".repeat(4200);
++  const { read } = fixture({ layers: [0, 1, { "nested/~": [{ marker: "small", "q/~": exact }] }] });
++  const first = await diagnosis(read, { pointer: "/layers", offset: 2, limit: 100 });
++  const smaller = await diagnosis(read, { pointer: "/layers", offset: 2, limit: 1 });
++  assert.equal(first.reason, "array_item_too_large");
++  assert.equal(first.blockingPointer, "/layers/2");
++  assert.match(first.repair!, /reducing limit cannot split/);
++  assert.deepEqual(resultReadFailureSelection(first), resultReadFailureSelection(smaller));
++  assert.deepEqual(first.childPointers, ["/layers/2"]);
++  assert.equal(first.suggestedRead!.arguments.pointer, "/layers/2/nested~1~0/0/q~1~0");
++  const object = await diagnosis(read, { pointer: "/layers/2/nested~1~0/0" });
++  assert.deepEqual(object.children!.map(c => c.selectedType), ["string", "string"]);
++  assert.ok(object.children![0]!.selectedCharacters > object.children![1]!.selectedCharacters);
++  let next: any = first.suggestedRead, observed = "", pages = 0;
++  while (next) { const page = await read(next.arguments); observed += page.content; next = page.nextRead; pages++; }
++  assert.equal(observed, exact); assert.ok(pages > 1);
++});
++
++test("cumulative array size suggests an executable smaller window at the original nonzero offset", async () => {
++  const rows = Array.from({ length: 8 }, (_, i) => ({ i, value: "值".repeat(3200) }));
++  const { read } = fixture({ rows });
++  const diagnostic = await diagnosis(read, { pointer: "/rows", offset: 2, limit: 5 });
++  assert.equal(diagnostic.reason, "array_window_too_large");
++  assert.equal(diagnostic.suggestedRead!.arguments.offset, 2);
++  const page = await read(diagnostic.suggestedRead!.arguments);
++  assert.deepEqual(page.value, rows.slice(2, 2 + page.returnedItems));
++  assert.ok(page.returnedItems > 0 && page.returnedItems < 5);
++  assert.equal(page.nextRead.arguments.offset, 2 + page.returnedItems);
++  const other = await diagnosis(read, { pointer: "/rows", offset: 3, limit: 5 });
++  assert.notDeepEqual(resultReadFailureSelection(diagnostic), resultReadFailureSelection(other));
++});
++
++test("missing, null, false, zero, empty text and array are distinct; JSON string is never implicitly decoded", async () => {
++  const { read } = fixture({ nil: null, flag: false, n: 0, text: "", list: [], encoded: JSON.stringify({ inner: 3 }) });
++  for (const [key, expected] of Object.entries({ nil: null, flag: false, n: 0, list: [] })) assert.deepEqual((await read({ pointer: `/${key}` })).value, expected);
++  assert.equal((await read({ pointer: "/text" })).content, "");
++  const absent = await diagnosis(read, { pointer: "/missing" }); assert.equal(absent.selectedType, "missing");
++  assert.equal((await read({ pointer: "/encoded" })).content, '{"inner":3}');
++  await assert.rejects(() => read({ pointer: "/encoded/inner" }), /pointer does not exist/);
++});
++
++test("diagnostic allowlist bounds nested fields and cannot publish credentials or arbitrary tool/file calls", () => {
++  const diagnostic = boundedResultReadDiagnostic({ schema: "agentloop.resultReadDiagnostic/v1", resultId,
++    version: "a".repeat(64), pointer: "/selected", privateToken: "SECRET", stack: "SECRET",
++    children: [{ pointer: "/selected/a", selectedType: "string", selectedCharacters: 30000, privateToken: "SECRET" }],
++    suggestedRead: { name: "read_result", arguments: { resultId, pointer: "/selected/a", characterLimit: 5000, privateToken: "SECRET", path: "/secret" } }, recoverableRead: true });
++  assert.ok(!JSON.stringify(diagnostic).includes("SECRET")); assert.ok(!JSON.stringify(diagnostic).includes("/secret"));
++  assert.equal(diagnostic!.suggestedRead!.arguments.characterLimit, 5000);
++  const invalid = boundedResultReadDiagnostic({ ...diagnostic, suggestedRead: { name: "computer_read_file", arguments: { path: "/secret" } } });
++  assert.equal(invalid!.suggestedRead, undefined); assert.equal(invalid!.recoverableRead, false);
++  const large = boundedResultReadDiagnostic({ ...diagnostic, childPointers: Array(16).fill("/" + "x".repeat(1999)),
++    children: Array(16).fill({ pointer: "/" + "x".repeat(1999), selectedType: "string", selectedCharacters: 3 }) });
++  assert.ok(JSON.stringify(large).length <= 20000);
++});
++
++async function persisted(value: unknown) {
++  const database = new AppDatabase(":memory:");
++  await database.prepare("INSERT INTO runs(id,owner_user_id,depth,allow_dangerous_tools,status,input,created_at) VALUES (?,?,0,0,'running','inspect',?)").run(grant.runId, grant.actorUserId, Date.now());
++  await database.prepare("INSERT INTO plans(id,run_id,version,goal,selected_skill_ids_json,input_bindings_json,status,created_at,updated_at) VALUES (?,?,1,'inspect','[]','[]','running',?,?)").run(grant.planId, grant.runId, Date.now(), Date.now());
++  let ref: any;
++  await new RuntimeActionRepository(database).execute({ runId: grant.runId, planId: grant.planId!, stepId: grant.stepId!, kind: "tool_call", replayPolicy: "safe", deadlineMs: 1000,
++    metadata: { toolCallId: "produce", toolName: "show_receipt" }, prepareResult: async (value, action) => {
++      const result = createRuntimeResult({ kind: "tool", producer: { runId: grant.runId, planId: grant.planId!, stepId: grant.stepId!, actionId: action.id, toolCallId: "produce", toolName: "show_receipt" }, value, publication: { status: "committed" } });
++      ref = result.ref; return result;
++    } }, async () => value);
++  return { database, ref, repository: new RuntimeResultRepository(database) };
++}
++
++for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) test(`tool failure -> actual next model input -> correction -> exact saved evidence/working set/recovery/wire: ${layout}`, async () => {
++  const root = await fs.mkdtemp(join(tmpdir(), "result-read-chain-"));
++  const rows = Array.from({ length: 137 }, (_, i) => ({ i, value: i % 2 ? null : 0, ok: false, label: "源值😀" }));
++  const file = JSON.stringify({ result_facts: { complete: true }, dataset: { rows } });
++  await fs.writeFile(join(root, "evidence.json"), file);
++  const next_read = { name: "computer_read_file", arguments: { path: "evidence.json", expectedSha256: sha(file), select: { kind: "json", queries: [{ pointer: "/dataset/rows", itemCount: 50 }] } } };
++  const receipt = { content_complete: false, row_count: rows.length, next_read, note: "neutral evidence description 😀".repeat(550) };
++  const value = { schema: "agentloop.mcpToolResult/v1", content: [{ type: "text", text: JSON.stringify(receipt) }], raw: { structuredContent: receipt, content: [{ type: "text", text: JSON.stringify(receipt) }] } };
++  const { database, ref, repository } = await persisted(value);
++  const reader = createResultTool(repository);
++  // Unexpected private AppError data is supplied at the actual error boundary.
++  const securedReader = { ...reader, execute: async (context: any, input: any) => {
++    try { return await reader.execute(context, input); } catch (error) {
++      if (error instanceof AppError) throw new AppError(error.code, error.message, error.status, { ...error.details, privateToken: "HOST_SECRET", hostConfig: { secret: "HOST_SECRET" } });
++      throw error;
++    }
++  } };
++  const events: any[] = [{ seq: 1, type: "plan.step.started", data: { stepId: grant.stepId } }];
++  let turn = 0, text = "", pageCount = 0, sawDiagnostic = false, sawWorkingSet = false, repeatRequested = false, repeatedFeedback = false;
++  const actual: unknown[] = [], requests: any[] = [];
++  const call = (args: any) => ({ content: "", finishReason: "tool_calls", toolCalls: [{ id: `call-${turn}`, name: "read_result", arguments: { resultId: ref.resultId, ...args } }] });
++  try {
++    const result = await runAgentLoop({ runId: grant.runId, grant, promptLayout: layout, maxSteps: 20, systemPrompt: "Use exact saved evidence; preserve unresolved scope.", input: "Consume all saved records without acquiring again.",
++      tools: new ToolRegistry([securedReader, ...createComputerTools(new ComputerExecutor(root)), {
++        name: "show_receipt", description: "Existing producer receipt", effect: "read", executionMode: "serial", publishesRuntimeResult: false,
++        inputSchema: { type: "object" }, parse: (x: any) => x, execute: async () => ({ ...value, resultRef: ref }),
++      } as any]), emit: event => { events.push({ ...event, seq: events.length + 1 }); },
++      model: { limits: TEST_MODEL_LIMITS, complete: async request => {
++        requests.push(request); turn++;
++        if (turn === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "producer", name: "show_receipt", arguments: {} }] };
++        const message = request.messages.filter(m => m.role === "tool").at(-1)!;
++        const body = parse(message.content);
++        if (turn === 2) {
++          assert.ok(JSON.stringify(request).includes(sha(file)), "producer pinned navigation reaches model");
++          assert.ok(JSON.stringify(request).includes("next_read"));
++          return call({ pointer: "/dataset/rows" });
++        }
++        if (turn === 3) { assert.equal(body.resultReadDiagnostic.selectedType, "missing"); return call({ pointer: "/content", limit: 100 }); }
++        if (message.isError) {
++          const diagnostic = body.resultReadDiagnostic;
++          assert.equal(diagnostic.reason, "array_item_too_large");
++          assert.equal(diagnostic.suggestedRead.arguments.pointer, "/content/0/text");
++          assert.equal(diagnostic.resultId, ref.resultId);
++          assert.ok(!JSON.stringify(request).includes("HOST_SECRET"));
++          assert.ok(JSON.stringify(request.runtimeContext).includes("recentResultReadDiagnostics"));
++          sawDiagnostic = true; sawWorkingSet = true;
++          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `call-${turn}`, ...diagnostic.suggestedRead }] };
++        }
++        if (body.schema === "agentloop.resultRead/v1") {
++          if (repeatRequested) {
++            assert.ok(request.runtimeContext!.content.includes("The latest calls published the same scoped observations"));
++            assert.ok(request.tools.some(tool => tool.name === "computer_read_file"), "bounded authorized file continuation remains available during convergence");
++            assert.ok(request.runtimeContext!.content.includes("correctionObserved"));
++            repeatedFeedback = true;
++            return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `call-${turn}`, ...receipt.next_read }] };
++          }
++          text += body.content;
++          if (body.nextRead) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `call-${turn}`, ...body.nextRead }] };
++          assert.deepEqual(JSON.parse(text), receipt);
++          repeatRequested = true;
++          return call({ pointer: "/content/0/text", characterOffset: 0, characterLimit: 12000 });
++        }
++        const query = body.queries[0]; actual.push(...query.value); pageCount++;
++        assert.equal(body.sha256, sha(file));
++        if (query.nextRead) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `call-${turn}`, ...query.nextRead }] };
++        assert.deepEqual(actual, rows);
++        assert.ok(request.runtimeContext!.content.includes('"sourceCovered":true'));
++        return { content: "Saved records consumed; business interpretation remains unverified.", finishReason: "stop", toolCalls: [] };
++      } },
++    });
++    assert.equal(sawDiagnostic, true); assert.equal(sawWorkingSet, true); assert.equal(repeatedFeedback, true); assert.equal(pageCount, 3);
++    assert.deepEqual(actual, rows);
++    assert.equal(result.toolEvidence.filter(e => e.isError).length, 2);
++    const failed = events.filter(e => e.type === "tool.failed");
++    assert.ok(failed.every(e => e.data.resultReadDiagnostic)); assert.ok(!JSON.stringify(events).includes("HOST_SECRET"));
++    assert.equal(events.filter(e => e.type === "execution.failure_observed").length, 2);
++    const transcript = reconstructRecoveryTranscript({ userInput: "consume evidence", stepId: grant.stepId!, events: JSON.parse(JSON.stringify(events)) });
++    assert.ok(transcript.toolEvidence.some(e => e.isError && e.result.includes("array_item_too_large")));
++    const assembler = new ContextAssembler({ runId: grant.runId, systemPrompt: "Preserve evidence", runtimeContext: { phase: "execution", content: "current" },
++      model: { limits: TEST_MODEL_LIMITS, complete: async () => { throw Error("unused"); } }, decisionEvents: () => transcript.workProductEvents! });
++    const assembled = await assembler.assemble(transcript.messages, []);
++    assert.ok(JSON.stringify(assembled.runtimeContext).includes("recentResultReadDiagnostics"));
++    assert.ok(JSON.stringify(assembled.runtimeContext).includes('sourceCovered'));
++    // Rehydrated runtime input survives native SDK and transport encoding in both protocols.
++    for (const Adapter of [OpenAICompatibleModel, ResponsesModel]) {
++      let wire: any; const previousFetch = globalThis.fetch;
++      globalThis.fetch = async (_url, init) => { wire = JSON.parse(String(init!.body)); return new Response(JSON.stringify(Adapter === ResponsesModel
++        ? { status: "completed", output_text: "fixture" } : { choices: [{ finish_reason: "stop", message: { content: "fixture" } }] }), { headers: { "content-type": "application/json" } }); };
++      try {
++        await new Adapter({ baseUrl: "https://neutral.test/v1", apiKey: "fixture", model: "neutral", contextWindowTokens: TEST_MODEL_LIMITS.contextWindowTokens, maxOutputTokens: 4096, maxAttempts: 1, promptLayout: layout })
++          .complete({ ...requests[3], tools: [] });
++      } finally { globalThis.fetch = previousFetch; }
++      const encoded = JSON.stringify(wire); assert.ok(encoded.includes("resultReadDiagnostic")); assert.ok(encoded.includes("array_item_too_large"));
++      assert.ok(encoded.includes("/content/0/text")); assert.ok(!encoded.includes("HOST_SECRET")); assert.equal(wire.promptLayout, undefined);
++      if (layout === "history-prefix-v1") assert.ok(["system", "developer"].includes((wire.messages ?? wire.input).at(-1).role));
++    }
++    const state = createCanonicalRunState({ runId: grant.runId, userInput: "Consume saved evidence", understanding: understandTask({ objective: "Consume saved evidence" }) });
++    let recoverySaw = false;
++    await new ModelRecoveryPlanner({ limits: TEST_MODEL_LIMITS, complete: async request => {
++      const payload = JSON.parse(request.runtimeContext!.content);
++      assert.ok(payload.decisionWorkingSet.recentResultReadDiagnostics.some((e: any) => e.diagnostic.reason === "array_item_too_large"));
++      recoverySaw = true;
++      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "stop", name: "submit_recovery_decision", arguments: { actionId: "repair", expectedActionRevision: 1,
++        decision: "fail", rationale: "Read completeness does not establish task interpretation.", evidenceRefs: [] } }] };
++    } }).decide({ runId: grant.runId, userInput: state.intent.userInput, canonicalState: state, events, userResponses: [], action: { id: "repair", revision: 1, stepId: grant.stepId, metadata: {} } as any });
++    assert.equal(recoverySaw, true);
++    // Authorization stays in the repository and file executor, before any diagnostic.
++    for (const denied of [{ actorUserId: "other" }, { runId: "other" }, { stepId: "other" }]) {
++      await assert.rejects(() => reader.execute({ grant: { ...grant, ...denied } }, reader.parse({ resultId: ref.resultId, pointer: "/content" })), /not found/);
++    }
++    await fs.writeFile(join(root, "evidence.json"), JSON.stringify({ dataset: { rows: [] } }));
++    const fileReader = createComputerTools(new ComputerExecutor(root)).find(t => t.name === "computer_read_file")!;
++    await assert.rejects(() => fileReader.execute({ grant }, fileReader.parse(next_read.arguments)), /version|SHA|changed|sha256/iu);
++  } finally { await database.close(); await fs.rm(root, { recursive: true, force: true }); }
++});
++
++for (const mode of ["repeat", "mixed", "version", "resume"] as const) test(`recoverable reads participate in existing bounded recovery with ${mode}`, async () => {
++  let payload = { content: [{ marker: "small", body: "x".repeat(19000) }] };
++  const { tool } = fixture(payload);
++  let turns = 0; let feedback = false;
++  const events: any[] = [{ seq: 1, type: "plan.step.started", data: { stepId: grant.stepId } }];
++  const tools = new ToolRegistry([tool]);
++  const options: any = { runId: grant.runId, grant, maxSteps: 12, systemPrompt: "Read saved evidence", input: "Read all required evidence",
++    tools, emit: (e: any) => { events.push({ ...e, seq: events.length + 1 }); },
++    model: { limits: TEST_MODEL_LIMITS, complete: async (request: any) => {
++      turns++;
++      if (turns > 2) feedback ||= JSON.stringify(request.runtimeContext).includes("runtime_execution_failure_guard");
++      if (mode === "mixed" && turns > 7 || mode === "version" && turns > 5) return { content: "Distinct content remains available", finishReason: "stop", toolCalls: [] };
++      const calls = [{ id: `bad-${mode}-${turns}`, name: "read_result", arguments: { resultId, pointer: "/content", limit: turns % 2 ? 100 : 1 } }];
++      if (mode === "mixed") calls.push({ id: `good-${turns}`, name: "read_result", arguments: { resultId, pointer: "/content/0/body", characterOffset: turns * 10, characterLimit: 10 } } as any);
++      return { content: "", finishReason: "tool_calls", toolCalls: calls };
++    } } };
++  if (mode === "version") {
++    let version = 0;
++    const changing = createResultTool({ readAuthorized: async () => {
++      const content = JSON.stringify(payload); return { kind: "tool", ref: { schema: "agentloop.resultRef/v1", resultId }, producer: {},
++        payload: { content, contentFormat: "json", sha256: sha(content + version++), characters: content.length, bytes: content.length } };
++    } } as any);
++    options.tools = new ToolRegistry([changing]);
++  }
++  if (mode === "resume") {
++    // Capture three no-progress failures, then reconstruct after history compression.
++    const stop = new Error("checkpoint");
++    const originalComplete = options.model.complete;
++    options.model.complete = (request: any) => turns === 3 ? Promise.reject(stop) : originalComplete(request);
++    await assert.rejects(() => runAgentLoop(options), error => error === stop);
++    const transcript = reconstructRecoveryTranscript({ userInput: options.input, stepId: grant.stepId!, events });
++    const summary = ["## Goal\nRead existing saved evidence.", "## Constraints & Preferences\nDo not reacquire the source.",
++      "## Progress\nThree reads failed; no content was consumed.", "## Evidence\nExact diagnostics and producer navigation remain in the ledger.",
++      "## Next Steps\nApply a bounded correction or retain the gap.", "## Critical Context\nThe evidence remains unread; failure is not task completion."].join("\n\n");
++    const canonical = [...transcript.messages, { role: "assistant", content: "Required content remains unread. ".repeat(300) }];
++    const assembler = new ContextAssembler({ runId: grant.runId, systemPrompt: "Read saved evidence", runtimeContext: { phase: "execution", content: "current" },
++      policy: { preserveRecentTokens: 1, pruneProtectTokens: 1 }, decisionEvents: () => transcript.workProductEvents!,
++      model: { limits: TEST_MODEL_LIMITS, complete: async () => ({ content: summary, finishReason: "stop", toolCalls: [] }) },
++      emit: e => { events.push({ ...e, seq: events.length + 1 }); } });
++    assert.equal(await assembler.forceCompactForCompletionRepair(canonical as any, []), true);
++    const compressed = await assembler.assemble(canonical as any, []);
++    assert.ok(compressed.runtimeContext.content.includes("recentResultReadDiagnostics"));
++    assert.ok(events.some(e => e.type === "context.compacted"));
++    options.initialMessages = compressed.messages; options.initialToolEvidence = transcript.toolEvidence;
++    options.initialWorkProductEvents = transcript.workProductEvents;
++    options.initialExecutionFailureGuardState = reconstructExecutionFailureGuardState(events);
++    options.model.complete = originalComplete;
++  }
++  if (mode === "mixed" || mode === "version") {
++    const result = await runAgentLoop(options); assert.equal(result.toolEvidence.filter((e: any) => e.failurePhase === "runtime").length, 0);
++  } else {
++    await assert.rejects(() => runAgentLoop(options), (error: any) => error.details?.reason === "execution_failure_circuit_open");
++    assert.ok(turns <= 7, `bounded existing recovery after ${turns} turns`); assert.equal(feedback, true);
++    assert.equal(events.filter(e => e.type === "execution.failure_observed").length, 6);
++    const fingerprints = events.filter(e => e.type === "execution.failure_observed").map(e => e.data.operationFingerprint);
++    assert.equal(new Set(fingerprints).size, 1, "ineffective limit edits cannot manufacture progress");
++  }
++});
++
++test("legitimate reread adds no progress, different successful window does, and snapshot restoration keeps failure scopes", () => {
++  const evidence = (offset: number) => {
++    const body = { schema: "agentloop.resultRead/v1", sourceResultRef: { resultId }, source: { version: "a".repeat(64), view: "result" }, pointer: "/text", characterOffset: offset, content: "exact" };
++    const runtimeObservation = createRuntimeObservation({ capability: "read_result", recipeVersion: "test", implementationVersion: "1", arguments: { characterOffset: offset }, dependencies: [], sourceScope: { resultId, version: "a".repeat(64) } }, body, [{ pointer: "/content", role: "value" }]);
++    return { toolName: "read_result", toolCallId: `read-${offset}`, isError: false, invocationStatus: "completed", operationStatus: "succeeded", runtimeObservation, result: JSON.stringify({ ...body, runtimeObservation }) } as any;
++  };
++  const item = evidence(0);
++  assert.equal(materialProgressFromToolEvidence(item), true); assert.equal(materialProgressFromToolEvidence(item, [item]), false);
++  const next = evidence(5);
++  assert.equal(materialProgressFromToolEvidence(next, [item]), true);
++  const guard = new ExecutionFailureGuard();
++  const error: any = { toolName: "read_result", stepId: "step", args: { resultId, pointer: "/value", version: "a" }, recoverableRead: true, operationStatus: "unknown", failurePhase: "execute" };
++  guard.observe({ ...error, toolCallId: "one" });
++  guard.observe({ ...error, args: { ...error.args, pointer: "/different" }, toolCallId: "other" });
++  const restored = new ExecutionFailureGuard({ state: guard.snapshot });
++  const second = restored.observe({ ...error, toolCallId: "two" });
++  assert.equal(second.summary.totalFailures, 2); assert.equal(second.requireStrategyChange, true);
++});
++
++
++test("RunService routes stalled reads into existing review/recovery with exact diagnostics and no false completion", async () => {
++  const database = new AppDatabase(":memory:");
++  const root = await fs.mkdtemp(join(tmpdir(), "result-read-service-"));
++  let ref: any, calls = 0, recoveries = 0;
++  try {
++    const runs = new RunService({ database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 15,
++      assessmentMode: "model", plannerFactory: singleStepTestPlanner,
++      tools: [{ name: "produce_saved", description: "Produce saved neutral receipt", inputSchema: { type: "object" }, effect: "read", executionMode: "serial", replaySafe: true,
++        parse: x => x, execute: async () => ({ content: [{ marker: "short", body: "long exact content".repeat(2000) }] }) }],
++      assessorFactory: () => ({ assess: async input => {
++        const assessment = await approvingTestAssessor().assess(input);
++        return { ...assessment, approved: false, feedback: "The required saved content is still unread.",
++          criteria: assessment.criteria.map(c => ({ ...c, satisfied: false })),
++          failedBoundary: { stepId: input.step.id, suggestedRepairShape: "revise_plan", missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: [] } };
++      } }),
++      recoveryPlannerFactory: () => ({ decide: async input => {
++        recoveries++;
++        assert.ok(JSON.stringify(input.events).includes("resultReadDiagnostic"));
++        assert.ok(JSON.stringify(input.events).includes("array_item_too_large"));
++        return { decision: "fail", rationale: "Content remains unread; no source reacquisition is authorized.", evidenceRefs: [] } as any;
++      } }),
++      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
++        calls++;
++        if (!ref) {
++          const producer = request.messages.find(m => m.role === "tool" && m.name === "produce_saved");
++          if (producer) ref = { resultId: producer.content.match(/rr_[a-f0-9-]{36}/u)?.[0] };
++        }
++        if (calls === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "produce", name: "produce_saved", arguments: {} }] };
++        if (request.toolChoice?.type === "function" || calls > 7) return { content: "The saved content is still unread.", finishReason: "stop", toolCalls: [] };
++        assert.ok(ref);
++        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `read-${calls}`, name: "read_result", arguments: { resultId: ref.resultId, pointer: "/content", limit: calls % 2 ? 100 : 1 } }] };
++      } }),
++    });
++    const run = await runs.execute("reader", "Consume all saved evidence before answering.");
++    const events = await runs.events("reader", run.id);
++    assert.equal(run.status, "failed"); assert.equal(recoveries, 1);
++    assert.ok(events.some(e => e.type.startsWith("recovery.")));
++    assert.equal(events.filter(e => e.type === "execution.failure_observed").length, 6);
++    assert.equal(events.filter(e => e.type === "tool.completed" && e.data.toolName === "produce_saved").length, 1);
++  } finally { await database.close(); await fs.rm(root, { recursive: true, force: true }); }
++});
+--- a/packages/agentloop/scripts/run-test-suite.mjs
++++ b/packages/agentloop/scripts/run-test-suite.mjs
+@@ -67,6 +67,7 @@
+     "tests/runtime-prompt-configuration.test.ts",
+     "tests/contract-continuity.test.ts",
+     "tests/execution-failure-command.test.ts",
++    "tests/result-read-recovery.test.ts",
+     "tests/skill-instruction-lifecycle.test.ts",
+     "tests/skill-load-isolation.test.ts",
+     "tests/skill-action-tools.test.ts",

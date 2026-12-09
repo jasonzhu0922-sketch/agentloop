@@ -16,12 +16,14 @@ callers that build their own argv (they must pass -env:UserInstallation too).
 """
 
 import contextlib
+import argparse
 import os
 import socket
 import subprocess
 import tempfile
 from collections.abc import Iterable
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 
 def get_soffice_env() -> dict:
@@ -35,15 +37,42 @@ def get_soffice_env() -> dict:
     return env
 
 
-def run_soffice(args: Iterable[str], **kwargs) -> subprocess.CompletedProcess:
+def run_soffice(args: Iterable[str], *, font_dirs: Iterable[str] = (), **kwargs) -> subprocess.CompletedProcess:
     args = list(args)
+    # Fonts are an explicit caller input, never discovered from another package
+    # or installed into the user's profile. Validate before starting Office.
+    directories = [Path(directory).resolve(strict=True) for directory in font_dirs]
+    if any(not directory.is_dir() for directory in directories):
+        raise ValueError("Every font directory must be a directory")
     with contextlib.ExitStack() as stack:
+        env = get_soffice_env()
+        if directories:
+            config_root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="lo_fonts_")))
+            # Keep an explicitly configured host Fontconfig catalog. Otherwise
+            # include the system catalog when present; never edit either one.
+            inherited = env.get("FONTCONFIG_FILE")
+            if inherited:
+                inherited_path = Path(inherited)
+                if not inherited_path.is_absolute():
+                    inherited_path = Path(env.get("FONTCONFIG_PATH", "/etc/fonts")) / inherited_path
+                inherited_path = inherited_path.resolve(strict=True)
+            else:
+                inherited_path = Path("/etc/fonts/fonts.conf")
+            config = config_root / "fonts.conf"
+            config.write_text(
+                '<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig>'
+                + f'<include ignore_missing="yes">{escape(str(inherited_path))}</include>'
+                + ''.join(f'<dir>{escape(str(directory))}</dir>' for directory in directories)
+                + f'<cachedir>{escape(str(config_root / "cache"))}</cachedir></fontconfig>',
+                encoding="utf-8",
+            )
+            env["FONTCONFIG_FILE"] = str(config)
         if not any(str(a).startswith("-env:UserInstallation") for a in args):
             profile = stack.enter_context(
                 tempfile.TemporaryDirectory(prefix="lo_profile_", ignore_cleanup_errors=True)
             )
             args = [f"-env:UserInstallation={Path(profile).as_uri()}"] + args
-        return subprocess.run(["soffice"] + args, env=get_soffice_env(), **kwargs)
+        return subprocess.run(["soffice"] + args, env=env, **kwargs)
 
 
 
@@ -188,5 +217,8 @@ int close(int fd) {
 
 if __name__ == "__main__":
     import sys
-    result = run_soffice(sys.argv[1:])
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--font-dir", action="append", default=[])
+    options, office_args = parser.parse_known_args(sys.argv[1:])
+    result = run_soffice(office_args, font_dirs=options.font_dir)
     sys.exit(result.returncode)

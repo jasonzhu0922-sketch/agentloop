@@ -1,0 +1,19 @@
+✔ fixed compilation failure without a corrector stops once with technical cause, never user authorization (35.593083ms)
+✔ initial compiler correction reaches one admitted Plan and execution (reopen=false) (680.782375ms)
+ℹ {"reopen":false,"runId":"51cbc591-c094-484b-abdc-0d6eecb46d78","loadedKernel":{"entry":"file:///Users/zhujun/coding/agentloop/packages/agentloop/src/index.ts","sha256":"4ad41383d11705be81e432170118554f95f142510b35e8cb5d96a7bf94aa3add","pid":74085}}
+✔ initial compiler correction reaches one admitted Plan and execution (reopen=true) (1164.095667ms)
+ℹ {"reopen":true,"runId":"8c68cca6-2e09-41e3-8add-022c0c95c885","loadedKernel":{"entry":"file:///Users/zhujun/coding/agentloop/packages/agentloop/src/index.ts","sha256":"4ad41383d11705be81e432170118554f95f142510b35e8cb5d96a7bf94aa3add","pid":74123},"plans":1}
+✔ unchanged corrective draft stops without repeatedly calling the fixed generator (15.514208ms)
+✔ a returned unadmitted proposal is corrected through initial admission, without a versioned revision (48.733542ms)
+✔ no-Plan recovery schema offers no Plan revision or Step resume (1.344208ms)
+✔ initial topology diagnostics reach the original corrector and preserve the requested target (1.437708ms)
+✔ OpenAICompatibleModel: no-Plan recovery exposes only legal actions on the actual wire (11.227917ms)
+✔ ResponsesModel: no-Plan recovery exposes only legal actions on the actual wire (9.059833ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2557.846834

@@ -39,7 +39,7 @@
             <form id="composer" class="composer">
               <div class="composer-box">
                 <div id="pending-attachments" class="source-row" aria-label="本次上传文件" hidden></div>
-                <textarea id="input" class="composer-input" rows="1" placeholder="给玄武一个任务……（⌘/Ctrl + Enter 发送，Enter 换行）"></textarea>
+                <textarea id="input" class="composer-input" rows="1" aria-label="任务内容"></textarea>
                 <div class="composer-tools"><div class="composer-bar"><input id="attachment" class="hidden" type="file" accept=".txt,.md,.csv,.json,.html,.htm,.pdf,.doc,.docx,.xlsx,.pptx" multiple /><button id="upload-file" type="button" class="dir-picker-btn" title="上传文件" aria-label="上传文件">▤ 上传文件</button><label class="chip">模型<select id="model-select" required><option value="">请选择模型</option></select></label><span class="composer-hint">⌘/Ctrl + Enter 发送 · Enter 换行</span><span id="conversation-id" class="conversation-id"></span><span class="composer-spacer"></span><button id="submit" class="composer-action" type="button" aria-label="发送任务" title="发送任务">↑</button></div></div>
               </div>
             </form>

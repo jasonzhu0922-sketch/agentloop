@@ -5,6 +5,7 @@ import { projectObservationResult, successfulObservation, parseRuntimeObservatio
 
 /** Exact committed observations, not model assertions or another fact store. */
 export interface CurrentEvidence {
+  readonly toolReceipt?: import("./tool-output-protocol.ts").ToolReceipt;
   readonly identityIntegrity?: "verified" | "unknown";
   readonly runtimeObservation?: RuntimeObservation;
   /** Complete lineage stays in the immutable events; bounded endpoints here. */
@@ -28,6 +29,8 @@ interface ObservationLineage {
 /** Provider-independent identity of an observation in the current semantic
  * basis. Exact bodies remain in CurrentEvidence or native transport. */
 export interface CurrentEvidenceInventoryEntry {
+  /** Bodies retired from the input remain exact in the authorized Result. */
+  readonly transportResidency?: "durable_history";
   readonly identityIntegrity?: "verified" | "unknown";
   readonly runtimeObservation?: RuntimeObservation;
   readonly toolCallId: string;
@@ -57,6 +60,8 @@ export function deriveCurrentEvidence(input: {
   readonly maxEntryCharacters?: number;
   /** Keep the unconsumed call/result exchange in Provider-native order. */
   readonly nativeToolCallIds?: ReadonlySet<string>;
+  /** Capacity projection only, with an authorized durable history reader. */
+  readonly releaseConsumedReads?: boolean;
 }) {
   const entries = new Map<string, CurrentEvidence>();
   const owners = new Map<string, CommittedDecisionRecords["checkpoints"][number]>();
@@ -64,6 +69,7 @@ export function deriveCurrentEvidence(input: {
   const materialized = new Set<string>();
   const historical = new Set<string>();
   const nativeFallback = new Set<string>();
+  const retired = new Set<string>();
   const observations = new Map(input.records.observations.map(observation => [observation.toolCallId, observation]));
   const lastCheckpointPosition = Math.max(-1, ...input.records.checkpoints.map(checkpoint => checkpoint.position));
   for (const checkpoint of input.records.checkpoints) for (const call of checkpoint.toolCalls) owners.set(call.id, checkpoint);
@@ -92,6 +98,11 @@ export function deriveCurrentEvidence(input: {
     // it, and retain explicitly required historical evidence. File deletion
     // alone does not erase earlier read content or resolve a semantic issue.
     const consumed = lastCheckpointPosition > Math.max(checkpoint.position, observation.position);
+    // Retire transport residency, never the source Result, semantic identity,
+    // current dependencies or an unconsumed observation. The inventory below
+    // still describes the observation; history is the exact reread route.
+    const retireBody = input.releaseConsumedReads && consumed && !input.required.has(observation.toolCallId)
+      && checkpoint.basis?.toolEffects[observation.name] === "read" && observationIdentity !== undefined;
     if (consumed && !input.required.has(observation.toolCallId) && !checkpoint.content
       && source && current?.presence === "present" && current.sha256 && source.selection === undefined && current.sha256 !== source.sha256) {
       historical.add(observation.toolCallId);
@@ -108,6 +119,7 @@ export function deriveCurrentEvidence(input: {
       acquisition: observationIdentity?.acquisition, publication: observationIdentity?.publication };
     const projected = observationIdentity ? projectObservationResult({ ...value, resultRef: ref }, input.maxEntryCharacters) : undefined;
     entries.set(key, {
+      ...(observation.toolReceipt ? { toolReceipt: observation.toolReceipt } : {}),
       identityIntegrity: observationIdentity ? "verified" : "unknown",
       runtimeObservation: parseRuntimeObservation(observation.runtimeObservation) ?? unknownObservation(),
       ...(observationIdentity ? { runtimeObservation: observationIdentity,
@@ -117,6 +129,7 @@ export function deriveCurrentEvidence(input: {
       result: projected ? JSON.stringify(projected) : observation.content, executionOutcome: observation.executionOutcome,
       occurrences: (previous?.occurrences ?? 0) + 1,
     });
+    if (retireBody) retired.add(observation.toolCallId);
   }
   const inventory: CurrentEvidenceInventoryEntry[] = [...entries.values()].map((entry) => ({
     toolCallId: entry.toolCallId,
@@ -127,11 +140,13 @@ export function deriveCurrentEvidence(input: {
     resultCharacters: entry.result.length,
     executionOutcome: entry.executionOutcome,
     occurrences: entry.occurrences,
+    ...(retired.has(entry.toolCallId) ? { transportResidency: "durable_history" as const } : {}),
     disposition: historical.has(entry.toolCallId) ? "historical" : "current",
   }));
   const current = new Set(inventory.filter(entry => entry.disposition === "current").map(entry => entry.toolCallId));
   let remaining = input.materialize === false ? 0 : input.maxCharacters ?? Number.POSITIVE_INFINITY;
   const selected = [...entries.values()].filter(entry => {
+    if (retired.has(entry.toolCallId)) return false;
     if (input.nativeToolCallIds?.has(entry.toolCallId)) {
       materialized.delete(entry.toolCallId);
       nativeFallback.add(entry.toolCallId);

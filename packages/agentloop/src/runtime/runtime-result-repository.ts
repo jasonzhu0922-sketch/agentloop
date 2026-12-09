@@ -368,6 +368,11 @@ export class RuntimeResultRepository {
         : (await this.database.records.find("runtime_actions", { id: result.producer.actionId, run_id: input.runId }))[0];
       if (!action || action.state !== "succeeded" || action.plan_id !== result.producer.planId || action.step_id !== result.producer.stepId
         || action.result_ref !== result.ref.resultId) return { reason: "source_action_not_successful" };
+      const metadata = JSON.parse(action.metadata_json) as Record<string, any>;
+      // A closed invocation is not proof of a known successful operation.
+      // Old Actions without this optional field retain existing compatibility.
+      if (metadata.toolOperationOutcome && metadata.toolOperationOutcome.status !== 'succeeded')
+        return { reason: 'source_operation_not_successful' };
     } else if (result.kind === "step") {
       const step = (await this.database.records.find("plan_steps", { plan_id: result.producer.planId, step_id: result.producer.stepId, status: "completed" }))[0];
       if (!step || result.publication.status !== "published") return { reason: "source_step_not_published" };

@@ -5,9 +5,9 @@ import { runInNewContext } from 'node:vm';
 
 for (const [name, file, end, key] of [
   ['Desktop', new URL('../web/app.js', import.meta.url), "element('logout').onclick", 'agentloop.desktop.theme.v1'],
-  ['Multi Runtime', new URL('../../agentloop-multi-runtime/web/user/app.js', import.meta.url), '$("new-chat").addEventListener', 'agentloop.multi-runtime.theme.v1'],
+  ['Multi Runtime', new URL('../../agentloop-multi-runtime/web/user/app.js', import.meta.url), 'createUserSettings({', 'agentloop.multi-runtime.theme.v1'],
 ]) {
-  test(`${name} cycles three themes and restores the chosen theme`, () => {
+  test(`${name} defaults to blue and white, cycles themes and migrates purple preferences`, () => {
     const source = readFileSync(file, 'utf8');
     const start = source.indexOf('const themeButton = ');
     const finish = source.indexOf(end, start);
@@ -21,21 +21,23 @@ for (const [name, file, end, key] of [
       return { button, document };
     }
     const first = load();
-    assert.equal(first.document.documentElement.dataset.theme, 'purple');
-    first.button.click();
     assert.equal(first.document.documentElement.dataset.theme, 'light');
+    assert.match(first.button['aria-label'], /蓝白/);
+    first.button.click();
+    assert.equal(first.document.documentElement.dataset.theme, 'green');
+    assert.equal(load().document.documentElement.dataset.theme, 'green');
     first.button.click();
     assert.equal(first.document.documentElement.dataset.theme, 'dark');
+    assert.equal(load().document.documentElement.dataset.theme, 'dark');
     first.button.click();
-    assert.equal(first.document.documentElement.dataset.theme, 'purple');
-    assert.match(first.button['aria-label'], /智慧紫/);
-    assert.equal(storage.get(key), 'purple');
-    const reloaded = load();
-    assert.equal(reloaded.document.documentElement.dataset.theme, 'purple');
-    reloaded.button.click();
-    assert.equal(reloaded.document.documentElement.dataset.theme, 'light');
-    assert.equal(load().document.documentElement.dataset.theme, 'light');
-    storage.set(key, 'invalid');
-    assert.equal(load().document.documentElement.dataset.theme, 'purple');
+    assert.equal(first.document.documentElement.dataset.theme, 'light');
+    assert.equal(storage.get(key), 'light');
+    for (const old of ['purple', 'invalid']) {
+      storage.set(key, old);
+      const migrated = load();
+      assert.equal(migrated.document.documentElement.dataset.theme, 'light');
+      assert.equal(storage.get(key), 'light');
+      assert.equal(load().document.documentElement.dataset.theme, 'light');
+    }
   });
 }

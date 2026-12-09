@@ -1,0 +1,31 @@
+{
+  "publicLibraryAcceptsZeroHeightLine": true,
+  "slideHasZeroVerticalExtent": true,
+  "nativeAdapterValidation": {
+    "schema": "agentloop.pptxSpecValidation/v1",
+    "source": {
+      "path": "isolated-line-fixture.json",
+      "sha256": "2179b39acaf64ea7e97e75401759ed56777a8c20b480f0cb0f7f20641955acc8",
+      "bytes": 184
+    },
+    "valid": false,
+    "diagnostics": [
+      {
+        "code": "non_positive_size",
+        "field": "h",
+        "actual": 0,
+        "constraint": "> 0",
+        "message": "slides[0].elements[0].options.h must be greater than zero",
+        "pointer": "/slides/0/elements/0/options/h",
+        "objectKey": "content:323b339f2661a534b6db317815bb2fbaf12a6f143efea64846efe0aa1a84022e"
+      }
+    ],
+    "objects": [
+      {
+        "key": "content:323b339f2661a534b6db317815bb2fbaf12a6f143efea64846efe0aa1a84022e",
+        "pointer": "/slides/0/elements/0"
+      }
+    ]
+  },
+  "limitation": "Public API and XML reproduction only; no rendered visual or PowerPoint acceptance test."
+}

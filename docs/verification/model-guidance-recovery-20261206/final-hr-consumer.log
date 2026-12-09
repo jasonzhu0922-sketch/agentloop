@@ -1,0 +1,13 @@
+✔ examples follow operation source, including a live and mock mix within one connector (1.445ms)
+✔ example catalog respects the current authorized Skill selection (1.259458ms)
+✔ turn budgets are optional when the environment is unset (0.755666ms)
+✔ turn budgets accept configured values within the Runtime ceiling (0.166166ms)
+✔ turn budgets reject malformed and out-of-range values (0.424041ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 155.1055

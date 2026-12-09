@@ -1,0 +1,22 @@
+✔ assessment command views retain exact Result routes and effects without re-expanding large streams (8.342625ms)
+✔ assessment intent has one literal owner and an exact existing-format nested reference (0.264583ms)
+✔ different or short intents and other evidence projections retain their established behavior (0.162875ms)
+✔ code assessment shares identical evidence without losing exact content, unknowns or versions (1.225834ms)
+✔ research assessment shares identical evidence without losing exact content, unknowns or versions (0.27575ms)
+✔ analysis assessment shares identical evidence without losing exact content, unknowns or versions (0.243917ms)
+✔ document assessment shares identical evidence without losing exact content, unknowns or versions (0.208417ms)
+✔ noncanonical JSON, duplicate keys and unsafe numeric representations remain exact text (0.122958ms)
+✔ command JSON streams share receipt values and restore every original byte (1.4625ms)
+✔ assessment and execution use the same exact current evidence encoding (0.2375ms)
+✔ distinct evidence and different versions are never replaced by hash, recency or keyword (0.1655ms)
+✔ existing result encoding metadata is preserved rather than overwritten (0.047125ms)
+✔ assessment diagnostics measure structured state and evidence without recording bodies (8.985875ms)
+✔ evidence chronology keeps all referenced events and exact errors instead of a last-N cut (373.272625ms)
+ℹ tests 14
+ℹ suites 0
+ℹ pass 14
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 511.053708

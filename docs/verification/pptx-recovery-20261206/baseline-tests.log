@@ -1,0 +1,149 @@
+✖ a blocked source follows the canonical Recovery chain with its failed Result: stop (76.81425ms)
+✖ a blocked source follows the canonical Recovery chain with its failed Result: alternate (28.39525ms)
+✔ artifact repair stagnation creates one canonical Gap and Recovery completes a different construction plan (169.303041ms)
+✖ revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can complete (17.084125ms)
+✖ revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can stop (17.212166ms)
+✖ a recovery exception reports later committed receipts rather than the original leaf's stale draft (15.586625ms)
+✔ repeated prepare rejection enters canonical Recovery with prior Results and ordered evidence (65.356ms)
+WORKING_SET_REPLAY [{"steps":10,"baseline":17451,"current":10976},{"steps":100,"baseline":147053,"current":10992},{"steps":1000,"baseline":1445755,"current":11008}]
+✔ normal committed turns reconcile generic research facts, conflicts, unknowns and promises without changing user authority (7.7505ms)
+✔ rejects future handoffs and retains the exact source (0.670083ms)
+✔ rejects unknown-ref handoffs and retains the exact source (0.456ms)
+✔ rejects wrong-step handoffs and retains the exact source (0.350583ms)
+✔ rejects wrong-revision handoffs and retains the exact source (0.347958ms)
+✔ rejects absorption-with-uncommitted-evidence handoffs and retains the exact source (0.291709ms)
+✔ rejects unproven-resolution handoffs and retains the exact source (0.400167ms)
+✔ unknown effects, native reasoning, partial batches, Skills and unknown adapters cannot be released (1.802792ms)
+✔ resolved model items require new evidence; unresolved conflicts and promises cannot silently change kind (0.52875ms)
+✔ versioned code diagnostics retire on replacement/deletion and new validation binds to its observed version (0.692375ms)
+✔ fixed-task A/B replay: completed history grows 100x while the effective model working set stays bounded (56.16675ms)
+✔ research preserves necessary content and scope while exact history stays discoverable (1.388041ms)
+✔ analysis preserves necessary content and scope while exact history stays discoverable (0.319583ms)
+✔ document preserves necessary content and scope while exact history stays discoverable (0.240542ms)
+✔ history index is navigation, never evidence that a bound original Result was consumed (0.137625ms)
+✔ restart and HIL reconstruction preserve the same items, native pairs and committed effect boundaries (1.161666ms)
+✔ a resumed committed write is consumed without repeating the effect, with exact HIL still visible (5.623833ms)
+✔ native context metadata preserves exact provider arguments, is stripped from host execution, and reconstructs after restart (0.782875ms)
+✔ first decision carries an action purpose but has no reconciliation schema or authority from a previous Run answer (0.095666ms)
+✔ compact native schemas keep typed required fields while durable bounds reject oversized content (0.180083ms)
+✔ recovery planning consumes the same persisted semantic items and exact unresolved effect boundary (6.198417ms)
+✖ RunService preserves provider release capability through action and interrupt wrappers for a non-file task (61.479375ms)
+✔ failed writes retain their native boundary even when a model claims the error is absorbed (0.872208ms)
+NATIVE_60_PERCENT_REPLAY [{"steps":100,"characters":10945},{"steps":160,"characters":10950}]
+✔ RunService pins the presented native item revision and reconstructs a same-id update without an extra turn (34.235167ms)
+✔ a corrected rejected revision closes only the declaration gap and repeated reads reconcile into one stable item (0.349667ms)
+✔ a renamed current finding explicitly retires the old item; stale request revisions cannot revive it (0.241208ms)
+✔ native context discriminator is syntax; missing disposition never infers content release (0.158333ms)
+✔ same-id native updates use presented versions; stale or unbound checkpoints cannot overwrite state (0.408625ms)
+✔ 60 percent more resolved native turns keep a fixed effective set and restart basis (130.636375ms)
+✔ a model can revise its interpretation of the same evidence without inventing a new observation (0.382667ms)
+ℹ tests 37
+ℹ suites 0
+ℹ pass 31
+ℹ fail 6
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 862.523667
+
+✖ failing tests:
+
+test at packages/agentloop/tests/candidate-recovery-chain.test.ts:15:3
+✖ a blocked source follows the canonical Recovery chain with its failed Result: stop (76.81425ms)
+  AssertionError [ERR_ASSERTION]: [{"seq":28,"type":"action.failed","data":{"actionId":"bad45d04-a4f8-4efe-bd74-e53c84abcf7b","fence":1,"effectState":"unknown","code":"TOOL_OPERATION_FAILED","resultRef":"rr_e4139948-b10b-426b-b50f-11c0687eea1f"},"createdAt":1796537328668}]
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/candidate-recovery-chain.test.ts:88:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/candidate-recovery-chain.test.ts:15:3
+✖ a blocked source follows the canonical Recovery chain with its failed Result: alternate (28.39525ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/candidate-recovery-chain.test.ts:90:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/candidate-recovery-chain.test.ts:174:3
+✖ revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can complete (17.084125ms)
+  AssertionError [ERR_ASSERTION]: []
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/candidate-recovery-chain.test.ts:282:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/candidate-recovery-chain.test.ts:174:3
+✖ revised prerequisites permit Assessment, semantic rejection with injected Result evidence persists the shared Gap, and recovery can stop (17.212166ms)
+  AssertionError [ERR_ASSERTION]: []
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/candidate-recovery-chain.test.ts:281:14)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/candidate-recovery-chain.test.ts:302:1
+✖ a recovery exception reports later committed receipts rather than the original leaf's stale draft (15.586625ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'completed'
+  - 'failed'
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/candidate-recovery-chain.test.ts:342:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'completed',
+    expected: 'failed',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/agentloop/tests/decision-working-set.test.ts:297:1
+✖ RunService preserves provider release capability through action and interrupt wrappers for a non-file task (61.479375ms)
+  TypeError: Cannot read properties of undefined (reading 'phase')
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/decision-working-set.test.ts:330:23)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7)

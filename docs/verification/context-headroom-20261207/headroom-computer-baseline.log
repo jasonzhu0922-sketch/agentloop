@@ -1,0 +1,188 @@
+✔ broad document targets admit the same physical formats and explicit receipt kinds (1.217417ms)
+✔ code artifacts are classified by source extension while generic files stay distinct (0.157334ms)
+✔ computer paths cannot escape the workspace lexically or through a symbolic link (5.064125ms)
+✔ computer_read_file reports a missing path as actionable NOT_FOUND (0.588ms)
+✔ computer_read_file resolves a missing bare filename from a nested evidence file (2.657958ms)
+✔ computer_read_file returns structured pointer windows for durable artifacts (14.345375ms)
+✔ computer_read_file reports continuation in the source array and stops at its last page (5.093916ms)
+✔ computer_read_file distinguishes root values from profiles and preserves bounded root windows (15.509417ms)
+✔ computer_read_file prefers ranked evidence paths over lower-priority duplicate basenames (1.461ms)
+✔ computer_read_file reports same-priority duplicate basenames as an explicit conflict (1.353291ms)
+✔ computer discovery tools normalize empty root paths to workspace root (1.463417ms)
+✖ dangerous computer tools remain unavailable until the Run grant explicitly includes them (1.013625ms)
+✔ computer_write_file rejects read-only artifact evidence projections as executable arguments (0.654917ms)
+✖ convert_artifact converts an existing workspace artifact and returns a standard artifact receipt (1.64225ms)
+✔ convert_artifact converts a Markdown artifact to every supported non-PDF target (628.711792ms)
+✔ convert_artifact converts PPTX to PDF without routing through LibreOffice (435.007208ms)
+✔ convert_artifact rejects unsupported PPTX target formats before spawning a converter (2.19575ms)
+✔ convert_artifact falls back to lightweight ReportLab PDF generation when WeasyPrint fails (1301.181083ms)
+✔ convert_artifact validates source and target paths before spawning converters (1.139208ms)
+✔ computer_write_file remains the general HTML delivery path (2.303917ms)
+✔ verify_artifact_acceptance preserves workspace escape rejection (1.102042ms)
+✔ computer command execution uses an enforced timeout instead of an unbounded child process (105.774792ms)
+✔ computer_write_file reports an existing target as an actionable conflict (1.3225ms)
+✔ computer_write_file appends chunks and receipts the final file state (3.608458ms)
+✖ computer_patch_file transactionally applies exact revision-bound hunks and receipts the patched artifact (0.862625ms)
+✔ computer_patch_file resolves a unique expected-lines anchor without model-computed line numbers (3.68575ms)
+✔ computer_patch_file rejects a non-unique anchor without changing the file (2.932292ms)
+✔ computer_patch_file preserves indentation, trailing spaces, and blank lines across multiple hunks (2.73575ms)
+✔ computer_patch_file fails closed for stale revisions, cross-file handles, mismatched lines, and invalid hunks (5.425584ms)
+✖ computer_write_file append fails closed when the target is missing (0.743417ms)
+✔ computer_write_file rejects ambiguous mode and legacy overwrite arguments (0.458084ms)
+✔ server-owned executable aliases expose a safe name instead of an arbitrary binary path (43.320167ms)
+✔ computer_run_command binds a standard computation artifact to immutable inputs (208.031542ms)
+✔ computer command arguments preserve long workspace paths while rejecting outside absolute paths (94.914791ms)
+✔ file-producing command records omitted and unknown output bindings without blocking writes (155.969125ms)
+✔ computer_write_file returns bounded write-after-inspection evidence (2.106125ms)
+✔ computer_run_command treats empty cwd as the workspace root (41.785416ms)
+✔ computer_run_command stores large stdout as reusable content-addressed evidence (41.995375ms)
+✔ computer_run_command binds a zero-input external-source Skill action without treating its script as source data (44.717792ms)
+✔ computer_run_command preserves validated HIL signals from a registered Skill command root (42.641625ms)
+✔ computer_run_command does not promote workspace stdout to a control signal (41.416083ms)
+✔ computer_run_command preserves complete structured stdout before Runtime Result commit (43.044458ms)
+✔ computer_run_command preserves oversized delivery candidates and their original rows (44.914791ms)
+✔ computer_run_command promotes structured stdout evidence receipts to the tool result (43.649166ms)
+✔ computer_run_command reports bounded workspace file changes as structured evidence (38.976292ms)
+✔ computer_run_command accepts the provider-sized timeout and exposes its bounds (0.42725ms)
+✔ computer command names remain bare executable names (0.448459ms)
+✔ computer_run_command rejects structured data files as interpreter entry points (42.206209ms)
+✔ computer_run_command can use only Runtime-authorized Skill execution roots as cwd (139.911458ms)
+✔ computer read tools share authorized Skill root path semantics with command cwd (4.24775ms)
+✔ computer_run_command can use an authorized visible directory as read-only cwd (47.006291ms)
+✔ computer_search_text walks recursively and skips .git/node_modules (1.8175ms)
+✔ computer_read_file supports small line windows (3.253792ms)
+✔ read_file schemas reject mixed single-window and range-window arguments (0.791125ms)
+✔ computer_read_file reads line windows beyond the default byte prefix (36.264541ms)
+✔ computer_read_file preserves trailing spaces and blank lines in patchable line windows (1.114334ms)
+✔ computer_read_file supports multiple evidence ranges in one call (2.304ms)
+✔ computer_find_files finds files by glob without dumping directory trees (1.368416ms)
+✔ computer_find_files treats an empty path as the workspace root (0.855ms)
+✖ visible directory tools read only from explicitly granted local directories (3.497916ms)
+✔ visible directory indexing creates source summary evidence for large directory analysis (3.127459ms)
+✔ visible directory indexing does not claim complete record counts after a bounded scan (1.367083ms)
+✔ visible directory indexing profiles spreadsheet structure generically (5.927666ms)
+✔ profileSpreadsheets reads multiple workbooks with bounded concurrency (4.188917ms)
+✔ visible_extract_tables writes durable generic spreadsheet extraction evidence (3.529209ms)
+✔ computer_inspect_table inspects extracted table structure and bounded samples without statistics (2.699959ms)
+✔ computer_compute_table derives complete group counts from structured records (6.401792ms)
+✔ visible_find_files reports total matches when returned paths are truncated (1.130708ms)
+✔ visible_search_text normalizes empty path and caps broad maxMatches (1.520708ms)
+✔ visible_search_text auto-compacts broad results unless full matches are requested (17.572875ms)
+✔ visible_read_files reads bounded windows from multiple discovered files (1.9575ms)
+✔ ComputerExecutor.readFiles uses bounded file-level concurrency while preserving result order (30.67825ms)
+✔ computer_search_text searches a single file path (0.726792ms)
+✔ computer_search_text returns bounded context windows and read ranges (1.1815ms)
+✔ computer_search_text rejects invalid line and match bounds with structured diagnostics (0.630667ms)
+✔ computer_search_text description routes structured results and distinguishes line windows from character windows (0.171291ms)
+✔ computer search executor rejects out-of-range windows instead of truncating them (0.305459ms)
+✔ computer_search_text delegates to a trusted grep and matches the JS walk (3.885916ms)
+✔ parseRgJsonLine extracts fields without colon ambiguity (0.090375ms)
+✔ parseGrepLine strips a search root containing ':' before splitting fields (0.027792ms)
+✔ buildCommandEnvironment is platform-aware and lets server env override (0.048541ms)
+ℹ tests 81
+ℹ suites 0
+ℹ pass 76
+ℹ fail 5
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 4046.703959
+
+✖ failing tests:
+
+test at ../../../../private/tmp/agentloop-context-budget-before/tests/computer-tools.test.ts:354:1
+✖ dangerous computer tools remain unavailable until the Run grant explicitly includes them (1.013625ms)
+  AssertionError [ERR_ASSERTION]: The validation function is expected to return "true". Received false
+  
+  Caught error:
+  
+  AppError: Tool "computer_patch_file" is not available in this run
+      at TestContext.<anonymous> (file:///private/tmp/agentloop-context-budget-before/tests/computer-tools.test.ts:361:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: AppError: Tool "computer_patch_file" is not available in this run
+        at invocationDenied (file:///private/tmp/agentloop-context-budget-before/src/tools/tool-invocation-diagnostic.ts:68:10)
+        at Object.prepare (file:///private/tmp/agentloop-context-budget-before/src/tools/tool-registry.ts:248:17)
+        at file:///private/tmp/agentloop-context-budget-before/tests/computer-tools.test.ts:362:20
+        at getActual (node:assert:580:5)
+        at strict.throws (node:assert:728:24)
+        at TestContext.<anonymous> (file:///private/tmp/agentloop-context-budget-before/tests/computer-tools.test.ts:361:12)
+        at async Test.run (node:internal/test_runner/test:1208:7)
+        at async Test.processPendingSubtests (node:internal/test_runner/test:831:7),
+    operator: 'throws',
+    diff: 'simple'
+  }
+
+test at ../../../../private/tmp/agentloop-context-budget-before/tests/computer-tools.test.ts:417:1
+✖ convert_artifact converts an existing workspace artifact and returns a standard artifact receipt (1.64225ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /verify_artifact_acceptance/. Input:
+  
+  'Convert an existing artifact under the workspace root to another document format; requires dangerous-tool consent. inputPath and outputPath must be relative to the workspace root; absolute paths and @skills/@visible aliases are rejected. Supported source formats are auto, markdown, html, docx, pptx, and txt. Supported target formats are docx, pdf, html, markdown, and txt. A Markdown input artifact can be converted to DOCX, PDF, HTML, normalized Markdown, or plain text through this single conversion contract. If the source currently exists only as model-generated Markdown text, first create a .md artifact with computer_write_file, then pass that artifact through inputPath. PPTX sources currently support PDF output through the portable python-pptx/reportlab renderer; LibreOffice is not required. PDF output uses a portable baseline typography profile with an embedded tool-owned CJK font and deterministic page/table CSS; it does not depend on Host font discovery. PDF output is rendered through an HTML pipeline when possible, avoiding direct LaTeX-dependent Markdown-to-PDF conversion. The result includes schema agentloop.artifactConversion/v1 and an embedded artifactReceipt for the converted output. To deliver the converted file, call register_artifacts. Task- or Skill-required content/render checks remain independent of registration. When this conversion is the final instance of one Runtime-admitted delivery target, pass its deliveryTargetId. Omit it for intermediate conversions.'
+  
+      at TestContext.<anonymous> (file:///private/tmp/agentloop-context-budget-before/tests/computer-tools.test.ts:455:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Convert an existing artifact under the workspace root to another document format; requires dangerous-tool consent. inputPath and outputPath must be relative to the workspace root; absolute paths and @skills/@visible aliases are rejected. Supported source formats are auto, markdown, html, docx, pptx, and txt. Supported target formats are docx, pdf, html, markdown, and txt. A Markdown input artifact can be converted to DOCX, PDF, HTML, normalized Markdown, or plain text through this single conversion contract. If the source currently exists only as model-generated Markdown text, first create a .md artifact with computer_write_file, then pass that artifact through inputPath. PPTX sources currently support PDF output through the portable python-pptx/reportlab renderer; LibreOffice is not required. PDF output uses a portable baseline typography profile with an embedded tool-owned CJK font and deterministic page/table CSS; it does not depend on Host font discovery. PDF output is rendered through an HTML pipeline when possible, avoiding direct LaTeX-dependent Markdown-to-PDF conversion. The result includes schema agentloop.artifactConversion/v1 and an embedded artifactReceipt for the converted output. To deliver the converted file, call register_artifacts. Task- or Skill-required content/render checks remain independent of registration. When this conversion is the final instance of one Runtime-admitted delivery target, pass its deliveryTargetId. Omit it for intermediate conversions.',
+    expected: /verify_artifact_acceptance/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at ../../../../private/tmp/agentloop-context-budget-before/tests/computer-tools.test.ts:938:1
+✖ computer_patch_file transactionally applies exact revision-bound hunks and receipts the patched artifact (0.862625ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /verify_artifact_acceptance/. Input:
+  
+  'Patch an existing UTF-8 text file under the workspace root as one validated transaction of exact, revision-bound line hunks; requires dangerous-tool consent. Use this for local repairs to an existing artifact or generated source file instead of rewriting the whole file with computer_write_file. path must be relative to the workspace root; absolute paths and read-only virtual roots are rejected. baseRevisionId is required. Obtain it by reading or writing this exact workspace file in the current Run; it is an opaque server handle, never a content hash. Each hunk has exact expectedLines copied from that read and exact replacementLines. Normally provide a 1-indexed startLine; for a non-empty expectedLines block whose location may have shifted, use match="unique" and the Runtime will apply it only when that block occurs exactly once. Line strings are preserved byte-for-byte, including indentation, trailing spaces, and empty strings. Do not include newline characters inside a line string. All hunks are validated against the same revision before any write; they must be ordered by strictly increasing startLine and must not overlap. Any mismatch rejects the entire patch without changing the file. This is a surgical edit: at most 64 hunks and 50000 total expected/replacement characters are accepted. For a larger new file body, use computer_write_file with the complete intended replacement or a purpose-built materialization Tool. Do not pass a hash or derive a version from any tool-result hash. If the revision is stale, reread the file and use its new revisionId. A failed patch may return patchRecovery with bounded current content, exact anchor candidates, and current.revisionId. Review that content and form new hunks; do not replay old hunks by swapping their revision. Read only missing target ranges if recovery content is insufficient. Successful patches return the next revisionId. When this patch advances the final instance of one Runtime-admitted delivery target, pass its deliveryTargetId; omit it for process/support files. The result includes schema agentloop.filePatch/v2, before/after sha256 and byte counts, hunk line metadata, final inspection, and a standard artifactReceipt. To deliver the patched version, call register_artifacts. Run any content or render checks required by the task or Skill independently.'
+  
+      at TestContext.<anonymous> (file:///private/tmp/agentloop-context-budget-before/tests/computer-tools.test.ts:959:12)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Patch an existing UTF-8 text file under the workspace root as one validated transaction of exact, revision-bound line hunks; requires dangerous-tool consent. Use this for local repairs to an existing artifact or generated source file instead of rewriting the whole file with computer_write_file. path must be relative to the workspace root; absolute paths and read-only virtual roots are rejected. baseRevisionId is required. Obtain it by reading or writing this exact workspace file in the current Run; it is an opaque server handle, never a content hash. Each hunk has exact expectedLines copied from that read and exact replacementLines. Normally provide a 1-indexed startLine; for a non-empty expectedLines block whose location may have shifted, use match="unique" and the Runtime will apply it only when that block occurs exactly once. Line strings are preserved byte-for-byte, including indentation, trailing spaces, and empty strings. Do not include newline characters inside a line string. All hunks are validated against the same revision before any write; they must be ordered by strictly increasing startLine and must not overlap. Any mismatch rejects the entire patch without changing the file. This is a surgical edit: at most 64 hunks and 50000 total expected/replacement characters are accepted. For a larger new file body, use computer_write_file with the complete intended replacement or a purpose-built materialization Tool. Do not pass a hash or derive a version from any tool-result hash. If the revision is stale, reread the file and use its new revisionId. A failed patch may return patchRecovery with bounded current content, exact anchor candidates, and current.revisionId. Review that content and form new hunks; do not replay old hunks by swapping their revision. Read only missing target ranges if recovery content is insufficient. Successful patches return the next revisionId. When this patch advances the final instance of one Runtime-admitted delivery target, pass its deliveryTargetId; omit it for process/support files. The result includes schema agentloop.filePatch/v2, before/after sha256 and byte counts, hunk line metadata, final inspection, and a standard artifactReceipt. To deliver the patched version, call register_artifacts. Run any content or render checks required by the task or Skill independently.',
+    expected: /verify_artifact_acceptance/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at ../../../../private/tmp/agentloop-context-budget-before/tests/computer-tools.test.ts:1321:1
+✖ computer_write_file append fails closed when the target is missing (0.743417ms)
+  AssertionError [ERR_ASSERTION]: The validation function is expected to return "true". Received false
+  
+  Caught error:
+  
+  AppError: Path not found: reports/missing.md
+      at async TestContext.<anonymous> (file:///private/tmp/agentloop-context-budget-before/tests/computer-tools.test.ts:1331:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: AppError: Path not found: reports/missing.md
+        at failBeforeEffect (file:///private/tmp/agentloop-context-budget-before/src/tools/tool-registry.ts:363:51)
+        at Object.execute (file:///private/tmp/agentloop-context-budget-before/src/tools/tool-registry.ts:431:19)
+        at async waitForActual (node:assert:615:5)
+        at async strict.rejects (node:assert:738:25)
+        at async TestContext.<anonymous> (file:///private/tmp/agentloop-context-budget-before/tests/computer-tools.test.ts:1331:5)
+        at async Test.run (node:internal/test_runner/test:1208:7)
+        at async Test.processPendingSubtests (node:internal/test_runner/test:831:7),
+    operator: 'rejects',
+    diff: 'simple'
+  }
+
+test at ../../../../private/tmp/agentloop-context-budget-before/tests/computer-tools.test.ts:2839:1
+✖ visible directory tools read only from explicitly granted local directories (3.497916ms)
+  AssertionError [ERR_ASSERTION]: Missing expected rejection.
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async TestContext.<anonymous> (file:///private/tmp/agentloop-context-budget-before/tests/computer-tools.test.ts:2925:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    operator: 'rejects',
+    diff: 'simple'
+  }

@@ -1,0 +1,27 @@
+{
+  "modelKey": "deepseek-v4-flash",
+  "runId": "7bab52fd-ed70-4971-8e43-3b50a5a2f0ba",
+  "status": "completed",
+  "scope": "Isolated full RunService with synthetic uploaded source and current kernel/PPTX package; no shared service or vendor change.",
+  "modelCalls": 17,
+  "inputTokens": 920039,
+  "outputTokens": 38338,
+  "budgetRepairs": [],
+  "directory": "/tmp/kernel-guidance-live-2i5ssB",
+  "failures": [
+    {
+      "seq": 222,
+      "type": "tool.rejected",
+      "toolName": "computer_write_file"
+    }
+  ],
+  "durationMs": 131495,
+  "modelRequestCount": 17,
+  "usageCoverage": 17,
+  "cacheReportedRequests": 17,
+  "cacheReadInputTokens": 416512,
+  "planningRejections": 0,
+  "earlySliceFollowed": false,
+  "visualAcceptance": "failed in local render: Chinese glyphs absent; no claim of source text loss or usable delivery",
+  "notes": "No formal plan recovery or capacity repair naturally triggered. Source and current native build chain exercised; first-slice guidance not followed."
+}

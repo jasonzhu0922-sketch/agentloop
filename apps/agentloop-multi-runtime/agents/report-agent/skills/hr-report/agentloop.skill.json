@@ -1,0 +1,21 @@
+{
+  "schema": "agentloop.skillDeclaration/v1",
+  "identity": {
+    "name": "hr-report",
+    "description": "读取并分析人力资源法人汇总报表，默认将员工人数、人员结构、员工画像、占比、组织比较和月度变化分析生成自包含 HTML 人力资源报告；可把用户明确提供的业务背景转成带事实依据、明确标注为推断的解读章节。仅原始数据、目录或组织匹配请求不生成 HTML。数据只来自受控 Eplat 查询，只有回执明确 dataMode=mock 时才标记模拟数据。"
+  },
+  "activation": {
+    "semanticTags": ["hr-report", "human-resources", "workforce-analysis", "employee-profile", "organization-comparison", "people-report", "html-report"],
+    "intentExamples": [
+      "查询某公司某月在岗员工人数和人员结构",
+      "分析某公司的员工画像，说明性别、学历、职称和岗位分布",
+      "计算35岁以下员工和党员占在岗人数的比例",
+      "对比某公司总部和全公司的人员结构及近一年变化并生成 HTML 报告",
+      "分析某公司员工结构、青年员工率和党员率并生成 HTML 报告",
+      "将已经整理好的员工分析 Markdown 渲染成 HTML 报告"
+    ]
+  },
+  "workflow": {"roles": ["primary_builder"], "artifactKinds": ["html", "none"], "sourceKinds": ["database", "document"], "qaKinds": ["content"], "requiredSkills": []},
+  "execution": {"manifest": "agentloop.executors.json"},
+  "compatibility": {"executionProfiles": ["local_script"], "producesEvidenceKinds": ["source_summary", "schema_summary", "record_counts", "structured_extraction_artifact", "explicit_caveats"]}
+}

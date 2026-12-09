@@ -1,0 +1,86 @@
+(node:98324) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("/private/tmp/planning-before-loader.mjs", pathToFileURL("./")); register("/private/tmp/planning-before-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+WORKING_SET_REPLAY [{"steps":10,"baseline":17451,"current":10976},{"steps":100,"baseline":147053,"current":10992},{"steps":1000,"baseline":1445755,"current":11008}]
+✔ normal committed turns reconcile generic research facts, conflicts, unknowns and promises without changing user authority (7.133334ms)
+✔ rejects future handoffs and retains the exact source (0.60275ms)
+✔ rejects unknown-ref handoffs and retains the exact source (0.425584ms)
+✔ rejects wrong-step handoffs and retains the exact source (0.3435ms)
+✔ rejects wrong-revision handoffs and retains the exact source (0.337375ms)
+✔ rejects absorption-with-uncommitted-evidence handoffs and retains the exact source (0.306375ms)
+✔ rejects unproven-resolution handoffs and retains the exact source (0.423625ms)
+✔ unknown effects, native reasoning, partial batches, Skills and unknown adapters cannot be released (1.743334ms)
+✔ resolved model items require new evidence; unresolved conflicts and promises cannot silently change kind (0.383375ms)
+✔ versioned code diagnostics retire on replacement/deletion and new validation binds to its observed version (0.625833ms)
+✔ fixed-task A/B replay: completed history grows 100x while the effective model working set stays bounded (54.412167ms)
+✔ research preserves necessary content and scope while exact history stays discoverable (0.502625ms)
+✔ analysis preserves necessary content and scope while exact history stays discoverable (0.332167ms)
+✔ document preserves necessary content and scope while exact history stays discoverable (0.331625ms)
+✔ history index is navigation, never evidence that a bound original Result was consumed (0.14725ms)
+✔ restart and HIL reconstruction preserve the same items, native pairs and committed effect boundaries (0.971416ms)
+✔ a resumed committed write is consumed without repeating the effect, with exact HIL still visible (5.119583ms)
+✔ native context metadata preserves exact provider arguments, is stripped from host execution, and reconstructs after restart (0.666041ms)
+✔ first decision carries an action purpose but has no reconciliation schema or authority from a previous Run answer (0.087459ms)
+✔ compact native schemas keep typed required fields while durable bounds reject oversized content (0.172208ms)
+✔ recovery planning consumes the same persisted semantic items and exact unresolved effect boundary (5.124208ms)
+✖ RunService preserves provider release capability through action and interrupt wrappers for a non-file task (58.715292ms)
+✔ failed writes retain their native boundary even when a model claims the error is absorbed (0.759292ms)
+NATIVE_60_PERCENT_REPLAY [{"steps":100,"characters":10945},{"steps":160,"characters":10950}]
+✔ RunService pins the presented native item revision and reconstructs a same-id update without an extra turn (32.2455ms)
+✔ a corrected rejected revision closes only the declaration gap and repeated reads reconcile into one stable item (0.310334ms)
+✔ a renamed current finding explicitly retires the old item; stale request revisions cannot revive it (0.237125ms)
+✔ native context discriminator is syntax; missing disposition never infers content release (0.152916ms)
+✔ same-id native updates use presented versions; stale or unbound checkpoints cannot overwrite state (0.404792ms)
+✔ 60 percent more resolved native turns keep a fixed effective set and restart basis (118.706542ms)
+✔ a model can revise its interpretation of the same evidence without inventing a new observation (0.312166ms)
+(node:98325) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("/private/tmp/planning-before-loader.mjs", pathToFileURL("./")); register("/private/tmp/planning-before-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ real PNG character read observes physical identity, then binds and verifies without rewriting (15.83825ms)
+✔ all text selectors share a physical version, windows carry separate digests and stale pins reject (8.42525ms)
+✔ historical #697 cannot downgrade #461 identity or its version-bound checks (0.41325ms)
+✔ recovery carries selected observations and provenance, rechecks disk (unchanged), persists across reopen (18.088417ms)
+✔ recovery carries selected observations and provenance, rechecks disk (modified), persists across reopen (16.065667ms)
+✔ recovery carries selected observations and provenance, rechecks disk (deleted), persists across reopen (15.044916ms)
+✔ catalog discovery grants no scope; host plugin enable/disable, unknown tools and foreign scopes fail closed (6.839625ms)
+✔ accepted image plus recovered computation retains precise source gap and bounds duplicate checking (1.966709ms)
+✔ changing progress envelopes and argument order cannot evade three identical prepare rejections (13.10525ms)
+✖ full RunService recovery reuses an accepted PNG, reads the bound producing Result and never regenerates (85.851459ms)
+✔ Assessment receives generated/checked status and the actual source gap after bounded redundant reads (25.428542ms)
+✔ text identity rejects changes during observation rather than attaching a mismatched hash (2.104542ms)
+✔ a second recovery preserves delete/recreate order instead of replaying an older refresh last (1.475666ms)
+ℹ tests 43
+ℹ suites 0
+ℹ pass 41
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 745.633667
+
+✖ failing tests:
+
+test at packages/agentloop/tests/decision-working-set.test.ts:297:1
+✖ RunService preserves provider release capability through action and interrupt wrappers for a non-file task (58.715292ms)
+  TypeError: Cannot read properties of undefined (reading 'phase')
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/decision-working-set.test.ts:330:23)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7)
+
+test at packages/agentloop/tests/run-9f15bb4f-kernel.test.ts:174:1
+✖ full RunService recovery reuses an accepted PNG, reads the bound producing Result and never regenerates (85.851459ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  false !== true
+  
+      at TestContext.<anonymous> (file:///Users/zhujun/coding/agentloop/packages/agentloop/tests/run-9f15bb4f-kernel.test.ts:236:37)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1208:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:831:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

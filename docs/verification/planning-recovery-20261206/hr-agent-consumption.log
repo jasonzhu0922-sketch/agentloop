@@ -1,0 +1,19 @@
+(node:2630) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("/private/tmp/current-kernel-loader.mjs", pathToFileURL("./")); register("/private/tmp/current-kernel-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ examples follow operation source, including a live and mock mix within one connector (0.498458ms)
+✔ example catalog respects the current authorized Skill selection (0.505083ms)
+(node:2631) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("/private/tmp/current-kernel-loader.mjs", pathToFileURL("./")); register("/private/tmp/current-kernel-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ turn budgets are optional when the environment is unset (0.800834ms)
+✔ turn budgets accept configured values within the Runtime ceiling (0.073875ms)
+✔ turn budgets reject malformed and out-of-range values (0.165875ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 101.588083

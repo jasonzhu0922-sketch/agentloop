@@ -1,0 +1,1340 @@
+{
+  "limits": [
+    "Synthetic supplied-data arithmetic, not production data-agent acceptance",
+    "DeepSeek baseline has one sample per scenario; other final arms have two",
+    "Final field-correction version fence and host-context grant additions verified by regression tests after these real-model samples",
+    "No claim of reliable P90 or global speedup; all final failures and development failures retained"
+  ],
+  "finalRuns": [
+    {
+      "sample": 0,
+      "scenario": "initial",
+      "layout": "stable-prefix-v1",
+      "modelKey": "deepseek-v4-flash",
+      "runId": "73ec4572-660d-4a45-a9ba-2c25ba66d472",
+      "status": "completed",
+      "qualityPassed": true,
+      "fullAnswer": "合计=51；B-A=12",
+      "durationMs": 12825.45175,
+      "requests": 5,
+      "successfulRequests": 5,
+      "startedRequests": 5,
+      "inputTokens": 82119,
+      "outputTokens": 2232,
+      "usageCoverage": 1,
+      "planningRequests": 0,
+      "firstPlanPassed": true,
+      "recoverySubmitted": false,
+      "recoveryApplied": false,
+      "rejections": [],
+      "arm": "before",
+      "model": "deepseek-v4.1-flash",
+      "planning": [
+        {
+          "durationMs": 3439.4889169999997,
+          "inputTokens": 12722,
+          "outputTokens": 659,
+          "systemCharacters": 18580,
+          "runtimeCharacters": 26776,
+          "toolCharacters": 6668
+        }
+      ],
+      "waitingUser": false,
+      "assessmentIncomplete": false,
+      "cacheReportingCoverage": {
+        "reported": 5,
+        "completed": 5,
+        "cacheReadInputTokens": 11776
+      },
+      "rejectedStages": []
+    },
+    {
+      "sample": 0,
+      "scenario": "recovery",
+      "layout": "stable-prefix-v1",
+      "modelKey": "deepseek-v4-flash",
+      "runId": "b6c1dc29-0e77-41da-b06c-bcd0a2be2adf",
+      "status": "completed",
+      "qualityPassed": true,
+      "fullAnswer": "合计=51；B-A=12",
+      "durationMs": 25465.798792,
+      "requests": 10,
+      "successfulRequests": 10,
+      "startedRequests": 10,
+      "inputTokens": 175753,
+      "outputTokens": 4182,
+      "usageCoverage": 1,
+      "planningRequests": 0,
+      "firstPlanPassed": true,
+      "recoverySubmitted": true,
+      "recoveryApplied": true,
+      "rejections": [
+        {
+          "type": "candidate.rejected",
+          "feedback": "Controlled technical boundary: the first delivery is intentionally rejected. Reuse its committed values and replace only the delivery step, preserving all user conditions and exact answer. Do not reacquire sources."
+        },
+        {
+          "type": "recovery.proposal_rejected",
+          "feedback": "inherit_replacement requires stepReplacements and basePlanVersion"
+        }
+      ],
+      "arm": "before",
+      "model": "deepseek-v4.1-flash",
+      "planning": [
+        {
+          "durationMs": 3828.2637909999994,
+          "inputTokens": 12934,
+          "outputTokens": 651,
+          "systemCharacters": 18580,
+          "runtimeCharacters": 26940,
+          "toolCharacters": 6654
+        }
+      ],
+      "waitingUser": false,
+      "assessmentIncomplete": false,
+      "cacheReportingCoverage": {
+        "reported": 10,
+        "completed": 10,
+        "cacheReadInputTokens": 23936
+      },
+      "rejectedStages": [
+        {
+          "type": "recovery.proposal_rejected",
+          "stage": "parse",
+          "feedback": "inherit_replacement requires stepReplacements and basePlanVersion"
+        }
+      ]
+    },
+    {
+      "sample": 0,
+      "scenario": "initial",
+      "layout": "stable-prefix-v1",
+      "modelKey": "deepseek-v4-flash",
+      "runId": "91e447f2-76b7-4cde-8f4f-73a9446136e4",
+      "status": "completed",
+      "qualityPassed": true,
+      "fullAnswer": "合计=51；B-A=12",
+      "durationMs": 13587.348416,
+      "requests": 5,
+      "successfulRequests": 5,
+      "startedRequests": 5,
+      "inputTokens": 78558,
+      "outputTokens": 2155,
+      "usageCoverage": 1,
+      "planningRequests": 0,
+      "firstPlanPassed": true,
+      "recoverySubmitted": false,
+      "recoveryApplied": false,
+      "rejections": [],
+      "arm": "after",
+      "model": "deepseek-v4.1-flash",
+      "planning": [
+        {
+          "durationMs": 3238.8821250000005,
+          "inputTokens": 8565,
+          "outputTokens": 534,
+          "systemCharacters": 11009,
+          "runtimeCharacters": 15681,
+          "toolCharacters": 4795
+        }
+      ],
+      "waitingUser": false,
+      "assessmentIncomplete": false,
+      "cacheReportingCoverage": {
+        "reported": 5,
+        "completed": 5,
+        "cacheReadInputTokens": 13184
+      },
+      "rejectedStages": []
+    },
+    {
+      "sample": 0,
+      "scenario": "recovery",
+      "layout": "stable-prefix-v1",
+      "modelKey": "deepseek-v4-flash",
+      "runId": "db146390-8d43-4e43-a7bf-22599cd893e0",
+      "status": "completed",
+      "qualityPassed": true,
+      "fullAnswer": "合计=51；B-A=12",
+      "durationMs": 35369.189791000004,
+      "requests": 12,
+      "successfulRequests": 12,
+      "startedRequests": 12,
+      "inputTokens": 227717,
+      "outputTokens": 6302,
+      "usageCoverage": 1,
+      "planningRequests": 0,
+      "firstPlanPassed": true,
+      "recoverySubmitted": true,
+      "recoveryApplied": true,
+      "rejections": [
+        {
+          "type": "candidate.rejected",
+          "feedback": "Controlled technical boundary: the first delivery is intentionally rejected. Reuse its committed values and replace only the delivery step, preserving all user conditions and exact answer. Do not reacquire sources."
+        },
+        {
+          "type": "recovery.proposal_rejected",
+          "feedback": "planRevision.steps[8].successCriteria must be an array of 1 to 50 criteria, or [] with valid retainedCriterionRefs"
+        },
+        {
+          "type": "recovery.proposal_rejected",
+          "feedback": "Duplicate step IDs: \"outcome.1.repair.1\" at planRevision.steps[0].id, planRevision.steps[1].id; \"outcome.1.repair.2\" at planRevision.steps[2].id, planRevision.steps[3].id; \"outcome.1.repair.3\" at planRevision.steps[4].id, planRevision.steps[5].id; \"outcome.1.repair.4\" at planRevision.steps[6].id, planRevision.steps[7].id; \"outcome.1.repair.5\" at planRevision.steps[8].id, planRevision.steps[9].id. Each new Step needs a unique id. Remove redundant definitions or assign distinct new ids to distinct necessary work and update dependencies, parentId and stepReplacements; preserve real work, Result inputs, source bindings and target ownership."
+        }
+      ],
+      "arm": "after",
+      "model": "deepseek-v4.1-flash",
+      "planning": [
+        {
+          "durationMs": 3255.458208,
+          "inputTokens": 8543,
+          "outputTokens": 554,
+          "systemCharacters": 11009,
+          "runtimeCharacters": 15632,
+          "toolCharacters": 4795
+        }
+      ],
+      "waitingUser": false,
+      "assessmentIncomplete": false,
+      "cacheReportingCoverage": {
+        "reported": 12,
+        "completed": 12,
+        "cacheReadInputTokens": 29440
+      },
+      "rejectedStages": [
+        {
+          "type": "recovery.proposal_rejected",
+          "stage": "parse",
+          "feedback": "planRevision.steps[8].successCriteria must be an array of 1 to 50 criteria, or [] with valid retainedCriterionRefs"
+        },
+        {
+          "type": "recovery.proposal_rejected",
+          "stage": "parse",
+          "feedback": "Duplicate step IDs: \"outcome.1.repair.1\" at planRevision.steps[0].id, planRevision.steps[1].id; \"outcome.1.repair.2\" at planRevision.steps[2].id, planRevision.steps[3].id; \"outcome.1.repair.3\" at planRevision.steps[4].id, planRevision.steps[5].id; \"outcome.1.repair.4\" at planRevision.steps[6].id, planRevision.steps[7].id; \"outcome.1.repair.5\" at planRevision.steps[8].id, planRevision.steps[9].id. Each new Step needs a unique id. Remove redundant definitions or assign distinct new ids to distinct necessary work and update dependencies, parentId and stepReplacements; preserve real work, Result inputs, source bindings and target ownership."
+        }
+      ]
+    },
+    {
+      "sample": 1,
+      "scenario": "initial",
+      "layout": "stable-prefix-v1",
+      "modelKey": "deepseek-v4-flash",
+      "runId": "b7ecfe75-efa0-4979-a82f-43d33fdb8079",
+      "status": "completed",
+      "qualityPassed": true,
+      "fullAnswer": "合计=51；B-A=12",
+      "durationMs": 11756.077291000001,
+      "requests": 5,
+      "successfulRequests": 5,
+      "startedRequests": 5,
+      "inputTokens": 75136,
+      "outputTokens": 1706,
+      "usageCoverage": 1,
+      "planningRequests": 0,
+      "firstPlanPassed": true,
+      "recoverySubmitted": false,
+      "recoveryApplied": false,
+      "rejections": [],
+      "arm": "after",
+      "model": "deepseek-v4.1-flash",
+      "planning": [
+        {
+          "durationMs": 1861.607250000001,
+          "inputTokens": 8538,
+          "outputTokens": 269,
+          "systemCharacters": 11009,
+          "runtimeCharacters": 15654,
+          "toolCharacters": 4795
+        }
+      ],
+      "waitingUser": false,
+      "assessmentIncomplete": false,
+      "cacheReportingCoverage": {
+        "reported": 5,
+        "completed": 5,
+        "cacheReadInputTokens": 13696
+      },
+      "rejectedStages": []
+    },
+    {
+      "sample": 1,
+      "scenario": "recovery",
+      "layout": "stable-prefix-v1",
+      "modelKey": "deepseek-v4-flash",
+      "runId": "0c1c6ff4-12a2-42a9-980d-23e5d7c85b54",
+      "status": "completed",
+      "qualityPassed": true,
+      "fullAnswer": "合计=51；B-A=12",
+      "durationMs": 30014.013957999996,
+      "requests": 12,
+      "successfulRequests": 12,
+      "startedRequests": 12,
+      "inputTokens": 217736,
+      "outputTokens": 4755,
+      "usageCoverage": 1,
+      "planningRequests": 0,
+      "firstPlanPassed": true,
+      "recoverySubmitted": true,
+      "recoveryApplied": true,
+      "rejections": [
+        {
+          "type": "candidate.rejected",
+          "feedback": "Controlled technical boundary: the first delivery is intentionally rejected. Reuse its committed values and replace only the delivery step, preserving all user conditions and exact answer. Do not reacquire sources."
+        },
+        {
+          "type": "recovery.proposal_rejected",
+          "feedback": "Omitting criterion delivered requires explicit criterionChanges"
+        },
+        {
+          "type": "recovery.proposal_rejected",
+          "feedback": "criterionChanges must be an array of at most 50 changes"
+        }
+      ],
+      "arm": "after",
+      "model": "deepseek-v4.1-flash",
+      "planning": [
+        {
+          "durationMs": 3187.357333,
+          "inputTokens": 8605,
+          "outputTokens": 474,
+          "systemCharacters": 11009,
+          "runtimeCharacters": 15958,
+          "toolCharacters": 4795
+        }
+      ],
+      "waitingUser": false,
+      "assessmentIncomplete": false,
+      "cacheReportingCoverage": {
+        "reported": 12,
+        "completed": 12,
+        "cacheReadInputTokens": 29696
+      },
+      "rejectedStages": [
+        {
+          "type": "recovery.proposal_rejected",
+          "stage": "parse",
+          "feedback": "Omitting criterion delivered requires explicit criterionChanges"
+        },
+        {
+          "type": "recovery.proposal_rejected",
+          "stage": "parse",
+          "feedback": "criterionChanges must be an array of at most 50 changes"
+        }
+      ]
+    },
+    {
+      "sample": 0,
+      "scenario": "initial",
+      "layout": "stable-prefix-v1",
+      "modelKey": "model-2e312fa2",
+      "runId": "92424971-bfa2-47f8-a2cc-81489394cdef",
+      "status": "running",
+      "qualityPassed": false,
+      "durationMs": 19065.957542,
+      "requests": 4,
+      "successfulRequests": 4,
+      "startedRequests": 4,
+      "inputTokens": 62590,
+      "outputTokens": 1562,
+      "usageCoverage": 1,
+      "planningRequests": 0,
+      "firstPlanPassed": true,
+      "recoverySubmitted": false,
+      "recoveryApplied": false,
+      "rejections": [],
+      "arm": "before",
+      "model": "qwen3.8-flash",
+      "planning": [
+        {
+          "durationMs": 4517.807333,
+          "inputTokens": 11686,
+          "outputTokens": 490,
+          "systemCharacters": 17593,
+          "runtimeCharacters": 24420,
+          "toolCharacters": 6660
+        }
+      ],
+      "waitingUser": true,
+      "assessmentIncomplete": false,
+      "cacheReportingCoverage": {
+        "reported": 4,
+        "completed": 4,
+        "cacheReadInputTokens": 28672
+      },
+      "rejectedStages": []
+    },
+    {
+      "sample": 0,
+      "scenario": "recovery",
+      "layout": "stable-prefix-v1",
+      "modelKey": "model-2e312fa2",
+      "runId": "4a1ebfd5-8d38-44fc-a6bc-3dc7f2f16e43",
+      "status": "running",
+      "qualityPassed": false,
+      "durationMs": 15090.628500000003,
+      "requests": 4,
+      "successfulRequests": 4,
+      "startedRequests": 4,
+      "inputTokens": 62594,
+      "outputTokens": 1243,
+      "usageCoverage": 1,
+      "planningRequests": 0,
+      "firstPlanPassed": true,
+      "recoverySubmitted": false,
+      "recoveryApplied": false,
+      "rejections": [],
+      "arm": "before",
+      "model": "qwen3.8-flash",
+      "planning": [
+        {
+          "durationMs": 4231.083624999999,
+          "inputTokens": 11718,
+          "outputTokens": 463,
+          "systemCharacters": 17593,
+          "runtimeCharacters": 24431,
+          "toolCharacters": 6660
+        }
+      ],
+      "waitingUser": true,
+      "assessmentIncomplete": false,
+      "cacheReportingCoverage": {
+        "reported": 4,
+        "completed": 4,
+        "cacheReadInputTokens": 28672
+      },
+      "rejectedStages": []
+    },
+    {
+      "sample": 1,
+      "scenario": "initial",
+      "layout": "stable-prefix-v1",
+      "modelKey": "model-2e312fa2",
+      "runId": "0abad371-4faf-4836-a04d-13dbbded5668",
+      "status": "completed",
+      "qualityPassed": true,
+      "fullAnswer": "合计=51；B-A=12",
+      "durationMs": 24642.530749999998,
+      "requests": 6,
+      "successfulRequests": 6,
+      "startedRequests": 6,
+      "inputTokens": 95713,
+      "outputTokens": 2215,
+      "usageCoverage": 1,
+      "planningRequests": 0,
+      "firstPlanPassed": true,
+      "recoverySubmitted": false,
+      "recoveryApplied": false,
+      "rejections": [],
+      "arm": "before",
+      "model": "qwen3.8-flash",
+      "planning": [
+        {
+          "durationMs": 5465.924416999995,
+          "inputTokens": 11726,
+          "outputTokens": 624,
+          "systemCharacters": 17593,
+          "runtimeCharacters": 24471,
+          "toolCharacters": 6650
+        }
+      ],
+      "waitingUser": false,
+      "assessmentIncomplete": false,
+      "cacheReportingCoverage": {
+        "reported": 6,
+        "completed": 6,
+        "cacheReadInputTokens": 38912
+      },
+      "rejectedStages": []
+    },
+    {
+      "sample": 1,
+      "scenario": "recovery",
+      "layout": "stable-prefix-v1",
+      "modelKey": "model-2e312fa2",
+      "runId": "2b95808a-1dce-4fc5-afe3-fa6ab0e675e0",
+      "status": "running",
+      "qualityPassed": false,
+      "durationMs": 27597.727584,
+      "requests": 5,
+      "successfulRequests": 5,
+      "startedRequests": 5,
+      "inputTokens": 85297,
+      "outputTokens": 2103,
+      "usageCoverage": 1,
+      "planningRequests": 0,
+      "firstPlanPassed": true,
+      "recoverySubmitted": false,
+      "recoveryApplied": false,
+      "rejections": [],
+      "arm": "before",
+      "model": "qwen3.8-flash",
+      "planning": [
+        {
+          "durationMs": 6841.951792000007,
+          "inputTokens": 11733,
+          "outputTokens": 597,
+          "systemCharacters": 17593,
+          "runtimeCharacters": 24431,
+          "toolCharacters": 6660
+        }
+      ],
+      "waitingUser": true,
+      "assessmentIncomplete": false,
+      "cacheReportingCoverage": {
+        "reported": 5,
+        "completed": 5,
+        "cacheReadInputTokens": 45056
+      },
+      "rejectedStages": []
+    },
+    {
+      "sample": 0,
+      "scenario": "initial",
+      "layout": "stable-prefix-v1",
+      "modelKey": "model-2e312fa2",
+      "runId": "0d6a7ef6-da5f-4cc9-a4a5-fd1f0f14ccb1",
+      "status": "running",
+      "qualityPassed": false,
+      "durationMs": 15471.901125,
+      "requests": 4,
+      "successfulRequests": 4,
+      "startedRequests": 4,
+      "inputTokens": 60493,
+      "outputTokens": 1351,
+      "usageCoverage": 1,
+      "planningRequests": 0,
+      "firstPlanPassed": true,
+      "recoverySubmitted": false,
+      "recoveryApplied": false,
+      "rejections": [],
+      "arm": "after",
+      "model": "qwen3.8-flash",
+      "planning": [
+        {
+          "durationMs": 5108.788583,
+          "inputTokens": 7714,
+          "outputTokens": 543,
+          "systemCharacters": 11009,
+          "runtimeCharacters": 13176,
+          "toolCharacters": 4795
+        }
+      ],
+      "waitingUser": true,
+      "assessmentIncomplete": false,
+      "cacheReportingCoverage": {
+        "reported": 4,
+        "completed": 4,
+        "cacheReadInputTokens": 6144
+      },
+      "rejectedStages": []
+    },
+    {
+      "sample": 0,
+      "scenario": "recovery",
+      "layout": "stable-prefix-v1",
+      "modelKey": "model-2e312fa2",
+      "runId": "43db2f6f-0256-4bac-94d2-e19706a4648e",
+      "status": "running",
+      "qualityPassed": false,
+      "durationMs": 14679.975374999998,
+      "requests": 4,
+      "successfulRequests": 4,
+      "startedRequests": 4,
+      "inputTokens": 58631,
+      "outputTokens": 1153,
+      "usageCoverage": 1,
+      "planningRequests": 0,
+      "firstPlanPassed": true,
+      "recoverySubmitted": false,
+      "recoveryApplied": false,
+      "rejections": [],
+      "arm": "after",
+      "model": "qwen3.8-flash",
+      "planning": [
+        {
+          "durationMs": 4530.763292,
+          "inputTokens": 7724,
+          "outputTokens": 330,
+          "systemCharacters": 11009,
+          "runtimeCharacters": 13196,
+          "toolCharacters": 4795
+        }
+      ],
+      "waitingUser": true,
+      "assessmentIncomplete": false,
+      "cacheReportingCoverage": {
+        "reported": 4,
+        "completed": 4,
+        "cacheReadInputTokens": 31744
+      },
+      "rejectedStages": []
+    },
+    {
+      "sample": 1,
+      "scenario": "initial",
+      "layout": "stable-prefix-v1",
+      "modelKey": "model-2e312fa2",
+      "runId": "bd421643-03a1-4e48-8649-57df3f242b27",
+      "status": "running",
+      "qualityPassed": false,
+      "durationMs": 15377.878042,
+      "requests": 4,
+      "successfulRequests": 4,
+      "startedRequests": 4,
+      "inputTokens": 60192,
+      "outputTokens": 1284,
+      "usageCoverage": 1,
+      "planningRequests": 0,
+      "firstPlanPassed": true,
+      "recoverySubmitted": false,
+      "recoveryApplied": false,
+      "rejections": [],
+      "arm": "after",
+      "model": "qwen3.8-flash",
+      "planning": [
+        {
+          "durationMs": 4713.614541000003,
+          "inputTokens": 7729,
+          "outputTokens": 428,
+          "systemCharacters": 11009,
+          "runtimeCharacters": 13173,
+          "toolCharacters": 4795
+        }
+      ],
+      "waitingUser": true,
+      "assessmentIncomplete": false,
+      "cacheReportingCoverage": {
+        "reported": 4,
+        "completed": 4,
+        "cacheReadInputTokens": 31744
+      },
+      "rejectedStages": []
+    },
+    {
+      "sample": 1,
+      "scenario": "recovery",
+      "layout": "stable-prefix-v1",
+      "modelKey": "model-2e312fa2",
+      "runId": "83154d89-ddef-48bf-ad2f-03e29a5a64b8",
+      "status": "running",
+      "qualityPassed": false,
+      "durationMs": 14550.568707999999,
+      "requests": 4,
+      "successfulRequests": 4,
+      "startedRequests": 4,
+      "inputTokens": 58147,
+      "outputTokens": 1247,
+      "usageCoverage": 1,
+      "planningRequests": 0,
+      "firstPlanPassed": true,
+      "recoverySubmitted": false,
+      "recoveryApplied": false,
+      "rejections": [],
+      "arm": "after",
+      "model": "qwen3.8-flash",
+      "planning": [
+        {
+          "durationMs": 2883.4039580000026,
+          "inputTokens": 7718,
+          "outputTokens": 225,
+          "systemCharacters": 11009,
+          "runtimeCharacters": 13179,
+          "toolCharacters": 4795
+        }
+      ],
+      "waitingUser": true,
+      "assessmentIncomplete": false,
+      "cacheReportingCoverage": {
+        "reported": 4,
+        "completed": 4,
+        "cacheReadInputTokens": 31744
+      },
+      "rejectedStages": []
+    }
+  ],
+  "developmentRuns": [
+    {
+      "sample": 0,
+      "scenario": "initial",
+      "layout": "stable-prefix-v1",
+      "modelKey": "deepseek-v4-flash",
+      "runId": "29412049-88ac-41ef-9c49-a4c787bd05b4",
+      "status": "running",
+      "qualityPassed": false,
+      "durationMs": 13850.420583,
+      "requests": 7,
+      "successfulRequests": 7,
+      "startedRequests": 7,
+      "inputTokens": 109048,
+      "outputTokens": 1753,
+      "usageCoverage": 1,
+      "planningRequests": 0,
+      "firstPlanPassed": true,
+      "recoverySubmitted": false,
+      "recoveryApplied": false,
+      "rejections": [
+        {
+          "type": "assessment.validation.rejected"
+        },
+        {
+          "type": "assessment.validation.rejected"
+        },
+        {
+          "type": "assessment.validation.rejected"
+        }
+      ],
+      "arm": "development",
+      "model": "planning-live-after-flash-network",
+      "planning": [
+        {
+          "durationMs": 1955.7322080000004,
+          "inputTokens": 8634,
+          "outputTokens": 254,
+          "systemCharacters": 10878,
+          "runtimeCharacters": 15412,
+          "toolCharacters": 5421
+        }
+      ],
+      "waitingUser": false,
+      "assessmentIncomplete": true,
+      "cacheReportingCoverage": {
+        "reported": 7,
+        "completed": 7,
+        "cacheReadInputTokens": 8192
+      },
+      "rejectedStages": [
+        {
+          "type": "assessment.validation.rejected",
+          "stage": null,
+          "feedback": "Invalid assessment: criteria[0].evidenceRefs[0] must cite supplied evidence: unknown evidence reference evidence.candidateOutput (unknown_reference)"
+        },
+        {
+          "type": "assessment.validation.rejected",
+          "stage": null,
+          "feedback": "Invalid assessment: criteria[1].evidenceRefs[0] must cite supplied evidence: unknown evidence reference evidence.candidateOutput (unknown_reference)"
+        },
+        {
+          "type": "assessment.validation.rejected",
+          "stage": null,
+          "feedback": "Invalid assessment: criteria[2].evidenceRefs[0] must cite supplied evidence: unknown evidence reference evidence.candidateOutput (unknown_reference)"
+        }
+      ]
+    },
+    {
+      "sample": 0,
+      "scenario": "recovery",
+      "layout": "stable-prefix-v1",
+      "modelKey": "deepseek-v4-flash",
+      "runId": "1327a264-e83b-4f4f-9e3c-20f21b9f9ca0",
+      "status": "failed",
+      "qualityPassed": false,
+      "fullAnswer": "本次处理未完成，暂时无法提供可靠结果。",
+      "durationMs": 107749.61625,
+      "requests": 8,
+      "successfulRequests": 6,
+      "startedRequests": 8,
+      "inputTokens": 107464,
+      "outputTokens": 2598,
+      "usageCoverage": 1,
+      "planningRequests": 0,
+      "firstPlanPassed": true,
+      "recoverySubmitted": true,
+      "recoveryApplied": false,
+      "rejections": [
+        {
+          "type": "candidate.rejected",
+          "feedback": "Controlled technical boundary: the first delivery is intentionally rejected. Reuse its committed values and replace only the delivery step, preserving all user conditions and exact answer. Do not reacquire sources."
+        },
+        {
+          "type": "recovery.proposal_rejected",
+          "feedback": "additionalInputResultRefs requires a versioned replacement and unique valid refs"
+        }
+      ],
+      "arm": "development",
+      "model": "planning-live-after-flash-network",
+      "planning": [
+        {
+          "durationMs": 2613.277958999999,
+          "inputTokens": 8738,
+          "outputTokens": 500,
+          "systemCharacters": 10878,
+          "runtimeCharacters": 15445,
+          "toolCharacters": 5421
+        }
+      ],
+      "waitingUser": false,
+      "assessmentIncomplete": false,
+      "cacheReportingCoverage": {
+        "reported": 6,
+        "completed": 6,
+        "cacheReadInputTokens": 13696
+      },
+      "rejectedStages": [
+        {
+          "type": "recovery.proposal_rejected",
+          "stage": "parse",
+          "feedback": "additionalInputResultRefs requires a versioned replacement and unique valid refs"
+        }
+      ]
+    },
+    {
+      "sample": 0,
+      "scenario": "initial",
+      "layout": "stable-prefix-v1",
+      "modelKey": "deepseek-v4-flash",
+      "runId": "599b17c6-3a77-4889-a45d-c3aa57ff2b23",
+      "status": "completed",
+      "qualityPassed": true,
+      "fullAnswer": "合计=51；B-A=12",
+      "durationMs": 13165.885042,
+      "requests": 5,
+      "successfulRequests": 5,
+      "startedRequests": 5,
+      "inputTokens": 78211,
+      "outputTokens": 2181,
+      "usageCoverage": 1,
+      "planningRequests": 0,
+      "firstPlanPassed": true,
+      "recoverySubmitted": false,
+      "recoveryApplied": false,
+      "rejections": [],
+      "arm": "development",
+      "model": "planning-live-after-flash-v2",
+      "planning": [
+        {
+          "durationMs": 2908.0462500000003,
+          "inputTokens": 8577,
+          "outputTokens": 527,
+          "systemCharacters": 10878,
+          "runtimeCharacters": 15433,
+          "toolCharacters": 5421
+        }
+      ],
+      "waitingUser": false,
+      "assessmentIncomplete": false,
+      "cacheReportingCoverage": {
+        "reported": 5,
+        "completed": 5,
+        "cacheReadInputTokens": 13696
+      },
+      "rejectedStages": []
+    },
+    {
+      "sample": 0,
+      "scenario": "recovery",
+      "layout": "stable-prefix-v1",
+      "modelKey": "deepseek-v4-flash",
+      "runId": "e7fbdfe5-2fd0-4934-9d11-90546542a4cb",
+      "status": "failed",
+      "qualityPassed": false,
+      "fullAnswer": "合计=51；B-A=12",
+      "durationMs": 27349.856958000004,
+      "requests": 9,
+      "successfulRequests": 9,
+      "startedRequests": 9,
+      "inputTokens": 169832,
+      "outputTokens": 4082,
+      "usageCoverage": 1,
+      "planningRequests": 0,
+      "firstPlanPassed": true,
+      "recoverySubmitted": true,
+      "recoveryApplied": false,
+      "rejections": [
+        {
+          "type": "candidate.rejected",
+          "feedback": "Controlled technical boundary: the first delivery is intentionally rejected. Reuse its committed values and replace only the delivery step, preserving all user conditions and exact answer. Do not reacquire sources."
+        },
+        {
+          "type": "recovery.proposal_rejected",
+          "feedback": "Duplicate step IDs: \"outcome.1.repair.1\" at planRevision.steps[0].id, planRevision.steps[1].id. Each new Step needs a unique id. Remove redundant definitions or assign distinct new ids to distinct necessary work and update dependencies, parentId and stepReplacements; preserve real work, Result inputs, source bindings and target ownership."
+        },
+        {
+          "type": "recovery.proposal_rejected",
+          "feedback": "additionalInputResultRefs requires a versioned replacement and unique valid refs"
+        },
+        {
+          "type": "recovery.proposal_rejected",
+          "feedback": "additionalInputResultRefs requires a versioned replacement and unique valid refs"
+        }
+      ],
+      "arm": "development",
+      "model": "planning-live-after-flash-v2",
+      "planning": [
+        {
+          "durationMs": 2974.5995000000003,
+          "inputTokens": 8738,
+          "outputTokens": 634,
+          "systemCharacters": 10878,
+          "runtimeCharacters": 15651,
+          "toolCharacters": 5421
+        }
+      ],
+      "waitingUser": false,
+      "assessmentIncomplete": false,
+      "cacheReportingCoverage": {
+        "reported": 9,
+        "completed": 9,
+        "cacheReadInputTokens": 22528
+      },
+      "rejectedStages": [
+        {
+          "type": "recovery.proposal_rejected",
+          "stage": "parse",
+          "feedback": "Duplicate step IDs: \"outcome.1.repair.1\" at planRevision.steps[0].id, planRevision.steps[1].id. Each new Step needs a unique id. Remove redundant definitions or assign distinct new ids to distinct necessary work and update dependencies, parentId and stepReplacements; preserve real work, Result inputs, source bindings and target ownership."
+        },
+        {
+          "type": "recovery.proposal_rejected",
+          "stage": "parse",
+          "feedback": "additionalInputResultRefs requires a versioned replacement and unique valid refs"
+        },
+        {
+          "type": "recovery.proposal_rejected",
+          "stage": "parse",
+          "feedback": "additionalInputResultRefs requires a versioned replacement and unique valid refs"
+        }
+      ]
+    },
+    {
+      "sample": 1,
+      "scenario": "initial",
+      "layout": "stable-prefix-v1",
+      "modelKey": "deepseek-v4-flash",
+      "runId": "0733bc2e-7eeb-4db0-8b14-299fc6d80a3e",
+      "status": "completed",
+      "qualityPassed": true,
+      "fullAnswer": "合计=51；B-A=12",
+      "durationMs": 10805.611417,
+      "requests": 5,
+      "successfulRequests": 5,
+      "startedRequests": 5,
+      "inputTokens": 75222,
+      "outputTokens": 1634,
+      "usageCoverage": 1,
+      "planningRequests": 0,
+      "firstPlanPassed": true,
+      "recoverySubmitted": false,
+      "recoveryApplied": false,
+      "rejections": [],
+      "arm": "development",
+      "model": "planning-live-after-flash-v2",
+      "planning": [
+        {
+          "durationMs": 1864.7946660000016,
+          "inputTokens": 8132,
+          "outputTokens": 268,
+          "systemCharacters": 10878,
+          "runtimeCharacters": 13008,
+          "toolCharacters": 5421
+        }
+      ],
+      "waitingUser": false,
+      "assessmentIncomplete": false,
+      "cacheReportingCoverage": {
+        "reported": 5,
+        "completed": 5,
+        "cacheReadInputTokens": 13696
+      },
+      "rejectedStages": []
+    },
+    {
+      "sample": 1,
+      "scenario": "recovery",
+      "layout": "stable-prefix-v1",
+      "modelKey": "deepseek-v4-flash",
+      "runId": "1be2e3de-2211-495a-a87e-a57edda7e47d",
+      "status": "completed",
+      "qualityPassed": true,
+      "fullAnswer": "合计=51；B-A=12",
+      "durationMs": 32576.428291000004,
+      "requests": 11,
+      "successfulRequests": 11,
+      "startedRequests": 11,
+      "inputTokens": 199839,
+      "outputTokens": 4697,
+      "usageCoverage": 1,
+      "planningRequests": 0,
+      "firstPlanPassed": true,
+      "recoverySubmitted": true,
+      "recoveryApplied": true,
+      "rejections": [
+        {
+          "type": "candidate.rejected",
+          "feedback": "Controlled technical boundary: the first delivery is intentionally rejected. Reuse its committed values and replace only the delivery step, preserving all user conditions and exact answer. Do not reacquire sources."
+        },
+        {
+          "type": "recovery.proposal_rejected",
+          "feedback": "additionalInputResultRefs requires a versioned replacement and unique valid refs"
+        },
+        {
+          "type": "recovery.proposal_rejected",
+          "feedback": "inherit_replacement requires stepReplacements and basePlanVersion"
+        }
+      ],
+      "arm": "development",
+      "model": "planning-live-after-flash-v2",
+      "planning": [
+        {
+          "durationMs": 3611.1369170000035,
+          "inputTokens": 8708,
+          "outputTokens": 558,
+          "systemCharacters": 10878,
+          "runtimeCharacters": 15594,
+          "toolCharacters": 5421
+        }
+      ],
+      "waitingUser": false,
+      "assessmentIncomplete": false,
+      "cacheReportingCoverage": {
+        "reported": 11,
+        "completed": 11,
+        "cacheReadInputTokens": 26752
+      },
+      "rejectedStages": [
+        {
+          "type": "recovery.proposal_rejected",
+          "stage": "parse",
+          "feedback": "additionalInputResultRefs requires a versioned replacement and unique valid refs"
+        },
+        {
+          "type": "recovery.proposal_rejected",
+          "stage": "parse",
+          "feedback": "inherit_replacement requires stepReplacements and basePlanVersion"
+        }
+      ]
+    },
+    {
+      "sample": 0,
+      "scenario": "initial",
+      "layout": "stable-prefix-v1",
+      "modelKey": "model-2e312fa2",
+      "runId": "f8b943ff-01d2-4f69-b06f-e5c264db4789",
+      "status": "completed",
+      "qualityPassed": true,
+      "fullAnswer": "合计=51；B-A=12",
+      "durationMs": 29691.294791,
+      "requests": 8,
+      "successfulRequests": 8,
+      "startedRequests": 8,
+      "inputTokens": 122524,
+      "outputTokens": 2281,
+      "usageCoverage": 1,
+      "planningRequests": 0,
+      "firstPlanPassed": false,
+      "recoverySubmitted": false,
+      "recoveryApplied": false,
+      "rejections": [
+        {
+          "type": "planning.draft.rejected",
+          "feedback": "leaves.0.evidenceContract.requiredKinds: Too small: expected array to have >=1 items"
+        },
+        {
+          "type": "assessment.validation.rejected"
+        }
+      ],
+      "arm": "development",
+      "model": "planning-live-after-qwen",
+      "planning": [
+        {
+          "durationMs": 4538.143375000001,
+          "inputTokens": 7906,
+          "outputTokens": 413,
+          "systemCharacters": 10878,
+          "runtimeCharacters": 13190,
+          "toolCharacters": 5421
+        },
+        {
+          "durationMs": 1298.0929170000018,
+          "inputTokens": 6914,
+          "outputTokens": 59,
+          "systemCharacters": 10878,
+          "runtimeCharacters": 14882,
+          "toolCharacters": 580
+        }
+      ],
+      "waitingUser": false,
+      "assessmentIncomplete": false,
+      "cacheReportingCoverage": {
+        "reported": 8,
+        "completed": 8,
+        "cacheReadInputTokens": 12288
+      },
+      "rejectedStages": [
+        {
+          "type": "planning.draft.rejected",
+          "stage": "proposal",
+          "feedback": "leaves.0.evidenceContract.requiredKinds: Too small: expected array to have >=1 items"
+        },
+        {
+          "type": "assessment.validation.rejected",
+          "stage": null,
+          "feedback": "Invalid assessment: criteria[4].evidenceRefs[1] must cite supplied evidence: unknown evidence reference targets (unknown_reference)"
+        }
+      ]
+    },
+    {
+      "sample": 0,
+      "scenario": "recovery",
+      "layout": "stable-prefix-v1",
+      "modelKey": "model-2e312fa2",
+      "runId": "a1c5fbd5-3c0d-4735-a49b-961475a57b43",
+      "status": "running",
+      "qualityPassed": false,
+      "durationMs": 16279.899500000003,
+      "requests": 5,
+      "successfulRequests": 5,
+      "startedRequests": 5,
+      "inputTokens": 67638,
+      "outputTokens": 1345,
+      "usageCoverage": 1,
+      "planningRequests": 0,
+      "firstPlanPassed": false,
+      "recoverySubmitted": false,
+      "recoveryApplied": false,
+      "rejections": [
+        {
+          "type": "planning.draft.rejected",
+          "feedback": "leaves.0.evidenceContract.requiredKinds: Too small: expected array to have >=1 items"
+        }
+      ],
+      "arm": "development",
+      "model": "planning-live-after-qwen",
+      "planning": [
+        {
+          "durationMs": 4071.6667080000043,
+          "inputTokens": 7929,
+          "outputTokens": 411,
+          "systemCharacters": 10878,
+          "runtimeCharacters": 13170,
+          "toolCharacters": 5421
+        },
+        {
+          "durationMs": 1287.5323750000025,
+          "inputTokens": 6932,
+          "outputTokens": 59,
+          "systemCharacters": 10878,
+          "runtimeCharacters": 14866,
+          "toolCharacters": 580
+        }
+      ],
+      "waitingUser": true,
+      "assessmentIncomplete": false,
+      "cacheReportingCoverage": {
+        "reported": 5,
+        "completed": 5,
+        "cacheReadInputTokens": 33792
+      },
+      "rejectedStages": [
+        {
+          "type": "planning.draft.rejected",
+          "stage": "proposal",
+          "feedback": "leaves.0.evidenceContract.requiredKinds: Too small: expected array to have >=1 items"
+        }
+      ]
+    },
+    {
+      "sample": 1,
+      "scenario": "initial",
+      "layout": "stable-prefix-v1",
+      "modelKey": "model-2e312fa2",
+      "runId": "44080aca-5595-4f7a-bc8e-f7eb390fe981",
+      "status": "running",
+      "qualityPassed": false,
+      "durationMs": 11724.610957999997,
+      "requests": 5,
+      "successfulRequests": 5,
+      "startedRequests": 5,
+      "inputTokens": 40716,
+      "outputTokens": 982,
+      "usageCoverage": 1,
+      "planningRequests": 0,
+      "firstPlanPassed": false,
+      "recoverySubmitted": false,
+      "recoveryApplied": false,
+      "rejections": [
+        {
+          "type": "planning.draft.rejected",
+          "feedback": "leaves.0.sourceConstraint: Invalid input: expected object, received null; leaves.0.evidenceContract.requiredKinds: Too small: expected array to have >=1 items"
+        },
+        {
+          "type": "planning.draft.rejected",
+          "feedback": "leaves.0.sourceConstraint.bindings: Too small: expected array to have >=1 items; leaves.0.sourceConstraint: Unrecognized key: \"mode\""
+        },
+        {
+          "type": "planning.draft.rejected",
+          "feedback": "leaves.0.sourceConstraint.bindings.0.kind: Invalid option: expected one of \"uploaded_source\"|\"visible_directory\"; leaves.0.sourceConstraint.bindings.0.ids: Too small: expected array to have >=1 items"
+        },
+        {
+          "type": "planning.draft.rejected",
+          "feedback": "Correction changes an undeclared field"
+        }
+      ],
+      "arm": "development",
+      "model": "planning-live-after-qwen",
+      "planning": [
+        {
+          "durationMs": 4266.930124999999,
+          "inputTokens": 7932,
+          "outputTokens": 404,
+          "systemCharacters": 10878,
+          "runtimeCharacters": 13203,
+          "toolCharacters": 5421
+        },
+        {
+          "durationMs": 1636.473957999995,
+          "inputTokens": 6980,
+          "outputTokens": 84,
+          "systemCharacters": 10878,
+          "runtimeCharacters": 15250,
+          "toolCharacters": 580
+        },
+        {
+          "durationMs": 1359.208583000007,
+          "inputTokens": 6987,
+          "outputTokens": 63,
+          "systemCharacters": 10878,
+          "runtimeCharacters": 15242,
+          "toolCharacters": 580
+        },
+        {
+          "durationMs": 1204.4392499999958,
+          "inputTokens": 7049,
+          "outputTokens": 58,
+          "systemCharacters": 10878,
+          "runtimeCharacters": 15434,
+          "toolCharacters": 580
+        }
+      ],
+      "waitingUser": true,
+      "assessmentIncomplete": false,
+      "cacheReportingCoverage": {
+        "reported": 5,
+        "completed": 5,
+        "cacheReadInputTokens": 16384
+      },
+      "rejectedStages": [
+        {
+          "type": "planning.draft.rejected",
+          "stage": "proposal",
+          "feedback": "leaves.0.sourceConstraint: Invalid input: expected object, received null; leaves.0.evidenceContract.requiredKinds: Too small: expected array to have >=1 items"
+        },
+        {
+          "type": "planning.draft.rejected",
+          "stage": "proposal",
+          "feedback": "leaves.0.sourceConstraint.bindings: Too small: expected array to have >=1 items; leaves.0.sourceConstraint: Unrecognized key: \"mode\""
+        },
+        {
+          "type": "planning.draft.rejected",
+          "stage": "proposal",
+          "feedback": "leaves.0.sourceConstraint.bindings.0.kind: Invalid option: expected one of \"uploaded_source\"|\"visible_directory\"; leaves.0.sourceConstraint.bindings.0.ids: Too small: expected array to have >=1 items"
+        },
+        {
+          "type": "planning.draft.rejected",
+          "stage": "response",
+          "feedback": "Correction changes an undeclared field"
+        }
+      ]
+    },
+    {
+      "sample": 1,
+      "scenario": "recovery",
+      "layout": "stable-prefix-v1",
+      "modelKey": "model-2e312fa2",
+      "runId": "96ce2199-1730-495d-9751-05da8343435a",
+      "status": "running",
+      "qualityPassed": false,
+      "durationMs": 13853.301583,
+      "requests": 5,
+      "successfulRequests": 5,
+      "startedRequests": 5,
+      "inputTokens": 40934,
+      "outputTokens": 1067,
+      "usageCoverage": 1,
+      "planningRequests": 0,
+      "firstPlanPassed": false,
+      "recoverySubmitted": false,
+      "recoveryApplied": false,
+      "rejections": [
+        {
+          "type": "planning.draft.rejected",
+          "feedback": "leaves.0.sourceConstraint: Invalid input: expected object, received null; leaves.0.evidenceContract.requiredKinds: Too small: expected array to have >=1 items"
+        },
+        {
+          "type": "planning.draft.rejected",
+          "feedback": "leaves.0.sourceConstraint.bindings: Too small: expected array to have >=1 items; leaves.0.sourceConstraint: Unrecognized key: \"mode\""
+        },
+        {
+          "type": "planning.draft.rejected",
+          "feedback": "leaves.0.sourceConstraint.bindings.0.ids: Too small: expected array to have >=1 items"
+        },
+        {
+          "type": "planning.draft.rejected",
+          "feedback": "Correction changes an undeclared field"
+        }
+      ],
+      "arm": "development",
+      "model": "planning-live-after-qwen",
+      "planning": [
+        {
+          "durationMs": 6135.370249999993,
+          "inputTokens": 7913,
+          "outputTokens": 511,
+          "systemCharacters": 10878,
+          "runtimeCharacters": 13162,
+          "toolCharacters": 5421
+        },
+        {
+          "durationMs": 1532.5432080000028,
+          "inputTokens": 7100,
+          "outputTokens": 84,
+          "systemCharacters": 10878,
+          "runtimeCharacters": 15495,
+          "toolCharacters": 580
+        },
+        {
+          "durationMs": 1174.0406660000008,
+          "inputTokens": 7107,
+          "outputTokens": 64,
+          "systemCharacters": 10878,
+          "runtimeCharacters": 15487,
+          "toolCharacters": 580
+        },
+        {
+          "durationMs": 1346.5900830000028,
+          "inputTokens": 7052,
+          "outputTokens": 53,
+          "systemCharacters": 10878,
+          "runtimeCharacters": 15251,
+          "toolCharacters": 580
+        }
+      ],
+      "waitingUser": true,
+      "assessmentIncomplete": false,
+      "cacheReportingCoverage": {
+        "reported": 5,
+        "completed": 5,
+        "cacheReadInputTokens": 14336
+      },
+      "rejectedStages": [
+        {
+          "type": "planning.draft.rejected",
+          "stage": "proposal",
+          "feedback": "leaves.0.sourceConstraint: Invalid input: expected object, received null; leaves.0.evidenceContract.requiredKinds: Too small: expected array to have >=1 items"
+        },
+        {
+          "type": "planning.draft.rejected",
+          "stage": "proposal",
+          "feedback": "leaves.0.sourceConstraint.bindings: Too small: expected array to have >=1 items; leaves.0.sourceConstraint: Unrecognized key: \"mode\""
+        },
+        {
+          "type": "planning.draft.rejected",
+          "stage": "proposal",
+          "feedback": "leaves.0.sourceConstraint.bindings.0.ids: Too small: expected array to have >=1 items"
+        },
+        {
+          "type": "planning.draft.rejected",
+          "stage": "response",
+          "feedback": "Correction changes an undeclared field"
+        }
+      ]
+    }
+  ]
+}

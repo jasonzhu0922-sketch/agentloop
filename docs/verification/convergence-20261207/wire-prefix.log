@@ -1,0 +1,44 @@
+✔ OpenAICompatibleModel: stable native tool history precedes one current high-priority tail in actual SDK wire (28.816416ms)
+✔ ResponsesModel: stable native tool history precedes one current high-priority tail in actual SDK wire (7.949625ms)
+✔ projection changes and user correction immediately rebuild affected history instead of keeping stale evidence for a hit (3.012958ms)
+✔ old snapshots keep complete legacy encoding; corrupt sections are never used as a history layout (0.17375ms)
+✔ OpenAICompatibleModel: no-tools convergence preserves evidence and keeps Runtime tail privileged (0.771875ms)
+✔ ResponsesModel: no-tools convergence preserves evidence and keeps Runtime tail privileged (0.63225ms)
+✔ Responses encrypted continuation stays before the actual latest user and never displaces current Runtime tail (1.164041ms)
+✔ an SDK option that removes high-priority input is rejected before HTTP dispatch, without retries (0.998666ms)
+✔ OpenAICompatibleModel: assembler estimates and sends the same layout including the tail (3.097458ms)
+✔ ResponsesModel: assembler estimates and sends the same layout including the tail (0.932708ms)
+✔ registry admits explicit history layout, preserves inheritance and rejects placement conflicts (0.949ms)
+✔ history layout preserves existing semantic projection and release decisions instead of pinning stale native exchanges (27.369791ms)
+✔ Skill update and revocation rebuild the fixed prefix immediately while current authority stays at the tail (1.30525ms)
+✔ ordinary compaction still rebuilds a bounded historical prefix and keeps the accepted summary in current state (3.407292ms)
+✔ system-only Responses history layout counts encrypted input and keeps its tail last (0.692208ms)
+✔ OpenAICompatibleModel: actual SDK wire reuses exact Skill prefix and applies current identities, state, updates and revocation (41.275709ms)
+✔ ResponsesModel: actual SDK wire reuses exact Skill prefix and applies current identities, state, updates and revocation (11.273625ms)
+✔ legacy content remains byte-identical and old adapters receive complete Skill and authority (0.255125ms)
+✔ history augmentation stays paired to its current legacy digest and preserves assistant statements (1.130333ms)
+✔ OpenAICompatibleModel JSON: raw cache unreported survives SDK normalization (1.177375ms)
+✔ OpenAICompatibleModel JSON: raw cache 0 survives SDK normalization (0.728458ms)
+✔ OpenAICompatibleModel JSON: raw cache 6 survives SDK normalization (0.560167ms)
+✔ OpenAICompatibleModel SSE: raw cache unreported survives SDK normalization (3.484542ms)
+✔ OpenAICompatibleModel SSE: raw cache 0 survives SDK normalization (1.073583ms)
+✔ OpenAICompatibleModel SSE: raw cache 6 survives SDK normalization (1.303666ms)
+✔ ResponsesModel JSON: raw cache unreported survives SDK normalization (1.563166ms)
+✔ ResponsesModel JSON: raw cache 0 survives SDK normalization (0.793791ms)
+✔ ResponsesModel JSON: raw cache 6 survives SDK normalization (0.361ms)
+✔ ResponsesModel SSE: raw cache unreported survives SDK normalization (4.797375ms)
+✔ ResponsesModel SSE: raw cache 0 survives SDK normalization (1.659084ms)
+✔ ResponsesModel SSE: raw cache 6 survives SDK normalization (1.492291ms)
+✔ invalid, duplicate, stale or missing required sections are rejected, including legacy and proxy downgrade paths (0.261959ms)
+✔ registry inherits and overrides layout without leaking it to the provider and rejects inherited placement conflicts (0.872167ms)
+✔ wire comparison is bounded, scoped and detects early tool changes independently of stable instructions (1.781541ms)
+✔ durable request events include explicit cache reporting and per HTTP attempt diagnostics (4.7545ms)
+✔ time and bound-Result additions update sections and preserve legacy bytes (4.249916ms)
+ℹ tests 36
+ℹ suites 0
+ℹ pass 36
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 301.508458

@@ -8,6 +8,8 @@ export interface SkillContextOptions {
   readonly executionCwd?: (skill: PrivateSkill) => string | undefined;
   readonly executionRootEnvName?: (skill: PrivateSkill) => string | undefined;
   readonly executionEntrypoints?: readonly SkillExecutionEntrypoint[];
+  readonly invocationMode?: "named-actions" | "mixed";
+  readonly allowedActionToolNames?: ReadonlySet<string>;
 }
 
 /**
@@ -29,7 +31,7 @@ export function formatAvailableSkills(
       : ["Use load_skill to load the exact body of a Skill before applying that Skill; do not load unrelated catalog entries."]),
     "The content returned by load_skill is authoritative; do not reconstruct or expand it from the catalog.",
     "Skill roles, source kinds, and artifact kinds describe separate responsibilities. artifact_kinds=none means the Skill does not own file production; it can still own analysis or source work used by a report in any format. Compose that work with a format producer instead of replacing it because a file was requested.",
-    "AgentLoop executionProfiles are stable Runtime capability profiles; local_script means a Skill-bound leaf needs computer_run_command plus load_skill.",
+    "AgentLoop executionProfiles describe internal Runtime capabilities. local_script uses the command transport internally; load_skill identifies the current callable interface. Use named tools for declared actions; direct scripts require an explicitly admitted script root.",
     "<available_skills>",
     ...skills.flatMap((skill) => [
       "  <skill>",
@@ -55,15 +57,19 @@ export function formatLoadedSkill(
     : options.packageRoot?.(skill) ?? skill.package.root;
   const executionCwd = skill.package === undefined ? undefined : options.executionCwd?.(skill);
   const executionRootEnvName = skill.package === undefined ? undefined : options.executionRootEnvName?.(skill);
-  const entrypoints = options.executionEntrypoints ?? [];
+  const entrypoints = (options.executionEntrypoints ?? []).map(entrypoint => ({ ...entrypoint,
+    actions: entrypoint.actions.filter(action => options.allowedActionToolNames?.has(skillActionToolName(skill, entrypoint.id, action.id)) !== false),
+  })).filter(entrypoint => entrypoint.actions.length > 0);
+  const namedOnly = options.invocationMode === "named-actions";
   const hasNativeActions = entrypoints.some(entrypoint => entrypoint.actions.length > 0);
   const metadata = skill.package === undefined
     ? []
     : [
         "",
         `<skill_package${formatSourceAttributes(skill.package.url, skill.package.revision)} package_sha256="${escapeXml(skill.package.packageHash)}" read_only="true" />`,
-        ...(executionCwd === undefined ? [] : hasNativeActions ? [
+        ...(executionCwd === undefined ? [] : namedOnly || (hasNativeActions && options.invocationMode === undefined) ? [
           `Read-only Skill reference root: ${executionCwd}/. Use this alias with the file-reading tools for package-relative references.`,
+          ...(namedOnly ? ["This package is named-action-only. Invoke its authorized named tools with business inputs; local_script is internal transport. Do not construct command, cwd, script or CLI subcommands for this package."] : []),
         ] : [
           `Runtime execution cwd for this Skill: ${executionCwd}`,
           `The ${executionCwd} token is a Runtime command-root alias, not an operating-system path.`,
@@ -76,11 +82,12 @@ export function formatLoadedSkill(
           "Inside a generated script, construct task paths from the server-provided AGENTLOOP_WORKSPACE_ROOT environment variable rather than from its Skill-root cwd.",
           `Do not pass relative writable task paths such as decks/my-deck, out.pptx, renders, or review while cwd is ${executionCwd}; those paths resolve inside the read-only Skill package.`,
         ]),
-        ...(executionRootEnvName === undefined ? [] : [
+        ...(executionRootEnvName === undefined || namedOnly ? [] : [
           `Script-readable Skill root environment variable: ${executionRootEnvName}`,
           `Generated scripts that need read-only Skill assets should read process.env.${executionRootEnvName} / os.environ["${executionRootEnvName}"] and join package-relative asset paths from there.`,
         ]),
         ...formatExecutionEntrypoints(skill, entrypoints),
+        ...(hasNativeActions && options.invocationMode === "mixed" ? ["Declared actions use their named tools. Direct commands are limited to authorized auxiliary scripts and workspace or visible roots; another package's named-action-only policy still applies."] : []),
         `Base directory for this Skill: ${packageRoot}`,
         `Read-only package directory for this Skill: ${packageRoot}`,
         "Relative paths in this Skill are relative to the Skill root.",

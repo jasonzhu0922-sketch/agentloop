@@ -2,6 +2,7 @@ import { IdentityService } from "@zhujun/agentloop-identity";
 import { createAccountServer } from "./server.ts";
 import { openAccountDatabase } from "./database.ts";
 import { AccountUserManagement } from "./user-management.ts";
+import { ClientPresence } from "./client-presence.ts";
 
 async function main() {
   const host = process.env.ACCOUNT_SERVICE_HOST ?? "127.0.0.1";
@@ -16,7 +17,7 @@ async function main() {
   const identity = new IdentityService(database, undefined, undefined, users);
   // Additive account-only schema. Old users have enabled=true when no state row exists.
   try { await identity.ready(); await users.ready(); } catch (error) { await database.close(); throw error; }
-  const server = createAccountServer(identity, serviceToken ? { administration: { users, serviceToken, administrators } } : {});
+  const server = createAccountServer(identity, { presence: new ClientPresence(database), ...(serviceToken ? { administration: { users, serviceToken, administrators } } : {}) });
   try { await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(port, host, () => { server.off("error", reject); resolve(); }); }); }
   catch (error) { await database.close(); throw error; }
   console.log(`AgentLoop Account Service listening on port ${port}; database=${database.dialect}; use an HTTPS ingress for remote clients.`);

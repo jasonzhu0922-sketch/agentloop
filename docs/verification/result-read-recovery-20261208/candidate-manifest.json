@@ -1,0 +1,63 @@
+{
+  "schema": "agentloop.resultReadRecoveryCandidate/v1",
+  "name": "@zhujun/agentloop",
+  "version": "0.1.0",
+  "filename": "zhujun-agentloop-0.1.0-result-read-recovery-7448c656fda7.tgz",
+  "sha256": "7448c656fda74be9a8b941f66fb0d0e34eda7655c64bc3744e3ef1359bdf23d7",
+  "npmIntegrity": "sha512-6ilJXnvNDGHducEpcGFMx8emTsYiah+Eu4kR/WfA4xCrjeVrdkXaTafxjwn7MqN2prUruzuJPXeus8FtqteIyw==",
+  "baselineTarball": "/Users/zhujun/coding/data-agent/vendor/zhujun-agentloop-0.1.0-local-4248f8f8717f.tgz",
+  "baselineTarballSha256": "4248f8f8717fa35ee2ce7177efb74815f8529d795ebebbcbdef83a50d4d5881c",
+  "baselineVerification": "Every installed dist file and every pre-edit compiled dist file matched the baseline archive byte for byte. Candidate preserves all archive files except the listed emitted modules. No consumer node_modules edits.",
+  "changedFiles": [
+    {
+      "path": "dist/tools/result-read-diagnostic.d.ts",
+      "baselineSha256": null,
+      "candidateSha256": "c7e049a152b7d3517fb8b79beed790d8aebb4423bf90a6102a14c713b8712645"
+    },
+    {
+      "path": "dist/tools/result-tool.js",
+      "baselineSha256": "290ec2aa2fc02743353c3db50553a85bf5f7e5ca7ebcd982ff6c6e08baa231ca",
+      "candidateSha256": "4e0738cf088fb5dac0542937ba3241d78855ff8387aab4be025351ecf29c8198"
+    },
+    {
+      "path": "dist/tools/result-read-diagnostic.js",
+      "baselineSha256": null,
+      "candidateSha256": "c05c12cd5ec795e1fd1f900192ecf3f4cd2dfe924ad412d289103ccc8d7a21b5"
+    },
+    {
+      "path": "dist/runtime/execution-failure-guard.js",
+      "baselineSha256": "33c308b51e8b911e703df65eda466c8ea056b2d434baf675e3552e69cb4e3e11",
+      "candidateSha256": "8485fa75f63f60b068e253a52b5dd13fc12160cbdbec09169d0b533830f1c1dc"
+    },
+    {
+      "path": "dist/runtime/execution-failure-guard.d.ts",
+      "baselineSha256": "5ca4132368373480ea5a3113a1156951ad0316ea8b2cd6142ef74dc71e902ba5",
+      "candidateSha256": "de18c1f0a625a28f4ab3f8242e9b4e86d572a877d5fe32bff6d6164872311976"
+    },
+    {
+      "path": "dist/runtime/decision-working-set.js",
+      "baselineSha256": "69fab36155d64a4f98fc036ffc2c359a6ee792054734d8a07579c334e3db5843",
+      "candidateSha256": "79163e8caab969593a8cb1d15ba19427495c7141b6ca5b2a0d3970e3732e4523"
+    },
+    {
+      "path": "dist/runtime/agent-loop.js",
+      "baselineSha256": "87e6f441374fe75c839b0f81e39919e06671d62cb9bce28ef40a41bd59ead529",
+      "candidateSha256": "83002b4a7b70ea8a1556115dae16ea7523e479b32bff7566cfdd1cba016d190a"
+    },
+    {
+      "path": "dist/runtime/decision-working-set.d.ts",
+      "baselineSha256": "fc1338856b1e6557f4060f6337dbbfd151c7793a3c20d6ed87cf15d97dab7b0d",
+      "candidateSha256": "242ade3e752dc9877156429131fc99dcd54d4de30b62900c6f95585e2f90fa7d"
+    },
+    {
+      "path": "dist/runtime/recovery-transcript.js",
+      "baselineSha256": "82e89cf7359c5cc652d9d2c4b7bbc4f13db1a03b415cbd4bae1b54bb65df0376",
+      "candidateSha256": "0f0b4d02090204d29c1b4f164335379a63d1f5231030af8cc9169fdf1eb40dca"
+    }
+  ],
+  "gitHead": "272e610141fd58f7bd00b16df3d445e2ac3bc75b",
+  "gitBranch": "main",
+  "consumerInstalled": false,
+  "consumerRestarted": false,
+  "published": false
+}

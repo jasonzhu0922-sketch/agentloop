@@ -1,0 +1,672 @@
+{
+  "schema": "agentloop.runChainStudy/v1",
+  "runId": "7c241c9d-f009-4aa6-8598-d3da300f5803",
+  "status": "completed",
+  "eventCount": 1502,
+  "durationSeconds": 527.026,
+  "modelRequests": 34,
+  "uniqueProviderRequestIds": 34,
+  "usageCoverage": 34,
+  "cacheReportingCoverage": 34,
+  "usageTotals": {
+    "inputTokens": 2200216,
+    "outputTokens": 47336,
+    "cacheReadInputTokens": 793600
+  },
+  "canonicalRevisions": [
+    {
+      "canonicalRevision": 1,
+      "reason": "intent_initialized",
+      "intentRevision": 1,
+      "amendments": [],
+      "format": "pptx"
+    },
+    {
+      "canonicalRevision": 2,
+      "reason": "plan_admitted",
+      "intentRevision": 1,
+      "amendments": [],
+      "format": "pptx"
+    },
+    {
+      "canonicalRevision": 3,
+      "reason": "step_started",
+      "intentRevision": 1,
+      "amendments": [],
+      "format": "pptx"
+    },
+    {
+      "canonicalRevision": 4,
+      "reason": "step_assessment_approved",
+      "intentRevision": 1,
+      "amendments": [],
+      "format": "pptx"
+    },
+    {
+      "canonicalRevision": 5,
+      "reason": "step_result_published",
+      "intentRevision": 1,
+      "amendments": [],
+      "format": "pptx"
+    },
+    {
+      "canonicalRevision": 6,
+      "reason": "step_started",
+      "intentRevision": 1,
+      "amendments": [],
+      "format": "pptx"
+    },
+    {
+      "canonicalRevision": 7,
+      "reason": "delivery_target_binding_updated",
+      "intentRevision": 1,
+      "amendments": [],
+      "format": "pptx"
+    },
+    {
+      "canonicalRevision": 8,
+      "reason": "step_assessment_approved",
+      "intentRevision": 1,
+      "amendments": [],
+      "format": "pptx"
+    },
+    {
+      "canonicalRevision": 9,
+      "reason": "step_result_published",
+      "intentRevision": 1,
+      "amendments": [],
+      "format": "pptx"
+    },
+    {
+      "canonicalRevision": 10,
+      "reason": "terminal_ready",
+      "intentRevision": 1,
+      "amendments": [],
+      "format": "pptx"
+    },
+    {
+      "canonicalRevision": 11,
+      "reason": "terminal_completed",
+      "intentRevision": 1,
+      "amendments": [],
+      "format": "pptx"
+    }
+  ],
+  "timeline": [
+    {
+      "seq": 19,
+      "type": "conversation.turn.resolved",
+      "createdAt": 1796562266203,
+      "data": {
+        "schema": "agentloop.conversationTurnResolution/v1",
+        "mode": "execute",
+        "relation": "new_goal",
+        "inputMode": "none",
+        "effectiveGoal": "基于用户上传的《山猪祭墟》设计稿，制作一份用于推介该游戏的 PPT。",
+        "taskIntent": {
+          "schema": "agentloop.conversationTaskIntent/v1",
+          "operation": "create_artifact",
+          "requiresExecution": true,
+          "deliverables": [
+            {
+              "targetId": "game-pitch-deck",
+              "purpose": "用于推介《山猪祭墟》这款游戏的 PPT 演示文稿",
+              "expectedArtifactCount": 1,
+              "action": "create",
+              "kind": "presentation",
+              "surface": "workspace_artifact"
+            }
+          ]
+        },
+        "evidenceStrategy": "strict_user_source",
+        "sourceBinding": {
+          "mode": "none",
+          "visibleDirectoryIds": []
+        },
+        "evidenceDemand": "strict_user_source",
+        "userConstraints": [
+          "PPT 内容需基于用户提供的设计稿《山猪祭墟》设计稿.md",
+          "用途为游戏推介"
+        ],
+        "memoryAction": "none",
+        "memoryIntents": [],
+        "requiredCapabilityReferences": [],
+        "source": "model"
+      }
+    },
+    {
+      "seq": 29,
+      "type": "skill.directory.resolved",
+      "createdAt": 1796562266263,
+      "data": {
+        "skillId": "discovered:pptx",
+        "name": "pptx",
+        "packageHash": "cda7da8794f1b4005b0fa8717c8c591b7276db74dafdc6ef19a378bc3ecc09e9"
+      }
+    },
+    {
+      "seq": 30,
+      "type": "skill.package.verified",
+      "createdAt": 1796562266268,
+      "data": {
+        "phase": "run-start",
+        "skillId": "discovered:pptx",
+        "packageHash": "cda7da8794f1b4005b0fa8717c8c591b7276db74dafdc6ef19a378bc3ecc09e9",
+        "fileCount": 61,
+        "totalBytes": 1210188
+      }
+    },
+    {
+      "seq": 41,
+      "type": "planning.task.understood",
+      "createdAt": 1796562266369,
+      "data": {
+        "schema": "agentloop.taskUnderstanding/v1",
+        "task": "基于用户上传的《山猪祭墟》设计稿，制作一份用于推介该游戏的 。 基于设计稿给我搞一个吧，我来推介一下这个游戏",
+        "format": "pptx",
+        "normalizedObjective": "基于用户上传的《山猪祭墟》设计稿，制作一份用于推介该游戏的 ppt。 基于设计稿给我搞一个ppt吧，我来推介一下这个游戏 ppt 内容需基于用户提供的设计稿《山猪祭墟》设计稿.md 用途为游戏推介",
+        "operation": "create_artifact",
+        "subject": {
+          "text": "基于用户上传的《山猪祭墟》设计稿",
+          "terms": [
+            "基于用户上传的",
+            "山猪祭墟",
+            "设计稿"
+          ],
+          "dates": [],
+          "identifiers": []
+        },
+        "evidence": {
+          "need": "strict_user_source",
+          "uploadedInput": true,
+          "sourceKinds": [
+            ".md"
+          ]
+        },
+        "deliverable": {
+          "action": "create",
+          "kind": "presentation",
+          "surface": "workspace_artifact"
+        },
+        "workflow": [
+          "acquire",
+          "produce",
+          "deliver"
+        ],
+        "operationProfiles": [
+          "source_acquisition",
+          "artifact_build"
+        ],
+        "constraints": [
+          "PPT 内容需基于用户提供的设计稿《山猪祭墟》设计稿.md",
+          "用途为游戏推介"
+        ],
+        "deliverables": [
+          {
+            "targetId": "game-pitch-deck",
+            "purpose": "用于推介《山猪祭墟》这款游戏的 PPT 演示文稿",
+            "expectedArtifactCount": 1,
+            "action": "create",
+            "kind": "presentation",
+            "surface": "workspace_artifact"
+          }
+        ],
+        "artifactTargets": [
+          {
+            "id": "game-pitch-deck",
+            "deliveryTargetId": "game-pitch-deck",
+            "purpose": "用于推介《山猪祭墟》这款游戏的 PPT 演示文稿",
+            "action": "create",
+            "kind": "presentation",
+            "surface": "workspace_artifact",
+            "terminalRequired": true
+          }
+        ],
+        "intent": {
+          "deliverySurface": "workspace_artifact",
+          "artifactAction": "create",
+          "artifactKind": "presentation",
+          "sourceNeed": "strict_user_source",
+          "wantsArtifact": true,
+          "wantsConversationAnswer": false,
+          "signals": {
+            "action": [
+              "make_zh"
+            ],
+            "artifact": [
+              "format"
+            ],
+            "answer": [],
+            "source": []
+          }
+        },
+        "practiceProfiles": [
+          {
+            "schema": "agentloop.practiceProfileSelection/v1",
+            "id": "presentation-production",
+            "version": "1.0.1",
+            "contentHash": "1fefa0d3e004aa28b9d768f38501a89071b2419cf7968fa489ab7b0de068e59a",
+            "reason": "matched operation profile, artifact kind",
+            "guidance": {
+              "instructions": [
+                "先明确受众、目的、页数和事实来源边界；没有明确页数时说明采用的页数假设。",
+                "让每页承担一个可复述的核心结论，并根据内容选择封面、对比、流程、数据、结论等不同版式。",
+                "优先使用可编辑文本、形状、图表和图片，避免用整页截图替代可编辑内容。",
+                "先按当前步骤目录中的准确名称加载演示文稿 Skill，再使用其声明的构建、inspect 和验收入口；执行器 ID 不是 Skill 名称。按 Skill 逐页检查溢出、重叠、对比度和可读性，并如实说明未执行的检查。"
+              ],
+              "antiPatterns": [
+                "不得把 HTML 页面当作 PPTX 交付物。",
+                "不得为了视觉完整而虚构数据、客户、指标或来源。",
+                "不得把模型输出、文件名或 stdout 当作 PPTX 验收证据。"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "seq": 42,
+      "type": "planning.skills.selected",
+      "createdAt": 1796562266375,
+      "data": {
+        "selectedCount": 2,
+        "skills": [
+          {
+            "id": "discovered:research",
+            "name": "research"
+          },
+          {
+            "id": "discovered:pptx",
+            "name": "pptx"
+          }
+        ]
+      }
+    },
+    {
+      "seq": 43,
+      "type": "planning.skills.role_selected",
+      "createdAt": 1796562266380,
+      "data": {
+        "selectedCount": 2,
+        "skills": [
+          {
+            "id": "discovered:research",
+            "name": "research",
+            "role": "primary_builder",
+            "reason": "Skill metadata declares primary_builder for the requested first-round artifact boundary."
+          },
+          {
+            "id": "discovered:pptx",
+            "name": "pptx",
+            "role": "primary_builder",
+            "reason": "The user explicitly selected this Skill; metadata roles are workflow hints, not an availability gate."
+          }
+        ]
+      }
+    },
+    {
+      "seq": 76,
+      "type": "planning.outcome_plan.admitted",
+      "createdAt": 1796562283691,
+      "data": {
+        "shape": "fact_then_produce",
+        "leafCount": 2
+      }
+    },
+    {
+      "seq": 82,
+      "type": "skill.activation.available",
+      "createdAt": 1796562283771,
+      "data": {
+        "skills": [
+          {
+            "id": "discovered:research",
+            "name": "research",
+            "contentHash": "fb5d24417e9065874719e93f397447984dea9e9cec131476cfc6ed6d6958ff8f"
+          }
+        ]
+      }
+    },
+    {
+      "seq": 124,
+      "type": "assistant.tool_call.committed",
+      "createdAt": 1796562292187,
+      "data": {
+        "step": 2,
+        "toolCallId": "call_6eeac029e5074b62ab78456c",
+        "name": "load_skill",
+        "arguments": {
+          "name": "discovered:pptx",
+          "_agentloopContext": {
+            "decision": {
+              "target": "《山猪祭墟》设计稿事实提取 + PPTX Skill 构建说明加载",
+              "progress": "已完整读取上传设计稿(178行/4618字符,1个chunk,无截断)，内容涵盖核心底层总规则、终极锁死人设、完整剧情线、全地图场景设定、关键台词、双结局、终极立意。",
+              "remaining": "需按当前步骤产出结构化事实摘要与未提供信息清单；下一步还需加载 pptx Skill 获取构建/检查/验收入口。",
+              "purpose": "加载演示文稿 Skill 以获得当前步骤要求的 explicit_caveats 证据生产者指令，同时为下一步构建 PPTX 做准备。",
+              "evidence": [
+                "@e1"
+              ],
+              "disposition": "retain"
+            }
+          }
+        }
+      }
+    },
+    {
+      "seq": 137,
+      "type": "tool.failed",
+      "createdAt": 1796562292263,
+      "data": {
+        "step": 2,
+        "toolCallId": "call_6eeac029e5074b62ab78456c",
+        "toolName": "load_skill",
+        "error": "NOT_FOUND: Skill not found",
+        "invocationStatus": "failed",
+        "operationStatus": "unknown",
+        "isError": true,
+        "failurePhase": "execute",
+        "workProductSequence": {
+          "seq": 2,
+          "sequenceKind": "loop_observation",
+          "sequenceScope": "9674d3fc-d15c-465b-8c0b-849589280d40:v1:outcome.1"
+        }
+      }
+    },
+    {
+      "seq": 183,
+      "type": "assistant.tool_call.committed",
+      "createdAt": 1796562312694,
+      "data": {
+        "step": 3,
+        "toolCallId": "call_6c1e4b44bd3f437fa61e75ea",
+        "name": "request_human_loop",
+        "arguments": {
+          "kind": "selection",
+          "title": "PPT 制作方式确认",
+          "prompt": "Runtime 中没有注册 pptx 演示文稿 Skill（加载返回 NOT_FOUND），无法按该 Skill 的构建/检查/验收入口生成 .pptx。请选择接下来的制作方式：",
+          "rationale": "设计稿事实提取已完成（@e1，全量无截断）。原计划下一步依赖 pptx Skill 产出可编辑 .pptx，但该 Skill 在当前环境不可用；继续静默替换交付形态会偏离用户请求的文件格式，需由你决定。",
+          "evidenceRefs": [
+            "@e1",
+            "@e2"
+          ],
+          "responseSchema": {
+            "type": "select",
+            "minSelections": 1,
+            "maxSelections": 1,
+            "options": [
+              {
+                "id": "html-deck",
+                "label": "浏览器翻页式 HTML 演示文稿",
+                "description": "单文件 .html，分页放映、可直接现场推介，视觉可控；但不是 .pptx 可编辑文件。"
+              },
+              {
+                "id": "python-pptx",
+                "label": "尝试用本机 Python 工具链生成 .pptx",
+                "description": "若本机装有 python-pptx 则产出可编辑 .pptx；若环境缺少该库则失败并回退到方案一。"
+              },
+              {
+                "id": "markdown-outline",
+                "label": "先出 Markdown 分页大纲",
+                "description": "快速给出每页一个核心结论的完整大纲文本，由你导入 WPS/PowerPoint 自行套版。"
+              }
+            ]
+          },
+          "resume": {
+            "mode": "continue_step"
+          },
+          "_agentloopContext": {
+            "decision": {
+              "target": "《山猪祭墟》游戏推介 PPT 的制作路径",
+              "progress": "设计稿全量读取并完成结构化事实摘要（核心概念/角色剧情/玩法/美术地图/卖点/未提供信息清单），证据合同 source_summary+explicit_caveats 已由 @e1 满足；pptx Skill 加载失败 NOT_FOUND。",
+              "remaining": "等待用户选择交付形态（HTML 翻页片 / python-pptx 生成 .pptx / Markdown 大纲）；随后按所选路径产出并验收文件。",
+              "purpose": "pptx Skill 不可用导致原计划的 .pptx 生产路径受阻，交付形态属于影响用户目标的关键分歧，需用户定夺后再继续。",
+              "evidence": [
+                "@e1",
+                "@e2"
+              ],
+              "disposition": "retain"
+            }
+          }
+        }
+      }
+    },
+    {
+      "seq": 202,
+      "type": "human_loop.requested",
+      "createdAt": 1796562312830,
+      "data": {
+        "requestId": "88b107ef-c3a3-44d3-aa75-cc5c1eba5472",
+        "origin": "tool",
+        "kind": "selection",
+        "planId": "9674d3fc-d15c-465b-8c0b-849589280d40",
+        "stepId": "outcome.1",
+        "evidenceRefs": [
+          "@e1",
+          "@e2"
+        ]
+      }
+    },
+    {
+      "seq": 204,
+      "type": "human_loop.answered",
+      "createdAt": 1796562352849,
+      "data": {
+        "requestId": "88b107ef-c3a3-44d3-aa75-cc5c1eba5472",
+        "requestRevision": 1,
+        "value": [
+          "html-deck"
+        ]
+      }
+    },
+    {
+      "seq": 205,
+      "type": "decision.committed",
+      "createdAt": 1796562352849,
+      "data": {
+        "commit": {
+          "schema": "agentloop.runtimeDecisionCommit/v1",
+          "id": "decision:88b107ef-c3a3-44d3-aa75-cc5c1eba5472:1",
+          "requestId": "88b107ef-c3a3-44d3-aa75-cc5c1eba5472",
+          "requestRevision": 1,
+          "planId": "9674d3fc-d15c-465b-8c0b-849589280d40",
+          "stepId": "outcome.1",
+          "mode": "exact",
+          "satisfaction": "required",
+          "selectedOptions": [
+            {
+              "id": "html-deck",
+              "label": "浏览器翻页式 HTML 演示文稿",
+              "description": "单文件 .html，分页放映、可直接现场推介，视觉可控；但不是 .pptx 可编辑文件。"
+            }
+          ],
+          "hash": "2d61cebabea58146dbb69cdf3ae655b6065e6a954be910c968bbf04882a3db5b"
+        }
+      }
+    },
+    {
+      "seq": 206,
+      "type": "recovery.decision_submitted",
+      "createdAt": 1796562352877,
+      "data": {
+        "decisionId": "ac40be02-f3bd-4e23-9dcd-f19fa5cda278",
+        "actionId": "9f931bfe-6c4a-4f38-84cf-6b0b35f963ac",
+        "expectedActionRevision": 1,
+        "decision": "resume_step",
+        "evidenceRefs": [
+          "88b107ef-c3a3-44d3-aa75-cc5c1eba5472",
+          "4eb57844-5dd1-495b-a222-8537cdb72940"
+        ]
+      }
+    },
+    {
+      "seq": 207,
+      "type": "recovery.decision_admitted",
+      "createdAt": 1796562352882,
+      "data": {
+        "decisionId": "ac40be02-f3bd-4e23-9dcd-f19fa5cda278",
+        "actionId": "9f931bfe-6c4a-4f38-84cf-6b0b35f963ac",
+        "decision": "resume_step"
+      }
+    },
+    {
+      "seq": 227,
+      "type": "assistant.tool_call.committed",
+      "createdAt": 1796562358422,
+      "data": {
+        "step": 4,
+        "toolCallId": "call_1e074f27f9ff4888a4479dff",
+        "name": "load_skill",
+        "arguments": {
+          "name": "html-ppt",
+          "_agentloopContext": {
+            "decision": {
+              "target": "《山猪祭墟》游戏推介演示文稿（HTML 翻页片）",
+              "progress": "设计稿全量事实摘要已完成并作为 @e1 提交；用户已通过 HIL 选定交付形态为单文件浏览器翻页式 HTML 演示文稿（decision:88b107ef...，mode=exact，required）。pptx Skill 不可用。",
+              "remaining": "需产出 HTML 翻页片文件（封面/世界观/双主角/剧情线/玩法/美术地图/卖点/收尾），逐页检查溢出与可读性，写入工作区并 register_artifacts 交付。",
+              "purpose": "尝试加载 html-ppt Skill 以获取当前步骤要求的 explicit_caveats 证据生产者指令与构建规范。",
+              "evidence": [
+                "@e1",
+                "@e3"
+              ],
+              "disposition": "retain"
+            }
+          }
+        }
+      }
+    },
+    {
+      "seq": 239,
+      "type": "tool.failed",
+      "createdAt": 1796562358463,
+      "data": {
+        "step": 4,
+        "toolCallId": "call_1e074f27f9ff4888a4479dff",
+        "toolName": "load_skill",
+        "error": "NOT_FOUND: Skill not found. Use an exact Skill name or ID from the current step catalog, not an executor ID. Authorized Skill names: [\"research\"].",
+        "invocationStatus": "failed",
+        "operationStatus": "unknown",
+        "isError": true,
+        "failurePhase": "execute",
+        "workProductSequence": {
+          "seq": 4,
+          "sequenceKind": "loop_observation",
+          "sequenceScope": "9674d3fc-d15c-465b-8c0b-849589280d40:v1:outcome.1"
+        }
+      }
+    },
+    {
+      "seq": 255,
+      "type": "assistant.tool_call.committed",
+      "createdAt": 1796562362883,
+      "data": {
+        "step": 5,
+        "toolCallId": "call_b6bb556e55ee491da96e409b",
+        "name": "load_skill",
+        "arguments": {
+          "name": "discovered:research",
+          "retainSkills": [],
+          "_agentloopContext": {
+            "decision": {
+              "target": "《山猪祭墟》设计稿事实提取（当前步骤 outcome.1 证据合同）",
+              "progress": "@e1 已全量读取设计稿178行/4618字符无截断，结构化事实摘要已在上一候选中提交；两次 load_skill 均 NOT_FOUND，当前唯一授权 Skill 为 research。",
+              "remaining": "需按 evidence producer 绑定完成一次 skill_instruction_load 尝试以记录 explicit_caveats（演示文稿 Skill 不可用），随后提交本步骤完成候选。",
+              "purpose": "使用目录中的准确名称加载唯一授权 Skill，确认其是否提供演示文稿构建/检查入口；若无则如实记录能力缺口。",
+              "evidence": [
+                "@e1"
+              ],
+              "disposition": "retain"
+            }
+          }
+        }
+      }
+    },
+    {
+      "seq": 270,
+      "type": "skill.activated",
+      "createdAt": 1796562362942,
+      "data": {
+        "step": 5,
+        "skillId": "discovered:research",
+        "name": "research",
+        "contentHash": "fb5d24417e9065874719e93f397447984dea9e9cec131476cfc6ed6d6958ff8f",
+        "packageHash": "fb5d24417e9065874719e93f397447984dea9e9cec131476cfc6ed6d6958ff8f",
+        "actorUserId": "user_2984418f-3144-46c8-a8d2-a4a3d311e2df",
+        "runId": "7c241c9d-f009-4aa6-8598-d3da300f5803",
+        "planId": "9674d3fc-d15c-465b-8c0b-849589280d40",
+        "stepId": "outcome.1",
+        "toolCallId": "call_b6bb556e55ee491da96e409b"
+      }
+    },
+    {
+      "seq": 552,
+      "type": "skill.activation.available",
+      "createdAt": 1796562467035,
+      "data": {
+        "skills": [
+          {
+            "id": "discovered:pptx",
+            "name": "pptx",
+            "contentHash": "cda7da8794f1b4005b0fa8717c8c591b7276db74dafdc6ef19a378bc3ecc09e9"
+          },
+          {
+            "id": "discovered:research",
+            "name": "research",
+            "contentHash": "fb5d24417e9065874719e93f397447984dea9e9cec131476cfc6ed6d6958ff8f"
+          }
+        ]
+      }
+    },
+    {
+      "seq": 566,
+      "type": "assistant.tool_call.committed",
+      "createdAt": 1796562470927,
+      "data": {
+        "step": 1,
+        "toolCallId": "call_94755c5f70ec421794c120da",
+        "name": "load_skill",
+        "arguments": {
+          "name": "discovered:pptx",
+          "_agentloopContext": {
+            "decision": {
+              "target": "为《山猪祭墟》生成可编辑 .pptx 游戏推介演示文稿",
+              "progress": "依赖步骤 outcome.1 已完成设计稿结构化事实摘要（rr_03a4b39a），并已产出候选 HTML 文件 山猪祭墟-游戏推介.html；用户 HIL 选择了 html-deck 作为当时 pptx Skill NOT_FOUND 的替代。当前步骤要求使用 pptx Skill 构建 .pptx。",
+              "remaining": "pptx Skill 是否可用尚未确认；.pptx 文件不存在；需要 artifact_path/non_empty/acceptance 证据。",
+              "purpose": "加载 pptx Skill 以获得其声明的构建/inspect/验收入口，同时查看工作区现有文件。",
+              "evidence": [
+                "rr_03a4b39a-943b-4c50-927d-40d8f35a84b4"
+              ],
+              "disposition": "retain"
+            }
+          }
+        }
+      }
+    },
+    {
+      "seq": 581,
+      "type": "skill.activated",
+      "createdAt": 1796562470996,
+      "data": {
+        "step": 1,
+        "skillId": "discovered:pptx",
+        "name": "pptx",
+        "contentHash": "cda7da8794f1b4005b0fa8717c8c591b7276db74dafdc6ef19a378bc3ecc09e9",
+        "packageHash": "cda7da8794f1b4005b0fa8717c8c591b7276db74dafdc6ef19a378bc3ecc09e9",
+        "actorUserId": "user_2984418f-3144-46c8-a8d2-a4a3d311e2df",
+        "runId": "7c241c9d-f009-4aa6-8598-d3da300f5803",
+        "planId": "9674d3fc-d15c-465b-8c0b-849589280d40",
+        "stepId": "outcome.2",
+        "toolCallId": "call_94755c5f70ec421794c120da"
+      }
+    },
+    {
+      "seq": 1502,
+      "type": "run.completed",
+      "createdAt": 1796562786584,
+      "data": {
+        "runId": "7c241c9d-f009-4aa6-8598-d3da300f5803",
+        "planId": "9674d3fc-d15c-465b-8c0b-849589280d40",
+        "outputExcerpt": "已完成。基于《山猪祭墟》设计稿生成的可编辑 PPT 已交付：**`山猪祭墟-游戏推介.pptx`**（12 页，宽屏 13.333 × 7.5 英寸，全部为原生文本/形状/表格，无整页截图）。\n\n## 演示文稿结构（每页"
+      }
+    }
+  ]
+}
