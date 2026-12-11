@@ -16,6 +16,7 @@ import { ProviderTransport, JsonProviderResponse, normalizeJsonPayload, type Pro
 import * as policy from "./model-provider-policy.ts";
 import { performance } from "node:perf_hooks";
 import { runtimePerformanceSpan } from "../diagnostics/runtime-performance.ts";
+import { prepareContextPresentation } from "./context-presentation.ts";
 export { InMemoryResponsesReasoningContinuationStore } from "./model-provider-options.ts";
 export type { OpenAICompatibleModelOptions, ResponsesReasoningContinuationStore } from "./model-provider-options.ts";
 
@@ -366,6 +367,7 @@ class AiSdkModel implements ModelAdapter {
       assertInputTokens(this.estimateInputTokens(invocation), this.limits, invocation, "adapter_admission");
     }
     const request = this.requestLogContext(invocation, stream);
+    const contextPresentation = prepareContextPresentation(invocation, this.encodePrompt(invocation), this.protocol);
     const attempts: Record<string, unknown>[] = [];
     for (let attempt = 1; attempt <= this.maxAttempts; attempt += 1) {
       const timeout = policy.createStreamingModelTimeout(this.timeoutMs, signal);
@@ -378,6 +380,7 @@ class AiSdkModel implements ModelAdapter {
         }),
         observeWire: (wire, inputBudget) => { attempts.push({ requestAttempt: attempt, ...this.prefixDiagnostics.observe(
           `${invocation.runId}\u0000${invocation.phase}\u0000${this.protocol}\u0000${request.promptLayout}`, wire, this.protocol, request.promptLayout),
+          contextPresentation: contextPresentation.verify(wire, this.protocol),
           ...(inputBudget === undefined ? {} : { inputBudget }) }); },
         recordActivity: timeout.recordActivity, writer: this.streamRawCaptureWriter,
         continuation: this.reasoningEncryptedContent ? this.reasoningContinuationStore?.get(this.reasoningContinuationScope, invocation.runId) : undefined,
@@ -403,7 +406,10 @@ class AiSdkModel implements ModelAdapter {
         this.rememberContinuation(invocation.runId, transport.terminal ?? transport.jsonPayload);
         if (transport.response) result = { ...result, ...policy.providerRequestIdentity(transport.response) };
         const attemptRecord = attempts.at(-1);
-        if (attemptRecord) Object.assign(attemptRecord, { ...policy.providerResponseIdentity(transport.terminal ?? transport.jsonPayload),
+        if (attemptRecord) Object.assign(attemptRecord, { contextTransport: {
+          httpAttempted: transport.diagnostics.transportRequestStartedAt !== undefined,
+          responseReceived: transport.response !== undefined, responseCompleted: true, decisionCommitted: "unknown",
+        }, ...policy.providerResponseIdentity(transport.terminal ?? transport.jsonPayload),
           ...providerCacheUsage(transport.rawUsage), ...(result.usage === undefined ? {} : { usage: result.usage }) });
         if (policy.requestRequiresToolCall(request.toolChoice) && result.toolCalls.length === 0 && result.finishReason !== "error" && !transport.diagnostics.hadSinkEmission && attempt < this.maxAttempts) {
           await policy.retryAfter(this.onRetry, this.maxAttempts, this.retryDelayMs, attempt, signal ?? policy.NEVER_ABORT_SIGNAL, undefined, request, result);
@@ -427,7 +433,10 @@ class AiSdkModel implements ModelAdapter {
           || error instanceof AppError && error.details?.promptLayoutUnsupported === true;
         if (sdkConfigurationFailure) error = new AppError("MODEL_ERROR", "SDK provider rejected model configuration", 400, { sdkConfigurationError: error.message.slice(0, 500), request });
         const attemptRecord = attempts.at(-1);
-        if (attemptRecord) Object.assign(attemptRecord, { failed: true, ...providerCacheUsage(transport.rawUsage),
+        if (attemptRecord) Object.assign(attemptRecord, { failed: true, contextTransport: {
+          httpAttempted: transport.diagnostics.transportRequestStartedAt !== undefined,
+          responseReceived: transport.response !== undefined, responseCompleted: false, decisionCommitted: "unknown",
+        }, ...providerCacheUsage(transport.rawUsage),
           ...(transport.response === undefined ? {} : { httpStatus: transport.response.status }) });
         const response = transport.response;
         const emitted = transport.diagnostics.hadSinkEmission;

@@ -77,18 +77,16 @@ function toolGroupSummary(calls, runStatus) {
   // A later completion from a parallel call must not hide work still running.
   const running = runStatus === 'running' ? calls.filter(call => call.status === 'running') : [];
   const queued = runStatus === 'running' ? calls.filter(call => call.status === 'queued') : [];
-  if (!running.length && !queued.length) {
-    const unsuccessful = calls.filter(call => ['failed', 'rejected'].includes(call.status)).length;
-    const unfinished = calls.filter(call => ['queued', 'running'].includes(call.status)).length;
-    const cancelled = calls.filter(call => call.status === 'cancelled').length;
-    const counts = [`工具调用 · ${calls.length} 次`, ...(unsuccessful ? [`${unsuccessful} 次未成功`] : []), ...(unfinished ? [`${unfinished} 次未确认完成`] : []), ...(cancelled ? [`${cancelled} 次已取消`] : [])].join(' · ');
-    return `<span class="process-tool-activity"><span class="process-tool-activity-dot" aria-hidden="true"></span><span class="process-tool-activity-label">执行过程</span></span><span class="process-tool-count" role="status" aria-live="polite" aria-atomic="true">${escape(counts)}</span>`;
-  }
-  const candidates = running.length ? running : queued;
+  const candidates = running.length ? running : queued.length ? queued : calls;
   const latest = candidates.reduce((current, call) => call.seq > current.seq ? call : current);
-  const status = latest.status;
+  const status = runStatus !== 'running' && ['queued', 'running'].includes(latest.status) ? 'unfinished' : latest.status;
+  const hasActiveCalls = running.length > 0 || queued.length > 0;
   const label = `${stepLabel(status)}${running.length > 1 ? `（${running.length} 项）` : ''}`;
-  return `<span class="process-tool-activity ${escape(status)}" role="status" aria-live="polite" aria-atomic="true"><span class="process-tool-activity-dot" aria-hidden="true"></span><span class="process-tool-activity-label">${escape(label)}</span><span class="process-tool-activity-name" title="${escape(latest.purpose ? `${latest.purpose} · ${latest.name}` : latest.name)}">${escape(latest.purpose || latest.name)}</span></span><span class="process-tool-count">工具调用 · ${calls.length} 次</span>`;
+  const unsuccessful = hasActiveCalls ? 0 : calls.filter(call => ['failed', 'rejected'].includes(call.status)).length;
+  const unfinished = hasActiveCalls ? 0 : calls.filter(call => ['queued', 'running'].includes(call.status)).length;
+  const cancelled = hasActiveCalls ? 0 : calls.filter(call => call.status === 'cancelled').length;
+  const counts = [`工具调用 · ${calls.length} 次`, ...(unsuccessful ? [`${unsuccessful} 次未成功`] : []), ...(unfinished ? [`${unfinished} 次未确认完成`] : []), ...(cancelled ? [`${cancelled} 次已取消`] : [])].join(' · ');
+  return `<span class="process-tool-activity ${escape(status)}" role="status" aria-live="polite" aria-atomic="true"><span class="process-tool-activity-dot" aria-hidden="true"></span><span class="process-tool-activity-label">${escape(label)}</span><span class="process-tool-activity-name" title="${escape(latest.purpose ? `${latest.purpose} · ${latest.name}` : latest.name)}">${escape(latest.purpose || latest.name)}</span></span><span class="process-tool-count">${escape(counts)}</span>`;
 }
 // Streaming content is a cumulative snapshot until it is committed. Keep each
 // committed segment in event order instead of replacing it with the next one.

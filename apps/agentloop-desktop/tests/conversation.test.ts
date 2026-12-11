@@ -114,7 +114,7 @@ test('collapsed tool summary follows live lifecycle updates and retains its expa
   assert.match(renderAssistant(turn, { tools: { 1: true } }), /data-tool-group="1" open>/);
   updateTurn(turn, run(), [event(5, 'tool.completed', { toolCallId: 'b', isError: true })]);
   assert.match(summary(), /工具调用 · 2 次 · 1 次未成功/);
-  assert.doesNotMatch(summary(), /process-tool-activity (running|failed)|read_file/);
+  assert.match(summary(), /process-tool-activity failed[\s\S]*失败[\s\S]*read_file/);
 });
 
 test('parallel tool summary prioritizes newest running call over newer completions and queued work', () => {
@@ -150,7 +150,7 @@ test('Desktop renders the tool purpose before and after replay without exposing 
     assert.match(failed, /process-tool-call failed[\s\S]*合并两份 PDF[\s\S]*调用未成功/);
     assert.match(failed, /assistant-state failed/);
     assert.match(failed, /无法读取输入/);
-    assert.doesNotMatch(failed, /process-tool-activity completed/);
+    assert.match(failed, /process-tool-activity failed[\s\S]*失败[\s\S]*合并两份 PDF/);
   }
 });
 
@@ -170,7 +170,8 @@ test('terminal and replayed tool summaries never imply ongoing execution or manu
   const html = renderAssistant(turn, { process: true });
   assert.match(html, /工具调用 · 2 次/);
   assert.match(html, /process-tool-call completed[\s\S]*title="first"[\s\S]*已完成/);
-  assert.doesNotMatch(html, /未成功|未确认完成|process-tool-activity completed/);
+  assert.doesNotMatch(html, /未成功|未确认完成/);
+  assert.match(html, /process-tool-activity completed[\s\S]*已完成[\s\S]*first/);
 });
 
 test('completed Run counts its last failed call and retains raw errors, outputs and hydrated evidence on replay', () => {
@@ -188,7 +189,8 @@ test('completed Run counts its last failed call and retains raw errors, outputs 
     const summary = html.match(/data-tool-group="1"[^>]*><summary>(.*?)<\/summary>/)![1]!;
     assert.match(summary, /工具调用 · 2 次 · 1 次未成功/);
     assert.match(summary, /role="status" aria-live="polite" aria-atomic="true"/);
-    assert.doesNotMatch(summary, /process-tool-activity (failed|completed)|network/);
+    assert.match(summary, /process-tool-activity failed[\s\S]*失败[\s\S]*verify/);
+    assert.doesNotMatch(summary, /network/);
     assert.match(html, /process-tool-call failed[\s\S]*title="调用未成功">调用未成功/);
     assert.match(html, /input.txt[\s\S]*partial verification[\s\S]*network &lt;unavailable&gt; · #3/);
     assert.match(html, /assistant-state completed/);

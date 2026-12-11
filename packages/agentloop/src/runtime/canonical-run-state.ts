@@ -1,3 +1,4 @@
+import { commitPlanningAdmission } from "../planning/progressive-plan.ts";
 import { randomUUID } from "node:crypto";
 import { AppError } from "../shared/errors.ts";
 import type { ConversationTurnResolution, ExecutionPlan, FailedBoundary, SkillComplianceAssessment, StepEvidence } from "../planning/contracts.ts";
@@ -113,8 +114,9 @@ export interface CanonicalDeliveryTarget {
 }
 
 export interface CanonicalRunState {
+  readonly planningState?: import("../planning/progressive-plan.ts").RunPlanningState;
   /** Optional on historical Runs; absence preserves legacy control behavior. */
-  readonly executionProtocol?: { readonly planningDraft: "v1" | "v2"; readonly stepCandidateControl: boolean; readonly candidateDeliveries?: "artifact-ref-v1" };
+  readonly executionProtocol?: { readonly planningDraft: "v1" | "v2"; readonly stepCandidateControl: boolean; readonly candidateDeliveries?: "artifact-ref-v1"; readonly planAdmission?: "progressive-v1" };
   /** Absent on historical snapshots; those snapshots are readable but cannot use an older evaluator. */
   readonly evaluationContractVersion?: "agentloop.goalEvaluationContract/v1";
   /** Absent only on legacy Runs, which retain the historical model assessment. */
@@ -158,6 +160,7 @@ export function createCanonicalRunState(input: {
   /** New Runs default to a recorded automatic approval before terminal commit. */
   readonly assessmentMode?: AssessmentMode;
   readonly runId: string;
+  readonly planningState?: import("../planning/progressive-plan.ts").RunPlanningState;
   readonly userInput: string;
   readonly runtimeClock?: RuntimeClock;
   readonly turnResolution?: ConversationTurnResolution;
@@ -192,7 +195,8 @@ export function createCanonicalRunState(input: {
     openedAt: now,
   }));
   const state: CanonicalRunState = Object.freeze({
-    ...(input.executionProtocol === undefined ? {} : { executionProtocol: Object.freeze({ ...input.executionProtocol }) }),
+    ...(input.executionProtocol === undefined && input.planningState === undefined ? {} : { executionProtocol: Object.freeze({ planningDraft: "v1" as const, stepCandidateControl: false, ...input.executionProtocol, ...(input.planningState ? { planAdmission: "progressive-v1" as const } : {}) }) }),
+    ...(input.planningState === undefined ? {} : { planningState: input.planningState }),
     evaluationContractVersion: "agentloop.goalEvaluationContract/v1" as const,
     assessmentMode: input.assessmentMode ?? "auto_approve",
     schema: "agentloop.canonicalRunState/v1",
@@ -295,7 +299,7 @@ export function canonicalRunStateRef(state: CanonicalRunState): CanonicalRunStat
 
 export function bindCanonicalPlan(
   state: CanonicalRunState,
-  plan: Pick<ExecutionPlan, "id" | "runId" | "version" | "steps">,
+  plan: Pick<ExecutionPlan, "id" | "runId" | "version" | "steps" | "admission" | "roundScope">,
   now = Date.now(),
 ): CanonicalRunState {
   assertMutable(state);
@@ -310,6 +314,7 @@ export function bindCanonicalPlan(
     updatedAt: now,
   }]));
   return next(state, {
+    ...(state.planningState === undefined ? {} : { planningState: commitPlanningAdmission(state, plan) }),
     phase: "planned",
     plan: Object.freeze({ id: plan.id, version: plan.version }),
     steps: Object.freeze(steps),
@@ -389,7 +394,7 @@ export function temporalReassessmentStepIds(state: CanonicalRunState, plan: Pick
 
 export function reviseCanonicalPlan(
   state: CanonicalRunState,
-  plan: Pick<ExecutionPlan, "id" | "runId" | "version" | "steps">,
+  plan: Pick<ExecutionPlan, "id" | "runId" | "version" | "steps" | "admission" | "roundScope">,
   now = Date.now(),
   repairs: readonly { readonly gapId: string; readonly replacementStepIds: readonly string[] }[] = [],
 ): CanonicalRunState {
@@ -421,6 +426,7 @@ export function reviseCanonicalPlan(
     });
   }
   return next(state, {
+    ...(state.planningState === undefined ? {} : { planningState: commitPlanningAdmission(state, plan) }),
     phase: "planned",
     plan: Object.freeze({ id: plan.id, version: plan.version }),
     steps: Object.freeze(steps),
@@ -483,7 +489,7 @@ export function recordCanonicalAssessment(
   const acceptedTargetIds = new Set(assessment.criteria
     .filter((criterion) => criterion.satisfied && criterion.targetId !== undefined)
     .map((criterion) => criterion.targetId!)
-    .filter((targetId) => step.targetIds.includes(targetId))
+    .filter((targetId) => state.planningState?.currentAdmission?.mode !== "provisional" && step.targetIds.includes(targetId))
     .filter((targetId) => step.evaluationContractDigest === undefined || assessment.criteria.every(criterion =>
       criterion.blocking !== true || criterion.satisfied || criterion.targetId !== undefined && criterion.targetId !== targetId))
     .filter((targetId) => deliveryClaimMatchesCurrentTargetBinding(
@@ -713,6 +719,10 @@ export function recordCanonicalStepResult(
 
 export function markCanonicalReadyForTerminal(state: CanonicalRunState, now = Date.now()): CanonicalRunState {
   assertMutable(state);
+  if (state.planningState && (state.planningState.currentAdmission?.mode !== "final"
+    || state.planningState.obligations.some(o => o.status === "open"))) {
+    throw conflict("Canonical completion requires final admission with no open planning obligations");
+  }
   const steps = Object.values(state.steps).filter((step) => step.status !== "retired");
   if (steps.length === 0 || steps.some((step) => step.status !== "satisfied")) {
     throw conflict("Canonical state cannot become terminal-ready before every Step is satisfied");

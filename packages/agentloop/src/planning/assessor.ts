@@ -1,4 +1,7 @@
 import { renderPromptBlocks } from "../runtime/prompt-sections.ts";
+import { contextValueSource, scopeContextSources } from "../runtime/context-presentation.ts";
+import type { ContextProjectionNeed } from "../runtime/context-projection.ts";
+import { boundResultContextSources } from "../runtime/bound-result-preparation.ts";
 import { admitModelInput } from "../runtime/model-input-budget.ts";
 import { artifactReferenceContract, resolveAssessmentArtifactVersion, type ArtifactVersionSubmission } from "./assessment-artifact-references.ts";
 import { projectDecisionWorkingSetForPrompt } from "../runtime/decision-working-set.ts";
@@ -306,6 +309,7 @@ export class ModelStepAssessor implements StepAssessor {
             "The submit_assessment arguments must be one JSON object at the root, with criteria, skills, claimDependencies, feedback, failedBoundary, and concernResolutions as direct properties. Do not return a JSON-encoded string, array, or nested wrapper object.",
           ],
           contractLines: [
+            "When canonicalRunState.planningState.currentAdmission.mode is provisional, judge only this Step's admitted local criteria and supplied observations. Open final targets remain future obligations; local approval cannot accept them or authorize final delivery. A trial result can be valid local evidence without completing the whole user goal. All evidence reference and evaluation checks still apply.",
             USER_AUTHORITY_INSTRUCTION,
             USER_DELIVERY_SCOPE_INSTRUCTION,
             ASSESSMENT_REFERENCE_INSTRUCTION,
@@ -1090,7 +1094,8 @@ function uniqueStrings(values: readonly string[]): string[] {
   return Array.from(new Set(values.map((value) => value.trim()).filter((value) => value.length > 0)));
 }
 
-export function assessmentView(input: StepAssessmentInput, references = new AssessmentEvidenceReferences(input)): Record<string, unknown> {
+export function assessmentView(input: StepAssessmentInput, references = new AssessmentEvidenceReferences(input),
+  collectSources?: (sources: readonly Omit<ContextProjectionNeed, "scope">[]) => void): Record<string, unknown> {
   const view = {
     canonicalIntent: input.canonicalState.intent,
     canonicalRunState: projectCanonicalDecisionBasis(input.canonicalState),
@@ -1183,6 +1188,7 @@ export function assessmentView(input: StepAssessmentInput, references = new Asse
     commandResultReader: input.contextReads?.definitions.some(tool => tool.name === "read_result") === true,
   });
   references.setEncodedView(projected.view);
+  collectSources?.(projected.sources);
   return { ...projected.view, evidenceEncoding: { instruction: ASSESSMENT_CONTEXT_ENCODING_INSTRUCTION, ...projected.diagnostics } };
 }
 
@@ -1241,13 +1247,19 @@ function assessmentRuntimeContext(
   taskProfile: TaskProfile = assessmentTaskProfile(input),
   references = new AssessmentEvidenceReferences(input),
 ): RuntimeContextSnapshot {
+  let resultSources: readonly Omit<ContextProjectionNeed, "scope">[] = [];
+  const view = assessmentView(input, references, sources => { resultSources = sources; });
+  const scope = input.decisionWorkingSet?.evidenceReferenceScope ?? { runId: input.runId, stepId: input.step.id };
   return {
     id: `${input.runId}:assessment:${input.step.id}:${attempt}`,
     phase: "assessment",
     ...(attempt === 1 ? {} : { supersedesId: `${input.runId}:assessment:${input.step.id}:${attempt - 1}` }),
-    ...renderPromptBlocks([{ key: "runtime.base", content: [
+    ...renderPromptBlocks([{ key: "runtime.base", contextSources: [
+      contextValueSource("assessment:selected-view", view, scope), ...scopeContextSources(resultSources, scope),
+      ...(input.evidence.boundResultEvidence ? boundResultContextSources(input.evidence.boundResultEvidence) : []),
+    ], content: [
       "<assessment_context source=\"server\">",
-      JSON.stringify(assessmentView(input, references)),
+      JSON.stringify(view),
       "</assessment_context>",
       formatDynamicPromptContext(taskProfile),
       ...(runtimeDirective === undefined ? [] : [

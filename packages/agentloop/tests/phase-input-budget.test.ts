@@ -10,6 +10,7 @@ import { renderPromptBlocks, assertModelPromptSections } from "../src/runtime/pr
 import { withPromptLayout } from "../src/runtime/prompt-configuration.ts";
 import { AppError } from "../src/shared/errors.ts";
 import type { ModelAdapter, ModelInvocation } from "../src/runtime/contracts.ts";
+import { contextSourcesForSections } from "../src/runtime/context-presentation.ts";
 
 const limits = { contextWindowTokens: 128000, maxOutputTokens: 16384 };
 const request: ModelInvocation = { runId: "capacity", phase: "planning", systemPrompt: "fixed rules", messages: [{ role: "user", content: "Use exact evidence" }], tools: [] };
@@ -99,12 +100,22 @@ for (const Model of [OpenAICompatibleModel, ResponsesModel]) for (const layout o
       return Response.json(isResponses ? { status: "completed", output: [{ type: "function_call", id: "fc", call_id: "call", name, arguments: JSON.stringify(args) }] }
         : { choices: [{ finish_reason: "tool_calls", message: { content: "", tool_calls: [{ id: "call", type: "function", function: { name, arguments: JSON.stringify(args) } }] } }] });
     });
-    const adapter = withPromptLayout(new Model(options), layout);
+    const underlying = new Model(options);
+    const declarations: number[] = [];
+    const complete = underlying.complete.bind(underlying);
+    t.mock.method(underlying, "complete", async (invocation, signal) => {
+      declarations.push(contextSourcesForSections(invocation.runtimeContext?.promptSections?.sections).length);
+      const response = await complete(invocation, signal);
+      assert.equal((response.promptDiagnostics!.attempts[0].contextPresentation as any).wireVerified, true);
+      return response;
+    });
+    const adapter = withPromptLayout(underlying, layout);
     let response: any;
     if (phase === "recovery") response = await new ModelRecoveryPlanner(adapter).decide({ ...recovery, userResponses: [{ actionId: "amendment", response: "CURRENT_PERMISSION_READ_ONLY", createdAt: 1 }] });
     else if (phase === "revision") response = await new ModelPlanRevisionAssessor(adapter).assess({ ...revision, recoveryAction: { ...action, metadata: { permission: "CURRENT_PERMISSION_READ_ONLY" } } });
     else response = await new ModelStepAssessor(adapter).assess({ ...assessment, evidence: { ...assessment.evidence, toolCalls: [{ toolCallId: "skill-load", toolName: "load_skill", arguments: { name: "current" }, result: "EXACT_CURRENT_SKILL_BODY", isError: false, invocationStatus: "completed", operationStatus: "succeeded" }] }, contextSummary: "CURRENT_PERMISSION_READ_ONLY", skills: [{ id: "skill", name: "current", instructions: "EXACT_CURRENT_SKILL_BODY", contentHash: "hash", version: 1, sourceKind: "inline", description: "Current", updatedAt: 1, ownerUserId: "owner" }] });
     assert.ok(response); assert.equal(wire.promptLayout, undefined);
+    assert.ok(declarations.length > 0 && declarations.every(count => count > 0), "real phase producer supplies typed source declarations");
     const head = isResponses ? wire.instructions : wire.messages[0].content;
     const items = isResponses ? wire.input : wire.messages;
     const all = JSON.stringify(wire);

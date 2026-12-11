@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import type { RuntimePromptSections } from "./contracts.ts";
 import { assertPromptLayout } from "./prompt-configuration.ts";
+import { bindContextSources } from "./context-presentation.ts";
+import type { ContextProjectionNeed } from "./context-projection.ts";
 
 export interface PromptBlock {
   readonly key: string;
@@ -10,6 +12,8 @@ export interface PromptBlock {
   /** Alternative valid representations, built from the same typed source. */
   readonly stableContent?: string;
   readonly dynamicContent?: string;
+  /** Renderer-owned exact sources; transient, never serialized to a provider. */
+  readonly contextSources?: readonly ContextProjectionNeed[];
 }
 
 export const promptContentDigest = (content: string): string => createHash("sha256").update(content).digest("hex");
@@ -22,6 +26,14 @@ export function renderPromptBlocks(blocks: readonly PromptBlock[], separator = "
       ...(block.dynamicContent === undefined ? [] : [{ key: `${block.key}.identity`, stability: "dynamic" as const, content: block.dynamicContent }]),
     ]
     : [{ key: block.key, stability: block.stability ?? "dynamic", content: block.content }]));
+  for (const block of blocks) {
+    // Alternate stable/dynamic representations need their own source mapping.
+    // Do not project a legacy-only witness onto either alternate by assumption.
+    if (block.contextSources && block.sections === undefined && block.stableContent === undefined && block.dynamicContent === undefined) {
+      const section = sections.find(section => section.key === block.key);
+      if (section) bindContextSources(section, block.contextSources);
+    }
+  }
   return { content, promptSections: { schema: "agentloop.runtimePromptSections/v1" as const,
     legacyContentSha256: promptContentDigest(content), sections } };
 }
@@ -46,12 +58,15 @@ export function assertPromptSections(value: RuntimePromptSections, content: stri
   }
 }
 
-export function appendDynamicPromptSection(content: string, sections: RuntimePromptSections | undefined, key: string, addition: string) {
+export function appendDynamicPromptSection(content: string, sections: RuntimePromptSections | undefined, key: string, addition: string,
+  contextSources?: readonly ContextProjectionNeed[]) {
   if (sections !== undefined) assertPromptSections(sections, content);
   const nextContent = `${content}\n${addition}`;
+  const section = { key, stability: "dynamic" as const, content: addition };
+  if (contextSources) bindContextSources(section, contextSources);
   return { content: nextContent, ...(sections === undefined ? {} : { promptSections: {
     ...sections, legacyContentSha256: promptContentDigest(nextContent),
-    sections: [...sections.sections, { key, stability: "dynamic" as const, content: addition }],
+    sections: [...sections.sections, section],
   } }) };
 }
 

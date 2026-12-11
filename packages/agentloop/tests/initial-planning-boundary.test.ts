@@ -100,6 +100,96 @@ test('a returned unadmitted proposal is corrected through initial admission, wit
   } finally { await db.close(); }
 });
 
+test('a repeated unchanged model plan fails without asking the user to retry', async () => {
+  const db = new AppDatabase(':memory:');
+  let resolverCalls = 0, planningCalls = 0;
+  try {
+    const goal = 'Explain the supplied value 42.';
+    const runs = new RunService({ database: db, skills: new SkillService(db), planningDraftProtocol: 'v2', maxPlanningTurns: 3,
+      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+        if (!request.plannerRequest && request.runId.startsWith('conversation-turn:')) {
+          resolverCalls++;
+          return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'intent', name: 'resolve_conversation_turn', arguments: {
+            mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal,
+            taskIntent: { schema: 'agentloop.conversationTaskIntent/v1', operation: 'analysis', requiresExecution: true,
+              deliverables: [{ targetId: 'answer', purpose: goal, expectedArtifactCount: 1, action: 'none', kind: 'none', surface: 'conversation' }] },
+            evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [],
+            memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
+          } }] };
+        }
+        if (request.plannerRequest) {
+          planningCalls++;
+          return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: `plan-${planningCalls}`, name: 'submit_outcome_plan', arguments: {
+            schema: 'agentloop.planDraft/v2', shape: 'single_leaf',
+            leaves: [{ key: 'answer', objective: 'Explain the supplied value.', role: 'deliver', targetIds: ['answer'],
+              execution: { kind: 'capabilities', capabilityIds: ['conversation_delivery', 'invented-capability'] } }],
+          } }] };
+        }
+        throw new Error('No Step should execute for a repeated invalid Plan');
+      } }) });
+    let runId: string | undefined;
+    try { runId = (await runs.executeConversation('owner', goal)).id; }
+    catch (error) { runId = (error as { details?: { runId?: string } }).details?.runId; }
+    assert.ok(runId);
+    const run = await runs.get('owner', runId);
+    assert.equal(run.status, 'failed');
+    assert.equal(planningCalls, 2, 'the identical rejected proposal is stopped at the no-progress boundary');
+    assert.equal(resolverCalls, 1);
+    assert.equal(await runs.currentHumanLoop('owner', run.id), undefined, 'an unchanged technical failure is not turned into a user retry prompt');
+    const events = await runs.events('owner', run.id);
+    assert.ok(events.some(event => event.type === 'planning.repair.decided' && event.data.decision === 'repeated_failure'));
+    assert.ok(events.some(event => event.type === 'run.failed' && event.data.code === 'PLANNING_ERROR'));
+    assert.equal((await db.prepare('SELECT id FROM plans WHERE run_id=?').all(run.id)).length, 0);
+  } finally { await db.close(); }
+});
+
+test('an explicit planner retry reuses the persisted turn resolution and authority', async () => {
+  const db = new AppDatabase(':memory:');
+  let resolverCalls = 0, planningCalls = 0;
+  try {
+    const goal = 'Explain the supplied value 42.';
+    const runs = new RunService({ database: db, skills: new SkillService(db), planningDraftProtocol: 'v2', maxPlanningTurns: 2,
+      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+        if (!request.plannerRequest && request.runId.startsWith('conversation-turn:')) {
+          resolverCalls++;
+          return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'intent', name: 'resolve_conversation_turn', arguments: {
+            mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal,
+            taskIntent: { schema: 'agentloop.conversationTaskIntent/v1', operation: 'analysis', requiresExecution: true,
+              deliverables: [{ targetId: 'answer', purpose: goal, expectedArtifactCount: 1, action: 'none', kind: 'none', surface: 'conversation' }] },
+            evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [],
+            memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
+          } }] };
+        }
+        if (request.plannerRequest) {
+          planningCalls++;
+          assert.ok(request.runtimeContext?.content.includes('Explain the supplied value 42.'));
+          if (planningCalls === 1) throw new (await import('../src/shared/errors.ts')).AppError('PLANNING_ERROR', 'Temporary planning service failure', 422);
+          assert.match(request.runtimeContext?.content ?? '', /humanLoopAnswers|Use one more attempt|再.*尝试/u,
+            'the authorized retry receives the scoped permission in current user authority');
+          return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'plan', name: 'submit_outcome_plan', arguments: {
+            schema: 'agentloop.planDraft/v2', shape: 'single_leaf',
+            leaves: [{ key: 'answer', objective: 'Explain the supplied value 42.', role: 'deliver', targetIds: ['answer'],
+              execution: { kind: 'conversation' } }],
+          } }] };
+        }
+        return { content: 'The supplied value is 42.', finishReason: 'stop', toolCalls: [] };
+      } }) });
+    const run = await runs.executeConversation('owner', goal);
+    const request = await runs.currentHumanLoop('owner', run.id);
+    assert.ok(request);
+    const answer = await runs.respondHumanLoop('owner', run.id, request.id, true, request.revision);
+    assert.equal(answer.value, true);
+    await runs.whenRunIdle(run.id);
+    assert.equal((await runs.get('owner', run.id)).status, 'completed');
+    assert.equal(resolverCalls, 1, 'the already resolved conversation intent is recovered from the event ledger');
+    assert.equal(planningCalls, 2);
+    const events = await runs.events('owner', run.id);
+    assert.equal(events.filter(event => event.type === 'conversation.turn.resolved').length, 1);
+    assert.equal(events.filter(event => event.type === 'conversation.turn.resolution.reused').length, 0,
+      'the canonical state already owns the original resolved intent after the first planning attempt');
+  } finally { await db.close(); }
+});
+
 test('no-Plan recovery schema offers no Plan revision or Step resume', async () => {
   const input = 'Explain the supplied value'; const state = createCanonicalRunState({ runId: 'schema-run', userInput: input, understanding: understandTask({ objective: input }) });
   const action: any = { id: 'recovery', revision: 1, kind: 'recovery_review', replayPolicy: 'safe', state: 'recovery_required', metadata: {} };

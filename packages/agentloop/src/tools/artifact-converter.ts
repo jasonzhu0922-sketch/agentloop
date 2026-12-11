@@ -290,7 +290,7 @@ export function createArtifactConverterTools(executor: ComputerExecutor): Runtim
       "PPTX sources currently support PDF output through the portable python-pptx/reportlab renderer; LibreOffice is not required.",
       "PDF output uses a portable baseline typography profile with an embedded tool-owned CJK font and deterministic page/table CSS; it does not depend on Host font discovery.",
       "PDF output is rendered through an HTML pipeline when possible, avoiding direct LaTeX-dependent Markdown-to-PDF conversion.",
-      "The result includes schema agentloop.artifactConversion/v1 and an embedded artifactReceipt for the converted output. To deliver the converted file, call register_artifacts. Task- or Skill-required content/render checks remain independent of registration.",
+      "The result includes schema agentloop.artifactConversion/v1 and an embedded artifactReceipt for the converted output. Run verify_artifact_acceptance for generic file checks; required Skill content/render checks remain independent of registration. To deliver the converted file, call register_artifacts.",
       "When this conversion is the final instance of one Runtime-admitted delivery target, pass its deliveryTargetId. Omit it for intermediate conversions.",
     ].join(" "),
     inputSchema: objectSchema(["inputPath", "outputPath", "targetFormat"], {

@@ -25,6 +25,8 @@ export type {
 } from "./acceptance/artifact-acceptance-provider.ts";
 export type { ArtifactVerificationCapability } from "./acceptance/verification-capabilities.ts";
 export type { GoalEvaluationContract } from "./planning/evaluation-contract.ts";
+export { createRunPlanningState, assertPlanningExecution, assertRunPlanningState } from "./planning/progressive-plan.ts";
+export type { PlanAdmissionPolicy, PlanAdmissionMetadata, PlanningObligation, RunPlanningState, ProgressivePlanningOptions } from "./planning/progressive-plan.ts";
 export { collectRenderEnvironmentEvidence } from "./acceptance/render-environment.ts";
 export type {
   BinaryProbe,

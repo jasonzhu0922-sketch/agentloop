@@ -144,7 +144,7 @@ export function createToolReceipt(input: {
 
 /** Model-only view; authoritative content remains in the existing Result Store.
  * Receipt metadata is reattached after pruning and never participates in facts. */
-function projectMcpTransportAliases(content: string): string {
+export function projectMcpTransportAliases(content: string): string {
   const split = content.indexOf("\n\n");
   const end = split < 0 ? content.length : split;
   try {
@@ -166,19 +166,18 @@ function projectMcpTransportAliases(content: string): string {
 }
 
 export function projectToolReceipt(content: string, receipt: ToolReceipt | undefined): string {
-  const projected = projectMcpTransportAliases(content);
   // Legacy tools already expose the minimal operation outcome through native
   // messages/events. Keep their existing model-facing payload byte-compatible.
-  if (!receipt) return projected;
+  if (!receipt) return content;
   const explicit = receipt.output || receipt.protocolError || receipt.resultReadDiagnostic || receipt.statusConflicts;
-  if (!explicit && !projected.includes('"toolReceipt"')) return projected;
-  for (const split of [-1, projected.indexOf("\n\n")]) {
+  if (!explicit && !content.includes('"toolReceipt"')) return content;
+  for (const split of [-1, content.indexOf("\n\n")]) {
     if (split === 0) continue;
     try {
-      const value = JSON.parse(split < 0 ? projected : projected.slice(0, split));
-      if (!explicit && (!object(value) || !Object.hasOwn(value, "toolReceipt"))) return projected;
-      if (object(value)) return JSON.stringify({ ...value, toolReceipt: receipt }) + (split < 0 ? "" : projected.slice(split));
+      const value = JSON.parse(split < 0 ? content : content.slice(0, split));
+      if (!explicit && (!object(value) || !Object.hasOwn(value, "toolReceipt"))) return content;
+      if (object(value)) return JSON.stringify({ ...value, toolReceipt: receipt }) + (split < 0 ? "" : content.slice(split));
     } catch { /* A pruned marker can follow the structured projection. */ }
   }
-  return explicit ? `${projected}\n\n${JSON.stringify({ toolReceipt: receipt })}` : projected;
+  return explicit ? `${content}\n\n${JSON.stringify({ toolReceipt: receipt })}` : content;
 }

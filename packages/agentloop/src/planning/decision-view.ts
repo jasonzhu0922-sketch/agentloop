@@ -7,7 +7,7 @@ import type { TaskSpec } from "./contracts.ts";
  * Admission always use TaskSpec.canonicalState, not this model projection. */
 export function planningCanonicalView(task: TaskSpec) {
   const state = task.canonicalState, understanding = state.intent.understanding;
-  return { ...canonicalRunStateRef(state), phase: state.phase,
+  return { ...canonicalRunStateRef(state), phase: state.phase, admissionPolicy: task.planAdmissionPolicy ?? "strict-v1", planningState: state.planningState,
     intent: { id: state.intent.id, revision: state.intent.revision,
       understanding: { operation: understanding.operation, analysisScope: understanding.analysisScope,
         subject: understanding.subject, evidence: understanding.evidence, deliverable: understanding.deliverable,

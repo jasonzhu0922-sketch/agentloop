@@ -146,6 +146,8 @@ export class HumanLoopRepository {
         responseId: row.response_id, requestId: request.id, requestRevision: row.request_revision, createdAt: row.answered_at, eventSeq,
         ...(request.planId === undefined ? {} : { planId: request.planId }),
         ...(request.stepId === undefined ? {} : { stepId: request.stepId }),
+        origin: request.origin,
+        resumeMode: request.resume.mode,
         question: { kind: request.kind, title: request.title, prompt: request.prompt, responseType: schema.type,
           ...(schema.type === "form" ? { fields: schema.fields } : {}),
           ...(schema.type === "confirm" ? { acceptLabel: schema.acceptLabel, rejectLabel: schema.rejectLabel } : {}),

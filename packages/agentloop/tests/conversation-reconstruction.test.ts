@@ -56,6 +56,11 @@ for (const goal of [
             resolverAttempts += 1;
             const context = JSON.parse(request.runtimeContext!.content.split("\n")[1]);
             assert.equal(context.conversationWorkingSet.reusableResultCandidates.length > 0, hasPriorResult);
+            assert.match(request.systemPrompt, /complete, self-contained sentence/);
+            if (hasPriorResult) {
+              const resultCandidate = (request.tools[0]?.inputSchema as any).properties.resultCandidateId.description;
+              assert.match(resultCandidate, /Selection is not authorization/);
+            }
             return resolve({ ...intent(goal, "execute", "html"), evidenceStrategy: "source_grounded" });
           }
           return { content: "Historical reference data summary.", finishReason: "stop", toolCalls: [] };
@@ -175,7 +180,7 @@ for (const kind of ["none", "html"]) test(`history reconstruction carries the la
   const root = await mkdtemp(join(tmpdir(), "agentloop-history-reconstruction-"));
   const database = new AppDatabase(":memory:");
   const priorInput = "整理我最近一周收到的邮件，邮件内容已提供。";
-  const latest = kind === "html" ? "根据邮件内容生成一份 html 格式的信息汇总" : "把上一轮的邮件内容汇总成一句话";
+  const latest = kind === "html" ? "根据邮件内容生成一份 html 格式的信息汇总" : priorInput;
   const priorContent = "已提供邮件列表。" + "这是历史邮件的正文内容。".repeat(180) + "最后一封邮件编号 INV-38。";
   let phase: "failed" | "seed" | "followup" = "failed";
   let now = Date.parse("2026-11-04T10:44:45Z");
@@ -194,7 +199,28 @@ for (const kind of ["none", "html"]) test(`history reconstruction carries the la
           const context = JSON.parse(request.runtimeContext!.content.split("\n")[1]);
           if (attempts === 1) {
             assert.equal(context.historyReconstruction, undefined);
+            assert.match(request.systemPrompt, /complete, self-contained sentence/);
+            const resultCandidate = (request.tools[0]?.inputSchema as any).properties.resultCandidateId.description;
+            assert.match(resultCandidate, /Selection is not authorization/);
+            assert.doesNotMatch(resultCandidate, /Forbidden for relation=new_goal/);
+            if (kind === "none") {
+              const result = context.conversationWorkingSet.reusableResultCandidates[0];
+              return resolve({ ...intent(latest), relation: "new_goal", inputMode: "prior_result", resultCandidateId: result.candidateId,
+                userConstraints: ["保留邮件编号"] });
+            }
             return resolve({ ...intent(latest, "execute", kind), relation: "continue_prior", inputMode: "refresh_sources" });
+          }
+          if (kind === "none") {
+            assert.equal(request.tools[0]?.name, "submit_conversation_turn_correction");
+            assert.match(request.systemPrompt, /A selected historical Result requires a prior relation/);
+            assert.ok(request.systemPromptSections?.sections.some(section => section.key === "resolver.rules"));
+            assert.ok(request.systemPromptSections?.sections.some(section => section.key === "resolver.feedback"));
+            assert.ok(request.runtimeContext?.promptSections?.sections.some(section => section.key === "resolver.correction"));
+            assert.ok(request.runtimeContext!.content.includes(context.conversationWorkingSet.reusableResultCandidates[0].candidateId),
+              "the diagnosed correction retains the selected Runtime candidate");
+            return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "relation-correction",
+              name: "submit_conversation_turn_correction", arguments: { expectedRevision: 1,
+                edits: [{ pointer: "/relation", value: "refine_prior" }] } }] };
           }
           assert.match(request.systemPrompt, /Reconstruct the current task/);
           assert.equal(request.messages.some((message) => message.role === "tool"), false, "reconstruction must not anchor on the rejected call");
@@ -266,9 +292,9 @@ for (const kind of ["none", "html"]) test(`history reconstruction carries the la
     assert.deepEqual(resolution?.userConstraints, ["保留邮件编号"]);
     assert.deepEqual(await service.plan("owner", seed.id), oldPlan, "reconstruction never edits the historical Plan");
     const events = await service.events("owner", followupId);
-    assert.equal(events.filter((event) => event.type === "conversation.turn.reconstruction_started").length, 1);
-    assert.equal(events.filter((event) => event.type === "conversation.turn.reconstruction_completed").length, 1);
-    assert.ok(events.some((event) => event.type === "model.request.started" && event.data.purpose === "conversation_history_reconstruction"));
+    assert.equal(events.filter((event) => event.type === "conversation.turn.reconstruction_started").length, kind === "html" ? 1 : 0);
+    assert.equal(events.filter((event) => event.type === "conversation.turn.reconstruction_completed").length, kind === "html" ? 1 : 0);
+    assert.equal(events.some((event) => event.type === "model.request.started" && event.data.purpose === "conversation_history_reconstruction"), kind === "html");
   } finally { database.close(); await rm(root, { recursive: true, force: true }); }
 });
 
@@ -321,7 +347,7 @@ for (const outcome of ["model_clarifies", "binding_unresolved", "invalid_shape"]
 
 for (const change of ["reuse", "period", "subject", "definition", "refresh"] as const)
 for (const promptLayout of ["legacy", "stable-prefix-v1", "history-prefix-v1"] as const)
-for (const repeatScope of (change === "reuse" ? [false, true] : [false])) test(`query → failed export → redo preserves only unchanged scope (${change}, ${promptLayout}, repeatScope=${repeatScope})`, async t => {
+for (const repeatScope of (change === "reuse" ? [false, true, "unselected"] as const : [false] as const)) test(`query → failed export → redo preserves only unchanged scope (${change}, ${promptLayout}, repeatScope=${repeatScope})`, async t => {
   const root = await mkdtemp(join(tmpdir(), "agentloop-result-lineage-"));
   const database = new AppDatabase(":memory:");
   t.after(async () => { database.close(); await rm(root, { recursive: true, force: true }); });
@@ -346,14 +372,23 @@ for (const repeatScope of (change === "reuse" ? [false, true] : [false])) test(`
       attempts++;
       const failed = goals.find((goal: any) => goal.input === exportInput);
       assert.ok(failed);
+      const selectedResult = change === "reuse" && repeatScope !== "unselected"
+        ? { inputMode: "prior_result", resultCandidateId: context.conversationWorkingSet.reusableResultCandidates[0].candidateId }
+        : {};
+      const unchangedScope = change === "reuse" && repeatScope === true
+        // This old quote comes from the formal Result producer, not the selected failed goal.
+        ? { temporalScope: { expression: "最近一周", basis: "runtime_clock", startDayOffset: -6, endAtReferenceInstant: true } }
+        : {};
+      const changedScope = change === "reuse" ? {} : {
+        inputMode: "refresh_sources",
+        scopeChanges: [{ dimension: change === "refresh" ? "refresh" : change === "period" ? "temporal" : change, sourceQuote: latest }],
+        ...(change === "period" || change === "refresh" ? { temporalScope: {
+          expression: change === "period" ? "最近一个月" : "最近一周", basis: "runtime_clock",
+          startDayOffset: change === "period" ? -29 : -6, endAtReferenceInstant: true,
+        } } : {}),
+      };
       return resolve({ ...intent(latest), relation: "refine_prior", targetGoalCandidateId: failed.candidateId,
-        ...(change === "reuse" ? (repeatScope ? {
-          // This old quote comes from the formal Result producer, not the selected failed goal.
-          temporalScope: { expression: "最近一周", basis: "runtime_clock", startDayOffset: -6, endAtReferenceInstant: true },
-        } : {}) : { inputMode: "refresh_sources", scopeChanges: [{ dimension: change === "refresh" ? "refresh" : change === "period" ? "temporal" : change,
-          sourceQuote: latest }],
-          ...(change === "period" || change === "refresh" ? { temporalScope: { expression: change === "period" ? "最近一个月" : "最近一周", basis: "runtime_clock", startDayOffset: change === "period" ? -29 : -6, endAtReferenceInstant: true } } : {}) }),
-      });
+        ...selectedResult, ...unchangedScope, ...changedScope });
     } }),
     plannerFactory: () => ({ plan: async task => {
       if (phase === "query") { seedScope = task.canonicalState.intent.turnResolution?.temporalScope; return singleStepTestPlanner().plan(task); }
@@ -370,10 +405,14 @@ for (const repeatScope of (change === "reuse" ? [false, true] : [false])) test(`
   await assert.rejects(service.executeConversation("owner", latest, { conversationId: seed.conversationId }), /redo reached planning/);
   assert.equal(attempts, 1);
   const resolution = captured!.canonicalState.intent.turnResolution!;
-  if (change === "reuse") {
+  if (change === "reuse" && repeatScope !== "unselected") {
     assert.deepEqual(resolution.targetResult, seedResult);
     assert.deepEqual(resolution.temporalScope, seedScope);
     assert.ok(resolution.temporalScopeInheritance?.sourceRunId === seed.id);
+  } else if (change === "reuse") {
+    assert.equal(resolution.targetResult, undefined, "a unique historical candidate is not bound without model selection");
+    assert.equal(resolution.inputMode, "none");
+    assert.deepEqual(resolution.temporalScope, seedScope, "goal lineage may preserve its period without binding its Result");
   } else {
     assert.equal(resolution.targetResult, undefined);
     assert.notDeepEqual(resolution.temporalScope, seedScope);

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import test from "node:test";
 import { ModelPlanner } from "../src/planning/planner.ts";
+import { contextSourcesForSections } from "../src/runtime/context-presentation.ts";
 import type { ConversationTurnResolution, PlanProposal, PlanningCapability, PlanningToolSummary, TaskSpec } from "../src/planning/contracts.ts";
 import type { ModelAdapter, ModelInvocation, ModelResponse } from "../src/runtime/contracts.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
@@ -11,6 +12,8 @@ import type { PrivateSkill } from "../src/skills/skill-service.ts";
 import { selectPlanningSkillRoles } from "../src/runtime/run-service.ts";
 import { admitPlan } from "../src/planning/admission.ts";
 import { resolveSourceGroundingGap } from "../src/planning/capability-resolution.ts";
+import { buildUserAuthorityContext } from "../src/runtime/user-authority.ts";
+import { planningBasisDigest } from "../src/planning/planning-checkpoint.ts";
 import { planningCapabilitiesFromSkills, planningCapabilitiesFromTools, planningCapabilitiesForSelectedSkills } from "../src/planning/step-execution-binding.ts";
 
 const tools: readonly PlanningToolSummary[] = [
@@ -96,6 +99,8 @@ test("Planner does not preserve an aggregation process as a completion evidence 
     limits: { contextWindowTokens: 40_000, maxOutputTokens: 2_048 },
     async complete(request: ModelInvocation): Promise<ModelResponse> {
       calls += 1;
+      assert.ok(contextSourcesForSections(request.runtimeContext?.promptSections?.sections).length > 0,
+        "Planner correction and capability expansion retain typed current-context sources");
       if (calls === 1) {
         assert.match(request.runtimeContext?.content ?? "", /"canonicalRunState"/);
         assert.match(request.runtimeContext?.content ?? "", /"currentUserInput":"查询 ODS 表的数据结构/);
@@ -191,6 +196,77 @@ test("Planner rejects the removed derived aggregation evidence kind", async () =
     new ModelPlanner(model, { maxPlanningTurns: 1 }).plan(task),
     /unsupported evidence kind derived_aggregation/,
   );
+});
+
+test("Planner repairs an uploaded table capability mistakenly bound as a Skill and reaches Admission in one correction", async () => {
+  const goal = "分析上传表格并说明分组评分差异";
+  const runId = "uploaded-table-skill-capability-namespace";
+  const source = { id: "source-xlsx", originalName: "scores.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    extension: ".xlsx", byteSize: 1024, sha256: "a".repeat(64), status: "ready" as const, chunkCount: 1, truncated: false };
+  const understanding = understandTask({ objective: goal, evidenceDemand: "source_grounded", uploadedSources: [source],
+    resolvedTaskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true,
+      deliverables: [{ targetId: "answer", purpose: goal, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] } });
+  const canonicalState = createCanonicalRunState({ runId, userInput: goal, understanding });
+  const toolsForRun: PlanningToolSummary[] = [{ name: "extract_source_tables", description: "Extract an authorized uploaded table." },
+    { name: "computer_run_command", description: "Run the authorized local table-analysis workflow." }];
+  const availableCapabilities = planningCapabilitiesFromTools(toolsForRun, [source]);
+  assert.ok(availableCapabilities.some(capability => capability.id === "uploaded_table_extraction"));
+  const invalidDraft = { schema: "agentloop.planDraft/v2", shape: "fact_then_produce", leaves: [
+    { key: "extract", objective: "Extract the authorized workbook into a structured result.", role: "fact_acquisition", targetIds: [], dependsOn: [],
+      execution: { kind: "skills", bindings: [{ skillId: "uploaded_table_extraction", role: "source_provider", reason: "Use the table extraction capability." }] },
+      receipts: ["source_summary", "record_counts", "structured_extraction_artifact"] },
+    { key: "analyze", objective: "Analyze the group scoring differences from the extracted result.", role: "deliver", targetIds: ["answer"], dependsOn: ["extract"],
+      execution: { kind: "conversation" }, resultRequirements: [{ id: "group-analysis", description: "Explain the group scoring differences.",
+        basis: { kind: "user_requirement", targetIds: ["answer"], rationale: "The user asked for group scoring differences." }, blocking: true }] },
+  ] };
+  const invocations: ModelInvocation[] = [];
+  const model: ModelAdapter = { limits: { contextWindowTokens: 40_000, maxOutputTokens: 4_096 }, complete: async invocation => {
+    invocations.push(invocation);
+    if (invocations.length === 1) return { content: "", finishReason: "tool_calls", toolCalls: [
+      { id: "wrong-namespace", name: "submit_outcome_plan", arguments: invalidDraft },
+    ] };
+    assert.equal(invocation.tools[0]?.name, "submit_plan_field_correction");
+    const section = invocation.runtimeContext?.promptSections?.sections.find(item => item.key === "runtime.correction");
+    assert.ok(section);
+    const correction = JSON.parse(section.content);
+    assert.ok(JSON.stringify(correction).includes("uploaded_table_extraction"), JSON.stringify(correction));
+    assert.ok(correction.candidate, JSON.stringify(correction));
+    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "correct-namespace", name: "submit_plan_field_correction", arguments: {
+      expectedRevision: 1, edits: [{ pointer: "/leaves/0/execution", value: { kind: "capabilities", capabilityIds: ["uploaded_table_extraction"] } }],
+    } }] };
+  } };
+  const task: TaskSpec = { runId, canonicalState, availableSkills: [], availableToolNames: toolsForRun.map(tool => tool.name),
+    availableTools: toolsForRun, availableCapabilities, sources: [source] };
+  const events: { type: string; data: Readonly<Record<string, unknown>> }[] = [];
+  let proposal: PlanProposal;
+  try { proposal = await new ModelPlanner(model, { draftProtocol: "v2", maxPlanningTurns: 3 }).plan(task, undefined, event => { events.push(event); }); }
+  catch (error) { assert.fail(`${(error as Error).message}\n${JSON.stringify(events.filter(event => ["planning.draft.rejected", "planning.repair.decided", "planning.outcome_plan.submitted", "planning.contract_failed"].includes(event.type)).map(event => ({ type: event.type, data: { ...event.data, privatePlanDraft: undefined } })))}`); }
+  assert.equal(invocations.length, 2);
+  assert.equal(proposal.steps[0]!.requiredCapabilities.includes("uploaded_table_extraction"), true);
+  assert.deepEqual(proposal.steps[0]!.skillIds, []);
+  const plan = admitPlan({ runId, canonicalState, proposal, availableSkills: [], availableToolNames: new Set(task.availableToolNames),
+    availableTools: toolsForRun, availableCapabilities, availableUploadedSourceIds: [source.id] });
+  assert.equal(plan.steps[0]!.executionBinding.evidenceProducers.some(producer => producer.evidenceKind === "structured_extraction_artifact"), true);
+  assert.ok(events.some(event => event.type === "planning.draft.rejected" && event.data.diagnostics
+    && (event.data.diagnostics as any[]).some(item => item.pointer === "/leaves/0/execution")));
+  assert.ok(events.every(event => event.type !== "planning.repair.decided" || event.data.strategy !== "admission"));
+});
+
+test("a planner retry confirmation does not invalidate the saved planning checkpoint", () => {
+  const base: TaskSpec = { runId: "hil-plan-checkpoint", canonicalState: createCanonicalRunState({ runId: "hil-plan-checkpoint",
+    userInput: "Analyze the uploaded table.", understanding: understandTask({ objective: "Analyze the uploaded table." }) }),
+    availableSkills: [], availableToolNames: [] };
+  const initialAuthority = buildUserAuthorityContext({ userInput: base.canonicalState.intent.userInput, intent: base.canonicalState.intent });
+  const retryAuthority = buildUserAuthorityContext({ userInput: base.canonicalState.intent.userInput, intent: base.canonicalState.intent,
+    humanLoopAnswers: [{ responseId: "hil-response", requestId: "hil-request", requestRevision: 1, createdAt: 1, eventSeq: 12,
+      origin: "planner", resumeMode: "recovery_review", question: { kind: "confirmation", title: "Plan unavailable", prompt: "Use one more attempt?", responseType: "confirm" }, value: true }] });
+  assert.equal(planningBasisDigest({ ...base, userAuthority: initialAuthority }), planningBasisDigest({ ...base, userAuthority: retryAuthority }));
+  const changedTask = { ...base, userAuthority: buildUserAuthorityContext({ userInput: base.canonicalState.intent.userInput,
+    intent: base.canonicalState.intent, humanLoopAnswers: [{ responseId: "hil-response", requestId: "hil-request", requestRevision: 1,
+      createdAt: 1, eventSeq: 12, origin: "planner" as const, resumeMode: "recovery_review" as const,
+      question: { kind: "confirmation" as const, title: "Plan unavailable", prompt: "Use one more attempt?", responseType: "confirm" as const }, value: true }] }) };
+  assert.notEqual(planningBasisDigest({ ...base, userAuthority: initialAuthority }), planningBasisDigest({ ...changedTask,
+    userAuthority: { ...changedTask.userAuthority!, humanLoopAnswers: [{ ...changedTask.userAuthority!.humanLoopAnswers[0]!, value: false }] } }));
 });
 
 async function customSkill(name: string): Promise<PrivateSkill> {

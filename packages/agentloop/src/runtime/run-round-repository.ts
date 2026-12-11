@@ -1,4 +1,5 @@
-import { parseRoundScope } from "../planning/round-scope.ts";
+import { parsePlanStorageMetadata } from "../planning/plan-storage-metadata.ts";
+import type { PlanAdmissionMetadata, RunPlanningState } from "../planning/progressive-plan.ts";
 import type { RoundScope } from "../planning/contracts.ts";
 import { AppError } from "../shared/errors.ts";
 import { ascending, runtimePersistence, type RuntimePersistence, type RuntimePersistenceInput } from "../storage/runtime-records.ts";
@@ -12,6 +13,8 @@ export interface RoundResult {
   readonly planVersion: number;
   readonly canonicalRevision: number;
   readonly roundScope?: RoundScope;
+  readonly admission?: PlanAdmissionMetadata;
+  readonly planningState?: RunPlanningState;
   readonly evidenceFingerprints?: readonly string[];
   readonly output: string;
   readonly reasonCode: string;
@@ -21,6 +24,7 @@ export interface RoundResult {
 
 export interface RoundHistoryEntry {
   readonly roundScope?: RoundScope;
+  readonly admission?: PlanAdmissionMetadata;
   readonly roundNumber: number;
   readonly status: string;
   readonly planId?: string;
@@ -90,7 +94,7 @@ export class RunRoundRepository {
         const scope = !plan ? undefined : (await this.database.records.find("plan_round_scopes", { plan_id: plan.id, plan_version: plan.version }))[0];
         const result = await this.result(runId, row.round_number);
         history.push({ roundNumber: row.round_number, status: row.status, revision: row.revision,
-          ...(row.plan_id === null ? {} : { planId: row.plan_id }), ...(scope ? { roundScope: parseRoundScope(JSON.parse(scope.scope_json)) } : {}),
+          ...(row.plan_id === null ? {} : { planId: row.plan_id }), ...parsePlanStorageMetadata(scope?.scope_json),
           ...(result ? { result } : {}) });
       }
       return history;

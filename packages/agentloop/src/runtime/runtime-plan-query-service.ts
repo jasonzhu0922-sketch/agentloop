@@ -18,6 +18,7 @@ export interface RuntimePlanProjection {
 
 export interface RuntimeHostPlanProjection {
   readonly roundScope?: ExecutionPlan["roundScope"];
+  readonly admission?: ExecutionPlan["admission"];
   readonly state: RuntimePlanProjection["state"];
   readonly id: string;
   readonly version: number;
@@ -96,6 +97,7 @@ export class RuntimePlanQueryService {
     return {
       state: detail.state, id: detail.plan.id, version: detail.plan.version, status: detail.plan.status,
       ...(detail.plan.roundScope === undefined ? {} : { roundScope: detail.plan.roundScope }),
+      ...(detail.plan.admission === undefined ? {} : { admission: detail.plan.admission }),
       goal: detail.plan.goal, selectedSkillIds: detail.plan.selectedSkillIds,
       steps: detail.plan.steps.filter((step) => step.retiredAt === undefined).map((step) => ({
         id: step.id, status: step.status, objective: step.objective, dependencies: step.dependencies,

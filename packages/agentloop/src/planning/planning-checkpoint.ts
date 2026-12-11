@@ -13,7 +13,14 @@ export interface PlanningCheckpoint {
 
 export function planningBasisDigest(task: TaskSpec): string {
   const { planningCheckpoint: _checkpoint, ...basis } = task;
-  return observationHash(basis);
+  const userAuthority = task.userAuthority;
+  if (!userAuthority) return observationHash(basis);
+  // A positive planner confirmation authorizes another attempt; it does not
+  // amend the goal, constraints, grants, or rejected candidate's decision basis.
+  const humanLoopAnswers = userAuthority.humanLoopAnswers.filter(answer =>
+    !(answer.origin === "planner" && answer.resumeMode === "recovery_review"
+      && answer.question.kind === "confirmation" && answer.question.responseType === "confirm" && answer.value === true));
+  return observationHash({ ...basis, userAuthority: { ...userAuthority, humanLoopAnswers } });
 }
 
 /** Rejected drafts stay in the existing event ledger. They never become an

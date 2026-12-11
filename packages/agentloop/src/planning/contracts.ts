@@ -130,6 +130,7 @@ export interface StepEvidenceProducerBinding {
 }
 
 export interface TaskSpec {
+  readonly planAdmissionPolicy?: import("./progressive-plan.ts").PlanAdmissionPolicy;
   /** Runtime checkpoint for interrupted planning, reused only for an identical decision basis. */
   readonly planningCheckpoint?: import("./planning-checkpoint.ts").PlanningCheckpoint;
   /** Host-authoritative scoped bindings/advice; never model-authored or appended to objective. */
@@ -321,7 +322,8 @@ export interface ConversationTurnResolution {
   readonly temporalScopeInheritance?: { readonly resultId: string; readonly producerRunId: string; readonly sourceRunId: string; readonly viaRunIds: readonly string[] };
   /** Recurring user condition, independent of any continuous date range. */
   readonly recurringTime?: import("../runtime/runtime-clock.ts").RecurringTimeCondition;
-  /** Explicit execution requirements, independent of catalog availability. */
+  /** Explicit execution requirements, independent of catalog availability.
+   * [] means no resource was explicitly required; absent preserves legacy resolution. */
   readonly requiredCapabilityReferences?: readonly RequiredCapabilityReference[];
   readonly source: "model" | "model_guarded";
 }
@@ -612,6 +614,8 @@ export interface PlanProposal {
   };
   readonly schema?: "agentloop.outcomePlan/v2";
   readonly shape?: OutcomePlanShape;
+  /** Recovery-only full replanning mode; set only by the Recovery decision compiler. */
+  readonly replan?: boolean;
   readonly selectedSkillRoles?: readonly SelectedSkillRole[];
   readonly selectedSkillIds: readonly string[];
   readonly steps: readonly PlanStepProposal[];
@@ -623,13 +627,25 @@ export interface PlanProposal {
   readonly roundScope?: RoundScope;
 }
 
-export interface RoundScope {
+export interface LegacyRoundScope {
   readonly kind: "delivery" | "prerequisite";
   readonly targetIds: readonly string[];
   readonly purpose: string;
   readonly completionBoundary: string;
   readonly continuation: string;
 }
+
+/** v2 separates support from delivery ownership; v1 remains unchanged. */
+export interface ExplorationRoundScope {
+  readonly schema: "agentloop.roundScope/v2";
+  readonly kind: "exploration";
+  readonly supportsTargetIds: readonly string[];
+  readonly purpose: string;
+  readonly completionBoundary: string;
+  readonly continuation: string;
+  readonly stopCondition: string;
+}
+export type RoundScope = LegacyRoundScope | ExplorationRoundScope;
 
 export interface PlanStep extends PlanStepProposal {
   readonly kind: PlanStepKind;
@@ -659,6 +675,7 @@ export interface ExecutionPlan {
   /** Explicit, persisted Runtime Result inputs selected for this Plan. */
   readonly resultBindings?: readonly RuntimeResultBinding[];
   readonly roundScope?: RoundScope;
+  readonly admission?: import("./progressive-plan.ts").PlanAdmissionMetadata;
   readonly status: PlanStatus;
   readonly steps: readonly PlanStep[];
   readonly createdAt: number;
@@ -847,6 +864,8 @@ export interface SkillComplianceAssessment {
 }
 
 export interface Planner {
+  /** Explicit opt-in for custom planners; includes planning turn budget events. */
+  readonly progressivePlanning?: "v1";
   /** Optional stable Host identity for resuming technical correction across reopen. */
   readonly identity?: { readonly id: string; readonly version: string; readonly kind: "deterministic" | "model" };
   /** Correct an unadmitted candidate. This is initial planning, never Plan revision. */

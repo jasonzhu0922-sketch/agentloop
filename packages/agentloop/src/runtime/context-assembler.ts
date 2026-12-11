@@ -1,4 +1,4 @@
-import { projectToolReceipt } from "./tool-output-protocol.ts";
+import { projectMcpTransportAliases, projectToolReceipt } from "./tool-output-protocol.ts";
 import { appendDynamicPromptSection, assertPromptSections, renderPromptBlocks, type PromptBlock } from "./prompt-sections.ts";
 import { jsonQueryReadState, retainedJsonQueryValues } from "./json-read-state.ts";
 import { projectJsonQueryNavigation } from "./json-read-continuation.ts";
@@ -31,10 +31,15 @@ import type {
 import type { PromptProjectionDecision } from "./step-execution-strategy.ts";
 import { completeWithRequestTelemetry } from "./model-streaming.ts";
 import { isRuntimeResultId, type RuntimeResultContextEntry, type RuntimeResultRef } from "./runtime-result.ts";
+import { decideContextProjection, type ContextProjectionNeed, type ContextProjectionProvision } from "./context-projection.ts";
+import { bindContextSources, contextSourceKey, contextValueSource, scopeContextSources } from "./context-presentation.ts";
+import { evidenceContextSources } from "./evidence-context-projection.ts";
 
 export interface ContextPolicy {
   /** Disable the bounded JSON navigation frontier for controlled comparisons. */
   readonly jsonReadState?: boolean;
+  /** Advisory lifecycle projection. Shadow computes bounded decisions only. */
+  readonly lifecycleProjection?: "current" | "shadow-v1";
   /** Opt-in capacity admission trial; legacy remains available for controlled comparisons. */
   readonly budgetStrategy?: "legacy" | "headroom-v1";
   /** Controlled baseline comparison. Canonical transcript is always preserved. */
@@ -63,6 +68,7 @@ export interface ContextAssembly {
 
 interface ResolvedContextPolicy {
   readonly jsonReadState: boolean;
+  readonly lifecycleProjection: "current" | "shadow-v1";
   readonly budgetStrategy: "legacy" | "headroom-v1";
   readonly executionHistoryProjection: "canonical" | "current";
   readonly contextWindowTokens: number;
@@ -233,6 +239,14 @@ export class ContextAssembler {
   private retainedContentReferenceWindowToolCallIds = new Set<string>();
   private lastLargeToolResultProjectionThreshold?: number;
   private lastLargeToolResultPreviewThreshold?: number;
+  // A single owned working-set revision. Dynamic Runtime updates and summary
+  // budget proposals must not repeatedly parse/hash/share the same evidence.
+  private workingSetPromptCache?: {
+    readonly source: DecisionWorkingSet | undefined;
+    readonly actionDecisionOffered: boolean;
+    readonly jsonReadState: boolean;
+    readonly serialized: string;
+  };
 
   constructor(options: {
     runId: string;
@@ -606,6 +620,9 @@ export class ContextAssembler {
       - Math.min(this.model.limits.maxOutputTokens, this.policy.outputReserveTokens)) : 0;
     this.readForecastTokens = Math.max(0, this.growthTokens - Math.min(this.model.limits.maxOutputTokens, this.policy.outputReserveTokens));
     this.readAccounting = { tools, context: runtimeContext, messages: projection };
+    const lifecycleProjectionDiagnostics = this.policy.lifecycleProjection === "shadow-v1"
+      ? this.shadowLifecycleProjection(projection)
+      : undefined;
 
     await this.emitEvent({
       type: "context.assembled",
@@ -623,6 +640,10 @@ export class ContextAssembler {
         skillInstructions: this.skillInstructionDiagnostics(),
         skillReloadRequired: this.skillReloads,
         executionHistoryPolicy: this.policy.executionHistoryProjection === "current" ? EXECUTION_HISTORY_POLICY : "canonical",
+        ...(this.policy.lifecycleProjection === "shadow-v1" ? {
+          lifecycleProjection: "shadow-v1",
+          lifecycleProjectionDiagnostics,
+        } : {}),
         ...this.historyProjectionTelemetry(canonicalMessages),
       },
     });
@@ -799,6 +820,56 @@ export class ContextAssembler {
     this.invalidateSnapshot();
   }
 
+  /** Shadow-only candidate calculation. It uses only identities already in
+   * the assembled request and never probes readers or changes pruning. */
+  private shadowLifecycleProjection(projectedMessages: readonly ModelMessage[]) {
+    const entries = this.workingSet?.currentEvidence ?? [];
+    const needs: readonly ContextProjectionNeed[] = scopeContextSources(
+      evidenceContextSources({ evidence: { toolCalls: entries } }),
+      this.workingSet?.evidenceReferenceScope ?? { runId: this.runId });
+    const provisions: ContextProjectionProvision[] = [];
+    const presentedTargets = new Set<string>();
+    const tools = new Map<string, Extract<ModelMessage, { role: "tool" }>[]>();
+    for (const message of projectedMessages) if (message.role === "tool") {
+      const group = tools.get(message.toolCallId);
+      if (group) group.push(message); else tools.set(message.toolCallId, [message]);
+    }
+    for (let index = 0; index < entries.length; index++) {
+      const entry = entries[index], need = needs[index];
+      const messages = tools.get(entry.toolCallId);
+      // A Result directory/ref or pruning marker is not its selected body.
+      // Compare bytes as well as identity; duplicate producers are ambiguous.
+      if (messages?.length === 1 && messages[0].name === entry.toolName && messages[0].content === entry.result
+        && resultRefFromContent(messages[0].content)?.resultId === entry.resultRef.resultId) {
+        const target = `native:${entry.toolCallId}`;
+        provisions.push({ ...need, carrier: "native", target });
+        presentedTargets.add(target);
+      }
+      // This is precisely the condition used by currentRuntimeContext to
+      // include workingSetWithExactEvidence's lossless block. Canonical mode
+      // does not render the block, even if the internal array exists.
+      if (this.policy.executionHistoryProjection === "current") {
+        const target = `inline:${entry.toolCallId}`;
+        provisions.push({ ...need, carrier: "inline", target });
+        presentedTargets.add(target);
+      }
+    }
+    const decisions = decideContextProjection({ needs, provisions, presentedTargets });
+    const counts = { satisfied: 0, read_required: 0, unsatisfied: 0 };
+    const carriers = { native: 0, inline: 0, absent: 0 };
+    for (const decision of decisions) { counts[decision.satisfaction]++; carriers[decision.carrier]++; }
+    return {
+      // Assembly is not wire presentation, consumption or permission to free
+      // a body. This stage observes selected evidence, not whole Result data.
+      basis: "assembled_selected_evidence", wirePresentation: "unverified", releaseAuthorized: false,
+      needCount: needs.length, counts, carriers,
+      unexaminedInventoryCount: (this.workingSet?.evidenceInventory.length ?? 0) - entries.length,
+      samples: decisions.slice(0, 32).map(({ needId, ...decision }, index) => ({
+        needKey: digest(needId).slice(0, 16), sourceKey: contextSourceKey(needs[index]), ...decision })),
+      omittedSampleCount: Math.max(0, decisions.length - 32),
+    };
+  }
+
   private isCurrentReferenceWindow(messages: readonly ModelMessage[], index: number): boolean {
     const message = messages[index];
     if (message?.role === "tool" && isExplicitContentRead(message)) {
@@ -880,7 +951,8 @@ export class ContextAssembler {
         continue;
       }
       const pruned = this.prunedToolResults.get(message.toolCallId);
-      const content = projectToolReceipt(pruned === undefined ? message.content : prunedToolMarker(pruned), message.toolReceipt);
+      const content = projectMcpTransportAliases(projectToolReceipt(
+        pruned === undefined ? message.content : prunedToolMarker(pruned), message.toolReceipt));
       tail.push(content === message.content ? message : { ...message, content });
     }
     return tail;
@@ -1614,7 +1686,7 @@ export class ContextAssembler {
       ]),
       ...(this.policy.executionHistoryProjection !== "current" ? [] : [
         '<decision_working_set source="server" encoding="json">',
-        JSON.stringify(this.workingSetWithExactEvidence()),
+        this.serializedWorkingSetWithExactEvidence(),
         '</decision_working_set>',
       ]),
       ...(summary === undefined ? [] : [
@@ -1663,7 +1735,9 @@ export class ContextAssembler {
         "</runtime_prompt_augmentation>",
       ].join("\n")),
     ];
-    const blocks: PromptBlock[] = [{ key: "runtime.base", content: this.runtimeContextBase.content }];
+    const blocks: PromptBlock[] = [{ key: "runtime.base", content: this.runtimeContextBase.content,
+      contextSources: [contextValueSource("execution:selected-base", this.runtimeContextBase.content,
+        { runId: this.runId, phase: this.runtimeContextBase.phase })] }];
     if (this.runtimeContextBase.promptSections !== undefined) {
       assertPromptSections(this.runtimeContextBase.promptSections, this.runtimeContextBase.content);
       blocks[0] = { ...blocks[0], sections: this.runtimeContextBase.promptSections.sections };
@@ -1679,8 +1753,17 @@ export class ContextAssembler {
         promptJson(this.skillInstructions.map(({ body: _body, ...identity }) => identity)),
         '</active_skill_identities>'].join("\n"),
     });
-    if (dynamicSegments.length > 0) blocks.push({ key: "runtime.state", content: dynamicSegments.join("\n") });
+    if (dynamicSegments.length > 0) blocks.push({ key: "runtime.state", content: dynamicSegments.join("\n"),
+      ...(this.policy.executionHistoryProjection !== "current" ? {} : { contextSources: scopeContextSources(
+        evidenceContextSources({ evidence: { toolCalls: this.workingSet?.currentEvidence } }),
+        this.workingSet?.evidenceReferenceScope ?? { runId: this.runId }),
+      }) });
     const { content, promptSections } = renderPromptBlocks(blocks);
+    const skillBodySection = promptSections.sections.find(section => section.key === "runtime.skills.body");
+    if (skillBodySection) bindContextSources(skillBodySection, this.skillInstructions.map(skill => ({
+      id: `skill:${skill.activation.skillId}`, sourceId: skill.activation.skillId, version: skill.bodySha256,
+      scope: JSON.stringify(skill.activation), precision: "exact", kind: "skill_body", selection: "current_skill_body",
+    })));
     const snapshot: RuntimeContextSnapshot = {
       ...this.runtimeContextBase,
       id,
@@ -1714,7 +1797,18 @@ export class ContextAssembler {
       residency: "protected_runtime_context", contextEpoch: this.contextEpoch }));
   }
 
-  private workingSetWithExactEvidence(): Record<string, unknown> {
+  private serializedWorkingSetWithExactEvidence(): string {
+    const cached = this.workingSetPromptCache;
+    if (cached && cached.source === this.workingSet && cached.actionDecisionOffered === this.actionDecisionOffered
+      && cached.jsonReadState === this.policy.jsonReadState) return cached.serialized;
+    const value = this.encodeWorkingSetWithExactEvidence();
+    const serialized = JSON.stringify(value);
+    this.workingSetPromptCache = { source: this.workingSet, actionDecisionOffered: this.actionDecisionOffered,
+      jsonReadState: this.policy.jsonReadState, serialized };
+    return serialized;
+  }
+
+  private encodeWorkingSetWithExactEvidence(): Record<string, unknown> {
     const { currentEvidence, jsonReadState, ...baseState } = this.workingSet === undefined ? {} : projectDecisionWorkingSetForPrompt(this.workingSet);
     const state = { ...baseState, ...(this.policy.jsonReadState && jsonReadState ? { jsonReadState } : {}) };
     const instruction = [DECISION_WORKING_SET_INSTRUCTION,
@@ -1814,6 +1908,7 @@ function resolvePolicy(model: ModelAdapter, input: ContextPolicy | undefined): R
   return {
     contextWindowTokens,
     jsonReadState: input?.jsonReadState ?? true,
+    lifecycleProjection: input?.lifecycleProjection ?? "current",
     budgetStrategy: input?.budgetStrategy ?? "legacy",
     executionHistoryProjection: input?.executionHistoryProjection ?? "current",
     outputReserveTokens,

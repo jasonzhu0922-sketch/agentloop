@@ -12,10 +12,11 @@ import { AppError } from "../src/shared/errors.ts";
 import { RecoveryRepository } from "../src/runtime/recovery-repository.ts";
 import { RuntimeActionRepository } from "../src/runtime/runtime-action-repository.ts";
 import { ModelPlanRevisionAssessor, recoveryRevisionCorrection } from "../src/runtime/recovery-planning.ts";
+import { buildRecoveryRevision } from "../src/planning/recovery-revision.ts";
 import type { ModelAdapter } from "../src/runtime/contracts.ts";
 import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 
-for (const mode of ["parse", "admission", "assessment", "assessment-format", "exhaustion", "commit", "stale", "cancel"] as const) {
+for (const mode of ["parse", "admission", "assessment", "assessment-format", "exhaustion", "commit", "stale", "cancel", "replan"] as const) {
   test(`recovery revision ${mode}: preserves the goal, diagnoses candidates and commits consistently`, async () => {
     const database = new AppDatabase(":memory:");
     const root = await mkdtemp(join(tmpdir(), "recovery-workflow-"));
@@ -23,6 +24,7 @@ for (const mode of ["parse", "admission", "assessment", "assessment-format", "ex
     let assessments = 0;
     let corrections = 0;
     let injected = false;
+    let selectedResultId: string | undefined;
     const persistence = runtimePersistence(database);
     const originalUpdate = persistence.records.update.bind(persistence.records);
     persistence.records.update = async (table, where, change) => {
@@ -35,7 +37,12 @@ for (const mode of ["parse", "admission", "assessment", "assessment-format", "ex
     const runs = new RunService({
       assessmentMode: "model",
       database, skills: new SkillService(database), workspaceRoot: root, maxSteps: 5,
-      plannerFactory: singleStepTestPlanner,
+      plannerFactory: mode === "replan" ? () => ({ plan: async task => ({ goal: task.canonicalState.intent.userInput, selectedSkillIds: [], steps: [
+        { id: "source", objective: "Establish one reusable fact.", dependencies: [], targetIds: [], skillIds: [], requiredCapabilities: ["conversation_delivery"],
+          successCriteria: [{ id: "source-fact", description: "Record the established fact.", source: "planner" }] },
+        { id: "test-step", objective: "Deliver the requested explanation.", dependencies: ["source"], targetIds: Object.keys(task.canonicalState.targets), skillIds: [], requiredCapabilities: ["conversation_delivery"],
+          successCriteria: [{ id: "test-output", description: "Deliver the requested explanation.", source: "task" }] },
+      ] }) }) : singleStepTestPlanner,
       assessorFactory: () => ({ assess: async input => {
         const approved = await approvingTestAssessor().assess(input);
         if (input.step.id !== "test-step") return approved;
@@ -74,7 +81,7 @@ for (const mode of ["parse", "admission", "assessment", "assessment-format", "ex
           proposals++; corrections++;
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "correct-id", name: "submit_recovery_graph_correction", arguments: { steps: [{ sourceIndex: 0, id: "explanation-repaired", dependencies: [], parentId: null }] } }] };
         }
-        if (request.tools[0]?.name !== "submit_recovery_decision") {
+        if (!request.tools.some(tool => tool.name === "submit_recovery_replan")) {
           return { content: "The concrete explanation is supplied.", finishReason: "stop", toolCalls: [] };
         }
         proposals++;
@@ -82,7 +89,6 @@ for (const mode of ["parse", "admission", "assessment", "assessment-format", "ex
         if (proposals > 1) {
           const diagnostic = context.revisionFeedback.at(-1);
           assert.equal(diagnostic.stage, mode.startsWith("assessment") ? "assessment" : mode === "parse" ? "parse" : "admission");
-          assert.ok(diagnostic.proposal.planRevision.steps.length > 0);
           assert.ok(diagnostic.feedback.length > 0);
           if (mode === "assessment") {
             assert.match(diagnostic.feedback, /concrete explanation/);
@@ -92,17 +98,19 @@ for (const mode of ["parse", "admission", "assessment", "assessment-format", "ex
         }
         const failed = context.currentPlan.steps.find((step: any) => step.id === "test-step");
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `proposal-${proposals}`,
-          name: "submit_recovery_decision", arguments: {
+          name: "submit_recovery_replan", arguments: {
             actionId: context.recoveryAction.id, expectedActionRevision: context.recoveryAction.revision,
-            decision: "revise_plan", rationale: "Repair the explanation without weakening its result.", evidenceRefs: [],
-            planRevision: { goal: context.currentPlan.goal, selectedSkillIds: [], retainedStepIds: [], shape: "recovery_patch",
+            rationale: "Repair the explanation without weakening its result.", evidenceRefs: [],
+            plan: { goal: context.currentPlan.goal, selectedSkillIds: [],
               steps: [{ id: mode === "parse" && proposals === 1 ? "test-step" : "explanation-repaired",
                 objective: failed.objective, dependencies: [], skillIds: [],
                 requiredCapabilities: mode === "exhaustion" || mode === "admission" && proposals === 1
                   ? ["nonexistent-capability"] : ["conversation_delivery"],
                 targetIds: failed.executionBinding.targetIds,
+                ...(mode === "replan" ? (() => { const result = context.availableResults.find((item: any) => item.producer.stepId === "source")!;
+                  selectedResultId = result.result.resultId; return { inputResultRefs: [result.result] }; })() : {}),
                 successCriteria: [{ id: "explanation", description: "Deliver the requested concrete explanation.", source: "task" }] }] },
-          } }] };
+            } }] };
       } }),
     });
     try {
@@ -125,13 +133,19 @@ for (const mode of ["parse", "admission", "assessment", "assessment-format", "ex
       const plan = (await runs.plan("owner", run.id)).plan;
       const state = await new CanonicalRunStateRepository(database).get(run.id);
       const detail = await runs.recoveryForRun("owner", run.id);
-      if (["parse", "admission", "assessment", "assessment-format"].includes(mode)) {
+      if (["parse", "admission", "assessment", "assessment-format", "replan"].includes(mode)) {
         assert.equal(run.status, "completed", JSON.stringify(events.filter(e => /failed/.test(e.type))));
-        assert.equal(proposals, 2);
-        assert.equal(corrections, 1);
+        assert.equal(proposals, mode === "replan" ? 1 : 2);
+        assert.equal(corrections, mode === "replan" ? 0 : 1);
         assert.equal(plan.version, 2);
         assert.equal(detail.decisions.filter(d => d.state === "admitted").length, 1);
         assert.equal(events.filter(e => e.type === "recovery.plan_revision_applied").length, 1);
+        if (mode === "replan") assert.equal(detail.decisions.find(d => d.state === "admitted")?.planRevision?.replan, true);
+        if (mode === "replan") {
+          assert.equal(plan.steps.find(step => step.id === "source")?.status, "completed");
+          assert.deepEqual(plan.steps.find(step => step.id === "explanation-repaired")?.dependencies, ["source"]);
+          assert.deepEqual(plan.steps.find(step => step.id === "explanation-repaired")?.executionBinding.inputResultRefs?.map(ref => ref.resultId), [selectedResultId]);
+        }
         assert.ok(state.gaps.every(gap => gap.status === "resolved"));
         assert.equal(state.gaps.find(gap => gap.stepId !== undefined)?.repairAttempts, 1,
           "Candidate corrections must not consume or reset the execution repair budget");
@@ -186,6 +200,29 @@ test("recovery feedback names criterion ownership and the canonical target alloc
     { targetId: "answer-target", ownerStepIds: ["delivery"] },
   ]);
   assert.match(correction?.legalShapes.at(-1) ?? "", /reachable dependent consumers/);
+});
+
+test("replan compiler derives completed history and binds selected same-Plan Results", () => {
+  const criterion = { id: "goal", description: "Deliver the requested result", source: "task" };
+  const current = { version: 4, steps: [
+    { id: "source", status: "completed", dependencies: [], successCriteria: [], executionBinding: { targetIds: [] } },
+    { id: "failed", status: "failed", dependencies: [], successCriteria: [criterion], executionBinding: { targetIds: [] } },
+  ] } as any;
+  const result = { ref: { resultId: "rr_source" }, producer: { stepId: "source" } } as any;
+  const compiled = buildRecoveryRevision({ goal: "Current user goal", shape: "recovery_patch", replan: true, selectedSkillIds: [], steps: [
+    { id: "new-answer", objective: "Use the accepted source result", dependencies: [], skillIds: [], requiredCapabilities: [],
+      targetIds: [], successCriteria: [], retainedCriterionRefs: [{ stepId: "failed", criterionId: "goal" }], inputResultRefs: [result.ref] },
+  ] } as any, current, [result]);
+  assert.deepEqual(compiled.retainedStepIds, ["source"]);
+  assert.deepEqual(compiled.steps[0]?.dependencies, ["source"]);
+  assert.equal(compiled.basePlanVersion, 4);
+  assert.equal(compiled.steps.some(step => step.id === "failed"), false);
+  assert.throws(() => buildRecoveryRevision({ goal: "Current user goal", shape: "recovery_patch", replan: true, selectedSkillIds: [], steps: [
+    { id: "new-answer", objective: "Use the accepted source result", dependencies: ["new-consumer"], skillIds: [], requiredCapabilities: [],
+      targetIds: [], successCriteria: [], retainedCriterionRefs: [{ stepId: "failed", criterionId: "goal" }], inputResultRefs: [result.ref] },
+    { id: "new-consumer", objective: "Reach back to the new answer", dependencies: ["new-answer"], skillIds: [], requiredCapabilities: [],
+      targetIds: [], successCriteria: [{ id: "loop", description: "Do work", source: "task" }] },
+  ] } as any, current, [result]), /cycle|cyclic/i);
 });
 
 test("a second failed repair corrects illegal parent and rewritten Step drafts before completing from the original Result", async () => {
@@ -246,7 +283,7 @@ test("a second failed repair corrects illegal parent and rewritten Step drafts b
               assert.equal(context.revisionFeedback[0].correction.invalidField, "planRevision.steps[].parentId");
               assert.deepEqual(context.revisionFeedback[0].correction.retiredPersistedStepIds, ["delivery"]);
               assert.equal(context.revisionFeedback[1].correction.invalidField, "planRevision.steps[].id");
-              assert.match(request.systemPrompt, /parentId expresses only the structural milestone tree/);
+              assert.match(request.systemPrompt, /current user goal/);
             }
           }
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `recovery-${recoveryCalls}`, name: "submit_recovery_decision", arguments: {

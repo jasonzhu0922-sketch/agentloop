@@ -189,6 +189,69 @@ test("Planner previews a proposal against the selected Skill capability closure"
   assert.deepEqual(proposal.steps[0]?.skillIds, [selectedSource.id]);
 });
 
+test("Planner Runtime-completes a required ToolSource on its unique acquisition leaf", async () => {
+  const runId = "run-auto-bind-required-source";
+  const tool = {
+    name: "mcp_baowu_search",
+    description: "Search the authorized Baowu data source.",
+    source: { id: "baowu-main-data-mcp", displayName: "宝武主数据 MCP", capabilities: [] },
+  };
+  const input = "Use 宝武主数据 MCP to find the requested record.";
+  const task: TaskSpec = {
+    runId,
+    canonicalState: createCanonicalRunState({
+      runId, userInput: input,
+      understanding: understandTask({ objective: input, toolNames: [tool.name] }),
+      requiredToolSourceIds: [tool.source.id], now: 1,
+    }),
+    availableSkills: [], availableToolNames: [tool.name], availableTools: [tool],
+  };
+  const model: ModelAdapter = {
+    limits: { contextWindowTokens: 40_000, maxOutputTokens: 2_048 },
+    async complete(): Promise<ModelResponse> {
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: {
+        schema: "agentloop.outcomePlan/v2", goal: input, shape: "single_leaf", selectedSkillRoles: [],
+        leaves: [{ id: "acquire", objective: "Find the requested record.", dependsOn: [], role: "fact_acquisition",
+          skillIds: [], requiredCapabilities: ["authorized_tool_use"], inputs: [], targetIds: [], requiredFacts: [],
+          evidenceContract: { requiredKinds: ["source_summary"], caveatPolicy: "mark_unverified_facts" },
+          successCriteria: [{ id: "source_summary", description: "The requested record is sourced.", source: "planner" }] }],
+      } }] };
+    },
+  };
+  const events: Array<{ type: string; data: Readonly<Record<string, unknown>> }> = [];
+  const proposal = await new ModelPlanner(model, { maxPlanningTurns: 1 }).plan(task, undefined, async event => { events.push(event); });
+  assert.deepEqual(proposal.steps[0]?.sourceConstraint?.requiredToolSourceIds, [tool.source.id]);
+  assert.ok(events.some(event => event.type === "planning.repair.decided" && event.data.strategy === "source_binding_auto"));
+});
+
+test("Admission reports a structured missing ToolSource diagnostic for Planner repair", () => {
+  const runId = "run-structured-source-diagnostic";
+  const sourceId = "baowu-main-data-mcp";
+  const taskText = "Use the Baowu MCP to read records.";
+  const task = planningRetryTask();
+  const canonicalState = createCanonicalRunState({ runId, userInput: taskText,
+    understanding: understandTask({ objective: taskText }), requiredToolSourceIds: [sourceId], now: 1 });
+  const tool = { name: "mcp_baowu_search", description: "Search.", source: { id: sourceId, capabilities: [] } };
+  const proposal = {
+    goal: taskText, schema: "agentloop.outcomePlan/v2" as const, shape: "single_leaf" as const, selectedSkillRoles: [],
+    steps: [{ id: "answer", objective: "Read records.", dependencies: [], role: "fact_acquisition" as const,
+      skillIds: [], requiredCapabilities: ["authorized_tool_use"], targetIds: [], requiredFacts: [],
+      evidenceContract: { requiredKinds: ["source_summary" as const], caveatPolicy: "mark_unverified_facts" as const },
+      successCriteria: [{ id: "source_summary", description: "Records are sourced.", source: "planner" as const }] }],
+  };
+  assert.throws(() => admitPlan({ runId, proposal, canonicalState, availableSkills: [],
+    availableToolNames: new Set([tool.name]), availableTools: [tool],
+    availableCapabilities: [{ id: "authorized_tool_use", sourceIds: ["other-source"], produces: ["source_summary", "explicit_caveats"],
+      sourceKinds: [], sideEffect: "external_read", risk: "medium" }] }), error => {
+    const diagnostic = (error as { details?: { planningDiagnostic?: unknown } }).details?.planningDiagnostic as any;
+    assert.equal(diagnostic?.schema, "agentloop.planningDiagnostic/v1");
+    assert.equal(diagnostic?.kind, "missing_tool_source_binding");
+    assert.deepEqual(diagnostic?.requiredSourceIds, [sourceId]);
+    assert.deepEqual(diagnostic?.eligibleStepIds, ["answer"]);
+    return true;
+  });
+});
+
 test("Planner records response and proposal failure boundaries without retaining model content", async () => {
   for (const [kind, response, stage] of [
     ["truncated response", { content: "private response", finishReason: "length", toolCalls: [] }, "response"],

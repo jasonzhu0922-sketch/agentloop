@@ -1,3 +1,4 @@
+import { contextValueSource } from "../runtime/context-presentation.ts";
 import { planningBasisDigest, planCandidateProgressKey } from "./planning-checkpoint.ts";
 import { InitialPlanCompilationError, type InitialPlanningFailure } from "./initial-planning.ts";
 import { planningCanonicalView, planningUserAuthority, planningProfileView } from "./decision-view.ts";
@@ -42,7 +43,7 @@ import { parseRuntimeResultRef, mergeRuntimeResultBindings, runtimeResultBinding
 import { assertCanonicalDeliveryTargetInventory } from "../runtime/canonical-run-state.ts";
 import { goalCriterionBasis, parseModelCriterionBasis, parseModelFactBasis } from "./criterion-basis.ts";
 import { EVIDENCE_KINDS } from "./contracts.ts";
-import { parseRoundScope, validateRoundScope } from "./round-scope.ts";
+import { parseRoundScope, roundSupportTargetIds, validateRoundScope } from "./round-scope.ts";
 
 const EVIDENCE_KIND_VALUES = [
   "source_summary",
@@ -102,11 +103,19 @@ const CAVEAT_POLICY_VALUES = [
 // authority that validates it before a model is invoked.
 export const DEFAULT_MAX_PLANNING_TURNS = 4;
 export const MAX_SUPPORTED_PLANNING_TURNS = 64;
-const TARGET_OWNERSHIP_GUIDANCE = "requestedTargets is Runtime-owned and immutable. With roundScope=null, bind every target in the current allowed scope exactly once across leaves. An explicit delivery roundScope owns only its targetIds. An explicit prerequisite roundScope supports its targetIds without owning any delivery: use fact_acquisition leaves with targetIds: [], source evidence and a concrete completion boundary. Preserve all other global targets as open. Do not invent IDs or rewrite target contracts.";
+const TARGET_OWNERSHIP_GUIDANCE = "requestedTargets is Runtime-owned and immutable. With roundScope=null, bind every target in the current allowed scope exactly once across leaves. An explicit delivery roundScope owns only its targetIds. An explicit prerequisite roundScope supports its targetIds without owning any delivery: use fact_acquisition leaves with targetIds: [], source evidence and a concrete completion boundary. Progressive exploration is available only when Runtime explicitly enables it: use schema agentloop.roundScope/v2, kind=exploration, supportsTargetIds with the open targets this work actually supports, purpose, completionBoundary, continuation and stopCondition; every exploration leaf has targetIds: [], no target ownership, and concrete local success criteria. Preserve all global targets as open. Do not invent IDs or rewrite target contracts.";
 const REQUIRED_FACT_TARGET_GUIDANCE = "requiredFacts[].basis.targetIds records which canonical targets a fact supports, not delivery ownership. It may reference targets owned by this leaf or by downstream leaves that depend on it, directly or transitively. A prerequisite with targetIds: [] can reference downstream targets in its facts' basis; do not copy those references into the prerequisite's targetIds.";
 const SUBMIT_OUTCOME_PLAN_TOOL = PLAN_DRAFT_TOOL;
 
 type PlannerContractRetryKind = "empty" | "plain_text" | "execution_tool" | "arguments" | "source_constraint_arguments" | "native_skill_binding" | "native_transformation_boundary" | "prior_result_materialization" | "source_namespace" | "source_provider_contract" | "plan_topology" | "admission";
+
+type MissingToolSourceDiagnostic = {
+  readonly schema: "agentloop.planningDiagnostic/v1";
+  readonly kind: "missing_tool_source_binding";
+  readonly requiredSourceIds: readonly string[];
+  readonly boundSourceIds: readonly string[];
+  readonly eligibleStepIds: readonly string[];
+};
 
 interface PlannerContractRetry {
   readonly kind: PlannerContractRetryKind;
@@ -124,6 +133,7 @@ export interface ModelPlannerOptions {
 const PLANNING_MAX_OUTPUT_TOKENS = 8_192;
 
 export class ModelPlanner implements Planner {
+  readonly progressivePlanning = "v1" as const;
   readonly identity = { id: "agentloop.model-planner", version: "1", kind: "model" as const };
   private readonly model: ModelAdapter;
   private readonly maxPlanningTurns: number;
@@ -213,7 +223,7 @@ export class ModelPlanner implements Planner {
     const plannerContractLines = [
       `Submit agentloop.planDraft/${this.draftProtocol}. Give each leaf a local key, objective and exact targetIds. ${this.draftProtocol === "v2" ? "Each leaf requires execution: skills with bindings, capabilities with capabilityIds, or conversation using existing inputs. Do not also submit skillBindings/requiredCapabilities." : "Bind selected methods in skillBindings and requiredCapabilities."} Omit unused optional fields. Runtime assigns durable ids, binds the canonical goal, and derives delivery checks; do not copy them. dependsOn uses local keys only.`,
       "Plan the smallest assessable user outcome or reusable prerequisite, not a workflow script. Keep acquisition, Skill actions, export, receipt checks, local QA and repair inside the producing leaf unless real reusable facts or independent outcomes require dependencies. Several files may belong to one leaf. Never add Skill-loading-only, QA-only or polish-only leaves.",
-      "Use taskProfile as the default shape and obey its required planTopology. A prerequisite leaf within this Plan is ordinary dependency work: give it targetIds: [] and connect it to its consumer with dependsOn; leave roundScope unset when a delivery leaf is present. Set roundScope=prerequisite only when this Plan is a separate source-acquisition round with no delivery leaves; then give purpose, completionBoundary and continuation. Otherwise cover the allowed delivery target scope. HIL pauses work; preserve unmet deliverables after its answer.",
+      "Use taskProfile as the default shape and obey its required planTopology. A prerequisite leaf within this Plan is ordinary dependency work: give it targetIds: [] and connect it to its consumer with dependsOn; leave roundScope unset when a delivery leaf is present. Set roundScope=prerequisite only when this Plan is a separate source-acquisition round with no delivery leaves; then give purpose, completionBoundary and continuation. Under Runtime progressive-v1, when execution needs a real observation before the final method or production chain can be decided, propose exploration only for the current open target scope. Give each targetless leaf meaningful assessable local criteria, state what the observation can decide, and preserve final requirements for a later Plan. Unknown, unauthorized or unexecutable concrete steps remain blockers; do not call them incomplete planning. Otherwise cover the allowed delivery target scope. HIL pauses work; preserve unmet deliverables after its answer.",
       TARGET_OWNERSHIP_GUIDANCE,
       REQUIRED_FACT_TARGET_GUIDANCE,
       "requiredFacts describes source-backed answers, with exact concepts, scope and time. Use user_requirement only for actual requested facts; necessary_condition must explain why the result cannot be valid without it. Artifact edits, implementation methods, examples, receipt labels and unrequested background fields are not factual answer obligations. Omit requiredFacts when none is needed. Runtime binds provenance; never supply intentId or requirement.",
@@ -223,7 +233,7 @@ export class ModelPlanner implements Planner {
         ? "Use execution.capabilityIds only when execution.kind=capabilities. For execution.kind=skills, add optional additionalCapabilityIds only for genuine capabilities beyond the bound Skills. Skill, executor, ToolSource and source IDs are different namespaces. inputs selects only exact uploaded_source or visible_directory IDs; no sourceConstraint object is needed. Runtime derives tool source bindings; paths or incidental filenames never redefine the requested output format or grant access."
         : "requiredCapabilities uses only availableCapabilities IDs. Skill, executor, ToolSource and source IDs are different namespaces. inputs selects only exact uploaded_source or visible_directory IDs; no sourceConstraint object is needed. Runtime derives tool source bindings; paths or incidental filenames never redefine the requested output format or grant access.",
       "Choose inputs from existing Runtime catalogs: kind=result uses a published rr_* identity, uploaded_source uses sources[].id and visible_directory uses visibleDirectories[].id. A local leaf key belongs only in dependsOn: its future output is passed through dependency context after execution, so do not invent an inputs entry for it. Runtime validates readable scope and prepares inputs; a citation or path cannot authorize reading. Request missing windows through the formal reader during execution.",
-      "resultRequirements describes requested properties of outputs owned by this leaf. Every scope ID must appear in this leaf's targetIds; omit resultRequirements on targetless fact_acquisition leaves and preserve their source obligations in requiredFacts. Runtime carries downstream support through requiredFacts and dependency Results. checks denotes registered observable subproperties, never proof of the whole description. Keep optional inspections nonblocking; do not invent independent audits, certificates or verification obligations from tool availability.",
+      "resultRequirements describes requested properties of outputs owned by this leaf. In an explicit progressive exploration these are local criteria supporting supportsTargetIds, never final acceptance. Otherwise every scope ID must appear in this leaf's targetIds; omit resultRequirements on targetless fact_acquisition leaves and preserve their source obligations in requiredFacts. Runtime carries downstream support through requiredFacts and dependency Results. checks denotes registered observable subproperties, never proof of the whole description. Keep optional inspections nonblocking; do not invent independent audits, certificates or verification obligations from tool availability.",
       "receipts adds only mandatory evidence kinds that are not already represented by requiredFacts or Runtime delivery. The offered schema limits receipt kinds to available producers; select one only when a capability bound to this same leaf produces it. Do not submit an evidenceContract object. Conversation-only owners must not require artifact_path, artifact_non_empty, format_matches_request, artifact_acceptance, artifact_openable or workspace_artifact_write. Requested format/usability stay in the canonical target even when no specialized verifier is available.",
       "Source grounding and explicit caveats must preserve unanswered requested facts. Require strict official/full-text verification only when the user explicitly requires it. Open-ended analysis does not imply exhaustive inventories or unrequested background research. Apply research budgets only after choosing a relevant web source.",
     ];
@@ -278,7 +288,7 @@ export class ModelPlanner implements Planner {
           const context = planningRuntimeContext(planningTask, turn, runtimeDirective, taskProfile, selectedSkillRoles);
           return {
             ...context,
-            ...renderPromptBlocks([{ key: "runtime.base", content: context.content },
+            ...renderPromptBlocks([{ key: "runtime.base", content: context.content, sections: context.promptSections?.sections },
               ...(rejectedDraft === undefined ? [] : [{ key: "runtime.correction", content: JSON.stringify({
                 schema: "agentloop.planDraftCorrection/v1", ...rejectedDraft,
                 instruction: "Preserve the latest candidate's valid decisions while correcting this rejection. This candidate has not executed.",
@@ -351,10 +361,19 @@ export class ModelPlanner implements Planner {
             planDiagnostics: [planDiagnostic("schema", (candidate as { schema?: unknown } | undefined)?.schema, "agentloop.planDraft/v2")],
           });
         }
-        const proposal = normalizeOutcomePlanProposal(
+        let proposal = normalizeOutcomePlanProposal(
           bindRequiredSkillCompanions(parseOutcomePlanProposal(outcomePlanCalls[0], planningTask), planningTask.availableSkills),
           planningTask,
         );
+        const sourceCompletion = autoCompleteRequiredToolSourceBindings(proposal, planningTask);
+        proposal = sourceCompletion.proposal;
+        if (sourceCompletion.sourceIds.length > 0) {
+          await emit?.({ type: "planning.repair.decided", data: {
+            planningTurn: turn, maxPlanningTurns: this.maxPlanningTurns,
+            decision: "auto_repaired", strategy: "source_binding_auto",
+            sourceIds: sourceCompletion.sourceIds, stepIds: sourceCompletion.stepIds,
+          } });
+        }
         failureStage = "shape";
         assertInitialOutcomePlanShape(proposal, planningTask);
         await emit?.({
@@ -387,6 +406,7 @@ export class ModelPlanner implements Planner {
         if (response.finishReason !== "length" && candidate !== undefined) rejectedDraft = { revision: turn, candidate, diagnostics, feedback: planningError.message };
         await emit?.({ type: "planning.draft.rejected", data: { revision: turn, stage: failureStage,
           diagnostics, incomplete: response.finishReason === "length", feedback: planningError.message, basisDigest,
+          ...(planningError.details?.planningDiagnostic === undefined ? {} : { planningDiagnostic: planningError.details.planningDiagnostic }),
           privatePlanDraft: response.finishReason === "length" ? undefined : candidate } });
         await emit?.({
           type: "planning.contract_failed",
@@ -396,6 +416,7 @@ export class ModelPlanner implements Planner {
             maxPlanningTurns: this.maxPlanningTurns,
             stage: failureStage,
             errorCode: error instanceof AppError ? error.code : "INTERNAL_ERROR",
+            ...(planningError.details?.planningDiagnostic === undefined ? {} : { planningDiagnostic: planningError.details.planningDiagnostic }),
           },
         });
         const sourceProviderViolations = boundSourceProviderContractViolations(planningTask, outcomePlanCalls);
@@ -473,10 +494,20 @@ export class ModelPlanner implements Planner {
             ...(contractRetry === undefined ? {} : { strategy: contractRetry.kind }),
           },
         });
-        throw planningError;
+        throw new AppError(planningError.code, planningError.message, planningError.status, {
+          ...planningError.details,
+          planningCorrectionExhausted: true,
+          planningCorrectionReason: contractRetry === undefined ? "no_applicable_correction" : "repeated_candidate",
+          planningTurn: turn,
+        });
       }
     }
-    throw lastPlanningError ?? new AppError("PLANNING_ERROR", "Planner did not produce an OutcomePlan", 422);
+    throw new AppError(lastPlanningError?.code ?? "PLANNING_ERROR", lastPlanningError?.message ?? "Planner did not produce an OutcomePlan", 422, {
+      ...lastPlanningError?.details,
+      planningCorrectionExhausted: true,
+      planningCorrectionReason: "turn_budget_exhausted",
+      planningTurn: this.maxPlanningTurns,
+    });
   }
 }
 
@@ -580,6 +611,13 @@ function plannerContractRetryDirective(
     return {
       kind: "source_constraint_arguments",
       directive: plannerSourceConstraintArgumentDirective(planningError, task),
+    };
+  }
+  const missingToolSource = readMissingToolSourceDiagnostic(planningError);
+  if (missingToolSource !== undefined) {
+    return {
+      kind: "admission",
+      directive: missingToolSourceBindingDirective(missingToolSource, task),
     };
   }
   const nativeSkillBinding = nativeTransformationSkillBindingRepair(planningError, task);
@@ -1315,7 +1353,9 @@ function planningFieldCorrectionContext(
   };
   const blocks = renderPromptBlocks([
     { key: "runtime.base", content: "Correct only the diagnosed fields of the unexecuted draft below. Runtime retains and revalidates all other decisions." },
-    { key: "runtime.correction", content: JSON.stringify(block) },
+    { key: "runtime.correction", content: JSON.stringify(block), contextSources: [
+      contextValueSource("planning:unexecuted-correction", block, { runId: task.runId }),
+    ] },
   ]);
   return {
     id: `${task.runId}:planning:${turn}`,
@@ -1340,36 +1380,37 @@ function planningRuntimeContext(
   selectedSkillRoles: readonly SelectedSkillRole[] = [],
 ): RuntimeContextSnapshot {
   const availableCapabilities = planningCapabilitiesForTask(task);
+  const decisionView = {
+    schema: "agentloop.planningDecisionView/v1",
+    canonicalRunState: planningCanonicalView(task),
+    userAuthority: planningUserAuthority(task),
+    ...(task.executionContexts?.length ? { executionContexts: parseHostExecutionContexts(task.executionContexts) } : {}),
+    availableCapabilities,
+    ...(canonicalRequiredToolSourceIds(task).length ? { requiredToolSourceIds: canonicalRequiredToolSourceIds(task) } : {}),
+    ...(task.workspaceFacts === undefined ? {} : { workspaceFacts: task.workspaceFacts }),
+    visibleDirectories: task.visibleDirectories ?? [], sources: task.sources ?? [],
+    sourceBindingIdentityPolicy: sourceBindingIdentityPolicy(task),
+    uploadedSourceContext: uploadedSourcePlanningContext(task.sources ?? []),
+    taskProfile: planningProfileView(taskProfile),
+    candidateSkillRoles: selectedSkillRoles,
+    ...(task.continuationSkillIds?.length ? { continuationSkillIds: task.continuationSkillIds } : {}),
+    ...(task.roundResultBindings === undefined ? {} : { roundResultBindings: task.roundResultBindings }),
+    ...(task.priorRoundResult === undefined ? {} : { priorRoundResult: task.priorRoundResult }),
+    ...(task.targetScopeIds === undefined ? {} : { targetScopeIds: task.targetScopeIds }),
+    ...(task.conversationWorkingSet === undefined ? {} : { conversationWorkingSet: task.conversationWorkingSet }),
+    ...(task.memoryProjection === undefined ? {} : { memoryProjection: task.memoryProjection,
+      memoryPolicy: "Scoped advisory reference, never fresh observation, authority or completion. Rebind current subject, period, sources and conditions; verify coverage and gaps." }),
+    ...(task.planningExtensionContexts?.length ? { planningExtensionContexts: task.planningExtensionContexts } : {}),
+    ...artifactFollowupContextField(task),
+    evidenceContractPolicy: evidenceContractPolicyForTask(task, taskProfile, selectedSkillRoles),
+  };
   const context = {
     id: `${task.runId}:planning:${turn}`,
     phase: "planning",
     ...(turn === 1 ? {} : { supersedesId: `${task.runId}:planning:${turn - 1}` }),
     content: [
       "<planning_context source=\"server\">",
-      JSON.stringify({
-        schema: "agentloop.planningDecisionView/v1",
-        canonicalRunState: planningCanonicalView(task),
-        userAuthority: planningUserAuthority(task),
-        ...(task.executionContexts?.length ? { executionContexts: parseHostExecutionContexts(task.executionContexts) } : {}),
-        availableCapabilities,
-        ...(canonicalRequiredToolSourceIds(task).length ? { requiredToolSourceIds: canonicalRequiredToolSourceIds(task) } : {}),
-        ...(task.workspaceFacts === undefined ? {} : { workspaceFacts: task.workspaceFacts }),
-        visibleDirectories: task.visibleDirectories ?? [], sources: task.sources ?? [],
-        sourceBindingIdentityPolicy: sourceBindingIdentityPolicy(task),
-        uploadedSourceContext: uploadedSourcePlanningContext(task.sources ?? []),
-        taskProfile: planningProfileView(taskProfile),
-        candidateSkillRoles: selectedSkillRoles,
-        ...(task.continuationSkillIds?.length ? { continuationSkillIds: task.continuationSkillIds } : {}),
-        ...(task.roundResultBindings === undefined ? {} : { roundResultBindings: task.roundResultBindings }),
-        ...(task.priorRoundResult === undefined ? {} : { priorRoundResult: task.priorRoundResult }),
-        ...(task.targetScopeIds === undefined ? {} : { targetScopeIds: task.targetScopeIds }),
-        ...(task.conversationWorkingSet === undefined ? {} : { conversationWorkingSet: task.conversationWorkingSet }),
-        ...(task.memoryProjection === undefined ? {} : { memoryProjection: task.memoryProjection,
-          memoryPolicy: "Scoped advisory reference, never fresh observation, authority or completion. Rebind current subject, period, sources and conditions; verify coverage and gaps." }),
-        ...(task.planningExtensionContexts?.length ? { planningExtensionContexts: task.planningExtensionContexts } : {}),
-        ...artifactFollowupContextField(task),
-        evidenceContractPolicy: evidenceContractPolicyForTask(task, taskProfile, selectedSkillRoles),
-      }),
+      JSON.stringify(decisionView),
       "</planning_context>",
       formatAvailableSkills(task.availableSkills, { phase: "planning" }),
       ...(runtimeDirective === undefined ? [] : [
@@ -1379,7 +1420,8 @@ function planningRuntimeContext(
       ]),
     ].filter(Boolean).join("\n"),
   };
-  const blocks = renderPromptBlocks([{ key: "runtime.base", content: context.content }]);
+  const blocks = renderPromptBlocks([{ key: "runtime.base", content: context.content,
+    contextSources: [contextValueSource("planning:selected-view", decisionView, { runId: task.runId })] }]);
   return { ...context, phase: "planning", content: blocks.content, promptSections: blocks.promptSections };
 }
 
@@ -1679,7 +1721,11 @@ function nativeTransformationPlanShapes(task: TaskSpec): OutcomePlanShape[] {
 
 function assertInitialOutcomePlanShape(proposal: PlanProposal, task: TaskSpec): void {
   const taskIntent = planningTaskIntent(task);
-  const scope = validateRoundScope(proposal, task.canonicalState, task.targetScopeIds);
+  const scope = validateRoundScope(proposal, task.canonicalState, task.targetScopeIds, task.planAdmissionPolicy);
+  if (scope?.kind === "exploration") {
+    if (task.planAdmissionPolicy !== "progressive-v1") throw new AppError("PLANNING_ERROR", "Progressive exploration is disabled by Runtime policy", 422);
+    return;
+  }
   if (scope?.kind === "prerequisite") {
     if (task.responseOnly === true || conversationResultInput(task) !== undefined
       || isUploadedArtifactTransformationTask(task, taskIntent) || conversationArtifactTransformationTarget(task) !== undefined) {
@@ -1852,7 +1898,7 @@ function normalizeOutcomePlanProposal(proposal: PlanProposal, task: TaskSpec): P
     );
     const semanticEvidenceNormalized = normalizeModelEvidenceGates(sourceMaterializationNormalized, task);
     const sourcePolicyNormalized = normalizeProgressiveSourceContract(semanticEvidenceNormalized, taskProfile, task);
-    if (proposal.roundScope?.kind === "prerequisite") {
+    if (proposal.roundScope?.kind === "prerequisite" || proposal.roundScope?.kind === "exploration") {
       return normalizeResultSuccessCriteria(sourcePolicyNormalized, task, taskProfile);
     }
     const deliveryNormalized = normalizeConversationOnlyTerminalStep(sourcePolicyNormalized, terminalStepIds, taskProfile, task);
@@ -2508,6 +2554,20 @@ function parseOutcomePlanProposal(call: ModelToolCall, task: TaskSpec): PlanProp
   try {
     let value = requireRecord(call.arguments, "submit_outcome_plan arguments");
     if (value.schema === "agentloop.planDraft/v2" && Array.isArray(value.leaves)) {
+      const skillIds = new Set(task.availableSkills.map(skill => skill.id));
+      const capabilityIds = new Set(planningCapabilitiesForTask(task).map(capability => capability.id));
+      const diagnostics = value.leaves.flatMap((leaf: any, index: number) => {
+        if (leaf?.execution?.kind !== "skills" || !Array.isArray(leaf.execution.bindings)) return [];
+        const mistakenCapabilities = leaf.execution.bindings
+          .map((binding: any) => binding?.skillId)
+          .filter((id: unknown): id is string => typeof id === "string" && !skillIds.has(id) && capabilityIds.has(id));
+        return mistakenCapabilities.length === 0 ? [] : [planDiagnostic(`leaves[${index}].execution`, leaf.execution,
+          `execution.kind=capabilities and capabilityIds from planning_context.availableCapabilities for ${JSON.stringify(mistakenCapabilities)}; these identifiers are capabilities, not Skill IDs`)];
+      });
+      if (diagnostics.length) throw new AppError("PLANNING_ERROR", diagnostics.map(item => item.expected).join("; "), 422,
+        { planDiagnostics: diagnostics, planningContract: "skill_capability_namespace_mismatch" });
+    }
+    if (value.schema === "agentloop.planDraft/v2" && Array.isArray(value.leaves)) {
       const diagnostics = value.leaves.flatMap((leaf: any, index: number) => leaf?.execution?.kind === "conversation"
         && Array.isArray(leaf.targetIds) && leaf.targetIds.some((id: string) => task.canonicalState.targets[id]?.surface === "workspace_artifact")
         ? [planDiagnostic(`leaves[${index}].execution`, leaf.execution, "an explicit Skill or capability method that produces the owned workspace artifact")] : []);
@@ -2523,6 +2583,8 @@ function parseOutcomePlanProposal(call: ModelToolCall, task: TaskSpec): PlanProp
     }
     let selectedSkillRoles: readonly SelectedSkillRole[];
     let leaves = value.leaves;
+    const submittedRoundScope = parseRoundScope(value.roundScope);
+    const localResultTargetIds = submittedRoundScope?.kind === "exploration" ? submittedRoundScope.supportsTargetIds : [];
     if (schema === "agentloop.outcomePlan/v3") {
       if (value.selectedSkillRoles !== undefined || value.selectedSkillIds !== undefined) throw badRequest("OutcomePlan v3 selects Skills only in leaves[].skillBindings; top-level selection is not supported");
       const roles: SelectedSkillRole[] = [];
@@ -2547,7 +2609,7 @@ function parseOutcomePlanProposal(call: ModelToolCall, task: TaskSpec): PlanProp
       selectedSkillRoles,
       ...roundScopeProposal(value.roundScope),
       selectedSkillIds: [...new Set(selectedSkillRoles.map((selection) => selection.skillId))],
-      steps: leaves.map((item, index) => parseOutcomeLeaf(item, index, task)),
+      steps: leaves.map((item, index) => parseOutcomeLeaf(item, index, task, localResultTargetIds, submittedRoundScope?.kind === "exploration" ? submittedRoundScope.completionBoundary : undefined)),
     }, task);
   } catch (error) {
     if (error instanceof AppError && error.code === "BAD_REQUEST") {
@@ -2626,7 +2688,7 @@ function parseSkillRole(value: unknown, index: number): SelectedSkillRole["role"
   throw badRequest(`selectedSkillRoles[${index}].role is invalid`);
 }
 
-function parseOutcomeLeaf(value: unknown, index: number, task: TaskSpec): PlanStepProposal {
+function parseOutcomeLeaf(value: unknown, index: number, task: TaskSpec, localResultTargetIds: readonly string[] = [], localCompletion?: string): PlanStepProposal {
   const record = requireRecord(value, `leaves[${index}]`);
   const evidenceContract = record.evidenceContract === undefined || record.evidenceContract === null
     ? undefined
@@ -2640,7 +2702,7 @@ function parseOutcomeLeaf(value: unknown, index: number, task: TaskSpec): PlanSt
     : parseSourceConstraint(record.sourceConstraint, index, task);
   const targetIds = parseTargetIds(record.targetIds, index);
   const resultRequirements: SuccessCriterion[] = record.resultRequirements === undefined ? []
-    : parseResultRequirements(record.resultRequirements, targetIds, task, index);
+    : parseResultRequirements(record.resultRequirements, targetIds.length ? targetIds : localResultTargetIds, task, index);
   const requiredFacts = record.requiredFacts === undefined ? [] : parseRequiredFacts(record.requiredFacts, index, task);
   return {
     id: requireString(record.id, `leaves[${index}].id`, { max: 128, pattern: /^[A-Za-z0-9][A-Za-z0-9._-]*$/ }),
@@ -2656,8 +2718,8 @@ function parseOutcomeLeaf(value: unknown, index: number, task: TaskSpec): PlanSt
     ...(targetIds.length === 0 ? {} : { targetIds }),
     ...(evidenceContract === undefined ? {
       successCriteria: [...resultRequirements, {
-        id: "delivered",
-        description: "The requested outcome is delivered to the user.",
+        id: localCompletion ? "local_completion" : "delivered",
+        description: localCompletion ?? "The requested outcome is delivered to the user.",
         source: "planner" as const,
       }],
     } : {
@@ -2887,6 +2949,105 @@ function parseDraftResultRefs(value: unknown) {
   return refs;
 }
 
+function readMissingToolSourceDiagnostic(error: AppError): MissingToolSourceDiagnostic | undefined {
+  const value = error.details?.planningDiagnostic;
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const diagnostic = value as Partial<MissingToolSourceDiagnostic>;
+  if (diagnostic.schema !== "agentloop.planningDiagnostic/v1"
+    || diagnostic.kind !== "missing_tool_source_binding"
+    || !Array.isArray(diagnostic.requiredSourceIds)
+    || !diagnostic.requiredSourceIds.every(item => typeof item === "string")
+    || !Array.isArray(diagnostic.boundSourceIds)
+    || !diagnostic.boundSourceIds.every(item => typeof item === "string")
+    || !Array.isArray(diagnostic.eligibleStepIds)
+    || !diagnostic.eligibleStepIds.every(item => typeof item === "string")) return undefined;
+  return diagnostic as MissingToolSourceDiagnostic;
+}
+
+function missingToolSourceBindingDirective(
+  diagnostic: MissingToolSourceDiagnostic,
+  task: TaskSpec,
+): string {
+  const sourceNames = new Map((task.availableTools ?? []).flatMap(tool => tool.source === undefined
+    ? [] : [[tool.source.id, tool.source.displayName ?? tool.source.id] as const]));
+  return [
+    "Runtime Admission found required ToolSource bindings missing from the unexecuted Plan.",
+    `Required sources: ${JSON.stringify(diagnostic.requiredSourceIds.map(id => ({ id, name: sourceNames.get(id) ?? id })))}`,
+    `Already bound sources: ${JSON.stringify(diagnostic.boundSourceIds)}.`,
+    `Fact-acquisition steps that may be eligible: ${JSON.stringify(diagnostic.eligibleStepIds)}.`,
+    "Revise the same goal and preserve all valid decisions. Bind each required source only to the fact-acquisition leaf that actually uses a capability provided by that source. Do not bind it to delivery, artifact, or unrelated steps; do not invent capabilities or broaden permissions.",
+    "If the current Plan has no suitable acquisition leaf, add or restructure the minimum leaf needed to acquire the requested source evidence, and connect it to its consumers. If no authorized capability can use the required source, state the concrete blocker in the Plan.",
+  ].join("\n");
+}
+
+function autoCompleteRequiredToolSourceBindings(
+  proposal: PlanProposal,
+  task: TaskSpec,
+): { readonly proposal: PlanProposal; readonly sourceIds: readonly string[]; readonly stepIds: readonly string[] } {
+  const requiredSourceIds = task.canonicalState.intent.requiredToolSourceIds;
+  if (requiredSourceIds.length === 0) return { proposal, sourceIds: [], stepIds: [] };
+  const availableTools = task.availableTools ?? [];
+  const registeredSources = new Set(availableTools.flatMap(tool => tool.source === undefined ? [] : [tool.source.id]));
+  if (requiredSourceIds.some(sourceId => !registeredSources.has(sourceId))) return { proposal, sourceIds: [], stepIds: [] };
+  const capabilities = planningCapabilitiesForSelectedSkills({
+    selectedSkillIds: proposal.selectedSkillIds,
+    availableSkills: task.availableSkills,
+    availableToolNames: task.availableToolNames,
+    ...(task.availableTools === undefined ? {} : { availableTools: task.availableTools }),
+    ...(task.sources === undefined ? {} : { sources: task.sources }),
+  });
+  const capabilityById = new Map(capabilities.map(capability => [capability.id, capability]));
+  const sourceCapability = capabilityById.get("authorized_tool_use");
+  if (sourceCapability === undefined) return { proposal, sourceIds: [], stepIds: [] };
+  const chosenStepBySource = new Map<string, string>();
+  for (const sourceId of requiredSourceIds) {
+    if (!sourceCapability.sourceIds?.includes(sourceId)) return { proposal, sourceIds: [], stepIds: [] };
+    const candidates = proposal.steps.filter(step => {
+      if (step.kind === "milestone" || step.role !== "fact_acquisition") return false;
+      const declared = step.requiredCapabilities ?? [];
+      const sourceSpecific = declared.some(capabilityId => capabilityId !== "authorized_tool_use"
+        && capabilityById.get(capabilityId)?.sourceIds?.includes(sourceId) === true);
+      // A generic authorized-tool acquisition is safe to complete only when it
+      // has no competing capability that points at another provider.
+      const genericOnly = declared.length > 0 && declared.every(capabilityId => capabilityId === "authorized_tool_use");
+      return sourceSpecific || genericOnly;
+    });
+    if (candidates.length !== 1) return { proposal, sourceIds: [], stepIds: [] };
+    const step = candidates[0]!;
+    const existing = step.sourceConstraint?.requiredToolSourceIds ?? [];
+    if (existing.some(id => id !== sourceId)) return { proposal, sourceIds: [], stepIds: [] };
+    const alreadySelectedSources = (step.requiredCapabilities ?? []).flatMap(capabilityId =>
+      capabilityById.get(capabilityId)?.sourceIds ?? []);
+    if (alreadySelectedSources.some(id => id !== sourceId)) return { proposal, sourceIds: [], stepIds: [] };
+    chosenStepBySource.set(sourceId, step.id);
+  }
+  const idsByStep = new Map<string, string[]>();
+  for (const [sourceId, stepId] of chosenStepBySource) {
+    const ids = idsByStep.get(stepId) ?? [];
+    ids.push(sourceId);
+    idsByStep.set(stepId, ids);
+  }
+  const repaired = {
+    ...proposal,
+    steps: proposal.steps.map(step => {
+      const additions = idsByStep.get(step.id);
+      if (additions === undefined) return step;
+      const sourceConstraint = step.sourceConstraint ?? {};
+      return {
+        ...step,
+        requiredCapabilities: step.requiredCapabilities.includes("authorized_tool_use")
+          ? step.requiredCapabilities
+          : [...step.requiredCapabilities, "authorized_tool_use"],
+        sourceConstraint: {
+          ...sourceConstraint,
+          requiredToolSourceIds: [...new Set([...(sourceConstraint.requiredToolSourceIds ?? []), ...additions])],
+        },
+      };
+    }),
+  };
+  return { proposal: repaired, sourceIds: [...chosenStepBySource.keys()], stepIds: [...new Set(chosenStepBySource.values())] };
+}
+
 function previewPlanningProposal(proposal: PlanProposal, task: TaskSpec): void {
   admitPlan({
     runId: task.runId,
@@ -2913,6 +3074,7 @@ function previewPlanningProposal(proposal: PlanProposal, task: TaskSpec): void {
       ? { targetScopeIds: task.targetScopeIds }
       : {}),
     canonicalState: task.canonicalState,
+    admissionPolicy: task.planAdmissionPolicy,
   });
 }
 
@@ -2923,7 +3085,7 @@ function withHostExecutionContexts(proposal: PlanProposal, task: TaskSpec): Plan
   if (contexts.some(context => context.targetIds.some(id => !known.has(id)))) throw badRequest("Host execution context names an unknown canonical target");
   return { ...proposal, steps: proposal.steps.map(step => {
     const supports = new Set([...(step.targetIds ?? []), ...(step.requiredFacts ?? []).flatMap(fact => fact.basis?.targetIds ?? []),
-      ...(proposal.roundScope?.kind === "prerequisite" ? proposal.roundScope.targetIds : [])]);
+      ...roundSupportTargetIds(proposal.roundScope)]);
     const selected = contexts.filter(context => context.targetIds.some(id => supports.has(id)));
     return selected.length ? { ...step, executionContexts: selected } : step;
   }) };

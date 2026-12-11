@@ -29,7 +29,7 @@ test("multi-chunk authoring and explicit intermediate checks keep full budgets; 
   const events: RuntimeEvent[] = [];
   const tools: RuntimeTool<unknown>[] = [{ name: "computer_write_file", description: "Author report", executionMode: "exclusive", replaySafe: false,
     inputSchema: { type: "object", properties: { content: { type: "string" } } },
-    boundedContent: { field: "content", targetField: "path", continuationInstruction: "Append the remaining content." },
+    boundedContent: { field: "content", targetField: "path" },
     parse: value => value, execute: async () => receipt(++revision),
   }, { name: "verify_artifact_acceptance", description: "Check physical HTML", executionMode: "parallel", replaySafe: true,
     inputSchema: { type: "object" }, parse: value => value, execute: async () => {

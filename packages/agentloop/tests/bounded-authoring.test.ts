@@ -33,7 +33,7 @@ test("output estimates are advisory and preserve Tool schemas, complete native c
   let parsed = 0;
   const tool: RuntimeTool = {
     name: "write_segment", effect: "write", description: "Write a segment", executionMode: "exclusive", replaySafe: false,
-    boundedContent: { field: "body", targetField: "resource", continuationInstruction: "Continue the committed resource." },
+    boundedContent: { field: "body", targetField: "resource" },
     inputSchema: { type: "object", properties: { body: { type: "string", maxLength: 48_000 } } },
     parse: input => { parsed++; return input; }, execute: async () => ({}),
   };
@@ -101,7 +101,7 @@ test("HTML continuation keeps an open style prefix across writes and verifies th
           const receipt = writingContext(request).committedWrites[0];
           assert.equal(receipt.tail.content, head.slice(-800));
           assert.equal(await fs.readFile(join(root, "portal.html"), "utf8"), head);
-          assert.match(request.tools.find(t => t.name === "computer_write_file")!.description, /intermediate file syntax may be incomplete/);
+          assert.match(request.tools.find(t => t.name === "computer_write_file")!.description, /Chunks form ONE final file and may have incomplete syntax/);
         }
         if (turn <= 2) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `write-${turn}`,
           name: "computer_write_file", arguments: { path: "portal.html", mode: turn === 1 ? "create" : "append", content: turn === 1 ? head : tail } }] };
@@ -128,8 +128,8 @@ test("a complete HTML file larger than the old quarter budget is written in one 
       tools: new ToolRegistry(createComputerTools(new ComputerExecutor(root))), grant: grant(root),
       emit: event => { events.push(event); }, model: { limits, complete: async request => {
         assert.equal(maxContent(request), 48_000);
-        assert.match(request.tools[0]!.description, /proactively split/);
-        assert.match(request.tools[0]!.description, /same path/);
+        assert.match(request.tools[0]!.description, /proactively split long or uncertain content/);
+        assert.match(request.tools[0]!.description, /Chunks form ONE final file/);
         assert.match(writingContext(request).instruction, /proactively split/);
         return ++turn === 1 ? { content: "", finishReason: "tool_calls", toolCalls: [{ id: "complete-file", name: "computer_write_file",
           arguments: { path: "portal.html", content } }] } : done;
@@ -183,10 +183,14 @@ test("actual truncation does not lower the Provider output limit on later execut
   const root = await fs.mkdtemp(join(tmpdir(), "authoring-provider-window-"));
   try {
     let turn = 0;
+    const definitions: ModelInvocation["tools"][] = [];
+    const budgets: any[] = [];
     await runAgentLoop({ runId: "budget-run", systemPrompt: "Write the file", input: "Create portal.html", maxSteps: 4,
       tools: new ToolRegistry(createComputerTools(new ComputerExecutor(root))), grant: grant(root),
       model: { limits: { contextWindowTokens: 256_000, maxOutputTokens: 65_536 }, complete: async request => {
         turn++;
+        definitions.push(request.tools);
+        budgets.push(writingContext(request).budget);
         assert.equal(request.maxOutputTokens, 65_536);
         assert.equal(maxContent(request), 48_000);
         if (turn === 1) return { content: "", finishReason: "length", toolCalls: [{ id: "cut", name: "computer_write_file", arguments: '{"path":"portal.html","content":"cut' }] };
@@ -199,6 +203,20 @@ test("actual truncation does not lower the Provider output limit on later execut
         return done;
       } } });
     assert.equal(turn, 3);
+    const domainDefinitions = (items: ModelInvocation["tools"]) => items.map(tool => {
+      const inputSchema = structuredClone(tool.inputSchema) as any;
+      const progress = inputSchema.properties?._agentloopContext;
+      if (progress?.properties) {
+        delete progress.properties.updates;
+        const index = inputSchema.required?.indexOf("_agentloopContext");
+        if (index !== undefined && index >= 0) inputSchema.required.splice(index, 1);
+        if (Object.keys(progress.properties).length === 0) delete inputSchema.properties._agentloopContext;
+      }
+      return { ...tool, inputSchema };
+    });
+    assert.deepEqual(domainDefinitions(definitions[1]!), domainDefinitions(definitions[0]!),
+      "the domain Tool schema remains stable apart from the existing observation-gated progress field");
+    assert.notDeepEqual(budgets[1], budgets[0], "the changed budget remains available in Runtime context");
   } finally { await fs.rm(root, { recursive: true, force: true }); }
 });
 
@@ -293,7 +311,8 @@ test("recovery preserves reduced budgets, ResultRefs and committed write continu
     const records: RuntimeEvent[] = [
       { type: "plan.step.started", data: { stepId: "step-1" } },
       { type: "assistant.committed", data: { step: 1, toolCalls: [first.call], content: "", finishReason: "tool_calls" } },
-      { type: "tool.completed", data: { step: 1, toolCallId: "first", toolName: "computer_write_file", result: JSON.stringify(receipt), isError: false } },
+      { type: "tool.completed", data: { step: 1, toolCallId: "first", toolName: "computer_write_file", result: JSON.stringify(receipt), resultRef: ref,
+        invocationStatus: "completed", operationStatus: "succeeded", isError: false } },
       { type: "tool.result_committed", data: { toolCallId: "first", resultRef: ref } },
       { type: "loop.output_budget.updated", data: { schema: "agentloop.outputBudgetState/v1", shrinkCount: 1, consecutiveTruncations: 1 } },
       { type: "assistant.committed", data: { step: 2, toolCalls: [], content: "", finishReason: "length" } },

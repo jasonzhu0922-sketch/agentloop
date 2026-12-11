@@ -172,7 +172,7 @@ for (const recoveryMode of ["corrected", "exhausted"] as const) {
   });
 }
 
-test("only structural rejections omit historical payloads; assessment keeps its evidence context", async () => {
+test("replan starts from bounded state; legacy assessment keeps its evidence context", async () => {
   const {state,plan}=fixture();
   const contexts: any[]=[];
   const planner=new ModelRecoveryPlanner({limits:TEST_MODEL_LIMITS,complete:async request=>{
@@ -194,11 +194,12 @@ test("only structural rejections omit historical payloads; assessment keeps its 
   await planner.decide(input);
   await planner.decide({...input,revisionFeedback:[feedback]});
   await planner.decide({...input,revisionFeedback:[{...feedback,stage:"assessment"}]});
-  assert.ok(contexts[0].events[0].data.historyMarker);
+  assert.equal(contexts[0].events,undefined);
+  assert.ok(contexts[0].currentPlan.steps.length > 0);
   assert.equal(contexts[1].events,undefined);
   assert.deepEqual(contexts[1].contractCorrection.latestRejection.proposal,proposal);
   assert.deepEqual(contexts[1].unresolvedActionEffects,input.unresolvedActionEffects);
-  assert.ok(JSON.stringify(contexts[1]).length<JSON.stringify(contexts[0]).length/4);
+  assert.ok(contexts[1].contractCorrection.instruction.length > 0);
   assert.ok(contexts[2].events[0].data.historyMarker);
   assert.deepEqual(contexts[2].contractCorrection.latestRejection.proposal,proposal);
   assert.ok(contexts[2].contractCorrection.allowedEdits.some((edit: any) => edit.path.endsWith(".objective")));

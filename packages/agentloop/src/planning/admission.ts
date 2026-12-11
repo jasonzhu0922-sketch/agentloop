@@ -17,7 +17,8 @@ import {
 import type { ArtifactTarget, ConversationTurnResolution, ConversationWorkingSet, EvidenceContract, EvidenceKind, ExecutionPlan, PlanProposal, PlanStep, PlanningCapability, PlanningToolSummary, RefinementState, RequiredFact, StepExecutionBinding, SuccessCriterion } from "./contracts.ts";
 import { mergeRuntimeResultBindings, parseRuntimeResultBinding, parseRuntimeResultRef, type RuntimeResultBinding, type RuntimeResultRef } from "../runtime/runtime-result.ts";
 import { admitCriterionBasis, assertCriterionBasis } from "./criterion-basis.ts";
-import { validateRoundScope } from "./round-scope.ts";
+import { roundSupportTargetIds, validateRoundScope } from "./round-scope.ts";
+import { planningAdmission, type PlanAdmissionPolicy } from "./progressive-plan.ts";
 import { compileGoalEvaluationContract, assertGoalEvaluationContract, inheritTargetRequirements } from "./evaluation-contract.ts";
 import { withWorkspaceArtifactDeliveryFacts } from "./artifact-delivery-contract.ts";
 import {
@@ -106,6 +107,8 @@ export function admitPlan(input: {
   availableResultRefs?: readonly RuntimeResultRef[];
   /** Delivery targets owned by this Round. Omit for the initial whole-goal Plan. */
   targetScopeIds?: readonly string[];
+  /** Runtime-selected policy; direct callers default to historical strict admission. */
+  admissionPolicy?: PlanAdmissionPolicy;
   /** The Run-owned state is the only task-semantics authority at Admission. */
   canonicalState: CanonicalRunState;
   now?: number;
@@ -115,16 +118,21 @@ export function admitPlan(input: {
   assertCanonicalDeliveryTargetInventory(input.canonicalState);
   const taskSemantics = input.canonicalState.intent.understanding;
   const allCanonicalTargets = Object.values(input.canonicalState.targets);
-  const roundScope = validateRoundScope(input.proposal, input.canonicalState, input.targetScopeIds);
+  const policy = input.admissionPolicy ?? "strict-v1";
+  const roundScope = validateRoundScope(input.proposal, input.canonicalState, input.targetScopeIds, policy);
   const ownedTargetIds = roundScope === undefined ? input.targetScopeIds
-    : roundScope.kind === "prerequisite" ? [] : roundScope.targetIds;
-  const targetScope = ownedTargetIds === undefined
+    : roundScope.kind === "prerequisite" || roundScope.kind === "exploration" ? [] : roundScope.targetIds;
+  const selectedTargetIds = roundScope?.kind === "exploration" ? roundScope.supportsTargetIds : ownedTargetIds;
+  const targetScope = selectedTargetIds === undefined
     ? allCanonicalTargets
-    : allCanonicalTargets.filter((target) => ownedTargetIds.includes(target.targetId));
-  if (ownedTargetIds !== undefined && targetScope.length !== new Set(ownedTargetIds).size) {
+    : allCanonicalTargets.filter((target) => selectedTargetIds.includes(target.targetId));
+  if (selectedTargetIds !== undefined && targetScope.length !== new Set(selectedTargetIds).size) {
     reject("Plan target scope contains unknown canonical delivery target(s)");
   }
   const canonicalTargets = targetScope;
+  if (input.proposal.replan === true && input.currentPlan?.runId !== input.runId) {
+    reject("Replan requires the persisted current Plan of this Run");
+  }
   const deliveryScope = canonicalDeliveryPlanScope(input.canonicalState, targetScope.map((target) => target.targetId));
   const acceptedTargetIds = new Set(deliveryScope.acceptedTargets.map((target) => target.targetId));
   const taskIntent = taskSemantics.intent;
@@ -186,7 +194,7 @@ export function admitPlan(input: {
   if (proposal.steps.length === 0 || proposal.steps.length > 100) {
     reject("Plan must contain between 1 and 100 steps");
   }
-  const recoveryPlan = proposal.shape === "recovery_patch";
+  const recoveryPlan = proposal.shape === "recovery_patch" || proposal.replan === true;
   const availableSkills = buildSkillReferenceMap(input.availableSkills);
   const selectedSkillIds = proposal.selectedSkillIds.map((skillReference) => {
     const skill = availableSkills.get(skillReference);
@@ -210,10 +218,32 @@ export function admitPlan(input: {
   }
   const boundSkillIds = new Set<string>();
   const canProduceFiles = hasFileProducer(input.availableToolNames);
+  if (roundScope?.kind === "exploration" && !canProduceFiles && allCanonicalTargets.some(target => target.status !== "accepted" && target.surface === "workspace_artifact")) {
+    throw new AppError("PLAN_NOT_ADMITTED", "Exploration cannot defer a known unavailable final file-production capability", 422, {
+      blockingIssues: [{ code: "FINAL_CAPABILITY_UNAVAILABLE", capability: "file_production", deferrable: false }],
+    });
+  }
   const availableCapabilities = input.availableCapabilities
     ?? (input.availableTools === undefined
       ? planningCapabilitiesFromToolNames([...input.availableToolNames])
       : planningCapabilitiesFromTools(input.availableTools));
+  const sourceSummaryOwners = new Set(proposal.steps.filter(step => (step.kind ?? "leaf") === "leaf" && step.skillIds.some(ref => {
+    const skill = availableSkills.get(ref);
+    return hasSkillSourceContract(skill?.agentLoop)
+      && skill.agentLoop.producesEvidenceKinds.includes("source_summary")
+      && skill.agentLoop.sourceKinds.some(sourceKind => availableCapabilities.some(capability =>
+        capability.id === skillSourceProviderCapabilityId(skill.id, sourceKind) && capability.produces.includes("source_summary")));
+  })).map(step => step.id));
+  const hasDependencySource = (step: PlanProposal["steps"][number], seen = new Set<string>()): boolean => step.dependencies.some(id => {
+    if (seen.has(id)) return false;
+    seen.add(id);
+    const parent = proposal.steps.find(candidate => candidate.id === id);
+    return parent !== undefined && (sourceSummaryOwners.has(id)
+      || parent.evidenceContract?.requiredKinds.some(value => SOURCE_GROUNDING_EVIDENCE_KINDS.has(value)) === true
+      || hasDependencySource(parent, seen));
+  });
+  const reusesSourceEvidence = !proposal.steps.some(step => step.role === "fact_acquisition")
+    && (input.reusableEvidenceKinds ?? []).some(value => SOURCE_GROUNDING_EVIDENCE_KINDS.has(value));
 
   const steps: PlanStep[] = proposal.steps.map((step, position) => {
     const persisted = retained.get(step.id);
@@ -272,6 +302,16 @@ export function admitPlan(input: {
     }
     if (step.evidenceContract !== undefined) assertEvidenceContract(step.id, step.evidenceContract);
     let evidenceContract = normalizeEvidenceContract(step.evidenceContract);
+    // Binding a source-reading Skill is already a structured method choice.
+    // Compile the task's minimum provenance requirement from that declaration,
+    // rather than asking the model to repeat a receipt in its draft. This is
+    // an evidence obligation, never a claim that the source has been read.
+    if (kind === "leaf" && taskIntent.sourceNeed !== undefined && taskIntent.sourceNeed !== "none"
+      && !reusesSourceEvidence && !hasDependencySource(step) && sourceSummaryOwners.has(step.id)
+      && !evidenceContract?.requiredKinds.some(value => SOURCE_GROUNDING_EVIDENCE_KINDS.has(value))) {
+      evidenceContract = { requiredKinds: [...new Set([...(evidenceContract?.requiredKinds ?? []), "source_summary" as const])],
+        caveatPolicy: evidenceContract?.caveatPolicy ?? "mark_unverified_facts" };
+    }
     if (step.dependencies.includes(step.id)) reject(`Step ${step.id} cannot depend on itself`);
     for (const dependency of step.dependencies) {
       if (!stepIdSet.has(dependency)) reject(`Step ${step.id} has unknown dependency ${dependency}`);
@@ -295,7 +335,7 @@ export function admitPlan(input: {
       );
     }
     const targetIds = normalizeTargetIdsForStep(step, canonicalTargets);
-    const relatedTargetIds = [...new Set([ ...targetIds, ...(roundScope?.kind === "prerequisite" ? roundScope.targetIds : []), ...proposal.steps
+    const relatedTargetIds = [...new Set([ ...targetIds, ...roundSupportTargetIds(roundScope), ...proposal.steps
       .filter((candidate) => dependsOnStep(candidate.id, step.id, proposal.steps))
       .flatMap((candidate) => normalizeTargetIdsForStep(candidate, canonicalTargets)) ])];
     for (const fact of requiredFacts) {
@@ -345,8 +385,12 @@ export function admitPlan(input: {
       normalizeCompletionSuccessCriteria(step.role, step.successCriteria, stepTaskIntent),
       completionEvidenceContract,
     )];
-    if (roundScope?.kind === "prerequisite") completionCriteria.push({
+    if (roundScope?.kind === "prerequisite" || roundScope?.kind === "exploration") completionCriteria.push({
       id: "round_completion", description: `${roundScope.purpose}: ${roundScope.completionBoundary}. Preserve sources and unresolved questions for ${roundScope.continuation}.`,
+      source: "planner", verification: "model_judged", blocking: true,
+    });
+    if (roundScope?.kind === "exploration") completionCriteria.push({
+      id: "round_progress", description: "The local result supplies a meaningful observation or concrete reusable work product that can change the next planning decision. Compare any relevant previously published Round Results using their authorized reader; new Step/Result IDs, timestamps, paraphrases, or another equivalent draft do not establish progress. A supported conclusion excluding an infeasible method can be progress. Preserve uncertainty when the observation cannot decide the next action.",
       source: "planner", verification: "model_judged", blocking: true,
     });
     const targetCriteria = deliveryTargetSuccessCriteria(targetIds, canonicalTargets);
@@ -473,7 +517,7 @@ export function admitPlan(input: {
   });
 
   const admittedSteps = normalizeDependencyEvidenceReuse(steps, new Set(retainedIds));
-  assertDeliveryTargetCoverage(admittedSteps, canonicalTargets, acceptedTargetIds, new Set(retainedIds));
+  assertDeliveryTargetCoverage(admittedSteps, canonicalTargets, acceptedTargetIds, new Set(retainedIds), roundScope?.kind === "exploration");
   assertArtifactTargetCoverage(admittedSteps, taskSemantics, ownedTargetIds, acceptedTargetIds);
   assertStructuredCapabilitiesMatchTaskSemantics(admittedSteps, taskSemantics);
   assertRequiredSourceGrounding(
@@ -515,13 +559,13 @@ export function admitPlan(input: {
   // A user-named Skill is an execution requirement, not merely an available
   // catalog entry. Enforce it on the initial whole-goal Plan; prerequisite
   // Rounds and recovery patches have their own scoped execution contracts.
-  if (!recoveryPlan && roundScope === undefined) {
+  if (!recoveryPlan && (roundScope === undefined || roundScope.kind === "exploration")) {
     const required = (input.canonicalState.intent.turnResolution?.requiredCapabilityReferences ?? [])
       .filter((item) => item.kind === "skill");
     for (const reference of required) {
       const skill = availableSkills.get(reference.reference);
       if (skill === undefined) reject(`User-required Skill ${reference.reference} is unavailable for this Plan`);
-      if (!boundSkillIds.has(skill.id)) reject(`Plan does not bind user-required Skill ${skill.id} to a concrete step`);
+      if (roundScope?.kind !== "exploration" && !boundSkillIds.has(skill.id)) reject(`Plan does not bind user-required Skill ${skill.id} to a concrete step`);
     }
   }
   if (admittedSteps.every((step) => step.kind !== "leaf")) {
@@ -532,11 +576,20 @@ export function admitPlan(input: {
     const boundToolSourceIds = new Set([...admittedSteps.flatMap((step) => step.executionBinding.requiredToolSourceIds ?? []), ...(input.reusableToolSourceIds ?? [])]);
     const missingToolSourceIds = [...requiredToolSourceIds].filter((sourceId) => !boundToolSourceIds.has(sourceId));
     if (missingToolSourceIds.length > 0) {
-      reject(`Plan does not bind user-required ToolSource(s): ${missingToolSourceIds.join(", ")}`);
+      reject(`Plan does not bind user-required ToolSource(s): ${missingToolSourceIds.join(", ")}`, {
+        planningDiagnostic: {
+          schema: "agentloop.planningDiagnostic/v1",
+          kind: "missing_tool_source_binding",
+          requiredSourceIds: missingToolSourceIds,
+          boundSourceIds: [...boundToolSourceIds].sort(),
+          eligibleStepIds: admittedSteps.filter((step) => step.role === "fact_acquisition").map((step) => step.id),
+        },
+      });
     }
   }
   assertParentTree(admittedSteps);
   assertAcyclic(admittedSteps);
+  const admission = planningAdmission(input.canonicalState, roundScope?.kind === "exploration", contractedSteps.filter(step => step.kind === "leaf" && step.retiredAt === undefined).map(step => step.id));
   const now = input.now ?? Date.now();
   return {
     id: randomUUID(),
@@ -545,6 +598,7 @@ export function admitPlan(input: {
     goal: proposal.goal,
     selectedSkillIds,
     ...(roundScope === undefined ? {} : { roundScope }),
+    ...(admission === undefined ? {} : { admission }),
     canonicalStateRef: canonicalRunStateRef(input.canonicalState),
     ...(resultBindings.length === 0 ? {} : { resultBindings }),
     status: "admitted",
@@ -1284,6 +1338,7 @@ function assertDeliveryTargetCoverage(
   canonicalTargets: readonly CanonicalDeliveryTarget[],
   acceptedTargetIds: ReadonlySet<string>,
   retainedStepIds: ReadonlySet<string>,
+  allowMissing = false,
 ): void {
   if (canonicalTargets.length === 0) return;
   const owners = new Map<string, string[]>();
@@ -1299,12 +1354,15 @@ function assertDeliveryTargetCoverage(
   // not a demand to produce every target again in each Plan revision.
   const missing = canonicalTargets.filter((target) => !acceptedTargetIds.has(target.targetId) && (owners.get(target.targetId)?.length ?? 0) === 0);
   const duplicate = [...owners].filter(([, stepIds]) => stepIds.length > 1);
-  if (missing.length > 0 || duplicate.length > 0) {
+  if ((!allowMissing && missing.length > 0) || duplicate.length > 0) {
     const details = [
-      ...(missing.length === 0 ? [] : [`missing ${missing.map((target) => target.targetId).join(", ")}`]),
+      ...(allowMissing || missing.length === 0 ? [] : [`missing ${missing.map((target) => target.targetId).join(", ")}`]),
       ...(duplicate.length === 0 ? [] : [`multiply owned ${duplicate.map(([targetId]) => targetId).join(", ")}`]),
     ];
-    reject(`Plan targetIds must cover canonical delivery targets exactly once: ${details.join("; ")}`);
+    throw new AppError("PLAN_NOT_ADMITTED", `Plan targetIds must cover canonical delivery targets exactly once: ${details.join("; ")}`, 422, {
+      completenessIssues: missing.map(target => ({ code: "TARGET_NOT_SCHEDULED", targetId: target.targetId, deferrableWith: "progressive-v1" })),
+      blockingIssues: duplicate.map(([targetId, stepIds]) => ({ code: "TARGET_OWNERSHIP_CONFLICT", targetId, stepIds, deferrable: false })),
+    });
   }
 }
 
@@ -1359,6 +1417,6 @@ function countArtifactTargetShapes(values: readonly Pick<ArtifactTarget, "kind" 
   return counts;
 }
 
-function reject(message: string): never {
-  throw new AppError("PLAN_NOT_ADMITTED", message, 422);
+function reject(message: string, details?: Readonly<Record<string, unknown>>): never {
+  throw new AppError("PLAN_NOT_ADMITTED", message, 422, details);
 }

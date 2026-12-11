@@ -1,12 +1,16 @@
+import { roundSupportTargetIds } from "./round-scope.ts";
 import { planDiagnostic } from "./plan-diagnostics.ts";
 import { AppError } from "../shared/errors.ts";
 import { observationHash } from "../runtime/observation-identity.ts";
 import { parseRuntimeResultRef } from "../runtime/runtime-result.ts";
 import type { ExecutionPlan, PlanProposal, PlanStep, PlanStepProposal } from "./contracts.ts";
+import type { RuntimeResultRecord } from "../runtime/runtime-result.ts";
 
 /** Expand explicitly declared structural changes; never rename an invalid model definition. */
-export function buildRecoveryRevision(proposal: PlanProposal, current: ExecutionPlan): PlanProposal {
-  proposal = resolveRecoveryCriteria(inheritRecoveryContracts(proposal, current), current);
+export function buildRecoveryRevision(proposal: PlanProposal, current: ExecutionPlan, availableResults: readonly RuntimeResultRecord[] = []): PlanProposal {
+  if (proposal.replan === true) proposal = { ...proposal, basePlanVersion: current.version,
+    retainedStepIds: current.steps.filter(step => step.retiredAt === undefined && step.status === "completed").map(step => step.id) };
+  else proposal = resolveRecoveryCriteria(inheritRecoveryContracts(proposal, current), current);
   proposal = { ...proposal, steps: proposal.steps.map(step => {
     const { additionalInputResultRefs, ...rest } = step;
     if (additionalInputResultRefs === undefined) return rest;
@@ -14,6 +18,23 @@ export function buildRecoveryRevision(proposal: PlanProposal, current: Execution
     if (inputs.size > 100) throw new AppError("PLAN_NOT_ADMITTED", "Combined recovery inputs exceed 100 refs", 422);
     return { ...rest, inputResultRefs: [...inputs.values()] };
   }) };
+  if (proposal.replan === true) {
+    const retainedStepIds = proposal.retainedStepIds ?? [];
+    const completed = new Set(retainedStepIds);
+    const producerByResult = new Map(availableResults.filter(result => result.producer.stepId !== undefined && completed.has(result.producer.stepId))
+      .map(result => [result.ref.resultId, result.producer.stepId!]));
+    proposal = { ...proposal, steps: proposal.steps.map(step => {
+      const dependencies = new Set(step.dependencies);
+      for (const ref of step.inputResultRefs ?? []) {
+        const producer = producerByResult.get(ref.resultId);
+        if (producer !== undefined && producer !== step.id) dependencies.add(producer);
+      }
+      return { ...step, dependencies: [...dependencies] };
+    }) };
+    const resolved = resolveRecoveryCriteria(inheritRecoveryContracts(proposal, current), current);
+    assertRecoveryDependencyGraph(resolved, current);
+    return resolved;
+  }
   if (!proposal.stepReplacements?.length) return proposal;
   const reject = (message: string): never => { throw new AppError("PLAN_NOT_ADMITTED", message, 422, { recoveryStage: "structure" }); };
   const oldById = new Map(current.steps.map(step => [step.id, step]));
@@ -53,6 +74,23 @@ export function buildRecoveryRevision(proposal: PlanProposal, current: Execution
     .map(step => rewire({ ...persistedStepProposal(step), id: replacements.get(step.id)! }));
   return { ...proposal, retainedStepIds: [...retained].filter(id => !replacements.has(id)),
     steps: [...proposal.steps.map(rewire), ...generated] };
+}
+
+function assertRecoveryDependencyGraph(proposal: PlanProposal, current: ExecutionPlan): void {
+  const completedIds = new Set(proposal.retainedStepIds ?? []);
+  const graph = new Map<string, readonly string[]>([
+    ...current.steps.filter(step => completedIds.has(step.id)).map(step => [step.id, step.dependencies] as const),
+    ...proposal.steps.map(step => [step.id, step.dependencies] as const),
+  ]);
+  const visiting = new Set<string>(), visited = new Set<string>();
+  const visit = (id: string): void => {
+    if (visiting.has(id)) throw new AppError("PLAN_NOT_ADMITTED", `Replan dependency graph contains a cycle at ${id}`, 422, { recoveryStage: "structure" });
+    if (visited.has(id)) return;
+    visiting.add(id);
+    for (const dependency of graph.get(id) ?? []) if (graph.has(dependency)) visit(dependency);
+    visiting.delete(id); visited.add(id);
+  };
+  for (const id of graph.keys()) visit(id);
 }
 
 const CONTRACT_FIELDS = ["targetIds", "sourceConstraint", "inputResultRefs", "requiredFacts", "evidenceContract", "executionContexts"] as const;
@@ -167,7 +205,7 @@ export function resolveRecoveryCriteria(proposal: PlanProposal, current: Executi
         reached.add(node.id); changed = true;
       }
     }
-    return new Set([...(proposal.roundScope?.kind === "prerequisite" ? proposal.roundScope.targetIds : []),
+    return new Set([...roundSupportTargetIds(proposal.roundScope),
       ...graph.filter(node => reached.has(node.id)).flatMap(node => node.targetIds ?? [])]);
   };
   const steps = proposal.steps.map(step => {

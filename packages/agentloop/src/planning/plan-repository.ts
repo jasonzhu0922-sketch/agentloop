@@ -18,7 +18,8 @@ import { parseRuntimeResult, parseRuntimeResultBinding, parseRuntimeResultRef } 
 import { assertGoalEvaluationContract } from "./evaluation-contract.ts";
 import type { RuntimeResultBinding } from "../runtime/runtime-result.ts";
 import type { CanonicalRunStateRef } from "../runtime/canonical-run-state.ts";
-import { parseRoundScope } from "./round-scope.ts";
+import { encodePlanStorageMetadata, parsePlanStorageMetadata } from "./plan-storage-metadata.ts";
+import { assertPlanningExecution } from "./progressive-plan.ts";
 
 interface PlanRow {
   id: string;
@@ -139,6 +140,18 @@ export class PlanRepository {
   async startStep(planId: string, stepId: string): Promise<ExecutionPlan> {
     return await this.database.transaction(async () => {
       const now = Date.now();
+      const plan = await this.get(planId);
+      const state = await new CanonicalRunStateRepository(this.database).getOptional(plan.runId);
+      if (state?.planningState) {
+        assertPlanningExecution(state, plan);
+        const step = plan.steps.find(item => item.id === stepId);
+        if (step?.status === "pending") {
+          const plans = await this.database.records.find("plans", { run_id: plan.runId });
+          let used = 0;
+          for (const prior of plans) used += (await this.database.records.find("plan_steps", { plan_id: prior.id })).filter(item => item.started_at !== null).length;
+          if (used >= state.planningState.limits.maxStepExecutions) throw new AppError("ROUND_BUDGET_EXHAUSTED", "Progressive Run reached its durable Step start budget", 422);
+        }
+      }
       await this.database.records.update("plans", { id: planId }, () => ({ status: "running" as const, updated_at: now }));
       await this.database.records.update("plan_steps", { plan_id: planId, step_id: stepId, status: "pending" }, () => ({ status: "running" as const, started_at: now }));
       return await this.get(planId);
@@ -296,7 +309,7 @@ export class PlanRepository {
 
   private async hydrate(row: PlanRow): Promise<ExecutionPlan> {
     const scopeRow = (await this.database.records.find("plan_round_scopes", { plan_id: row.id, plan_version: row.version }))[0];
-    const roundScope = scopeRow === undefined ? undefined : parseRoundScope(JSON.parse(scopeRow.scope_json));
+    const { roundScope, admission } = parsePlanStorageMetadata(scopeRow?.scope_json);
     const retirements = await this.database.records.find("plan_step_retirements", { plan_id: row.id });
     const steps: StepRow[] = (await this.database.records.find("plan_steps", { plan_id: row.id })).sort(ascending("position")).map(step => {
       const retired = retirements.find(item => item.step_id === step.step_id);
@@ -311,6 +324,7 @@ export class PlanRepository {
       canonicalStateRef: parseCanonicalStateRef(row.canonical_state_ref_json, row.run_id),
       resultBindings: parseResultBindings(row.input_bindings_json),
       ...(roundScope === undefined ? {} : { roundScope }),
+      ...(admission === undefined ? {} : { admission }),
       status: row.status,
       steps: steps.map(toStep),
       createdAt: row.created_at,
@@ -325,6 +339,7 @@ export class PlanRepository {
       canonicalStateRef: plan.canonicalStateRef,
       resultBindings: plan.resultBindings ?? [],
       ...(plan.roundScope === undefined ? {} : { roundScope: plan.roundScope }),
+      ...(plan.admission === undefined ? {} : { admission: plan.admission }),
       steps: plan.steps.map((step) => ({
         id: step.id,
         kind: step.kind,
@@ -347,8 +362,9 @@ export class PlanRepository {
   }
 
   private async saveRoundScope(plan: ExecutionPlan): Promise<void> {
-    if (plan.roundScope === undefined) return;
-    await this.database.records.insert("plan_round_scopes", { plan_id: plan.id, plan_version: plan.version, scope_json: JSON.stringify(plan.roundScope) });
+    const json = encodePlanStorageMetadata(plan);
+    if (json === undefined) return;
+    await this.database.records.insert("plan_round_scopes", { plan_id: plan.id, plan_version: plan.version, scope_json: json });
   }
 }
 

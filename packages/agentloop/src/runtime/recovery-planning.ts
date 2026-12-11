@@ -73,7 +73,8 @@ export interface RecoveryPlannerInput {
   /** Complete prior candidates and diagnostics from the shared Runtime coordinator. */
   readonly revisionFeedback?: readonly RecoveryRevisionFeedback[];
   /** Readable producer records offered for explicit input selection, not acceptance evidence. */
-  readonly availableResults?: readonly Pick<RuntimeResultCard, "result" | "producer" | "kind" | "summary" | "summaryTruncated" | "characters">[];
+  readonly availableResults?: readonly (Pick<RuntimeResultCard, "result" | "producer" | "kind" | "summary" | "summaryTruncated" | "characters">
+    & { readonly publication: import("./runtime-result.ts").RuntimeResultRecord["publication"]; readonly payloadSha256: string })[];
   /** Unsafe Actions whose effect remains unknown at this Recovery boundary. */
   readonly unresolvedActionEffects?: readonly Readonly<{
     readonly actionId: string;
@@ -93,6 +94,7 @@ export interface RecoveryRevisionFeedback {
   readonly proposal?: unknown;
   readonly correction?: RecoveryRevisionCorrection;
   readonly definitionChanges?: unknown;
+  readonly resultHandoff?: { readonly resultId: string; readonly sourceStepId?: string | null; readonly consumerStepId?: string; readonly reason?: string; readonly repairFields?: readonly string[] };
 }
 
 export interface RecoveryRevisionCorrection {
@@ -141,6 +143,35 @@ const SUBMIT_RECOVERY_DECISION_TOOL = {
   name: "submit_recovery_decision",
   description: "Submit the only valid recovery decision. Do not use prose for recovery control.",
   inputSchema: recoveryDecisionSchema(),
+} as const;
+
+const SUBMIT_RECOVERY_CONTROL_TOOL = {
+  name: "submit_recovery_decision",
+  description: "Submit a recovery control decision when no new Plan is proposed.",
+  inputSchema: {
+    type: "object", additionalProperties: false,
+    required: ["actionId", "expectedActionRevision", "decision", "rationale", "evidenceRefs"],
+    properties: {
+      actionId: { type: "string" }, expectedActionRevision: { type: "integer", minimum: 1 },
+      decision: { type: "string", enum: ["resume_step", "ask_user", "fail"] },
+      rationale: { type: "string" }, evidenceRefs: { type: "array", items: { type: "string" } },
+      question: { type: "string" },
+    },
+  },
+} as const;
+
+const SUBMIT_RECOVERY_REPLAN_TOOL = {
+  name: "submit_recovery_replan",
+  description: "Submit a complete new Plan for the current user goal. Runtime compiles retained history and Result scheduling dependencies.",
+  inputSchema: {
+    type: "object", additionalProperties: false,
+    required: ["actionId", "expectedActionRevision", "rationale", "evidenceRefs", "plan"],
+    properties: {
+      actionId: { type: "string" }, expectedActionRevision: { type: "integer", minimum: 1 },
+      rationale: { type: "string" }, evidenceRefs: { type: "array", items: { type: "string" } },
+      plan: recoveryReplanPlanSchema(),
+    },
+  },
 } as const;
 
 const SUBMIT_RECOVERY_GRAPH_CORRECTION_TOOL = {
@@ -329,7 +360,7 @@ export class ModelRecoveryPlanner implements RecoveryPlanner {
   }
 
   async decide(input: RecoveryPlannerInput, signal?: AbortSignal, emit?: RuntimeEventSink): Promise<RecoveryDecisionProposal> {
-    const baseSystemPrompt = [
+    const baseSystemPrompt = input.plan === undefined ? [
       "You are the recovery planner in a plan-first runtime.",
       "You cannot execute tools, declare completion, or alter recovery facts.",
       "decisionWorkingSet.actionHistory separates beforeExecution interpretations from afterExecution outcomes. Its remaining text is historical, not the current backlog. Use the canonical gap and currentDecisionView for current needs, then inspect actual evidence and effects. A successful operation does not prove the purpose, and an absent receipt or unknown effect never permits replay.",
@@ -361,12 +392,25 @@ export class ModelRecoveryPlanner implements RecoveryPlanner {
       "A historical diagnostic applies to its recorded inputs, not a later changed version. When current inputs changed after a failed check, the next useful action may be bounded validation of those exact inputs. Missing validation is uncertainty, not evidence that files are polluted or require wholesale regeneration. A preflight not_started receipt proves that particular operation had no effects; an unknown effect remains scoped to its concrete Action.",
       "Read persistedEvidenceTimeline in ascending seq order. A later write, validation or successful read changes only later state and cannot prove that an earlier failed action had the same prerequisite. When a prerequisite appears only after the failure, repair from the now-available state instead of inventing a path, alias or content defect.",
       "Do not ask the user to authorize a Plan revision, confirm whether a recorded Action had an effect, or accept a candidate as evidence that it meets a result criterion. Those are Runtime recovery and assessment obligations. Use ask_user only for a concrete, missing input that only the user can supply and that an execution continuation will consume; a missing capability to observe or verify the requested result is not such an input. When the available capabilities cannot change or verify a remaining result gap, choose fail and retain the stage artifact and its evidence.",
+    ].join("\n") : [
+      "You are the recovery planner in a plan-first runtime.",
+      "Choose exactly one structured decision. For a changed or failed result boundary, use replan and submit a complete new work graph for the current user goal. The prior Plan is history showing attempted work and Result lineage; it is not a template.",
+      "Use only current user authority, open gaps, accepted deliveries, offered readable Results, current capabilities, failed boundaries and unknown effects. Reuse a Result only when its source and status support the needed fact. Runtime will preserve completed work and bind same-Plan Result producers into scheduling dependencies; do not submit retainedStepIds, basePlanVersion or stepReplacements for replan.",
+      "If revisionFeedback is present, use its Result, producer, consumer and repair-field facts to correct the graph. Treat the rejection as a compiler finding and reconsider the complete plan from current state.",
+      "Define new Steps with new ids, their dependencies, selected skills and capabilities, remaining delivery targets and success criteria. Do not repeat recorded Actions or rely on unknown effects. A Result from a retired producer still requires explicit Runtime authorization and may be rejected.",
+      "Use ask_user only for a concrete missing user input that execution will consume. Use fail when no safe, useful path exists. Independent Plan Assessment and Runtime admission decide whether a proposed plan may proceed.",
+      USER_AUTHORITY_INSTRUCTION,
     ].join("\n");
-    const identityDraft = input.plan === undefined ? undefined : duplicateIdentityDraft(input);
-    const fieldCorrection = input.plan !== undefined && identityDraft === undefined ? recoveryFieldCorrection(input) : undefined;
-    const stateDecisionTool = input.plan === undefined ? { ...SUBMIT_RECOVERY_DECISION_TOOL, inputSchema: recoveryDecisionSchema(false) } : SUBMIT_RECOVERY_DECISION_TOOL;
+    const priorProposal = input.revisionFeedback?.at(-1)?.proposal as Record<string, unknown> | undefined;
+    const legacyRevisionCorrection = priorProposal?.decision === "revise_plan"
+      && (priorProposal.planRevision as PlanProposal | undefined)?.replan !== true;
+    const identityDraft = input.plan === undefined || !legacyRevisionCorrection ? undefined : duplicateIdentityDraft(input);
+    const fieldCorrection = input.plan !== undefined && legacyRevisionCorrection && identityDraft === undefined ? recoveryFieldCorrection(input) : undefined;
+    const stateDecisionTool = input.plan === undefined ? { ...SUBMIT_RECOVERY_DECISION_TOOL, inputSchema: recoveryDecisionSchema(false) }
+      : legacyRevisionCorrection ? SUBMIT_RECOVERY_DECISION_TOOL : SUBMIT_RECOVERY_CONTROL_TOOL;
     const submissionTool = identityDraft !== undefined ? SUBMIT_RECOVERY_GRAPH_CORRECTION_TOOL
       : fieldCorrection !== undefined ? SUBMIT_RECOVERY_FIELD_CORRECTION_TOOL : stateDecisionTool;
+    const replanMode = input.plan !== undefined && !legacyRevisionCorrection && identityDraft === undefined && fieldCorrection === undefined;
     const strategyCorrection = fieldCorrection !== undefined && input.revisionFeedback?.at(-1)?.stage === "assessment";
     const context = recoveryRuntimeContext(input, fieldCorrection?.allowedEdits);
     const invocation = {
@@ -376,24 +420,29 @@ export class ModelRecoveryPlanner implements RecoveryPlanner {
         ? "\nCorrect the prior candidates using revisionFeedback, including the exact rejected proposal, validation stage, feedback and evidence refs. Preserve valid obligations. Do not repeat an unchanged rejected candidate."
         : "") + (identityDraft === undefined ? "" : "\nFor this duplicate-id correction, use submit_recovery_graph_correction instead of submit_recovery_decision. Select sourceIndex values from the latest rejected proposal and provide only the final id, dependencies and parentId for each retained new definition. Omit only redundant definitions; keep all distinct necessary work. Do not rewrite objectives, criteria, inputs or other business fields: Runtime copies those exact original fields. Preserve existing replacementStepId references when choosing final ids. null parentId means a root Step.")),
       messages: [{ role: "user", content: input.userInput }],
-      tools: strategyCorrection ? [stateDecisionTool, submissionTool] : [submissionTool],
-      toolChoice: strategyCorrection ? "auto" : { name: submissionTool.name },
+      tools: strategyCorrection ? [stateDecisionTool, submissionTool] : replanMode ? [submissionTool, SUBMIT_RECOVERY_REPLAN_TOOL] : [submissionTool],
+      toolChoice: strategyCorrection || replanMode ? "auto" : { name: submissionTool.name },
     } as const;
     const response = await completeRecoveryContext({ model: this.model, context, invocation, signal, emit,
       purpose: "recovery_planning", actionId: input.action.id });
     let rejectedProposal: unknown = identityDraft ?? fieldCorrection?.draft ?? (response.finishReason !== "length" && response.toolCalls.length === 1 ? response.toolCalls[0]?.arguments : undefined);
     try {
-      const completeStrategyRevision = strategyCorrection && response.toolCalls[0]?.name === stateDecisionTool.name;
-      if (response.finishReason === "length" || response.toolCalls.length !== 1 || response.toolCalls[0].name !== submissionTool.name && !completeStrategyRevision) {
+      const responseCall = response.toolCalls[0];
+      const completeStrategyRevision = strategyCorrection && responseCall?.name === stateDecisionTool.name;
+      const replanSubmission = replanMode && responseCall?.name === SUBMIT_RECOVERY_REPLAN_TOOL.name;
+      if (response.finishReason === "length" || response.toolCalls.length !== 1
+        || responseCall?.name !== submissionTool.name && !completeStrategyRevision && !replanSubmission) {
         throw new AppError("PLANNING_ERROR", "Recovery Planner must submit exactly one structured recovery decision", 422);
       }
-      const call = response.toolCalls[0];
-      const arguments_ = identityDraft !== undefined ? applyRecoveryGraphCorrection(identityDraft, call.arguments)
-        : fieldCorrection !== undefined && !completeStrategyRevision ? applyRecoveryFieldCorrection(fieldCorrection.draft, fieldCorrection.revision, fieldCorrection.paths, call.arguments, fieldCorrection.allowedEdits.filter(edit => edit.operations.includes("remove")).map(edit => edit.path)) : call.arguments;
+      const call = responseCall!;
+      const arguments_ = replanSubmission
+        ? { ...requireRecord(call.arguments, "recovery replan"), decision: "replan", planRevision: requireRecord(call.arguments, "recovery replan").plan }
+        : identityDraft !== undefined ? applyRecoveryGraphCorrection(identityDraft, call.arguments)
+          : fieldCorrection !== undefined && !completeStrategyRevision ? applyRecoveryFieldCorrection(fieldCorrection.draft, fieldCorrection.revision, fieldCorrection.paths, call.arguments, fieldCorrection.allowedEdits.filter(edit => edit.operations.includes("remove")).map(edit => edit.path)) : call.arguments;
       rejectedProposal = arguments_;
       const trustedDraft = !completeStrategyRevision && ["admission", "structure", "result_handoff_admission", "assessment"].includes(input.revisionFeedback?.at(-1)?.stage ?? "")
         ? identityDraft ?? fieldCorrection?.draft : undefined;
-      return parseRecoveryDecisionInternal({ ...call, arguments: arguments_ }, input.canonicalState, input.plan, trustedDraft?.planRevision as PlanProposal | undefined);
+      return parseRecoveryDecisionInternal({ ...call, name: replanSubmission ? SUBMIT_RECOVERY_DECISION_TOOL.name : call.name, arguments: arguments_ }, input.canonicalState, input.plan, trustedDraft?.planRevision as PlanProposal | undefined);
     } catch (error) {
       if (!(error instanceof AppError)) throw error;
       throw new AppError("PLANNING_ERROR", error.message, 422, {
@@ -464,8 +513,8 @@ export function parseRecoveryDecision(call: ModelToolCall, canonicalState: Canon
 function parseRecoveryDecisionInternal(call: ModelToolCall, canonicalState: CanonicalRunState, currentPlan?: RecoveryPlannerInput["plan"], trusted?: PlanProposal): RecoveryDecisionProposal {
   try {
     const value = requireRecord(call.arguments, "submit_recovery_decision arguments");
-    const decision = requireString(value.decision, "decision", { max: 32 }) as RecoveryDecisionKind;
-    if (!["resume_step", "revise_plan", "ask_user", "fail"].includes(decision)) {
+    const decision = requireString(value.decision, "decision", { max: 32 }) as RecoveryDecisionKind | "replan";
+    if (!["resume_step", "revise_plan", "replan", "ask_user", "fail"].includes(decision)) {
       throw badRequest("decision is invalid");
     }
     if (!Number.isSafeInteger(value.expectedActionRevision) || (value.expectedActionRevision as number) < 1) {
@@ -474,16 +523,18 @@ function parseRecoveryDecisionInternal(call: ModelToolCall, canonicalState: Cano
     if (currentPlan === undefined && (decision === "revise_plan" || decision === "resume_step" || value.planRevision !== undefined)) {
       throw badRequest("No admitted Plan exists; use the initial planning compiler and admission path", { recoveryBoundary: "initial_plan" });
     }
-    const planRevision = value.planRevision === undefined ? undefined : parsePlanProposal(value.planRevision, canonicalState, currentPlan, trusted);
+    const parsedPlanRevision = value.planRevision === undefined ? undefined : parsePlanProposal(value.planRevision, canonicalState, currentPlan, trusted, decision === "replan");
+    const planRevision = parsedPlanRevision === undefined || decision !== "replan" ? parsedPlanRevision
+      : { ...parsedPlanRevision, replan: true, shape: parsedPlanRevision.shape ?? "recovery_patch", selectedSkillRoles: parsedPlanRevision.selectedSkillRoles ?? [] };
     const question = value.question === undefined ? undefined : requireString(value.question, "question", { max: 8_000 });
-    if (decision === "revise_plan" && planRevision === undefined) throw badRequest("planRevision is required for revise_plan");
-    if (decision !== "revise_plan" && planRevision !== undefined) throw badRequest("planRevision is only valid for revise_plan");
+    if ((decision === "revise_plan" || decision === "replan") && planRevision === undefined) throw badRequest("planRevision is required for a Plan change");
+    if (decision !== "revise_plan" && decision !== "replan" && planRevision !== undefined) throw badRequest("planRevision is only valid for a Plan change");
     if (decision === "ask_user" && question === undefined) throw badRequest("question is required for ask_user");
     if (decision !== "ask_user" && question !== undefined) throw badRequest("question is only valid for ask_user");
     return {
       actionId: requireString(value.actionId, "actionId", { max: 128 }),
       expectedActionRevision: value.expectedActionRevision as number,
-      decision,
+      decision: decision === "replan" ? "revise_plan" : decision,
       rationale: requireString(value.rationale, "rationale", { max: 8_000 }),
       evidenceRefs: requireStringArray(value.evidenceRefs, "evidenceRefs", 100),
       ...(planRevision === undefined ? {} : { planRevision }),
@@ -496,6 +547,51 @@ function parseRecoveryDecisionInternal(call: ModelToolCall, canonicalState: Cano
 }
 
 function recoveryRuntimeContext(input: RecoveryPlannerInput, allowedEdits?: readonly unknown[]): RecoveryContext {
+  const priorProposal = input.revisionFeedback?.at(-1)?.proposal as Record<string, unknown> | undefined;
+  const legacyRevisionCorrection = priorProposal?.decision === "revise_plan"
+    && (priorProposal.planRevision as PlanProposal | undefined)?.replan !== true;
+  if (input.plan !== undefined && !legacyRevisionCorrection) {
+    const currentPlan = input.plan;
+    const currentIds = new Set(currentPlan.steps.filter(step => step.retiredAt === undefined).map(step => step.id));
+    const lineage = (input.availableResults ?? []).map(result => ({
+      result: result.result,
+      producer: result.producer,
+      kind: result.kind,
+      publication: result.publication,
+      payloadSha256: result.payloadSha256,
+      summary: result.summary,
+      summaryTruncated: result.summaryTruncated,
+      characters: result.characters,
+      producerCurrent: result.producer.stepId !== undefined && currentIds.has(result.producer.stepId),
+    }));
+    return new RecoveryContext(`${input.runId}:replan:${input.action.id}:${input.action.revision}`, "planning", {
+      recoveryAction: { id: input.action.id, kind: input.action.kind, state: input.action.state,
+        revision: input.action.revision, replayPolicy: input.action.replayPolicy, attempt: input.action.attempt,
+        maxAttempts: input.action.maxAttempts },
+      currentGoal: input.userAuthority,
+      openGoalGap: input.canonicalGap,
+      failedBoundary: input.failedBoundary,
+      deliveryScope: canonicalDeliveryPlanScope(input.canonicalState),
+      currentPlan: { version: currentPlan.version, goal: currentPlan.goal,
+        selectedSkillIds: currentPlan.selectedSkillIds,
+        steps: currentPlan.steps.map(step => ({ id: step.id, status: step.status, retiredAt: step.retiredAt,
+          objective: step.objective, dependencies: step.dependencies,
+          executionBinding: { targetIds: step.executionBinding.targetIds,
+            inputResultRefs: step.executionBinding.inputResultRefs },
+          publishedResultId: step.evidence?.publishedResult?.ref.resultId })),
+        note: "Historical structure and Result lineage only; this is not the proposed Plan." },
+      availableResults: lineage,
+      revisionFeedback: (input.revisionFeedback ?? []).map(item => ({ attempt: item.attempt, stage: item.stage, code: item.code,
+        feedback: item.feedback, evidenceRefs: item.evidenceRefs, correction: item.correction,
+        ...(item.resultHandoff === undefined ? {} : { resultHandoff: item.resultHandoff }) })),
+      availableCapabilities: input.availableCapabilities,
+      availableTools: input.availableTools,
+      availableSkills: input.availableSkills,
+      unresolvedActionEffects: input.unresolvedActionEffects,
+      userResponses: input.userResponses,
+      instruction: "This is the bounded replan decision view. Large Result bodies and event history remain available only through existing authorized readers.",
+    });
+  }
   const structuralCorrection = recoveryStructureCorrectionContext(input, allowedEdits);
   if (structuralCorrection !== undefined) return structuralCorrection;
   const stepId = input.failedBoundary?.stepId ?? input.action.stepId;
@@ -556,8 +652,8 @@ function recoveryRuntimeContext(input: RecoveryPlannerInput, allowedEdits?: read
       canonicalState: input.canonicalState === undefined ? undefined : projectCanonicalDecisionBasis(input.canonicalState),
       decisionWorkingSet: workingSet === undefined ? undefined : { ...projectDecisionWorkingSetForPrompt(workingSet.view),
         ...(input.includeJsonReadState === false ? { jsonReadState: undefined } : {}), history: workingSet.history },
-      currentDecisionView: products === undefined ? undefined : projectCurrentDecisionView(deriveCurrentDecisionView({ runId: input.runId, resultBindings,
-        context: { canonicalState: input.canonicalState, stepId: stepId! }, workProducts: products.derive() })),
+      currentDecisionView: products === undefined || step === undefined ? undefined : projectCurrentDecisionView(deriveCurrentDecisionView({ runId: input.runId, resultBindings,
+        context: { canonicalState: input.canonicalState, stepId: step.id }, workProducts: products.derive() })),
       productApplicabilityGap: products === undefined && workingSet?.items.some(item => item.version !== undefined)
         ? "Current product versions were not supplied by this host; versioned context is historical until revalidated at the resumed leaf." : undefined,
       recoveryTranscriptFacts: transcript === undefined ? undefined : {
@@ -606,7 +702,7 @@ function recoveryStructureCorrectionContext(input: RecoveryPlannerInput, allowed
   return new RecoveryContext(`${input.runId}:recovery:${input.action.id}:${input.action.revision}`, "planning", {
       contractCorrection: {
         instruction: "Correct the rejected Plan graph below. This is a structural correction, not a new investigation. Preserve the recovery decision, real work, user obligations, evidenceRefs, inputResultRefs, source bindings and canonical target ownership. Resolve every reported collision/reference error and update dependencies, parentId and stepReplacements consistently. Remove a redundant definition only when its work is already represented; otherwise assign distinct new ids. Do not add filler Steps, rerun completed work, weaken criteria or infer unknown effects. Use the offered correction tool and allowedEdits paths to change only the rejected fields. The merged candidate undergoes admission and independent assessment.",
-        latestRejection: latest, allowedEdits,
+        latestRejection: latest, revisionFeedback: input.revisionFeedback ?? [], allowedEdits,
       },
       recoveryAction: { id: input.action.id, kind: input.action.kind, state: input.action.state,
         revision: input.action.revision, replayPolicy: input.action.replayPolicy,
@@ -660,7 +756,7 @@ export function recoveryRevisionCorrection(
           ? "planRevision.retainedStepIds"
           : /duplicate/iu.test(message)
             ? "planRevision.steps[].id"
-        : /dependency|cycle/iu.test(message)
+        : /source_step_unrelated|dependency|cycle/iu.test(message)
           ? "planRevision.steps[].dependencies"
           : "planRevision");
   const owners = new Map<string, string[]>();
@@ -731,9 +827,9 @@ function planRevisionRuntimeContext(input: PlanRevisionAssessmentInput): Recover
   });
 }
 
-function parsePlanProposal(value: unknown, canonicalState: CanonicalRunState, currentPlan?: RecoveryPlannerInput["plan"], trusted?: PlanProposal): PlanProposal {
+function parsePlanProposal(value: unknown, canonicalState: CanonicalRunState, currentPlan?: RecoveryPlannerInput["plan"], trusted?: PlanProposal, replan = false): PlanProposal {
   let record = requireRecord(value, "planRevision");
-  const retainedStepIds = requireStringArray(record.retainedStepIds, "planRevision.retainedStepIds", 100);
+  const retainedStepIds = record.retainedStepIds === undefined ? [] : requireStringArray(record.retainedStepIds, "planRevision.retainedStepIds", 100);
   if (new Set(retainedStepIds).size !== retainedStepIds.length) throw badRequest("planRevision.retainedStepIds must be unique");
   if (!Array.isArray(record.steps) || record.steps.length + retainedStepIds.length === 0 || record.steps.length + retainedStepIds.length > 100) {
     throw badRequest("planRevision must contain between 1 and 100 new or retained Steps");
@@ -764,6 +860,9 @@ function parsePlanProposal(value: unknown, canonicalState: CanonicalRunState, cu
   if (collisions.length > 0) throw badRequest(`Duplicate step IDs: ${collisions.map(([id, paths]) => `${JSON.stringify(id)} at ${paths.join(", ")}`).join("; ")}. Each new Step needs a unique id. Remove redundant definitions or assign distinct new ids to distinct necessary work and update dependencies, parentId and stepReplacements; preserve real work, Result inputs, source bindings and target ownership.`);
   // Parse reference shapes before expansion; malformed model fields remain diagnostics.
   const stepReplacements = record.stepReplacements === undefined ? undefined : parseStepReplacements(record.stepReplacements);
+  if (replan && (record.retainedStepIds !== undefined || stepReplacements !== undefined || record.basePlanVersion !== undefined)) {
+    throw badRequest("Replan submits a complete new work graph; Runtime derives retained history and Plan version");
+  }
   const basePlanVersion = record.basePlanVersion === undefined ? undefined : parsePlanField("planRevision.basePlanVersion", record.basePlanVersion, "current positive plan version", () => parsePlanVersion(record.basePlanVersion));
   // Bind model basis metadata once before comparing it with persisted authority.
   // A model omission of Runtime-owned provenance is not a semantic difference;
@@ -789,15 +888,16 @@ function parsePlanProposal(value: unknown, canonicalState: CanonicalRunState, cu
     }
   }
   for (const step of currentPlan?.steps ?? []) {
-    if (step.status === "completed" && step.retiredAt === undefined && !retainedStepIds.includes(step.id) && record.temporalScopeRevision === undefined) {
+    if (!replan && step.status === "completed" && step.retiredAt === undefined && !retainedStepIds.includes(step.id) && record.temporalScopeRevision === undefined) {
       throw badRequest(`Completed Step ${step.id} must be preserved in retainedStepIds`);
     }
   }
   const proposal: PlanProposal = {
     ...(record.temporalScopeRevision === undefined ? {} : { temporalScopeRevision: parseTemporalRevision(record.temporalScopeRevision) }),
-    ...(record.basePlanVersion === undefined ? {} : { basePlanVersion: parsePlanVersion(record.basePlanVersion) }),
+    ...(record.basePlanVersion === undefined ? currentPlan === undefined ? {} : { basePlanVersion: currentPlan.version } : { basePlanVersion: parsePlanVersion(record.basePlanVersion) }),
     goal: requireString(record.goal, "planRevision.goal", { max: 20_000 }),
     shape: record.shape === undefined ? "recovery_patch" : parsePlanShape(record.shape),
+    ...(replan ? { replan: true } : {}),
     selectedSkillIds: requireStringArray(record.selectedSkillIds, "planRevision.selectedSkillIds", 100),
     ...(record.selectedSkillRoles === undefined ? {} : { selectedSkillRoles: parseSelectedSkillRoles(record.selectedSkillRoles) }),
     retainedStepIds,
@@ -975,7 +1075,7 @@ function recoveryDecisionSchema(hasPlan = true): Record<string, unknown> {
     evidenceRefs: { type: "array", items: { type: "string" } },
   };
   const commonRequired = ["actionId", "expectedActionRevision", "decision", "rationale", "evidenceRefs"];
-  const variant = (decision: RecoveryDecisionKind, extraProperties: Record<string, unknown> = {}, extraRequired: readonly string[] = []) => ({
+  const variant = (decision: RecoveryDecisionKind | "replan", extraProperties: Record<string, unknown> = {}, extraRequired: readonly string[] = []) => ({
     type: "object",
     additionalProperties: false,
     required: [...commonRequired, ...extraRequired],
@@ -992,12 +1092,12 @@ function recoveryDecisionSchema(hasPlan = true): Record<string, unknown> {
     additionalProperties: false,
     properties: {
       ...commonProperties,
-      decision: { type: "string", enum: hasPlan ? ["resume_step", "revise_plan", "ask_user", "fail"] : ["ask_user", "fail"] },
+      decision: { type: "string", enum: hasPlan ? ["resume_step", "revise_plan", "replan", "ask_user", "fail"] : ["ask_user", "fail"] },
       ...(hasPlan ? { planRevision } : {}),
       question,
     },
     oneOf: [
-      ...(hasPlan ? [variant("resume_step"), variant("revise_plan", { planRevision }, ["planRevision"])] : []),
+      ...(hasPlan ? [variant("resume_step"), variant("revise_plan", { planRevision }, ["planRevision"]), variant("replan", { planRevision }, ["planRevision"])] : []),
       variant("ask_user", { question }, ["question"]),
       variant("fail"),
     ],
@@ -1081,7 +1181,7 @@ function planProposalSchema(): Record<string, unknown> {
   return {
     type: "object",
     additionalProperties: false,
-    required: ["basePlanVersion", "retainedStepIds", "steps"],
+    required: ["goal", "selectedSkillIds", "steps"],
     properties: {
       temporalScopeRevision: { type: "object", additionalProperties: false, required: ["expectedVersion", "scope", "reason", "evidenceRefs"], properties: {
         expectedVersion: { type: "integer", minimum: 1 }, scope: TEMPORAL_SCOPE_SPEC_SCHEMA, reason: { type: "string" }, evidenceRefs: { type: "array", items: { type: "string" } },
@@ -1098,8 +1198,25 @@ function planProposalSchema(): Record<string, unknown> {
         type: "object", additionalProperties: false, required: ["skillId", "role", "reason"],
         properties: { skillId: { type: "string" }, role: { type: "string", enum: ["primary_builder", "source_provider", "support", "qa"] }, reason: { type: "string" } },
       } },
-      retainedStepIds: { type: "array", uniqueItems: true, description: "Unchanged active persisted Step ids. Include all completed Steps. Runtime preserves their exact definitions; do not copy them into steps.", items: { type: "string" } },
-      steps: { type: "array", description: "Only new Steps with new ids. Retained Steps are referenced separately.", items: { oneOf: [inheritedStep, definedStep] } },
+      retainedStepIds: { type: "array", uniqueItems: true, description: "Legacy revision field. Omit for replan; Runtime derives protected completed Steps.", items: { type: "string" } },
+      steps: { type: "array", description: "For replan, provide the complete new work graph. Use new Step ids; Runtime compiles protected history and Result dependencies.", items: { oneOf: [inheritedStep, definedStep, step] } },
+    },
+  };
+}
+
+function recoveryReplanPlanSchema(): Record<string, unknown> {
+  const revision = planProposalSchema();
+  const properties = revision.properties as Record<string, any>;
+  const itemVariants = properties.steps.items.oneOf as Record<string, unknown>[];
+  const completeStep = itemVariants[2];
+  return {
+    type: "object", additionalProperties: false, required: ["goal", "selectedSkillIds", "steps"],
+    properties: {
+      goal: properties.goal,
+      selectedSkillIds: properties.selectedSkillIds,
+      selectedSkillRoles: properties.selectedSkillRoles,
+      roundScope: properties.roundScope,
+      steps: { type: "array", maxItems: 100, description: "The complete proposed work graph. Define every new Step and its dependencies." , items: completeStep },
     },
   };
 }

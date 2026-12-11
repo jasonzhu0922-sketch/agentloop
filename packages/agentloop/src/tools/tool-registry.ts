@@ -9,7 +9,7 @@ import { markActionFailedBeforeEffect, failureEffectState } from "../runtime/act
 import type { RuntimeDecisionCommit } from "../runtime/decision-ledger.ts";
 import { boundedInvocationDiagnostic, invocationDenied, notStartedReceipt, preEffectReceipt, type ToolInvocationDiagnostic } from "./tool-invocation-diagnostic.ts";
 import type { ToolExecutionPlugin } from "./tool-execution-plugin.ts";
-import { projectBoundedToolDefinition, type BoundedToolContent, type ToolContentBudget } from "../runtime/tool-content-budget.ts";
+import type { BoundedToolContent, ToolContentBudget } from "../runtime/tool-content-budget.ts";
 import { activationMatchesGrant, type SkillActivation, type SkillIdentity } from "../runtime/skill-activation.ts";
 import { executeWithObservation, type ToolObservationAdapter, type ObservationDependency, type ObservationInputReference } from "../runtime/observation-identity.ts";
 
@@ -233,9 +233,9 @@ export class ToolRegistry {
     const byName = new Map(visible.map((tool) => [tool.name, tool]));
     const preparedContentTargets = new Set<string>();
     const definitionFor = (tool: RuntimeTool<unknown>): ModelToolDefinition => {
-      const definition = { name: tool.name, description: tool.description, inputSchema: tool.inputSchema };
-      return tool.boundedContent !== undefined && options.contentBudget !== undefined
-        ? projectBoundedToolDefinition(definition, tool.boundedContent, options.contentBudget) : definition;
+      // Dynamic authoring budgets and committed positions belong in Runtime
+      // context. Tool definitions stay stable across recovery revisions.
+      return { name: tool.name, description: tool.description, inputSchema: tool.inputSchema };
     };
     return {
       boundedContentTools: new Map(visible.flatMap(tool => tool.boundedContent === undefined ? [] : [[tool.name, tool.boundedContent] as const])),

@@ -1220,7 +1220,7 @@ test("dependency evidence binding keeps missing source summary explicit", () => 
 });
 
 test("execution context exposes prior conversation artifacts as reusable context", () => {
-  const step = planStep({
+  const baseStep = planStep({
     id: "continue",
     kind: "leaf",
     position: 0,
@@ -1235,11 +1235,21 @@ test("execution context exposes prior conversation artifacts as reusable context
     successCriteria: [],
     status: "running",
   });
+  const step = { ...baseStep, executionBinding: { ...baseStep.executionBinding,
+    resolvedToolNames: [...baseStep.executionBinding.resolvedToolNames, "read_result"] } };
   const workset: ConversationWorkingSet = {
     schema: "conversation.workset/v1",
     conversationId: "conversation-1",
     runCount: 2,
     planCursors: [],
+    resultCards: [
+      { schema: "agentloop.resultCard/v1", result: { schema: "agentloop.resultRef/v1", resultId: "rr_bound" }, kind: "run",
+        producer: { runId: "prior-bound-run" }, summary: "Bound historical result", summaryTruncated: false, characters: 22,
+        goal: "Current matching goal", artifactPaths: [], evidenceRefs: [] },
+      { schema: "agentloop.resultCard/v1", result: { schema: "agentloop.resultRef/v1", resultId: "rr_unbound" }, kind: "run",
+        producer: { runId: "prior-unbound-run" }, summary: "Unbound candidate summary", summaryTruncated: false, characters: 28,
+        goal: "Another historical goal", artifactPaths: [], evidenceRefs: [] },
+    ],
     reusableArtifacts: [{
       runId: "prior-run",
       path: "summary_data.json",
@@ -1270,7 +1280,7 @@ test("execution context exposes prior conversation artifacts as reusable context
     },
   };
 
-  const payload = executionContextPayload(buildStepRuntimeContextSnapshot({
+  const snapshot = buildStepRuntimeContextSnapshot({
     step,
     plan: {
       id: "plan-1",
@@ -1278,6 +1288,8 @@ test("execution context exposes prior conversation artifacts as reusable context
       version: 1,
       goal: "Continue",
       selectedSkillIds: [],
+      resultBindings: [{ schema: "agentloop.resultBinding/v1", relation: "continue_prior",
+        result: { schema: "agentloop.resultRef/v1", resultId: "rr_bound" } }],
       status: "running",
       steps: [step],
       createdAt: 1,
@@ -1289,14 +1301,26 @@ test("execution context exposes prior conversation artifacts as reusable context
     operationProfile: { id: "produce" },
     requiresFileOutput: true,
     conversationWorkingSet: workset,
-  }).content);
+  });
+  assert.deepEqual(snapshot.resultBindings?.map(binding => binding.result.resultId), ["rr_bound"]);
+  const payload = executionContextPayload(snapshot.content);
   const reuseContext = payload.conversationReuseContext as {
     readonly schema: string;
+    readonly resultCards?: readonly Array<{ readonly result: { readonly resultId: string } }>;
+    readonly historicalResultCandidates?: readonly Array<{ readonly candidateId: string; readonly summary: string; readonly status: string; readonly result?: unknown }>;
+    readonly readableResultIds: readonly string[];
+    readonly instruction: string;
     readonly reusableArtifacts: readonly Array<{ readonly path: string }>;
     readonly sourceSummaries: readonly Array<{ readonly facts: readonly Array<{ readonly claim: string }> }>;
   };
 
-  assert.equal(reuseContext.schema, "agentloop.conversationReuseContext/v1");
+  assert.equal(reuseContext.schema, "agentloop.conversationReuseContext/v2");
+  assert.deepEqual(reuseContext.resultCards?.map(card => card.result.resultId), ["rr_bound"]);
+  assert.deepEqual(reuseContext.readableResultIds, ["rr_bound"]);
+  assert.equal(reuseContext.historicalResultCandidates?.[0]?.summary, "Unbound candidate summary");
+  assert.equal(reuseContext.historicalResultCandidates?.[0]?.status, "candidate_only");
+  assert.equal("result" in (reuseContext.historicalResultCandidates?.[0] ?? {}), false);
+  assert.match(reuseContext.instruction, /not current evidence, bindings, read coverage, or reader authorization/);
   assert.equal(reuseContext.reusableArtifacts[0]?.path, "summary_data.json");
   assert.equal(reuseContext.sourceSummaries[0]?.facts[0]?.claim.includes("18 staff"), true);
 });
@@ -1306,6 +1330,7 @@ function planStep(
 ): PlanStep {
   const availableToolNames = new Set([
     "read_source",
+    "read_result",
     "visible_index_directory",
     "visible_find_files",
     "visible_read_file",

@@ -4,6 +4,7 @@ import { deliveryTargetSelectionIds } from "./delivery-target-selection.ts";
 import { planningCheckpointFromEvents } from "../planning/planning-checkpoint.ts";
 import { InitialPlanning } from "../planning/initial-planning.ts";
 import { appendDynamicPromptSection, renderPromptBlocks } from "./prompt-sections.ts";
+import { contextValueSource } from "./context-presentation.ts";
 import { recoverySkillLoads } from "./skill-activation.ts";
 import { readPlanDiagnostics, planDiagnostic, applyPlanFieldEdits, type PlanDiagnostic } from "../planning/plan-diagnostics.ts";
 import { proposeTemporalScopeRevision, temporalReassessmentStepIds } from "./canonical-run-state.ts";
@@ -41,6 +42,7 @@ import { ArtifactAcceptanceService } from "../acceptance/artifact-acceptance.ts"
 import { assertCurrentArtifactBytes } from "../planning/evaluation-contract.ts";
 import type { ArtifactAcceptanceProvider } from "../acceptance/artifact-acceptance-provider.ts";
 import { admitPlan, bindRequiredSkillCompanions, reusableSourceEvidenceKindsForTurn } from "../planning/admission.ts";
+import { assertPlanningExecution, createRunPlanningState, type ProgressivePlanningOptions } from "../planning/progressive-plan.ts";
 import { AutoApprovedStepAssessor, enforceAdmittedAssessment, ModelStepAssessor, ProfiledRuleStepAssessor } from "../planning/assessor.ts";
 import { AssessmentEvidenceBundleVerifier } from "../planning/runtime-evidence-bundle.ts";
 import { parseRequiredCapabilityReferences, resolveCapabilityRequirements, unavailableCapabilityOutput } from "../planning/capability-requirements.ts";
@@ -454,6 +456,7 @@ interface ContinuationOptions {
 
 interface PlanningRecoveryContext {
   readonly schema: "agentloop.planningRecoveryContext/v1";
+  readonly progressivePlanning?: ProgressivePlanningOptions;
   readonly executionProtocol?: CanonicalRunState["executionProtocol"];
   readonly conversationEntry: boolean;
   readonly runtimeClock: RuntimeClock;
@@ -521,6 +524,7 @@ export class RunService {
   private readonly stepCandidateControl: boolean;
   private readonly planningDraftProtocol: "v1" | "v2";
   private readonly maxRounds: number;
+  private readonly progressivePlanning?: ProgressivePlanningOptions;
   private readonly defaultModelKey?: string;
   private readonly requireExplicitModel: boolean;
   private allowedModelKeys?: ReadonlySet<string>;
@@ -598,6 +602,7 @@ export class RunService {
     /** Bounded Planner contract-repair turns for the default ModelPlanner. */
     maxPlanningTurns?: number;
     planningDraftProtocol?: "v1" | "v2";
+    progressivePlanning?: ProgressivePlanningOptions;
     stepCandidateControl?: boolean;
     plannerFactory?: PlannerFactory;
     assessorFactory?: AssessorFactory;
@@ -679,12 +684,17 @@ export class RunService {
     this.stepCandidateControl = options.stepCandidateControl === true;
     this.planningDraftProtocol = options.planningDraftProtocol ?? "v1";
     this.maxRounds = roundLimit(options.maxRounds);
+    this.progressivePlanning = options.progressivePlanning === undefined ? undefined : Object.freeze({ ...options.progressivePlanning });
+    if (options.progressivePlanning) createRunPlanningState(options.progressivePlanning);
     this.defaultModelKey = options.defaultModelKey;
     this.requireExplicitModel = options.requireExplicitModel === true;
     if (options.assessmentMode !== undefined && options.assessmentMode !== "auto_approve" && options.assessmentMode !== "model") {
       throw new TypeError("assessmentMode must be auto_approve or model");
     }
     this.assessmentMode = options.assessmentMode ?? "auto_approve";
+    if (options.progressivePlanning && this.assessmentMode !== "model") {
+      throw new TypeError("progressive-v1 requires explicit model assessment; automatic approval cannot validate provisional work or progress");
+    }
     this.allowedModelKeys = options.modelKeys === undefined ? undefined : new Set(options.modelKeys);
     const skillReadOnlyRoots = [
       ...options.skills.skillDirectories,
@@ -988,6 +998,7 @@ export class RunService {
   }
 
   private async assertExecutionOwner(runId: string): Promise<void> {
+    this.assertPlanningHost(await this.canonicalStates.getOptional(runId));
     if (this.executionRuntimeId === undefined) return;
     // Child Runs inherit their root executor; the immutable ledger is created
     // in the admission transaction, not acquired through a writer lease.
@@ -1241,6 +1252,9 @@ export class RunService {
     const run = await this.get(actorUserId, runId);
     const recovery = await this.planningRecovery.get(runId);
     if (run.status !== "running" || recovery?.state !== "resuming") return;
+    const canonical = await this.canonicalStates.getOptional(runId);
+    const storedContext = JSON.parse(recovery.context_json) as PlanningRecoveryContext;
+    this.assertPlanningHost(canonical, storedContext);
     const leaseToken = existingLeaseToken ?? randomUUID();
     const leaseDuration = 60_000;
     if (existingLeaseToken === undefined && !await this.planningRecovery.acquireLease(runId, leaseToken, Date.now(), leaseDuration)) return;
@@ -2514,8 +2528,10 @@ export class RunService {
       ));
       planningRecoveryContext = {
         schema: "agentloop.planningRecoveryContext/v1", conversationEntry, runtimeClock,
+        ...(this.progressivePlanning ? { progressivePlanning: { ...this.progressivePlanning } } : {}),
         executionProtocol: { planningDraft: this.planningDraftProtocol, stepCandidateControl: this.stepCandidateControl,
-          ...(this.stepCandidateControl ? { candidateDeliveries: "artifact-ref-v1" as const } : {}) },
+          ...(this.stepCandidateControl ? { candidateDeliveries: "artifact-ref-v1" as const } : {}),
+          ...(this.progressivePlanning === undefined ? {} : { planAdmission: "progressive-v1" as const }) },
         ...(conversationHistory === undefined ? {} : { conversationHistory }),
         ...(conversationWorkingSet === undefined ? {} : { conversationWorkingSet }),
         sourceIds: availableSources.map((source) => source.id),
@@ -2684,7 +2700,19 @@ export class RunService {
       }
       const existingCanonicalState = resumePlanning === undefined ? undefined : await this.canonicalStates.getOptional(runId);
       let turnResolution: ConversationTurnResolution | undefined = existingCanonicalState?.intent.turnResolution;
+      const resumeEvents = resumePlanning === undefined || existingCanonicalState !== undefined
+        ? undefined : await this.runtimeEvents(runId);
+      const turnResolutionWasPersisted = resumePlanning !== undefined
+        && (existingCanonicalState?.intent.turnResolution !== undefined
+          || resumeEvents?.some(event => event.type === "conversation.turn.resolved") === true);
+      if (turnResolution === undefined && conversationEntry && resumeEvents !== undefined) {
+        turnResolution = conversationTurnResolutionFromEvents(resumeEvents);
+      }
       if (conversationEntry && existingCanonicalState === undefined) {
+        if (turnResolution !== undefined) {
+          await emit({ type: "conversation.turn.resolution.reused", data: { source: "persisted_event", mode: turnResolution.mode,
+            relation: turnResolution.relation, preservesPlanningBasis: true } });
+        } else {
         try {
           turnResolution = await resolveConversationTurn(
             model,
@@ -2702,7 +2730,7 @@ export class RunService {
               runtimeClock,
             },
             runController.signal,
-            resumePlanning === undefined ? [] : await this.runtimeEvents(runId),
+            resumeEvents ?? [],
           );
         } catch (error) {
           if (error instanceof AppError && error.code === "PLANNING_ERROR") {
@@ -2712,6 +2740,7 @@ export class RunService {
             });
           }
           throw error;
+        }
         }
       }
       // The direct-answer shortcut is valid only when no evidence acquisition
@@ -2735,7 +2764,7 @@ export class RunService {
       const replyNeedsCapabilityInventory = turnResolution?.mode === "reply";
       model.setTemporalScope(turnResolution?.temporalScope, turnResolution?.recurringTime);
       await throwIfRunCancelled(this.runs, runId, runController.signal);
-      if (conversationEntry) {
+      if (conversationEntry && !turnResolutionWasPersisted) {
         await emit({
           type: "conversation.turn.resolved",
           data: turnResolution as unknown as Readonly<Record<string, unknown>>,
@@ -2923,6 +2952,7 @@ export class RunService {
       });
       let canonicalState = existingCanonicalState ?? await this.canonicalStates.create(createCanonicalRunState({
         executionProtocol: planningRecoveryContext.executionProtocol ?? { planningDraft: "v1", stepCandidateControl: false },
+        ...(planningRecoveryContext.progressivePlanning === undefined ? {} : { planningState: createRunPlanningState(planningRecoveryContext.progressivePlanning) }),
         assessmentMode: this.assessmentMode,
         runId,
         userInput: input,
@@ -3083,6 +3113,7 @@ export class RunService {
       const reusableRoundEvidence = await this.priorRoundEvidenceForPlanning(runId, resumePlanning?.context.roundResultBindings ?? []);
       ({ state: canonicalState } = await this.processRunInputs({ actorUserId, runId, model, canonicalState, privateSkills, rootGrant, visibleDirectories, sources: availableSources, signal: runController.signal }));
       const planningTask: TaskSpec = {
+        ...(canonicalState.planningState === undefined ? {} : { planAdmissionPolicy: canonicalState.planningState.policy }),
         runId,
         canonicalState,
         availableSkills: planningSkills,
@@ -3123,10 +3154,14 @@ export class RunService {
         responseOnly,
         emit,
       });
+      const customPlanner = this.usesDefaultPlanner ? undefined : this.plannerFactory(model);
+      if (canonicalState.planningState && customPlanner !== undefined && customPlanner.progressivePlanning !== "v1") {
+        throw new AppError("PLAN_NOT_ADMITTED", "Custom Planner does not declare progressive planning protocol support", 409);
+      }
       const planner = this.usesDefaultPlanner ? new ModelPlanner(model, {
         draftProtocol: canonicalState.executionProtocol?.planningDraft ?? "v1",
         ...(this.planningMaxTurns === undefined ? {} : { maxPlanningTurns: this.planningMaxTurns }),
-      }) : this.plannerFactory(model);
+      }) : customPlanner!;
       const initialPlanning = new InitialPlanning(planner, resumePlanning === undefined ? [] : await this.runtimeEvents(runId));
       let initialTask!: TaskSpec;
       const proposalFromPlanner = async (): Promise<PlanProposal> => initialPlanning.propose(initialTask = {
@@ -3186,6 +3221,7 @@ export class RunService {
               ? { targetScopeIds: resumePlanning.context.targetScopeIds }
               : (openTargetScopeIds.length === Object.keys(canonicalState.targets).length ? {} : { targetScopeIds: openTargetScopeIds })),
             canonicalState,
+            admissionPolicy: canonicalState.planningState?.policy,
           });
         } catch (error) {
           await emit({
@@ -3279,7 +3315,7 @@ export class RunService {
       }, emit);
       await emit({
         type: "plan.admitted",
-        data: { planId: plan.id, version: plan.version, goal: plan.goal, steps: plan.steps },
+        data: { planId: plan.id, version: plan.version, goal: plan.goal, steps: plan.steps, ...(plan.admission ? { admission: plan.admission } : {}) },
       });
 
       const assessor = this.assessorFactory(model);
@@ -3393,6 +3429,7 @@ export class RunService {
         if (appError.code === "HUMAN_LOOP_REQUIRED" && appError.details?.inputMessageId !== undefined) return this.get(actorUserId, runId);
         const isNextRoundPlanning = resumePlanning?.context.priorRoundResult !== undefined;
         if (planId === undefined && appError.details?.initialPlanningTechnicalFailure !== true
+          && appError.details?.planningCorrectionExhausted !== true
           && (appError.code === "PLANNING_ERROR" || appError.code === "PLAN_NOT_ADMITTED")
           && (resumePlanning === undefined || isNextRoundPlanning)) {
           const recovery = await this.planningRecovery.get(runId);
@@ -3523,6 +3560,29 @@ export class RunService {
           signal: this.activeRunControllers.get(runId)?.signal,
           onStepChanged: stepId => { scope.stepId = stepId; } });
       }
+    }
+  }
+
+  private assertPlanningHost(state: CanonicalRunState | undefined, context?: PlanningRecoveryContext): void {
+    const progressive = state?.planningState;
+    const snapshot = context?.progressivePlanning;
+    const marker = state?.executionProtocol?.planAdmission ?? context?.executionProtocol?.planAdmission;
+    if (!progressive && !snapshot && marker === undefined) return;
+    if (marker !== "progressive-v1" || !this.progressivePlanning || (!progressive && !snapshot)) {
+      throw new AppError("CONFLICT", "Run requires a progressive-capable isolated execution host", 409);
+    }
+    if (snapshot) {
+      const snap = createRunPlanningState(snapshot);
+      if (state && (!progressive || JSON.stringify(progressive.limits) !== JSON.stringify(snap.limits))) {
+        throw new AppError("CONFLICT", "Planning recovery configuration differs from the Run authority", 409);
+      }
+    }
+    const limits = progressive?.limits ?? snapshot!;
+    if (this.progressivePlanning.executionIsolation !== "exclusive-storage-v1"
+      || this.progressivePlanning.maxRounds !== limits.maxRounds
+      || this.progressivePlanning.maxPlanningCalls !== limits.maxPlanningCalls
+      || this.progressivePlanning.maxStepExecutions !== limits.maxStepExecutions) {
+      throw new AppError("CONFLICT", "Run progressive budgets differ from the configured host", 409);
     }
   }
 
@@ -3877,7 +3937,7 @@ export class RunService {
             const revisedSkills = revisedSkillRoles.map(item => item.skill);
             for (let attempt = 1; attempt <= 3; attempt++) {
               try {
-                const proposal = await this.plannerFactory(input.model).plan({ runId: input.runId, canonicalState: amended,
+                const proposal = await this.plannerFactory(input.model).plan({ runId: input.runId, canonicalState: amended, planAdmissionPolicy: amended.planningState?.policy,
                   userAuthority: await this.userAuthority(input.runId, amended),
                   availableSkills: revisedSkills, selectedSkillRoles: revisedSkillRoles.map(item => item.selection),
                   availableToolNames: [...input.rootGrant.allowedToolNames], availableTools: tools,
@@ -3892,7 +3952,7 @@ export class RunService {
                 const prefix = `steer${message.seq}.`;
                 const namespaced = { ...proposal, steps: proposal.steps.map(step => ({ ...step, id: prefix + step.id,
                   ...(step.parentId === undefined ? {} : { parentId: prefix + step.parentId }), dependencies: step.dependencies.map(id => prefix + id) })) };
-                admitted = admitPlan({ runId: input.runId, proposal: bindRequiredSkillCompanions(namespaced, input.privateSkills), canonicalState: amended,
+                admitted = admitPlan({ runId: input.runId, proposal: bindRequiredSkillCompanions(namespaced, input.privateSkills), canonicalState: amended, admissionPolicy: amended.planningState?.policy,
                   availableSkills: input.privateSkills, availableToolNames: input.rootGrant.allowedToolNames, availableTools: tools,
                   availableCapabilities: planningCapabilitiesForAdmittedProposal(namespaced, input.privateSkills, tools, input.sources),
                   availableUploadedSourceIds: input.sources.map(source => source.id), availableVisibleDirectoryIds: input.visibleDirectories.map(directory => directory.id),
@@ -4081,6 +4141,8 @@ export class RunService {
   }): Promise<ExecutionPlan> {
     let plan = input.plan;
     let canonicalState = input.canonicalState;
+    this.assertPlanningHost(canonicalState);
+    assertPlanningExecution(canonicalState, input.plan);
     if (canonicalState.evaluationContractVersion !== "agentloop.goalEvaluationContract/v1") {
       throw new AppError("ASSESSMENT_ERROR", "This historical Run has no goal evaluation contract; start a new Run", 409,
         { reason: "evaluation_contract_required", runId: input.runId });
@@ -4107,12 +4169,14 @@ export class RunService {
       }
       input.onStepChanged(step.id);
       if (step.status === "pending") {
-        plan = await this.plans.startStep(plan.id, step.id);
-        const startedState = startCanonicalStep(canonicalState, step.id);
-        canonicalState = await this.canonicalStates.commit({
-          expectedRevision: canonicalState.revision,
-          state: startedState,
-          reason: "step_started",
+        await this.database.transaction(async () => {
+          plan = await this.plans.startStep(plan.id, step.id);
+          const startedState = startCanonicalStep(canonicalState, step.id);
+          canonicalState = await this.canonicalStates.commit({
+            expectedRevision: canonicalState.revision,
+            state: startedState,
+            reason: "step_started",
+          });
         });
       }
       const activeStep = plan.steps.find((item) => item.id === step.id)!;
@@ -5223,6 +5287,13 @@ export class RunService {
           evidenceRefs: Array.isArray(error.details?.evidenceRefs) ? error.details.evidenceRefs as string[] : [],
           proposal: proposal ?? error.details?.rejectedProposal,
           definitionChanges: error.details?.criterionDifference ?? error.details?.contractDifference,
+          ...(typeof error.details?.resultId === "string" ? { resultHandoff: {
+            resultId: error.details.resultId,
+            ...(typeof error.details.sourceStepId === "string" || error.details.sourceStepId === null ? { sourceStepId: error.details.sourceStepId } : {}),
+            ...(typeof error.details.consumerStepId === "string" ? { consumerStepId: error.details.consumerStepId } : {}),
+            ...(typeof error.details.reason === "string" ? { reason: error.details.reason } : {}),
+            ...(Array.isArray(error.details.repairFields) ? { repairFields: error.details.repairFields as string[] } : {}),
+          } } : {}),
           correction: recoveryRevisionCorrection(input.currentPlan, input.failedBoundary,
             stringField(error.details, "feedback") ?? error.message, catalog.canonicalState, readPlanDiagnostics(error.details)),
         };
@@ -5291,15 +5362,17 @@ export class RunService {
       catch (error) { throw new AppError("PLAN_NOT_ADMITTED", error instanceof Error ? error.message : "Invalid temporal correction", 422); }
     }
     const reassessmentStepIds = temporalReassessmentStepIds(canonicalState, input.currentPlan);
-    const normalizedRevision = buildRecoveryRevision(input.decision.planRevision, input.currentPlan);
-    let planRevision = { ...normalizedRevision, ...(normalizedRevision.roundScope !== undefined ? {} : input.currentPlan.roundScope === undefined ? {} : { roundScope: input.currentPlan.roundScope }) };
+    const availableResults = await this.results.listPlanResults({ runId: input.run.id, planId: input.currentPlan.id, actorUserId: input.actorUserId });
+    const isReplan = input.decision.planRevision.replan === true;
+    const normalizedRevision = buildRecoveryRevision(input.decision.planRevision, input.currentPlan, availableResults);
+    let planRevision = { ...normalizedRevision, ...(isReplan || normalizedRevision.roundScope !== undefined || input.currentPlan.roundScope === undefined
+      ? {} : { roundScope: input.currentPlan.roundScope }) };
     const gapId = stringField(input.action.metadata, "canonicalGapId");
     const repairGap = canonicalState.gaps.find((gap) => gap.id === gapId && gap.status === "open");
     if (gapId !== undefined && repairGap === undefined) throw new AppError("CONFLICT", "Recovery revision has no open canonical Gap", 409);
     if (repairGap !== undefined && canonicalGapRepairAttempts(repairGap) >= MAX_AUTOMATIC_REPAIRS_PER_GAP) {
       throw new AppError("STEP_NOT_COMPLETED", "The canonical GoalGap exhausted its automatic revision budget", 422);
     }
-    const availableResults = await this.results.listPlanResults({ runId: input.run.id, planId: input.currentPlan.id, actorUserId: input.actorUserId });
     if (repairGap !== undefined) {
       const sourceStepIds = new Set([repairGap.stepId, ...(repairGap.repairStepIds ?? [])]);
       planRevision = { ...planRevision, steps: planRevision.steps.map(step => {
@@ -5320,6 +5393,7 @@ export class RunService {
     const admitted = admitPlan({
       runId: input.run.id,
       proposal: planRevision,
+      admissionPolicy: canonicalState.planningState?.policy,
       currentPlan: input.currentPlan,
       availableResultRefs: availableResults.map(result => result.ref),
       availableSkills: privateSkills,
@@ -5447,7 +5521,8 @@ export class RunService {
       const sourceStepId = checked.result.producer.stepId;
       if (!sourceStepId) {
         throw new AppError("PLAN_NOT_ADMITTED", `Recovery Result ${ref.resultId} has no source Step scope`,
-          422, { recoveryStage: "result_handoff_admission", resultId: ref.resultId, reason: "source_step_missing" });
+          422, { recoveryStage: "result_handoff_admission", resultId: ref.resultId, sourceStepId: null,
+            consumerStepId: step.id, reason: "source_step_missing", repairFields: ["planRevision.steps[].inputResultRefs"] });
       }
       const dependencyClosure = new Set<string>();
       const visit = (stepId: string) => {
@@ -5463,7 +5538,8 @@ export class RunService {
       // a sibling leaf cannot be smuggled in through inputResultRefs.
       if (!input.retiredStepIds.includes(sourceStepId) && !dependencyClosure.has(sourceStepId)) {
         throw new AppError("PLAN_NOT_ADMITTED", `Recovery Result ${ref.resultId} is not produced by the replaced recovery scope`,
-          422, { recoveryStage: "result_handoff_admission", resultId: ref.resultId, reason: "source_step_unrelated" });
+          422, { recoveryStage: "result_handoff_admission", resultId: ref.resultId, sourceStepId, consumerStepId: step.id,
+            reason: "source_step_unrelated", repairFields: ["planRevision.steps[].dependencies", "planRevision.steps[].inputResultRefs"] });
       }
       if (!input.retiredStepIds.includes(sourceStepId)) continue;
       entries.push({ stepId: step.id, resultId: ref.resultId, sourcePlanId: checked.result.producer.planId!,
@@ -5546,6 +5622,7 @@ export class RunService {
           fromVersion: input.currentPlan.version,
           toVersion: revised.version,
           ...(planRevision.temporalScopeRevision === undefined ? {} : { temporalScope: revisedCanonicalState.intent.turnResolution?.temporalScope }),
+          planChangeMode: planRevision.replan === true ? "replan" : "revision",
           retainedStepIds: planRevision.retainedStepIds ?? [],
           createdStepIds: planRevision.steps.map(step => step.id),
           retiredStepIds,
@@ -6064,6 +6141,8 @@ export class RunService {
     if (input.proposal.decision !== "revise_plan" || input.plan === undefined || input.proposal.planRevision === undefined) return input.proposal;
     const proposedStepIds = new Set([
       ...(input.proposal.planRevision.retainedStepIds ?? []),
+      ...(input.proposal.planRevision.replan === true
+        ? input.plan.steps.filter(step => step.retiredAt === undefined && step.status === "completed").map(step => step.id) : []),
       ...input.proposal.planRevision.steps.map((step) => step.id),
     ]);
     const retiredStepIds = input.plan.steps
@@ -7150,6 +7229,7 @@ function isRejectedRecoveryConfirmation(value: unknown): boolean {
 
 function recoveryResultCards(results: readonly RuntimeResultRecord[]) {
   return results.map(result => ({ result: result.ref, producer: result.producer, kind: result.kind,
+    publication: result.publication, payloadSha256: result.payload.sha256,
     summary: result.payload.content.slice(0, 600), summaryTruncated: result.payload.characters > 600,
     characters: result.payload.characters }));
 }
@@ -10202,7 +10282,7 @@ function conversationTurnTool(context: ConversationIntentExternalContext): Model
     priorCandidateProperties.resultCandidateId = {
       type: "string",
       enum: resultCandidateIds,
-      description: "Select an existing Runtime-issued prior Result. Forbidden for relation=new_goal; never invent an ID.",
+      description: "Select only the Runtime-issued Result candidate that covers the current evidence need. Selection is not authorization; Runtime validates and binds it after resolution. Never invent an ID.",
     };
   }
   return {
@@ -10460,8 +10540,11 @@ async function resolveConversationTurn(
       ...(repairFeedback === undefined ? [] : [{ key: "resolver.feedback", content: `The previous turn-resolution response was invalid.\n${repairFeedback}` }]),
       ...(reconstructing ? [{ key: "resolver.reconstruction", content: CONVERSATION_RECONSTRUCTION_PROMPT }] : []),
     ]);
+    const resolverContext = formatConversationTurnContext(context, input, reconstructing);
     const runtime = renderPromptBlocks([
-      { key: "runtime.base", content: formatConversationTurnContext(context, input, reconstructing) },
+      { key: "runtime.base", content: resolverContext, contextSources: [
+        contextValueSource("resolver:selected-context", resolverContext, { runtimeContextId }),
+      ] },
       ...(draft === undefined ? [] : [{ key: "resolver.correction", content: JSON.stringify({
         schema: "agentloop.resolverDraft/v1", revision: draft.revision, candidate: draft.candidate,
         diagnostics: draft.diagnostics, instruction: "Submit only diagnosed field edits. The candidate is unexecuted diagnostic data. All other fields remain exactly as submitted; Runtime revalidates the merged intent against the original user input.",
@@ -10517,9 +10600,8 @@ async function resolveConversationTurn(
       const artifactBound = bindUnambiguousPriorArtifact(resolution, input, context.conversationWorkingSet);
       const relationBound = bindPriorTaskRefinementRelation(artifactBound, input, context.conversationWorkingSet);
       const inherited = inheritContinuedConversationIntent(relationBound, context.conversationWorkingSet);
-      const inheritedBinding = inheritPriorWorkProductBinding(inherited, context.conversationWorkingSet);
       const resultBound = inheritBoundResultTemporalScope(
-        bindUnambiguousPriorResult(inheritedBinding, context.conversationWorkingSet),
+        inherited,
         context.conversationWorkingSet,
       );
       const nonExecutableArtifactFeedback = conversationTurnNonExecutableArtifactFeedback(resultBound);
@@ -10714,30 +10796,6 @@ function uniqueConversationConstraints(values: readonly string[]): string[] {
  * remain the continuation target while its accepted input is inherited from a
  * different completed Run.
  */
-function inheritPriorWorkProductBinding(
-  resolution: ConversationTurnResolution,
-  workset: ConversationWorkingSet | undefined,
-): ConversationTurnResolution {
-  if (
-    resolution.mode === "clarify"
-    || (resolution.mode === "reply" && resolution.inputMode !== "prior_result")
-    || resolution.relation === "new_goal"
-    || resolution.targetRunId === undefined
-    || resolution.targetArtifact !== undefined
-    || resolution.targetResult !== undefined
-    || resolution.inputMode === "refresh_sources"
-    || resolution.scopeChanges?.length
-  ) return resolution;
-  const inherited = inheritedResultForRun(resolution.targetRunId, workset);
-  if (inherited === undefined) return resolution;
-  return {
-    ...resolution,
-    inputMode: "prior_result",
-    targetResult: inherited,
-    source: "model_guarded",
-  };
-}
-
 function inheritedResultForRun(
   runId: string,
   workset: ConversationWorkingSet | undefined,
@@ -10856,45 +10914,6 @@ function conversationTaskMutatesArtifact(intent: ConversationTaskIntent | undefi
   return intent?.operation === "transform_artifact"
     || intent?.deliverables.some((deliverable) => deliverable.surface === "workspace_artifact"
       && (deliverable.action === "modify" || deliverable.action === "transform")) === true;
-}
-
-/** A published Runtime Result remains reusable independently of its producer kind. */
-function bindUnambiguousPriorResult(
-  resolution: ConversationTurnResolution,
-  workset: ConversationWorkingSet | undefined,
-): ConversationTurnResolution {
-  if (
-    resolution.mode === "clarify"
-    || (resolution.mode === "reply" && resolution.inputMode !== "prior_result" && resolution.targetResult === undefined)
-    || resolution.inputMode === "refresh_sources"
-    || resolution.scopeChanges?.length
-    || resolution.targetArtifact !== undefined
-  ) return resolution;
-  if (resolution.targetResult !== undefined) {
-    if (resolution.relation !== "new_goal") return resolution;
-    const selectedCard = workset?.resultCards?.find((item) => item.result.resultId === resolution.targetResult?.resultId);
-    return {
-      ...resolution,
-      relation: "refine_prior",
-      inputMode: "prior_result",
-      targetRunId: resolution.targetRunId ?? selectedCard?.producer.runId,
-      source: "model_guarded",
-    };
-  }
-  // Relation and input ownership come from the validated semantic frame.
-  // Text mentioning results or report production cannot turn an independent
-  // new goal into consumption of an arbitrary historical Result.
-  if (resolution.relation === "new_goal" || resolution.targetRunId === undefined) return resolution;
-  const candidates = workset?.resultCards?.filter((item) => item.producer.runId === resolution.targetRunId) ?? [];
-  if (candidates.length !== 1) return resolution;
-  const candidate = candidates[0];
-  if (candidate === undefined) return resolution;
-  return {
-    ...resolution,
-    inputMode: "prior_result",
-    targetResult: candidate.result,
-    source: "model_guarded",
-  };
 }
 
 function conversationTurnSemanticFeedback(
@@ -11117,7 +11136,7 @@ function conversationTurnResolverPrompt(): string {
   return [
       INTERNAL_INFORMATION_POLICY,
       "Resolve the latest user turn against the full conversation transcript and canonical prior-Run metadata.",
-      "Classify task relation semantically before selecting historical inputs. A self-contained new request is new_goal with inputMode=none unless the user asks to consume or refresh prior work; similar subjects, result-related words, and the presence or absence of historical Results do not establish that dependency. Mentioning the current task's future result does not require an existing published Result. Never replace an actionable new goal with a historical-target clarification solely because no prior Outcome is available.",
+      "Resolve the current goal and its evidence needs from the latest user turn, full transcript, and Runtime-issued candidates. For each candidate, compare the facts it actually establishes with the current subject, measure/definition, scope, period, requested standard, freshness, and any gaps or disputes. If a published Result fully covers the unchanged need, select it as the formal input even when the user restates the question as a complete, self-contained sentence; wording completeness and lack of an explicit backward reference do not mean refresh. Candidate existence alone does not establish applicability. Changed scope, freshness requirements, disputes, missing or partial evidence, and explicit refresh require the missing or refreshed evidence; never use old values as observations for changed facts.",
       USER_DELIVERY_SCOPE_INSTRUCTION,
       "Do not interpret an elliptical follow-up in isolation. Rebind corrections, challenges, refinements, and continuations to the concrete prior goal they modify.",
       "An acknowledgement, thanks, or statement that the user will handle the next action is reply-only: naming prior work does not by itself authorize Runtime to execute that work again.",
@@ -11147,11 +11166,11 @@ function conversationTurnResolverPrompt(): string {
       "availableTools is the authorized capability catalog for this Run, including connected services. Its metadata is available for intent classification even though those tools cannot be invoked in this resolver phase. A tool-free resolver is not an unavailable service. Do not return clarify merely because no visible directory or uploaded source is bound when the request can acquire evidence through this catalog.",
       "A user may describe the needed capability without naming a provider or tool. Preserve that functional need; replies may use matching authorized readers, while task workflows require execute. Catalog availability is not by itself a request to use a tool, and must not narrow or replace the user's semantic goal.",
       "Candidate selectors are closed-world Runtime handles, not values you may construct. Use only selector fields and enum values exposed by the current tool schema; never infer an ID from its pattern.",
-      "For relation=new_goal, omit targetGoalCandidateId, targetArtifact, and resultCandidateId. targetArtifact always means an existing reusable prior artifact, never the output path of a new artifact.",
-      "For a prior relation, select targetGoalCandidateId from priorGoalCandidates; retain it when repairing inputMode. reply can retain prior lineage with inputMode=none or select a prior Result/artifact for reading. When inputMode=prior_result and resultCandidateId is selected, Runtime can derive the goal from that Result's producer if targetGoalCandidateId is omitted; include a separate targetGoalCandidateId when continuing a different failed goal. Never reconstruct or emit a Run ID.",
+      "Choose relation and inputMode as separate semantic judgments. Use a prior relation when the current request continues, corrects, or refines an applicable prior goal; select only the Runtime-issued resultCandidateId whose published evidence covers the current need. A selected candidate is not yet bound or authorized: Runtime validates it and creates the formal input binding after resolution. Use new_goal with no prior input for an independent goal, not merely because its wording is self-contained. Never select a candidate just because it is unique or present.",
+      "Select targetGoalCandidateId from priorGoalCandidates when the chosen prior relation needs goal lineage; retain it when repairing inputMode. When inputMode=prior_result and resultCandidateId is selected, Runtime can derive the goal from that Result's producer if targetGoalCandidateId is omitted; include a separate targetGoalCandidateId when continuing a different failed goal. Never reconstruct or emit a Run ID. targetArtifact always means an existing reusable prior artifact, never the output path of a new artifact.",
       "When inspecting or changing a prior delivered file, use the matching opaque goal candidate for lineage and select its concrete artifact path. Do not select an artifact for a request that only reuses prior facts or delivery text.",
-      "Set inputMode=prior_result when a follow-up consumes prior accepted delivery text, and select only its opaque resultCandidateId from reusableResultCandidates. Never reconstruct or emit a Run ID, hash, or character count for a result.",
-      "Set inputMode=prior_artifact when inspecting or changing a concrete delivered file. For changed period, subject, definition or source refresh, declare scopeChanges with dimension and a verbatim latest-user sourceQuote; use none or refresh_sources, never reuse an old Result as the changed observation. Set inputMode=refresh_sources when the latest user asks to refresh, reanalyze, or verify source facts. Otherwise use inputMode=none.",
+      "Set inputMode=prior_result and select its opaque resultCandidateId when that Result is sufficient for the current unchanged evidence need, whether the user explicitly refers to it or restates the same request. Never reconstruct or emit a Run ID, hash, or character count for a result.",
+      "Set inputMode=prior_artifact when inspecting or changing a concrete delivered file. For changed period, subject, definition or source refresh, declare scopeChanges with dimension and a verbatim latest-user sourceQuote; use none or refresh_sources, never reuse an old Result as the changed observation. Set inputMode=refresh_sources when the latest user asks to refresh, reanalyze, or verify source facts. When evidence is partial, acquire only the identified gap unless a full refresh is required. Otherwise use inputMode=none.",
       "A request to remove external dependencies from an existing artifact (for example links, fonts, scripts, images, CDNs, or remote resources) is a prior_artifact transformation with evidenceStrategy=none. It is not source research unless the user separately asks to refresh, reanalyze, or verify the underlying facts.",
       "Goal lineage and input ownership are separate: targetGoalCandidateId may identify a failed goal being continued while targetArtifact selects an earlier reusable file or resultCandidateId identifies the published Runtime Result supplying its content. Preserve both identities; the input producer need not be the goal being continued.",
       "For requests such as 'turn this analysis into a PDF', bind the prior result and use evidenceStrategy=none. For 'reanalyze the source and make a PDF', use refresh_sources with source_grounded evidence.",
@@ -11236,7 +11255,8 @@ function parseConversationTurnResolution(
   // failed goal when its input belongs to an earlier Run.
   const targetRunId = candidateTargetRunId ?? (targetArtifact !== undefined && mode === "reply" ? targetArtifact.runId : guardedPriorArtifact ? targetArtifact.runId : resultProducer);
   const normalizedInputMode = guardedPriorArtifact ? "prior_artifact" : inputMode;
-  const normalizedRelation = (guardedPriorArtifact || resultProducer !== undefined) && relation === "new_goal" ? "refine_prior" : relation;
+  const normalizedRelation = guardedPriorArtifact && relation === "new_goal"
+    ? "refine_prior" : relation;
   const userConstraints = Array.isArray(argumentsRecord.userConstraints)
     && argumentsRecord.userConstraints.length <= 8
     && argumentsRecord.userConstraints.every((item) => typeof item === "string" && item.trim().length > 0 && item.length <= 240)
@@ -11291,6 +11311,10 @@ function parseConversationTurnResolution(
   if (resultCandidateId !== undefined && targetResult === undefined) return rejectBinding("resultCandidateId must select a Runtime-issued reusableResultCandidates entry. Never invent a candidate ID.");
   if (normalizedInputMode === "prior_result" && targetResult === undefined) return rejectBinding("inputMode=prior_result requires resultCandidateId from reusableResultCandidates.");
   if (normalizedInputMode !== "prior_result" && resultCandidateId !== undefined) return rejectBinding("resultCandidateId requires inputMode=prior_result; otherwise omit it.");
+  if (normalizedRelation === "new_goal" && normalizedInputMode === "prior_result") return {
+    ...reject("A selected historical Result requires a prior relation; preserve resultCandidateId and choose the appropriate prior relation. Do not change the selected input during field repair."),
+    fieldDiagnostics: [planDiagnostic("relation", relation, "continue_prior, correct_prior, refine_prior, or challenge_prior when selecting a prior Result")],
+  };
   if (normalizedInputMode === "prior_artifact" && targetArtifact === undefined) return rejectBinding("inputMode=prior_artifact requires targetArtifact.path from Runtime-issued reusable prior artifacts.");
   if (normalizedInputMode !== "prior_artifact" && targetArtifact !== undefined) return rejectBinding("targetArtifact requires inputMode=prior_artifact; otherwise omit it.");
   // Grounding depends on the selected prior Run. Diagnose a missing lineage

@@ -1,3 +1,5 @@
+import { CanonicalRunStateRepository } from "./canonical-run-state-repository.ts";
+import { createRunPlanningState } from "../planning/progressive-plan.ts";
 import { RunInputRepository } from "./run-input-repository.ts";
 import { ascending, recordTransaction, runtimePersistence, type RuntimePersistence, type RuntimePersistenceInput } from "../storage/runtime-records.ts";
 import { appendRunEvent, appendRunEvents } from "../storage/repositories/run-event-sequencer.ts";
@@ -182,6 +184,19 @@ export class RuntimeActionRepository {
       const run = (await this.database.records.find("runs", { id: input.runId }))[0];
       if (run === undefined || run.status !== "running") {
         throw new AppError("CONFLICT", "Cannot dispatch an Action for a terminal Run", 409);
+      }
+      if (input.kind === "planning" && metadata.phase === "planning" && typeof metadata.requestId === "string") {
+        const canonical = await new CanonicalRunStateRepository(this.database).getOptional(input.runId);
+        const recovery = (await this.database.records.find("run_planning_recovery", { run_id: input.runId }))[0];
+        const context = recovery ? JSON.parse(recovery.context_json) : undefined;
+        const limits = canonical?.planningState?.limits ?? (context?.progressivePlanning ? createRunPlanningState(context.progressivePlanning).limits : undefined);
+        if (limits) {
+          const used = (await this.database.records.find("runtime_actions", { run_id: input.runId, kind: "planning" })).filter(row => {
+            const data = JSON.parse(row.metadata_json);
+            return data.phase === "planning" && typeof data.requestId === "string";
+          }).length;
+          if (used >= limits.maxPlanningCalls) throw new AppError("ROUND_BUDGET_EXHAUSTED", "Progressive Run reached its durable planning call budget", 422);
+        }
       }
       await this.database.records.insert("runtime_actions", { id, run_id: input.runId, plan_id: input.planId ?? null, step_id: input.stepId ?? null,
         kind: input.kind, state: "dispatched", attempt: 1, max_attempts: 1, replay_policy: input.replayPolicy, deadline_at: deadlineAt,

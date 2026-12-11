@@ -95,13 +95,14 @@ const FILE_READ_SCHEMA = objectSchema(["path"], {
     }),
     objectSchema(["kind"], {
       kind: { const: "json" }, queries: { type: "array", minItems: 1, maxItems: JSON_READ_MAX_QUERIES,
-        items: JSON_QUERY_SCHEMA },
-      resume: { type: "array", maxItems: 64, items: JSON_QUERY_SCHEMA,
+        items: { $ref: "#/$defs/jsonReadQuery" } },
+      resume: { type: "array", maxItems: 64, items: { $ref: "#/$defs/jsonReadQuery" },
         description: "Copy from nextRead to resume the same pinned file after its current omitted value. Each selector is reauthorized; this is not a grant." },
     }),
     objectSchema(["kind"], { kind: { const: "metadata" } }),
   ] },
 });
+FILE_READ_SCHEMA.$defs = { jsonReadQuery: JSON_QUERY_SCHEMA };
 
 function assertReadKeys(record: Record<string, unknown>, keys: readonly string[], label: string): void {
   const extra = Object.keys(record).find(key => !keys.includes(key));
@@ -439,14 +440,7 @@ export function createComputerTools(
     {
       name: "computer_search_text",
       effect: "read",
-      description: [
-        "Search literal text recursively under the configured workspace root or an authorized read-only @skills/<skill-name> root. This is a pure-text search tool.",
-        "path must be relative to an authorized root; absolute paths are rejected.",
-        "Use this low-noise search tool instead of running shell grep/cat loops for file discovery.",
-        "For JSON files, use computer_read_file with select.kind=json; for committed Runtime evidence use read_result; use computer_search_text only when a location is unknown in plain text or a structured profile/manifest is insufficient.",
-        "contextBefore and contextAfter are line counts and must be integers from 0 through 20. maxMatches must be an integer from 1 through 200.",
-        "For character windows use computer_read_file or read_result. Do not pass character counts, character offsets, or token counts as contextBefore/contextAfter.",
-      ].join(" "),
+      description: "Use this pure-text search tool for literal text under workspace or authorized read-only @skills roots; path is relative. Use it when a plain-text location is unknown. For JSON use computer_read_file; for committed evidence use read_result. contextBefore/contextAfter are line counts from 0 through 20, never character counts, offsets, or tokens; maxMatches is 1 through 200.",
       inputSchema: objectSchema(["path", "query"], {
         path: { type: "string" },
         query: { type: "string" },
@@ -481,19 +475,11 @@ export function createComputerTools(
       effect: "write",
       boundedContent: {
         field: "content", targetField: "path",
-        continuationInstruction: "If multiple calls are necessary, create a contiguous prefix once with mode=create, then continue the same path from the last successful receipt. Each chunk is a consecutive byte slice of ONE file, not a standalone document; intermediate file syntax may be incomplete. Do not add temporary closing delimiters or placeholder endings to make a prefix look complete. Append writes literally at EOF; it never inserts inside or before existing closing delimiters. If the required insertion point is before the committed tail, use computer_patch_file with the current revisionId instead of append. Append inserts NO newline, separator, or whitespace. Preserve every intended boundary character explicitly in content; use the committed tail to choose the exact continuation. Do not repeat already committed chunks.",
       },
       description: [
-        "Create, overwrite, or append to a UTF-8 file under the workspace root; requires dangerous-tool consent.",
-        "path must be relative to the workspace root; absolute paths are rejected.",
-        "Use only mode for write behavior: create, overwrite, or append; omit mode for create. Append requires an existing file.",
-        "Append inserts no separator, newline, or whitespace. Include all required boundary characters in content explicitly; the inspection tail records the exact committed ending. Never assume a new call starts a new line.",
-        "A multi-call write is one continuous file: intermediate chunks may have incomplete syntax. Append writes at EOF, never inside a previously closed structure; use computer_patch_file for insertion before existing content.",
-        "This Tool may write authored HTML/CSS/JS directly, including paginated HTML, HTML-PPT, browser slide decks, custom visual pages, dashboards, apps, and interactions.",
-        `Keep each content value within the advertised ${MAX_WRITE_CONTENT_CHARACTERS}-character bound. Before writing, choose whether the expected file comfortably fits the model output window, allowing room for JSON escaping and other arguments; the character bound is not a token budget. A short file can be written in one call. For a long file or uncertain output size, proactively split it across calls rather than waiting for output truncation: use create once, wait for its successful receipt, then append consecutive chunks to the same path. A requested single self-contained file remains ONE final file, not separate chunk files. Use patch for an existing insertion point.`,
-        "When this write is the final instance of one Runtime-admitted delivery target, pass its deliveryTargetId. This selects an already-admitted target; it never creates a target and is optional for process/support files.",
-        "The result includes a Run-scoped revisionId. Use that opaque handle, not a hash, as baseRevisionId when making a subsequent computer_patch_file call.",
-        "The result also includes the write mode, final file sha256 as receipt-only evidence, final byte size, Markdown-style outline, and bounded first/last sample ranges as write-after-inspection evidence; cite that receipt before rereading the whole file.",
+        "Create, overwrite, or append a UTF-8 workspace file; requires dangerous-tool consent. path is relative to the workspace root. Use only mode for write behavior: create (default), overwrite, or append; append requires an existing file and adds no separator or newline.",
+        "Keep content within the schema character bound. The current output budget is in Runtime context: allow room for JSON escaping, write a fitting file in one call, and proactively split long or uncertain content after each successful receipt. Chunks form ONE final file and may have incomplete syntax. Never repeat committed chunks; append preserves boundary bytes exactly. Use computer_patch_file with the current revisionId for insertion before the tail.",
+        "This Tool can author HTML/CSS/JS and complete files such as paginated pages or dashboards. deliveryTargetId selects an existing admitted final target; omit for support files. The result revisionId, not sha256, is the baseRevisionId for a patch. The receipt gives bytes/hash and bounded write-after-inspection evidence; that proves file state, not semantic completion. Run verify_artifact_acceptance for generic file checks, required Skill content/render checks separately, and register intended user deliverables.",
       ].join(" "),
       inputSchema: objectSchema(["path", "content"], {
         path: { type: "string" },
@@ -561,7 +547,7 @@ export function createComputerTools(
         "Do not pass a hash or derive a version from any tool-result hash. If the revision is stale, reread the file and use its new revisionId.",
         "A failed patch may return patchRecovery with bounded current content, exact anchor candidates, and current.revisionId. Review that content and form new hunks; do not replay old hunks by swapping their revision. Read only missing target ranges if recovery content is insufficient. Successful patches return the next revisionId.",
         "When this patch advances the final instance of one Runtime-admitted delivery target, pass its deliveryTargetId; omit it for process/support files.",
-        "The result includes schema agentloop.filePatch/v2, before/after sha256 and byte counts, hunk line metadata, final inspection, and a standard artifactReceipt. To deliver the patched version, call register_artifacts. Run any content or render checks required by the task or Skill independently.",
+        "The result includes schema agentloop.filePatch/v2, before/after sha256 and byte counts, hunk line metadata, final inspection, and a standard artifactReceipt. Run verify_artifact_acceptance for generic file checks and required content/render checks independently. To deliver the patched version, call register_artifacts.",
       ].join(" "),
       inputSchema: objectSchema(["path", "hunks", "baseRevisionId"], {
         path: { type: "string" },
@@ -630,27 +616,11 @@ export function createComputerTools(
     {
       name: "computer_run_command",
       effect: "write",
-      description: [
-        "Spawn an executable with an argument array and no shell; requires dangerous-tool consent.",
-        "command is the executable name and args is a separate array containing only its arguments; never put command inside args. Example: {command:'python3',args:['task.py'],cwd:'@workspace'}.",
-        "command must be a bare executable name (no path separators or shell syntax).",
-        "cwd must be relative to the workspace root; absolute paths are rejected. @workspace (equivalent to '.') and @workspace/<relative-path> bind to this Run's workspace. For a package explicitly admitting direct scripts, cwd may also be its Runtime-provided @skills/<skill-name> execution root shown by load_skill; named-action-only package roots require their named tools; for an authorized visible directory, cwd may be the Runtime-provided @visible/<root-id> command root.",
-        "@skills/<skill-name> and @visible/<root-id> are virtual cwd aliases only; do not pass @skills/... or @visible/... as command arguments or write them into generated scripts as file paths.",
-        "Use @workspace/<relative-path> as a complete command argument for a task input, output, workspace, or QA directory. Runtime resolves it to this Run's actual workspace root; never copy or construct an absolute workspace path from prose.",
-        "Generated scripts that need read-only Skill assets should read the AGENTLOOP_SKILL_ROOT_* environment variable shown in execution context and join package-relative asset paths from there. Generated scripts that need task paths should join them from AGENTLOOP_WORKSPACE_ROOT.",
-        "When cwd is @skills/<skill-name>, relative task paths in arguments resolve under the read-only Skill package; use @workspace/... for task inputs, outputs, workspaces, and QA directories.",
-        "Command arguments must not reference filesystem paths outside the workspace root, the current command root, or another authorized command root.",
-        "Do not use a structured data artifact such as .json, .csv, .tsv, .xlsx, .doc, .docx, .pptx, or .pdf as a Python, Node, shell, or other interpreter entry point.",
-        "Do not pass multi-line or large inline programs through command arguments; write reusable scripts with computer_write_file, then run the script with a short command.",
-        "Original stdout/stderr belongs to the committed Runtime Result. The model-visible view may contain previews; read exact output through the same resultRef using read_result with pointer /stdout or /stderr and bounded character windows. Do not reopen a file or rerun the command solely to recover omitted output.",
-        "The result includes bounded fileChanges for workspace files created, modified, or deleted by the command; use that structured receipt instead of inferring artifacts from stdout text.",
-        "Generating code/specs/deliverables and modifying files in place are file operations, not immutable-input computations. Omit computationInputs for those operations and emit an operation-specific receipt rather than agentloop.commandComputation/v1. A computationEvidenceFailure rejects only the computation declaration; inspect exitCode and fileChanges before repeating any operation.",
-        "For a command that may create final user deliverables, declare outputBindings for each exact path when the target is known. Multiple paths for one target form its atomic current file set, replacing its previous set; include every member; pass [] for a support-only command. Runtime records omitted, partial, and unknown-target bindings as unbound observations, preserves fileChanges, and never creates targets or trusts stdout declarations.",
-        "computationInputs identifies immutable data files consumed by the command; never include the interpreter entrypoint, executable source file, or package-owned Skill script itself.",
-        "A package action that acquires facts directly from an external source and emits its own evidenceReceipt must omit computationInputs unless it also consumes an immutable workspace data file declared by the action as an evidence input.",
-        "For every command that derives facts from workspace data, pass each exact source path in computationInputs (for example, computationInputs:[{path:'series.json'}]). Its sole stdout JSON document must use agentloop.commandComputation/v1 with inputRefs:[{path:'series.json'}] in the same order and a non-empty facts object; inputs is not a valid stdout field. Runtime captures source hashes from computationInputs and will not infer source identity from stdout.",
-        `timeoutMs is optional, defaults to ${DEFAULT_COMMAND_TIMEOUT_MS}, and must be between ${MIN_COMMAND_TIMEOUT_MS} and ${MAX_COMMAND_TIMEOUT_MS}.`,
-      ].join(" "),
+      description: `Run a bare executable with args as a separate argv array, without a shell; requires dangerous-tool consent. command has no path or shell syntax. cwd is relative to an authorized workspace, directly executable Skill, or visible-directory root. Use @workspace/... for task paths; Skill assets use the Runtime-provided AGENTLOOP_SKILL_ROOT_* environment variable. Never access paths outside listed roots or pass @skills/@visible aliases as file arguments. Do not run a structured data artifact as an interpreter entrypoint or pass a large inline program; write scripts with computer_write_file first.
+
+For computations over immutable workspace data, declare each exact data path in computationInputs; never include the interpreter entrypoint, executable source file, or package-owned Skill script. Stdout must be one agentloop.commandComputation/v1 JSON object with matching inputRefs in the same order and non-empty facts. Do not infer source identity from stdout. An external-source Skill action with its own evidenceReceipt omits computationInputs unless it also consumes declared workspace data. File generation or modification is not an immutable-input computation: omit computationInputs and inspect exitCode/fileChanges before retrying an operation with a computationEvidenceFailure.
+
+For possible final deliverables, declare outputBindings for every exact path; paths for one target form its complete atomic file set. Pass [] for support-only work. Runtime selects existing targets and records omitted/partial bindings; stdout cannot create targets. Use fileChanges from the result instead of inferring files from stdout. Exact stdout/stderr remains in the committed Result; retrieve it using the same resultRef with read_result and /stdout or /stderr windows. Do not rerun solely to recover omitted output. timeoutMs is optional (default ${DEFAULT_COMMAND_TIMEOUT_MS}; range ${MIN_COMMAND_TIMEOUT_MS}-${MAX_COMMAND_TIMEOUT_MS}).`,
       inputSchema: COMMAND_INPUT_SCHEMA,
       executionMode: "exclusive",
       replaySafe: false,

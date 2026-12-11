@@ -1,4 +1,20 @@
 import { createHash } from "node:crypto";
+import { parseRuntimeResultRef } from "./runtime-result.ts";
+import type { ContextProjectionNeed } from "./context-projection.ts";
+
+/** Identity is supplied by the structured producer, never guessed from text.
+ * Versions identify selected Result text, not the entire durable Result. */
+export function evidenceContextSources(input: Readonly<Record<string, unknown>>): readonly Omit<ContextProjectionNeed, "scope">[] {
+  const evidence = input.evidence as { toolCalls?: readonly Record<string, unknown>[] } | undefined;
+  const workingSet = input.decisionWorkingSet as { currentEvidence?: readonly Record<string, unknown>[] } | undefined;
+  return [evidence?.toolCalls ?? [], workingSet?.currentEvidence ?? []].flatMap((calls, group) => calls.flatMap((call, index) => {
+    const ref = parseRuntimeResultRef(call.resultRef);
+    if (!ref || typeof call.result !== "string") return [];
+    return [{ id: `result:${group}:${index}`, sourceId: ref.resultId,
+      version: createHash("sha256").update(call.result).digest("hex"), precision: "exact" as const,
+      kind: "result_body" as const, selection: "selected_result_text" }];
+  }));
+}
 
 /** Lossless model encoding of evidence already selected by the shared working
  * set. No relevance heuristics, history store, new facts, or permission changes.
@@ -70,7 +86,7 @@ export function projectEvidenceContext(input: Readonly<Record<string, unknown>>)
     return value;
   };
   const view = visit(source, "#") as Record<string, unknown>;
-  return { view, diagnostics: { accounting: "characters_are_not_provider_tokens_or_billing",
+  return { view, sources: evidenceContextSources(input), diagnostics: { accounting: "characters_are_not_provider_tokens_or_billing",
     sourceCharacters: JSON.stringify(input).length, projectedCharacters: JSON.stringify(view).length, parsedResults, parsedStreams, sharedReferences } };
 }
 

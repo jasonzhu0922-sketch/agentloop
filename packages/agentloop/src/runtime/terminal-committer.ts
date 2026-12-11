@@ -2,6 +2,7 @@ import { roundEvidenceFingerprints } from "./round-evidence.ts";
 import { assertGoalEvaluationContract, evaluateArtifactRequirement, isAdvisoryContractIssue } from "../planning/evaluation-contract.ts";
 import { RunInputRepository } from "./run-input-repository.ts";
 import { AppError } from "../shared/errors.ts";
+import { assertPlanningExecution } from "../planning/progressive-plan.ts";
 import type { PlanRepository } from "../planning/plan-repository.ts";
 import { activeLeafSteps } from "../planning/plan-utils.ts";
 import { RunOutcomeRepository } from "../storage/repositories/outcome-repository.ts";
@@ -48,6 +49,7 @@ export class TerminalCommitter {
   }
 
   async commitCompleted(runId: string, planId: string, output: string): Promise<void> {
+    await this.assertFinalAdmission(runId, planId);
     await this.assertNoOpenHumanLoop(runId);
     const plan = await this.plans.get(planId);
     const leafSteps = activeLeafSteps(plan);
@@ -112,7 +114,7 @@ export class TerminalCommitter {
       openTargetIds: [...progress.openTargetIds].sort(),
       evidenceFingerprints: roundEvidenceFingerprints(plan),
     });
-    await rounds.assertNextAllowed({ runId, roundNumber, maxRounds: this.maxRounds, progressKey });
+    await rounds.assertNextAllowed({ runId, roundNumber, maxRounds: state.planningState?.limits.maxRounds ?? this.maxRounds, progressKey });
     if (nextCanonicalState.runId !== runId || nextCanonicalState.revision !== state.revision + 1
       || nextCanonicalState.terminal !== undefined || nextCanonicalState.plan !== undefined) {
       throw new AppError("CONFLICT", "Next Round Canonical State is invalid", 409);
@@ -132,6 +134,7 @@ export class TerminalCommitter {
   }
 
   async commitCompletedWithCaveats(runId: string, planId: string, output: string, reasonCode: string): Promise<void> {
+    await this.assertFinalAdmission(runId, planId);
     await this.assertNoOpenHumanLoop(runId);
     const plan = await this.plans.get(planId);
     const leafSteps = activeLeafSteps(plan);
@@ -233,6 +236,8 @@ export class TerminalCommitter {
     expectedDecision: Extract<ReturnType<typeof decideRoundProgress>, { kind: "complete_goal" | "next_round" }> = { kind: "complete_goal" },
   ): Promise<Awaited<ReturnType<CanonicalRunStateRepository["get"]>>> {
     const state = await this.canonicalStates.get(plan.runId);
+    assertPlanningExecution(state, plan);
+    if (expectedDecision.kind === "complete_goal") await this.assertFinalAdmission(plan.runId, plan.id);
     await this.verifyCurrentArtifacts?.(plan);
     for (const step of activeLeafSteps(plan)) {
       const review = step.evidence?.reviewSnapshot;
@@ -288,9 +293,20 @@ export class TerminalCommitter {
       schema: "agentloop.roundResult/v1", runId: plan.runId, roundNumber,
       planId: plan.id, planVersion: plan.version, canonicalRevision: state.revision,
       ...(plan.roundScope === undefined ? {} : { roundScope: plan.roundScope }),
+      ...(plan.admission ? { admission: plan.admission, planningState: state.planningState } : {}),
       output, reasonCode, steps, evidenceFingerprints: roundEvidenceFingerprints(plan), decision: { ...progress, canonicalRevision: state.revision },
     }, Date.now());
     return state;
+  }
+
+  private async assertFinalAdmission(runId: string, planId: string): Promise<void> {
+    const state = await this.canonicalStates.get(runId);
+    if (!state.planningState) return;
+    const plan = await this.plans.get(planId);
+    assertPlanningExecution(state, plan);
+    if (state.planningState.currentAdmission?.mode !== "final" || plan.admission?.mode !== "final") {
+      throw new AppError("ASSESSMENT_ERROR", "Terminal completion requires final Plan re-admission", 409);
+    }
   }
 
   private async assertNoOpenHumanLoop(runId: string): Promise<void> {

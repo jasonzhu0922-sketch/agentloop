@@ -219,8 +219,18 @@ export interface RuntimeRunStatus {
   };
 }
 
+export interface RuntimePlanAdmission {
+  readonly schema: "agentloop.planAdmission/v1";
+  readonly policy: "progressive-v1";
+  readonly mode: "final" | "provisional";
+  readonly planningStateRevision: number;
+  readonly executableStepIds: readonly string[];
+  readonly obligationIds: readonly string[];
+}
+
 export interface RuntimeRoundHistoryEntry {
-  readonly roundScope?: { readonly kind: "delivery" | "prerequisite"; readonly targetIds: readonly string[]; readonly purpose: string; readonly completionBoundary: string; readonly continuation: string };
+  readonly admission?: RuntimePlanAdmission;
+  readonly roundScope?: { readonly kind: "delivery" | "prerequisite"; readonly targetIds: readonly string[]; readonly purpose: string; readonly completionBoundary: string; readonly continuation: string } | { readonly schema: "agentloop.roundScope/v2"; readonly kind: "exploration"; readonly supportsTargetIds: readonly string[]; readonly purpose: string; readonly completionBoundary: string; readonly continuation: string; readonly stopCondition: string };
   readonly roundNumber: number;
   readonly status: string;
   readonly planId?: string;
@@ -232,6 +242,7 @@ export interface RuntimeRoundHistoryEntry {
     readonly planId: string;
     readonly planVersion: number;
     readonly canonicalRevision: number;
+    readonly admission?: RuntimePlanAdmission;
     readonly output: string;
     readonly reasonCode: string;
     readonly decision: {

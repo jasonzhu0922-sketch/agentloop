@@ -1,11 +1,10 @@
-import type { AgentLoopToolEvidence, ModelToolDefinition } from "./contracts.ts";
+import type { AgentLoopToolEvidence } from "./contracts.ts";
 import { badRequest } from "../shared/errors.ts";
 
 /** Tool-owned authoring vocabulary; Runtime does not infer it from a name or extension. */
 export interface BoundedToolContent {
   readonly field: string;
   readonly targetField: string;
-  readonly continuationInstruction: string;
 }
 
 export interface OutputBudgetState {
@@ -38,15 +37,6 @@ export function toolContentBudget(maxOutputTokens: number, state: OutputBudgetSt
   // These are planning hints after actual output truncation, not a second
   // admission gate on complete native calls the provider already returned.
   return { maxOutputTokens, maxContentCharacters: Math.min(48_000, target * 4), maxArgumentsTokens: target };
-}
-
-export function projectBoundedToolDefinition(
-  definition: ModelToolDefinition, content: BoundedToolContent, budget: ToolContentBudget,
-): ModelToolDefinition {
-  return {
-    ...definition,
-    description: `${definition.description} Choose a complete payload that comfortably fits the model output window, leaving room for JSON escaping and other arguments. For long content or uncertain output size, proactively split using this Tool's continuation workflow; do not wait for output truncation. Short content can use one call. Output estimates are advisory and do not narrow this schema. After actual output truncation, aim for a shorter payload (approximately ${budget.maxArgumentsTokens} tokens); do not repeat the truncated call. Produce at most one content call for the same target per turn. ${content.continuationInstruction}`,
-  };
 }
 
 /** Compact committed receipts, not generated/truncated arguments, own continuation. */

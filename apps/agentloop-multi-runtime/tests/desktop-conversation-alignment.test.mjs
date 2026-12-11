@@ -121,7 +121,7 @@ test('Multi Runtime collapsed tool summary refreshes from replayed live events a
   assert.doesNotMatch(summary(), /amap_route/);
   replayAssistantEvents(turn, [event(4, 'run.failed', { message: '服务中断' })]);
   assert.match(summary(), /工具调用 · 2 次 · 1 次未确认完成/);
-  assert.doesNotMatch(summary(), /process-tool-activity running/);
+  assert.match(summary(), /process-tool-activity unfinished[\s\S]*未确认完成[\s\S]*search_routes/);
 });
 
 test('Multi Runtime completed history counts unsuccessful calls and keeps errors and outputs in details', () => {
@@ -139,7 +139,8 @@ test('Multi Runtime completed history counts unsuccessful calls and keeps errors
     const summary = html.match(/data-tool-group="1"[^>]*><summary>(.*?)<\/summary>/)[1];
     assert.match(summary, /工具调用 · 3 次 · 2 次未成功/);
     assert.match(summary, /role="status" aria-live="polite" aria-atomic="true"/);
-    assert.doesNotMatch(summary, /process-tool-activity (failed|rejected|completed)|network/);
+    assert.match(summary, /process-tool-activity failed[\s\S]*失败[\s\S]*verify/);
+    assert.doesNotMatch(summary, /network/);
     assert.match(html, /process-tool-call rejected[\s\S]*调用被拒绝[\s\S]*rejection evidence[\s\S]*permission &lt;denied&gt; · #2/);
     assert.match(html, /process-tool-call failed[\s\S]*调用未成功[\s\S]*partial output[\s\S]*network unavailable · #3/);
     assert.match(html, /assistant-state completed/);
@@ -165,7 +166,8 @@ test('Multi Runtime replay keeps parallel work active and distinguishes interrup
     assert.match(summary(html), status === 'cancelled' ? /工具调用 · 3 次 · 1 次未成功 · 2 次已取消/ : /工具调用 · 3 次 · 1 次未成功 · 2 次未确认完成/);
     assert.match(html, status === 'cancelled' ? /process-tool-call cancelled[\s\S]*已取消/ : /process-tool-call unfinished[\s\S]*未确认完成/);
     assert.match(html, new RegExp(`assistant-state ${status}`));
-    assert.doesNotMatch(html, /process-tool-activity (running|failed)|已恢复|已解决/);
+    assert.match(summary(html), /process-tool-activity failed[\s\S]*失败[\s\S]*工具/);
+    assert.doesNotMatch(html, /process-tool-activity running|已恢复|已解决/);
     assert.equal(restored.status, status);
   }
 });

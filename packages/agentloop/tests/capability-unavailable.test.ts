@@ -19,6 +19,8 @@ import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } from 
 import { admitPlan } from "../src/planning/admission.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
+import { ModelPlanner } from "../src/planning/planner.ts";
+import type { PrivateSkill } from "../src/skills/skill-service.ts";
 
 test("required resources remain independent of catalog availability and cannot be invented by the resolver", () => {
   const requirements: RequiredCapabilityReference[] = [
@@ -45,6 +47,147 @@ test("only the authorized catalog resolves required Skill names, source aliases 
     { name: "first", description: "", source: { id: "one", aliases: ["shared"], capabilities: [] } },
     { name: "second", description: "", source: { id: "two", aliases: ["shared"], capabilities: [] } },
   ]).missing.length, 1);
+});
+
+test("a classified business subject is not a mandatory provider merely because it contains a source alias", () => {
+  const tools = [{ name: "mcp_baowu_main_data_mcp_baowu_search_company_accounts", description: "Search company accounts.",
+    source: { id: "baowu-main-data-mcp", displayName: "宝武帐套查询", aliases: ["帐套", "公司帐套", "帐套查询"],
+      toolName: "baowu_search_company_accounts", capabilities: [] } }];
+  const input = "生成5600帐套9月份的预付账款超期提示报告";
+  const base = { input, effectiveGoal: input, allowedTools: tools, workset: undefined };
+  assert.deepEqual(requiredToolSourceIdsForConversationTurn({ ...base,
+    resolution: { requiredCapabilityReferences: [] } as any,
+  }), [], "cff96264: the resolver's explicit empty selection must survive Canonical initialization");
+  assert.deepEqual(requiredToolSourceIdsForConversationTurn({ ...base, resolution: undefined }), ["baowu-main-data-mcp"],
+    "legacy direct callers retain their lexical source-selection contract");
+  assert.deepEqual(requiredToolSourceIdsForConversationTurn({ ...base, resolution: {} as any }), ["baowu-main-data-mcp"],
+    "old persisted resolutions without the optional field retain their behavior");
+  for (const reference of ["宝武帐套查询", "帐套查询", "baowu-main-data-mcp"]) {
+    assert.deepEqual(requiredToolSourceIdsForConversationTurn({ ...base, input: `使用${reference}查询账套`,
+      resolution: { requiredCapabilityReferences: [{ kind: "tool_source", reference }] } as any,
+    }), ["baowu-main-data-mcp"], "an explicitly requested source remains mandatory");
+  }
+});
+
+for (const evidenceDemand of ["none", "lookup_lite", "source_grounded", "strict_user_source"] as const)
+test(`report first draft reaches admission once without inventing a directory prerequisite (${evidenceDemand})`, async () => {
+  // Minimal original decision boundary: no credentials, business data or files.
+  const input = "生成5600帐套9月份的预付账款超期提示报告";
+  const targetId = "prepay-overdue-report-5600-09";
+  const skill = {
+    id: "discovered:prepay-overdue-report", name: "prepay-overdue-report", description: "生成预付账款超期提示报告。",
+    instructions: "用户已给账套代码时直接生成；名称或地区须先查询目录。", sourceKind: "package", version: 1,
+    contentHash: "report-fixture", updatedAt: 1,
+    agentLoop: { roles: ["primary_builder"], artifactKinds: ["document", "code", "none"], sourceKinds: ["api"],
+      qaKinds: [], executionProfiles: ["local_script"], producesEvidenceKinds: ["source_summary", "record_counts"] },
+  } as PrivateSkill;
+  const tools = [
+    { name: "mcp_baowu_main_data_mcp_baowu_search_company_accounts", description: "Search company accounts.",
+      source: { id: "baowu-main-data-mcp", aliases: ["帐套", "公司帐套", "帐套查询"], transport: "mcp", capabilities: [] } },
+    ...["load_skill", "computer_run_command", "computer_write_file", "register_artifacts", "verify_artifact_acceptance"]
+      .map(name => ({ name, description: name })),
+  ];
+  const deliverable = { targetId, purpose: "5600账套9月份的预付账款超期提示报告", expectedArtifactCount: 1,
+    action: "create", kind: "document", surface: "workspace_artifact" } as const;
+  const resolution = { schema: "agentloop.conversationTurnResolution/v1", mode: "execute", relation: "new_goal", inputMode: "none",
+    effectiveGoal: "生成5600账套9月份的预付账款超期提示报告", requirements: [],
+    taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "create_artifact", requiresExecution: true, deliverables: [deliverable] },
+    evidenceStrategy: evidenceDemand === "lookup_lite" ? "lookup_lite" : evidenceDemand,
+    sourceBinding: { mode: "none", visibleDirectoryIds: [] }, evidenceDemand,
+    userConstraints: ["账套代码为5600", "业务期间为9月份"], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], source: "model",
+  } as const;
+  const canonicalState = createCanonicalRunState({ runId: "cff96264-fixture", userInput: input, turnResolution: resolution,
+    understanding: understandTask({ objective: input, resolvedTaskIntent: resolution.taskIntent, evidenceDemand }),
+    requiredToolSourceIds: requiredToolSourceIdsForConversationTurn({ input, effectiveGoal: resolution.effectiveGoal,
+      allowedTools: tools, resolution, workset: undefined }), now: 1 });
+  let calls = 0;
+  const events: RuntimeEvent[] = [];
+  const task = { runId: canonicalState.runId, canonicalState, availableSkills: [skill], availableTools: tools,
+    availableToolNames: tools.map(tool => tool.name) };
+  const planner = new ModelPlanner({ limits: TEST_MODEL_LIMITS, async complete() {
+    calls++;
+    // First submitted draft at seq 46; preserve the period expression exactly.
+    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "first-draft", name: "submit_outcome_plan", arguments: {
+      schema: "agentloop.planDraft/v2", shape: "single_leaf", leaves: [{ key: targetId,
+        objective: "生成5600账套9月份（YYYYMM期间）的预付账款超期提示报告DOCX。账套代码5600已由用户明确提供，无需目录查询。加载prepay-overdue-report Skill，按其确定性入口经固定Connector取数、计算超期明细并生成每个账套一份独立DOCX，绑定终端目标。",
+        targetIds: [targetId], execution: { kind: "skills", bindings: [{ skillId: skill.id, role: "primary_builder",
+          reason: "账套代码已明确提供，业务取数和DOCX生成由本Skill入口完成。" }] } }],
+    } }] };
+  } }, { draftProtocol: "v2", maxPlanningTurns: 1 });
+  const proposal = await planner.plan(task, undefined, event => { events.push(event); });
+  const plan = admitPlan({ ...task, proposal, availableToolNames: new Set(task.availableToolNames),
+    availableCapabilities: [...planningCapabilitiesFromTools(tools), ...planningCapabilitiesFromSkills([skill])] });
+  assert.equal(calls, 1);
+  assert.equal(events.some(event => /rejected|contract_failed|repair\.decided/.test(event.type)), false);
+  assert.equal(plan.steps.length, 1);
+  assert.deepEqual(plan.steps[0]!.skillIds, [skill.id]);
+  assert.deepEqual(plan.steps[0]!.targetIds, [targetId]);
+  assert.deepEqual(plan.steps[0]!.executionBinding.requiredToolSourceIds ?? [], []);
+  assert.equal(plan.steps[0]!.executionBinding.resolvedToolNames.includes(tools[0]!.name), false);
+  assert.equal(plan.steps[0]!.evidenceContract?.requiredKinds.includes("source_summary") ?? false, evidenceDemand !== "none");
+  if (evidenceDemand !== "none") {
+    assert.ok(plan.steps[0]!.executionBinding.evidenceProducers.some(producer => producer.evidenceKind === "source_summary"
+      && producer.skillId === skill.id && producer.resolvedToolNames.includes("computer_run_command")));
+    assert.equal(plan.steps[0]!.evidenceContract?.requiredKinds.includes("record_counts"), false,
+      "an available evidence kind does not become an extra task requirement");
+    assert.equal(plan.steps[0]!.requiredFacts.length, 0, "Runtime must not invent domain facts");
+    const base = { ...task, proposal, availableToolNames: new Set(task.availableToolNames),
+      availableCapabilities: [...planningCapabilitiesFromTools(tools), ...planningCapabilitiesFromSkills([skill])] };
+    assert.throws(() => admitPlan({ ...base, proposal: { ...proposal, selectedSkillIds: [], selectedSkillRoles: [],
+      steps: proposal.steps.map(step => ({ ...step, skillIds: [] })) } }), /source-grounding evidence/,
+      "an unbound source Skill in the catalog cannot satisfy the task");
+    const fileOnlySkill = { ...skill, agentLoop: { ...skill.agentLoop!, producesEvidenceKinds: ["explicit_caveats"] as const } };
+    assert.throws(() => admitPlan({ ...base, availableSkills: [fileOnlySkill],
+      availableCapabilities: [...planningCapabilitiesFromTools(tools), ...planningCapabilitiesFromSkills([fileOnlySkill])] }),
+    /source-grounding evidence/, "caveats alone do not establish source facts");
+    const upstream = { ...proposal.steps[0]!, id: "source", role: "fact_acquisition" as const, targetIds: [],
+      evidenceContract: undefined, successCriteria: [{ id: "source-ready", description: "Acquire the selected source facts.", source: "planner" as const }] };
+    const dependent = { ...proposal.steps[0]!, id: "delivery", dependencies: ["source"] };
+    const pipeline = admitPlan({ ...base, proposal: { ...proposal, shape: "fact_then_produce", steps: [upstream, dependent] } });
+    assert.equal(pipeline.steps[0]!.evidenceContract?.requiredKinds.includes("source_summary"), true);
+    assert.equal(pipeline.steps[1]!.evidenceContract?.requiredKinds.includes("source_summary"), false,
+      "the consumer reuses its dependency's provenance rather than reacquiring evidence");
+  }
+});
+
+test("RunService preserves the resolver's empty resource requirements through first planning and persistence", async () => {
+  const database = new AppDatabase(':memory:');
+  let planned = 0, toolCalls = 0, resolverCalls = 0;
+  const goal = "生成5600帐套9月份的预付账款超期提示报告";
+  try {
+    const runs = new RunService({ database, skills: new SkillService(database),
+      tools: [{ name: "mcp_baowu_search_company_accounts", description: "Search company accounts.",
+        source: { id: "baowu-main-data-mcp", aliases: ["帐套", "公司帐套", "帐套查询"], transport: "mcp", capabilities: [] },
+        inputSchema: { type: "object", properties: {} }, parse: value => value,
+        execute: async () => { toolCalls++; throw Error("Directory lookup is not needed"); } }],
+      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, async complete(request) {
+        resolverCalls++;
+        assert.equal(request.tools[0]?.name, "resolve_conversation_turn");
+        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
+          mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
+          taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "create_artifact", requiresExecution: true,
+            deliverables: [{ targetId: "report", purpose: goal, expectedArtifactCount: 1, action: "create", kind: "document", surface: "workspace_artifact" }] },
+          evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: ["账套代码为5600", "业务期间为9月份"],
+          memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+        } }] };
+      } }),
+      plannerFactory: () => ({ plan: async task => {
+        planned++;
+        assert.deepEqual(task.canonicalState.intent.requiredToolSourceIds, []);
+        assert.deepEqual(task.canonicalState.intent.turnResolution?.requiredCapabilityReferences, []);
+        assert.equal(task.availableTools?.some(tool => tool.source?.id === "baowu-main-data-mcp"), true,
+          "removing an invented obligation does not remove the authorized tool");
+        throw new AppError("PLANNING_ERROR", "verification_stop_at_first_planning_boundary", 422,
+          { initialPlanningTechnicalFailure: true });
+      } }),
+    });
+    await assert.rejects(runs.executeConversation("owner", goal), /verification_stop_at_first_planning_boundary/);
+    assert.equal(planned, 1); assert.equal(resolverCalls, 1); assert.equal(toolCalls, 0);
+    const row = await database.prepare("SELECT state_json FROM canonical_run_states").get() as { state_json: string };
+    const persisted = JSON.parse(row.state_json);
+    assert.deepEqual(persisted.intent.requiredToolSourceIds, []);
+    assert.deepEqual(persisted.intent.turnResolution.requiredCapabilityReferences, []);
+  } finally { await database.close(); }
 });
 
 test("required MCP source resolves by its host-approved display name and rejects ambiguous labels", () => {
@@ -203,6 +346,10 @@ test("source-native tool references require an unambiguous authorized identity a
     input: "Use query_records.", effectiveGoal: "Query records.", allowedTools: tools.slice(0, 1),
     resolution: { requiredCapabilityReferences: [required] } as any, workset: undefined,
   }), ["primary"]);
+  assert.deepEqual(requiredToolSourceIdsForConversationTurn({
+    input: "Find the requested record.", effectiveGoal: "Use primary-service to query records.",
+    allowedTools: tools.slice(0, 1), resolution: undefined, workset: undefined,
+  }), [], "model-authored effectiveGoal text cannot turn a provider into a user requirement");
   assert.deepEqual(requiredToolSourceIdsForConversationTurn({
     input: "Use query_records.", effectiveGoal: "Query records.", allowedTools: [],
     resolution: { requiredCapabilityReferences: [required] } as any, workset: undefined,

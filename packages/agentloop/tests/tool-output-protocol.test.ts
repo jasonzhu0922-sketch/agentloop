@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
-import { defineToolOutput, inspectToolOutput, createToolReceipt, projectToolReceipt } from "../src/runtime/tool-output-protocol.ts";
+import { defineToolOutput, inspectToolOutput, createToolReceipt, projectMcpTransportAliases, projectToolReceipt } from "../src/runtime/tool-output-protocol.ts";
 import { classifyToolOperationOutcome, toolOperationFailureCode } from "../src/runtime/tool-operation-outcome.ts";
 import { runAgentLoop } from "../src/runtime/agent-loop.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
@@ -36,7 +36,7 @@ test("MCP model projection drops duplicate text/content/raw aliases and keeps on
     const original = JSON.stringify(payload);
     const receipt = createToolReceipt({ toolCallId: "mcp-call", toolName: "mcp_fixture_query", invocationStatus: "completed",
       operation: { status: "succeeded" }, value: payload });
-    const modelText = projectToolReceipt(original, receipt);
+    const modelText = projectMcpTransportAliases(projectToolReceipt(original, receipt));
     const model = JSON.parse(modelText);
     assert.equal(model.raw, undefined);
     assert.equal(model.content, undefined);

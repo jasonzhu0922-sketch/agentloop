@@ -15,8 +15,12 @@ const basis = z.strictObject({ kind: z.enum(["user_requirement", "necessary_cond
 export const PLAN_DRAFT_SCHEMA = z.strictObject({
   schema: z.literal("agentloop.planDraft/v1"),
   shape: z.enum(["single_leaf", "fact_then_produce", "multi_deliverable", "pipeline", "recovery_patch"]).optional(),
-  roundScope: z.strictObject({ kind: z.enum(["delivery", "prerequisite"]), targetIds: ids,
-    purpose: z.string().min(1), completionBoundary: z.string().min(1), continuation: z.string().min(1) }).nullable().optional(),
+  roundScope: z.union([z.strictObject({ kind: z.enum(["delivery", "prerequisite"]), targetIds: ids,
+    purpose: z.string().min(1), completionBoundary: z.string().min(1), continuation: z.string().min(1) }), z.strictObject({
+    schema: z.literal("agentloop.roundScope/v2"), kind: z.literal("exploration"), supportsTargetIds: ids.min(1).max(8),
+    purpose: z.string().trim().min(1).max(4000), completionBoundary: z.string().trim().min(1).max(4000),
+    continuation: z.string().trim().min(1).max(4000), stopCondition: z.string().trim().min(1).max(4000),
+  })]).nullable().optional(),
   leaves: z.array(z.strictObject({
     key: id.regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/u), objective: z.string().trim().min(1).max(20000),
     targetIds: ids.min(0).max(8),
@@ -127,9 +131,10 @@ export function expandPlanDraft(value: unknown, goal: string, options: {
   for (const [index, leaf] of draft.leaves.entries()) {
     const role = effectiveRole(leaf);
     const ownsTargets = new Set(leaf.targetIds);
+    const supportedTargets = new Set(draft.roundScope?.kind === "exploration" ? draft.roundScope.supportsTargetIds : leaf.targetIds);
     const unsupportedRequirements = (leaf.resultRequirements ?? []).filter(requirement =>
-      role === "fact_acquisition" && ownsTargets.size === 0
-      || (requirement.targetIds ?? requirement.basis.targetIds).some(targetId => !ownsTargets.has(targetId)));
+      draft.roundScope?.kind !== "exploration" && role === "fact_acquisition" && ownsTargets.size === 0
+      || (requirement.targetIds ?? requirement.basis.targetIds).some(targetId => !supportedTargets.has(targetId)));
     if (unsupportedRequirements.length > 0) {
       relationshipDiagnostics.push(planDiagnostic(`leaves[${index}].resultRequirements`, leaf.resultRequirements,
         role === "fact_acquisition" && ownsTargets.size === 0
