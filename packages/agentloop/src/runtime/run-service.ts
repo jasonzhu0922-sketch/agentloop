@@ -115,7 +115,7 @@ import { runtimePersistence, type RuntimePersistence, type RuntimePersistenceInp
 import { assembleRuntimeEventPersistence } from "./runtime-event-persistence.ts";
 import { RunRepository, type RunRow } from "../storage/repositories/run-repository.ts";
 import { SourceRepository, sourceSummary } from "../storage/repositories/source-repository.ts";
-import { AppError, forbidden, notFound } from "../shared/errors.ts";
+import { AppError, badRequest, forbidden, notFound } from "../shared/errors.ts";
 import { artifactFormatFamilyForPath, canonicalArtifactFormatFamily, isConcreteArtifactFormat, semanticArtifactFamily } from "../shared/artifact-format.ts";
 import { optionalPositiveInteger, requireRecord, requireString } from "../shared/validation.ts";
 import { runAgentLoop, type ToolStepConvergenceContext } from "./agent-loop.ts";
@@ -178,6 +178,7 @@ import { CompletionFailure, partialOutputForFailure } from "./completion-failure
 import { RuntimeActionRepository, type RuntimeActionRecord } from "./runtime-action-repository.ts";
 import { RuntimeResultRepository } from "./runtime-result-repository.ts";
 import { toolNamesForConversationMode } from "./conversation-tool-policy.ts";
+import { HUMAN_LOOP_TOOL_NAME } from "../tools/human-loop-tool.ts";
 import { createRuntimeResult, type RuntimeResultRef, type RuntimeResultRecord } from "./runtime-result.ts";
 import { RunCheckpointRepository, type RunCheckpointRecord } from "./run-checkpoint-repository.ts";
 import { RunRoundRepository } from "./run-round-repository.ts";
@@ -462,6 +463,7 @@ interface PlanningRecoveryContext {
   readonly conversationEntry: boolean;
   readonly runtimeClock: RuntimeClock;
   readonly conversationHistory?: readonly ModelMessage[];
+  readonly conversationHistorySource?: "host";
   readonly conversationWorkingSet?: ConversationWorkingSet;
   readonly sourceIds: readonly string[];
   readonly sourceVersions: readonly { readonly id: string; readonly sha256: string }[];
@@ -494,6 +496,8 @@ export interface RunStartPersistence {
 export interface RunStartHostOptions {
   /** Explicit selections validated by the embedding host. They require use and grant no access. */
   readonly requiredCapabilities?: readonly RequiredCapabilityReference[];
+  /** Bounded transcript from the trusted host for this conversation. Text carries no Result, artifact, or tool authority. */
+  readonly priorConversationMessages?: readonly { readonly role: "user" | "assistant"; readonly content: string }[];
   readonly persist?: RunStartPersistence["persist"];
 }
 
@@ -541,6 +545,7 @@ export class RunService {
   private readonly ownerScopedWorkspace: boolean;
   private readonly workspace: RuntimeWorkspaceService;
   private readonly coreTools: readonly RuntimeTool<unknown>[];
+  private readonly modelHumanLoopTool: boolean;
   /** Resolves Run-scoped Connector tools without exposing Connector persistence to the kernel. */
   private readonly runToolProvider?: RunToolProvider;
   private readonly runtimeCapabilitySnapshotProvider?: RuntimeCapabilitySnapshotProvider;
@@ -592,6 +597,8 @@ export class RunService {
     /** Controlled rollout for newly created Runs; persisted Runs retain their version. */
     /** New Runs default to auto approval; set model to retain model adjudication. */
     assessmentMode?: AssessmentMode;
+    /** Disable the model's structured interaction tool for hosts without a response channel. */
+    modelHumanLoopTool?: boolean;
     database: RuntimePersistenceInput;
     /** Stable deployment partition. Control commands must reach the persisted executor; no automatic takeover. */
     executionRuntimeId?: string;
@@ -755,6 +762,7 @@ export class RunService {
     this.outcomeQueries = new RuntimeOutcomeQueryService(options.database, this.results);
     this.artifactRegistrations = new ArtifactRegistrationService(options.database,
       options.artifactArchiveStore ?? new FileRuntimeArchiveStore(resolve(this.workspaceRoot, ".agentloop", "artifact-archive")), this.clock);
+    this.modelHumanLoopTool = options.modelHumanLoopTool !== false;
     this.coreTools = createCoreTools({
       executor: computerExecutor,
       driver: options.computerDriver,
@@ -766,7 +774,7 @@ export class RunService {
         const run = await this.get(owner, runId);
         return { workspaceRoot: this.runWorkspaceRoot(run) };
       }), ...(options.tools ?? [])],
-    });
+    }).filter(tool => this.modelHumanLoopTool || tool.name !== HUMAN_LOOP_TOOL_NAME);
     this.sourceIntake = new SourceIntakeService(this.sources, this.sourceStorageRoot, { ownerScopedStorage: this.ownerScopedWorkspace });
     this.humanLoops = new HumanLoopRepository(options.database);
     this.artifactQueries = new RuntimeArtifactQueryService({
@@ -1462,6 +1470,15 @@ export class RunService {
     return capConversationHistory(messages);
   }
 
+  private async recoveryConversationHistory(runId: string, conversationId: string): Promise<readonly ModelMessage[]> {
+    const record = await this.planningRecovery.get(runId);
+    const context = record === undefined ? undefined : JSON.parse(record.context_json) as PlanningRecoveryContext;
+    if (context?.conversationHistorySource === "host" && context.conversationHistory !== undefined) {
+      return context.conversationHistory;
+    }
+    return this.conversationHistory(conversationId);
+  }
+
   private async conversationReusableArtifacts(
     run: ConversationWorkingSetRun,
     events: readonly StoredRunEvent[],
@@ -2045,7 +2062,7 @@ export class RunService {
         sources,
         ...(run.conversationId === undefined
           ? {}
-          : { conversationHistory: await this.conversationHistory(run.conversationId) }),
+          : { conversationHistory: await this.recoveryConversationHistory(runId, run.conversationId) }),
         initialRecovery: {
           resumeStepId: targetStep.id,
           steps: new Map([[targetStep.id, transcript]]),
@@ -2405,7 +2422,8 @@ export class RunService {
       ? input.connectionIds
       : await this.connectorConnectionIdsFromEvents(input.runId);
     if (connectionIds.length === 0) return [];
-    return await this.runToolProvider.resolve({ ...input, connectionIds });
+    const tools = await this.runToolProvider.resolve({ ...input, connectionIds });
+    return this.modelHumanLoopTool ? tools : tools.filter(tool => tool.name !== HUMAN_LOOP_TOOL_NAME);
   }
 
   private async connectorConnectionIdsFromEvents(runId: string): Promise<readonly string[]> {
@@ -2479,6 +2497,7 @@ export class RunService {
       resumePlanning?.context.hostRequiredCapabilities ?? host?.requiredCapabilities,
     );
     if (hostRequiredCapabilities === undefined) throw new AppError("BAD_REQUEST", "Invalid host-required capabilities", 400);
+    const hostHistory = parseHostConversationHistory(host?.priorConversationMessages);
     const runController = new AbortController();
     const modelKey = this.resolveRunModelKey(executeOptions.modelKey);
     const requestedVisibleDirectories = await resolveVisibleDirectories(executeOptions.visibleDirectories);
@@ -2502,9 +2521,8 @@ export class RunService {
     const runWorkspaceRoot = conversationId === undefined
       ? await this.workspace.ensureOwnerWorkspace(actorUserId)
       : await this.workspace.ensureConversationWorkspace(actorUserId, conversationId);
-    const conversationHistory = resumePlanning !== undefined ? resumePlanning.context.conversationHistory : conversationId === undefined
-      ? undefined
-      : await this.conversationHistory(conversationId);
+    const conversationHistory = resumePlanning !== undefined ? resumePlanning.context.conversationHistory
+      : hostHistory ?? (conversationId === undefined ? undefined : await this.conversationHistory(conversationId));
     const conversationWorkingSet = resumePlanning !== undefined ? resumePlanning.context.conversationWorkingSet : conversationId === undefined
       ? undefined
       : await this.buildConversationWorkingSet(conversationId);
@@ -2545,6 +2563,7 @@ export class RunService {
           ...(this.stepCandidateControl ? { candidateDeliveries: "artifact-ref-v1" as const } : {}),
           ...(this.progressivePlanning === undefined ? {} : { planAdmission: "progressive-v1" as const }) },
         ...(conversationHistory === undefined ? {} : { conversationHistory }),
+        ...(hostHistory === undefined ? {} : { conversationHistorySource: "host" as const }),
         ...(conversationWorkingSet === undefined ? {} : { conversationWorkingSet }),
         sourceIds: availableSources.map((source) => source.id),
         sourceVersions: availableSources.map((source) => ({ id: source.id, sha256: source.sha256 })),
@@ -4473,6 +4492,7 @@ export class RunService {
       const finalConversationDelivery = !activeLeafSteps(plan).some((step) => step.dependencies.includes(activeStep.id));
       const loopOptions: import("./agent-loop.ts").AgentLoopOptions = {
         contextPolicy: this.contextPolicy,
+        modelHumanLoopTool: this.modelHumanLoopTool,
         stepCandidateControl: canonicalState.executionProtocol?.stepCandidateControl === true && canonicalState.intent.turnResolution?.mode !== "clarify",
         candidateDeliveryProtocol: canonicalState.executionProtocol?.candidateDeliveries,
         runId: input.runId,
@@ -5483,12 +5503,18 @@ export class RunService {
     if (repairGap !== undefined && (!retiredStepIds.includes(repairGap.stepId!) || continuationIds.length === 0)) {
       throw new AppError("PLAN_NOT_ADMITTED", "A GoalGap revision must replace its failed Step and bind an admitted continuation", 422);
     }
+    const failedStep = input.currentPlan.steps.find(step => step.id === repairGap?.stepId);
+    const explicitSuccessor = planRevision.stepReplacements?.find(replacement => replacement.stepId === failedStep?.id)?.replacementStepId;
+    const successorId = explicitSuccessor ?? (retiredStepIds.length === 1 && continuationIds.length === 1 ? continuationIds[0] : undefined);
+    const inheritedHandoff = !isReplan && failedStep && successorId && continuationIds.includes(successorId)
+      ? { successorId, predecessor: failedStep, planId: input.currentPlan.id }
+      : undefined;
     const revisionEvents = await this.eventQueries.storedForRun(input.run.id);
     const assessmentHandoffs = await this.resolveRecoveryHandoffAudit({
       runId: input.run.id, ownerUserId: input.actorUserId, proposal: admitted, retiredStepIds,
       replacementStepIds: admitted.steps.filter(step => !input.currentPlan!.steps.some(existing => existing.id === step.id)).map(step => step.id),
+      inheritedHandoff,
     });
-    const failedStep = input.currentPlan.steps.find(step => step.id === repairGap?.stepId);
     const productContext = failedStep === undefined ? undefined : new WorkProductContext(input.run.id, {
       workspaceId: input.run.conversationId === undefined ? await this.workspace.ensureOwnerWorkspace(input.run.ownerUserId)
         : await this.workspace.ensureConversationWorkspace(input.run.ownerUserId, input.run.conversationId),
@@ -5541,7 +5567,10 @@ export class RunService {
     return { ...input.catalog, canonicalState, reassessmentStepIds, planRevision, repairGap, admitted, retiredStepIds, continuationIds, assessmentHandoffs };
   }
 
-  private async resolveRecoveryHandoffAudit(input: { runId: string; ownerUserId: string; proposal: ExecutionPlan; retiredStepIds: readonly string[]; replacementStepIds: readonly string[] }) {
+  private async resolveRecoveryHandoffAudit(input: {
+    runId: string; ownerUserId: string; proposal: ExecutionPlan; retiredStepIds: readonly string[]; replacementStepIds: readonly string[];
+    inheritedHandoff?: { successorId: string; predecessor: ExecutionPlan["steps"][number]; planId: string };
+  }) {
     const entries: { stepId: string; resultId: string; sourcePlanId: string; sourceStepId: string; sourceActionId?: string; payloadSha256: string }[] = [];
     const replacementStepIds = new Set(input.replacementStepIds);
     for (const step of input.proposal.steps.filter(candidate => replacementStepIds.has(candidate.id))) for (const ref of step.executionBinding.inputResultRefs ?? []) {
@@ -5562,16 +5591,20 @@ export class RunService {
         }
       };
       visit(step.id);
-      // Same-branch prerequisite Results remain available through the normal
-      // dependency contract. A cross-branch Result is allowed only from an
-      // actually replaced Step in this repair scope; an arbitrary Result from
-      // a sibling leaf cannot be smuggled in through inputResultRefs.
-      if (!input.retiredStepIds.includes(sourceStepId) && !dependencyClosure.has(sourceStepId)) {
+      const retiredProducer = input.retiredStepIds.includes(sourceStepId);
+      if (!retiredProducer && dependencyClosure.has(sourceStepId)) continue;
+      // A replacement can carry its predecessor's durable handoff for the
+      // same Gap. An input reference alone grants no cross-branch access.
+      const inherited = input.inheritedHandoff;
+      const carried = !retiredProducer && inherited?.successorId === step.id
+        && inherited.predecessor.executionBinding.inputResultRefs?.some(prior => prior.resultId === ref.resultId)
+        && await this.results.hasRecoveryHandoff({ runId: input.runId, planId: inherited.planId, stepId: inherited.predecessor.id,
+          actorUserId: input.ownerUserId, resultId: ref.resultId });
+      if (!retiredProducer && !carried) {
         throw new AppError("PLAN_NOT_ADMITTED", `Recovery Result ${ref.resultId} is not produced by the replaced recovery scope`,
           422, { recoveryStage: "result_handoff_admission", resultId: ref.resultId, sourceStepId, consumerStepId: step.id,
             reason: "source_step_unrelated", repairFields: ["planRevision.steps[].dependencies", "planRevision.steps[].inputResultRefs"] });
       }
-      if (!input.retiredStepIds.includes(sourceStepId)) continue;
       entries.push({ stepId: step.id, resultId: ref.resultId, sourcePlanId: checked.result.producer.planId!,
         sourceStepId: checked.result.producer.stepId!, payloadSha256: checked.result.payload.sha256,
         ...(checked.result.producer.actionId === undefined ? {} : { sourceActionId: checked.result.producer.actionId }) });
@@ -5775,7 +5808,7 @@ export class RunService {
         sources,
         ...(input.run.conversationId === undefined
           ? {}
-          : { conversationHistory: await this.conversationHistory(input.run.conversationId) }),
+          : { conversationHistory: await this.recoveryConversationHistory(input.run.id, input.run.conversationId) }),
         onStepChanged: (stepId) => {
           runningStepId = stepId;
           input.setActionStep?.(stepId);
@@ -11931,6 +11964,18 @@ function hasLocalPathReference(input: string): boolean {
 
 const MAX_CONVERSATION_HISTORY_MESSAGES = 16;
 const MAX_CONVERSATION_MESSAGE_CHARS = 1_500;
+
+function parseHostConversationHistory(value: unknown): ModelMessage[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw badRequest("Host conversation history must be an array");
+  return value.map((entry: unknown) => {
+    const { role, content } = requireRecord(entry, "host conversation history message");
+    if ((role !== "user" && role !== "assistant") || typeof content !== "string" || !content.trim()) {
+      throw badRequest("Host conversation history requires user or assistant text");
+    }
+    return { role, content };
+  });
+}
 
 function capConversationHistory(messages: readonly ModelMessage[]): ModelMessage[] {
   const tail = messages.slice(-MAX_CONVERSATION_HISTORY_MESSAGES);

@@ -8,7 +8,7 @@ import type { McpConnection, McpSession } from '../mcp/client.ts'
 import { mcpRunTools, mcpSourceId } from '../mcp/tools.ts'
 import { parsePresentationSource, presentationSourceTool, type PresentationSandbox } from '../skills/presentation.ts'
 import { openSkillResources } from '../skills/resources.ts'
-import { formatInput, readRun } from './checkout.ts'
+import { readRun } from './checkout.ts'
 import { cancelledOutcome, RunBlocked, type Execute } from './contracts.ts'
 
 type ModelCredential = (checkout: Checkout, signal: AbortSignal) => Promise<string>
@@ -45,7 +45,6 @@ export function createEngine(config: {
     const key = await config.resolveKey(checkout, signal)
     signal.throwIfAborted()
     const models = LlmProviderRegistry.fromConfigObject(config.models, { XAGENT_RUN_MODEL_KEY: key })
-    const input = formatInput(message, history)
     const root = await mkdtemp(join(config.workspaceRoot, 'run-'))
     let database: AppDatabase | undefined
     let mcpSession: McpSession | undefined
@@ -96,6 +95,7 @@ export function createEngine(config: {
         database,
         skills,
         assessmentMode: 'model',
+        modelHumanLoopTool: false,
         modelFactory: (retry) => models.create(modelKey, retry),
         modelKeys: [modelKey], requireExplicitModel: true, workspaceRoot,
         ownerScopedWorkspace: true,
@@ -103,7 +103,7 @@ export function createEngine(config: {
         computerCommandRunner: async () => { throw new Error('This Runtime has no command executor') },
         tools: skillTools,
         ...(mcp ? { runToolProvider: { resolve: async () => mcp.tools } } : {}),
-        systemPrompt: '你是通过 XAgent Web 提供服务的 AgentLoop。根据当前用户消息回答。输入包含 conversation_history 时，将其视为历史消息，current_user_message 为用户本轮请求。',
+        systemPrompt: '你是通过 XAgent Web 提供服务的 AgentLoop。根据本轮用户消息和对话历史回答。历史消息用于理解当前请求。读取历史提及的文件或结果时，仍须依据本轮授权。',
       })
       await runs.ensureConversation(actor, conversationId, message)
       const sourceIds: string[] = []
@@ -120,10 +120,11 @@ export function createEngine(config: {
         sourceIds.push(source.id)
       }
       signal.throwIfAborted()
-      const started = await runs.startConversation(actor, input, {
+      const started = await runs.startConversation(actor, message, {
         conversationId, modelKey, allowDangerousTools: false, sourceIds,
         ...(mcp ? { connectorConnectionIds: [mcpSourceId] } : {}),
       }, {
+        priorConversationMessages: history,
         requiredCapabilities: [
           ...(fileSkill ? [{ kind: 'skill' as const, reference: 'pptx' },
             { kind: 'tool' as const, reference: presentationSourceTool.name }] : []),
@@ -195,7 +196,8 @@ export function createEngine(config: {
           return { status: 'succeeded', result: { response, ...(published.length ? { artifacts: published } : {}),
             ...(receipts.length ? { mcpReceipts: receipts } : {}) } }
         }
-        if (finished.status === 'running' && await runs.currentHumanLoop(actor, started.id)) {
+        if (finished.errorCode === 'HUMAN_LOOP_UNAVAILABLE' ||
+          (finished.status === 'running' && await runs.currentHumanLoop(actor, started.id))) {
           throw new RunBlocked('RUN_INTERACTION_ADAPTER_REQUIRED', '此任务需要 XAgent Web 的人工交互适配。')
         }
         const code = /^[A-Z][A-Z0-9_]{1,100}$/.test(finished.errorCode ?? '') ? finished.errorCode! : 'AGENTLOOP_EXECUTION_FAILED'

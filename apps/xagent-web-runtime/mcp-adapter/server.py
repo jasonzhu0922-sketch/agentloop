@@ -167,7 +167,8 @@ async def handle(reader, writer, resources, http, hub, credential):
                     visible = snapshot()
                     value = result.value or {}
                     # Native IDs, outcome and receipt acknowledgement come directly from the executor.
-                    public = {k: value[k] for k in ("invocation_id", "outcome", "receipt_status", "mcp_result", "tool_names") if k in value}
+                    public = {k: value[k] for k in ("invocation_id", "outcome", "receipt_status", "side_effect_state",
+                                                    "mcp_result", "tool_names") if k in value}
                     code = getattr(result.error, "code", None) or value.get("error_code")
                     await send(writer, {"status": result.status, "value": public, "tools": tools(visible), "code": code})
     except Rejected as error:

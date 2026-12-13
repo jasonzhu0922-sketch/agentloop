@@ -127,6 +127,7 @@ test("an assessment gap cannot become a Recovery approval even when it carries e
     const reusableEvidenceRefs = Array.from({ length: 90 }, (_, index) => `tool-call-${String(index + 1).padStart(2, "0")}`);
     let observed = false;
     const runs = new RunService({
+      assessmentMode: "model",
       database, skills: new SkillService(database), tools: [{ name: "observe_fixture", description: "Read a neutral fixture",
         inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true, parse: value => value, execute: async () => ({ observed: true }) }],
       plannerFactory: singleStepTestPlanner,
@@ -169,6 +170,7 @@ test("an unknown unsafe Action does not create a Recovery approval", async () =>
     };
     let calls = 0;
     const runs = new RunService({
+      assessmentMode: "model",
       database, skills: new SkillService(database), tools: [unsafeProbe], plannerFactory: singleStepTestPlanner,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         if (request.phase === "planning") {
@@ -210,6 +212,7 @@ test("a Recovery Planner cannot turn an unverified result into a user approval",
   try {
     const owner = { user: { id: "user-recovery-quality-gate" } };
     const runs = new RunService({
+      assessmentMode: "model",
       database, skills: new SkillService(database), tools: [], plannerFactory: singleStepTestPlanner,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS,
         complete: async () => ({ content: "unverified candidate", finishReason: "stop" as const, toolCalls: [] }) }),
@@ -389,6 +392,42 @@ test("generic request_human_loop Tool stops the loop before a completion candida
       },
     }] }) },
   }), (error: unknown) => error instanceof AppError && error.code === "HUMAN_LOOP_REQUIRED");
+});
+
+test("a Runtime without a user response channel rejects a whole streamed batch that requests approval", async () => {
+  const grant = createCapabilityGrant({ actorUserId: "user-hil", runId: "run-unhosted-hil", depth: 0,
+    allowedToolNames: ["apply_change"], allowedSkillIds: [] });
+  let effects = 0;
+  let candidates = 0;
+  const tool: RuntimeTool<unknown> = {
+    name: "apply_change", description: "Apply the approved change", inputSchema: { type: "object" },
+    effect: "write", executionMode: "exclusive", replaySafe: false, parse: value => value,
+    execute: async () => { effects++; return { changed: true }; },
+  };
+  await assert.rejects(() => runAgentLoop({
+    modelHumanLoopTool: false,
+    runId: grant.runId, systemPrompt: "test", input: "Ask for my approval before applying the change.",
+    grant, maxSteps: 2, tools: new ToolRegistry([tool]),
+    evaluateCandidate: async () => { candidates++; return { approved: true }; },
+    model: {
+      limits: TEST_MODEL_LIMITS,
+      complete: async () => assert.fail("expected a stream"),
+      streamComplete: async (request, sink) => {
+        assert.deepEqual(request.tools.map(item => item.name), ["apply_change"]);
+        const change = { id: "write", name: "apply_change", arguments: {} };
+        const approval = { id: "approval", name: HUMAN_LOOP_TOOL_NAME, arguments: {
+          kind: "approval", title: "Approve change", prompt: "Approve this change?", rationale: "Explicit approval is required.",
+          evidenceRefs: [], responseSchema: { type: "confirm", acceptLabel: "Approve", rejectLabel: "Stop" },
+          resume: { mode: "continue_step" },
+        } };
+        await sink({ type: "tool_call_ready", index: 0, ...change });
+        await sink({ type: "tool_call_ready", index: 1, ...approval });
+        return { content: "", finishReason: "tool_calls", toolCalls: [change, approval] };
+      },
+    },
+  }), (error: unknown) => error instanceof AppError && error.code === "HUMAN_LOOP_UNAVAILABLE");
+  assert.equal(effects, 0);
+  assert.equal(candidates, 0);
 });
 
 test("request_human_loop exposes its typed response and resume contracts to the model", () => {

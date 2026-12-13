@@ -85,15 +85,10 @@ export function readRun({ grant, run, claim }: Checkout) {
   })
   const history = requireList(context.conversation_history).slice(-20).map(object).map(entry => {
     if (entry.role !== 'user' && entry.role !== 'assistant') throw new RunBlocked('RUN_HISTORY_INVALID', '会话历史格式无法识别。')
-    return { role: entry.role, content: text(entry.content).slice(0, 4_000) }
+    return { role: entry.role, content: text(entry.content).slice(0, 4_000) } as const
   })
   return {
     modelId, message, history, files, presentation, resourceSkill, useMcp,
     actor: text(run.user_id), conversationId: identifier(run.conversation_id),
   }
-}
-
-export function formatInput(message: string, history: readonly Payload[]) {
-  if (!history.length) return message
-  return JSON.stringify({ conversation_history: history, current_user_message: message })
 }

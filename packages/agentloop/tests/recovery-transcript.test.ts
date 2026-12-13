@@ -4,9 +4,15 @@ import { reconstructRecoveryTranscript, selectRecoveryExchanges } from "../src/r
 import type { RecoveryEvent } from "../src/runtime/recovery-transcript.ts";
 import { createDecisionCommit } from "../src/runtime/decision-ledger.ts";
 import { ExecutionFailureGuard } from "../src/runtime/execution-failure-guard.ts";
+import type { ToolReceipt } from "../src/runtime/tool-output-protocol.ts";
 
 function events(...items: Array<[string, Record<string, unknown>]>): RecoveryEvent[] {
   return items.map(([type, data], index) => ({ seq: index + 1, type, data }));
+}
+
+function legacyReceipt(toolCallId: string, toolName: string, status: ToolReceipt["invocation"]["status"],
+  operation: ToolReceipt["operation"] = { status: "unknown" }): ToolReceipt {
+  return { schema: "agentloop.toolReceipt/v1", invocation: { toolCallId, toolName, status }, operation, protocolStatus: "legacy" };
 }
 
 test("a replacement leaf receives only selected native exchanges from a mixed prior batch", () => {
@@ -82,6 +88,7 @@ test("recovery reconstructs early-dispatched tool calls whose turn never committ
     ),
   });
 
+  const toolReceipt = legacyReceipt("call-1", "read_file", "completed");
   assert.deepEqual(transcript.messages, [
     { role: "user", content: "do the thing" },
     {
@@ -89,10 +96,11 @@ test("recovery reconstructs early-dispatched tool calls whose turn never committ
       content: "",
       toolCalls: [{ id: "call-1", name: "read_file", arguments: { path: "a.txt" } }],
     },
-    { role: "tool", toolCallId: "call-1", name: "read_file", content: "hello", isError: false },
+    { role: "tool", toolCallId: "call-1", name: "read_file", content: "hello", isError: false, toolReceipt },
   ]);
   assert.deepEqual(transcript.toolEvidence, [
-    { toolCallId: "call-1", toolName: "read_file", result: "hello", isError: false },
+    { toolCallId: "call-1", toolName: "read_file", result: "hello", isError: false, toolReceipt,
+      invocationStatus: "completed", operationStatus: "unknown" },
   ]);
   assert.deepEqual(transcript.facts.unfinishedToolCalls, []);
 });
@@ -148,12 +156,16 @@ test("recovery preserves returned command operation failure separately from invo
     ),
   });
 
+  const toolReceipt = legacyReceipt("call-1", "computer_run_command", "completed", {
+    status: "failed", reason: "nonzero_exit_code", exitCode: 2,
+  });
   assert.deepEqual(transcript.messages.at(-1), {
     role: "tool",
     toolCallId: "call-1",
     name: "computer_run_command",
     content: result,
     isError: true,
+    toolReceipt,
   });
   assert.deepEqual(transcript.toolEvidence, [{
     toolCallId: "call-1",
@@ -164,6 +176,7 @@ test("recovery preserves returned command operation failure separately from invo
     exitCode: 2,
     isError: true,
     failurePhase: "operation",
+    toolReceipt,
   }]);
 });
 
@@ -197,7 +210,8 @@ test("recovery keeps the committed assistant path unchanged when the full checkp
   assert.deepEqual(transcript.messages, [
     { role: "user", content: "do the thing" },
     { role: "assistant", content: "", toolCalls: [{ id: "call-1", name: "read_file", arguments: { path: "a.txt" } }] },
-    { role: "tool", toolCallId: "call-1", name: "read_file", content: "hello", isError: false },
+    { role: "tool", toolCallId: "call-1", name: "read_file", content: "hello", isError: false,
+      toolReceipt: legacyReceipt("call-1", "read_file", "completed") },
   ]);
 });
 
@@ -279,6 +293,7 @@ test("recovery preserves tool failure phase for prepare and execute failures", (
       operationStatus: "unknown",
       isError: true,
       failurePhase: "prepare",
+      toolReceipt: legacyReceipt("call-prepare", "write_file", "rejected"),
     },
     {
       toolCallId: "call-execute",
@@ -288,6 +303,7 @@ test("recovery preserves tool failure phase for prepare and execute failures", (
       operationStatus: "unknown",
       isError: true,
       failurePhase: "execute",
+      toolReceipt: legacyReceipt("call-execute", "run_step", "failed"),
     },
   ]);
 });
@@ -324,6 +340,7 @@ test("recovery keeps truncated or malformed tool calls out of the provider trans
     operationStatus: "unknown",
     isError: true,
     failurePhase: "runtime",
+    toolReceipt: legacyReceipt("call-partial", "write_file", "rejected"),
   }]);
   assert.deepEqual(transcript.facts.unfinishedToolCalls, []);
 });

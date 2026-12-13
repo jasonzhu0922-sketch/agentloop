@@ -92,7 +92,7 @@ test(`production-shaped repair publishes bounded authorized evidence (contradict
   const database = new AppDatabase(":memory:");
   let repairTurns = 0, assessmentCalls = 0, sourceCalls = 0;
   const base = singleStepTestPlanner();
-  const runs = new RunService({ database, skills: new SkillService(database), maxSteps: 8,
+  const runs = new RunService({ database, skills: new SkillService(database), maxSteps: 8, assessmentMode: "model",
     plannerFactory: () => base,
     tools: [{ name: "source_probe", description: "read neutral facts", inputSchema: { type: "object" }, replaySafe: true, executionMode: "parallel", parse: v => v,
       execute: async () => ++sourceCalls === 1 ? "actual-source=42" : { value: 42, version: "current", retainedHistory: "x".repeat(60_000), scope: "confirmed" } },

@@ -360,7 +360,12 @@ export class ModelRecoveryPlanner implements RecoveryPlanner {
   }
 
   async decide(input: RecoveryPlannerInput, signal?: AbortSignal, emit?: RuntimeEventSink): Promise<RecoveryDecisionProposal> {
-    const baseSystemPrompt = input.plan === undefined ? [
+    // Revising a derived interval may reopen completed targets. The generic
+    // replan tool retains completed Steps, so the versioned revision remains
+    // available when the current boundary calls for a temporal correction.
+    const temporalRevision = input.plan !== undefined && input.canonicalState?.intent.turnResolution?.temporalScope !== undefined
+      && input.failedBoundary?.suggestedRepairShape === "revise_plan";
+    const baseSystemPrompt = input.plan === undefined || temporalRevision ? [
       "You are the recovery planner in a plan-first runtime.",
       "You cannot execute tools, declare completion, or alter recovery facts.",
       "decisionWorkingSet.actionHistory separates beforeExecution interpretations from afterExecution outcomes. Its remaining text is historical, not the current backlog. Use the canonical gap and currentDecisionView for current needs, then inspect actual evidence and effects. A successful operation does not prove the purpose, and an absent receipt or unknown effect never permits replay.",
@@ -407,12 +412,12 @@ export class ModelRecoveryPlanner implements RecoveryPlanner {
     const identityDraft = input.plan === undefined || !legacyRevisionCorrection ? undefined : duplicateIdentityDraft(input);
     const fieldCorrection = input.plan !== undefined && legacyRevisionCorrection && identityDraft === undefined ? recoveryFieldCorrection(input) : undefined;
     const stateDecisionTool = input.plan === undefined ? { ...SUBMIT_RECOVERY_DECISION_TOOL, inputSchema: recoveryDecisionSchema(false) }
-      : legacyRevisionCorrection ? SUBMIT_RECOVERY_DECISION_TOOL : SUBMIT_RECOVERY_CONTROL_TOOL;
+      : legacyRevisionCorrection || temporalRevision ? SUBMIT_RECOVERY_DECISION_TOOL : SUBMIT_RECOVERY_CONTROL_TOOL;
     const submissionTool = identityDraft !== undefined ? SUBMIT_RECOVERY_GRAPH_CORRECTION_TOOL
       : fieldCorrection !== undefined ? SUBMIT_RECOVERY_FIELD_CORRECTION_TOOL : stateDecisionTool;
     const replanMode = input.plan !== undefined && !legacyRevisionCorrection && identityDraft === undefined && fieldCorrection === undefined;
     const strategyCorrection = fieldCorrection !== undefined && input.revisionFeedback?.at(-1)?.stage === "assessment";
-    const context = recoveryRuntimeContext(input, fieldCorrection?.allowedEdits);
+    const context = recoveryRuntimeContext(input, fieldCorrection?.allowedEdits, temporalRevision);
     const invocation = {
       runId: input.runId,
       phase: "planning",
@@ -546,11 +551,11 @@ function parseRecoveryDecisionInternal(call: ModelToolCall, canonicalState: Cano
   }
 }
 
-function recoveryRuntimeContext(input: RecoveryPlannerInput, allowedEdits?: readonly unknown[]): RecoveryContext {
+function recoveryRuntimeContext(input: RecoveryPlannerInput, allowedEdits?: readonly unknown[], temporalRevision = false): RecoveryContext {
   const priorProposal = input.revisionFeedback?.at(-1)?.proposal as Record<string, unknown> | undefined;
   const legacyRevisionCorrection = priorProposal?.decision === "revise_plan"
     && (priorProposal.planRevision as PlanProposal | undefined)?.replan !== true;
-  if (input.plan !== undefined && !legacyRevisionCorrection) {
+  if (input.plan !== undefined && !legacyRevisionCorrection && !temporalRevision) {
     const currentPlan = input.plan;
     const currentIds = new Set(currentPlan.steps.filter(step => step.retiredAt === undefined).map(step => step.id));
     const lineage = (input.availableResults ?? []).map(result => ({

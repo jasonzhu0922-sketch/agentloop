@@ -298,6 +298,7 @@ test("a question about a prior artifact remains a direct reply despite an over-e
     const runs = new RunService({
       database,
       skills: new SkillService(database),
+      assessmentMode: "model",
       modelFactory: () => model,
       plannerFactory: () => planner,
       assessorFactory: () => approvingTestAssessor(),
@@ -1406,6 +1407,7 @@ test("a resource-free artifact conversation turn fails closed after using the ca
     const runs = new RunService({
       database,
       skills: new SkillService(database),
+      assessmentMode: "model",
       modelFactory: () => model,
       plannerFactory: () => singleStepTestPlanner(),
       assessorFactory: () => approvingTestAssessor(),
@@ -1660,6 +1662,7 @@ function priorResultContinuationResolver(inputMode: "prior_result" | "refresh_so
             evidenceStrategy: refreshSources ? "source_grounded" : "none",
             sourceBinding: { mode: "none", visibleDirectoryIds: [] },
             userConstraints: refreshSources ? ["Refresh the source data before delivery."] : ["Do not refresh source data."], memoryAction: "none", memoryIntents: [],
+            requiredCapabilityReferences: refreshSources ? [{ kind: "tool_source", reference: "ontoflow-jtbc" }] : [],
           },
         }],
       };

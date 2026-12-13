@@ -105,6 +105,8 @@ import { deriveSkillLifecycle, isSkillLifecycleEvent, activationMatchesGrant, ty
 export interface AgentLoopOptions {
   /** Kernel control outlet; text candidates remain compatible. */
   readonly stepCandidateControl?: boolean;
+  /** Hosts that cannot accept a user response reject a structured interaction before dispatch. */
+  readonly modelHumanLoopTool?: boolean;
   /** Optional, Run-pinned extension; historical controls keep their v1 contract. */
   readonly candidateDeliveryProtocol?: "artifact-ref-v1";
   /** Runtime-wide prefix policy for direct loop consumers. */
@@ -1938,7 +1940,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         // execution and completion preparation. Do not discard a valid read
         // and spend another model turn requesting it again.
         // Control/effect exclusivity must be checked on the complete batch.
-        allowEarlyDispatch: !candidateControlOffered,
+        // A host without an interaction channel must also reject a stray HIL
+        // call before any sibling tool can run, even when it arrives last.
+        allowEarlyDispatch: !candidateControlOffered && options.modelHumanLoopTool !== false,
         beforeExecute: guardBeforeExecute,
       }, earlyOutcomes);
       await options.checkpoint?.();
@@ -1989,6 +1993,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     }
     if (response === undefined) throw new AppError("MODEL_ERROR", "Model did not produce a response", 502);
     assertToolCallBatch(response.toolCalls);
+    if (options.modelHumanLoopTool === false && response.toolCalls.some(call => call.name === HUMAN_LOOP_TOOL_NAME)) {
+      throw new AppError("HUMAN_LOOP_UNAVAILABLE", "This Runtime cannot accept a structured user response", 422);
+    }
     // The first empty stop response is retried immediately above. A second
     // one is still not an answer: force a compacted-context repair turn (when
     // possible) or fail explicitly. Never hand an empty completion candidate

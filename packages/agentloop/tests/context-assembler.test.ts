@@ -114,7 +114,7 @@ test("large JSON projections retain complete small query values within one share
     const resultRef = { schema: "agentloop.resultRef/v1", resultId: "rr_11111111-1111-4111-8111-111111111111" };
     const queries = values.map((value, index) => ({ sourcePointer: `/sections/${index}`,
       resultPointer: `/queries/${index}/value`, value,
-      offset: 0, returned: 1, totalItems: 1, nextOffset: null }));
+      offset: 0, returned: 1, totalItems: 1, nextOffset: null, complete: true }));
     const content = JSON.stringify({ schema: "agentloop.jsonRead/v1", resultRef, queries,
       root: { summary: "field metadata ".repeat(300) } });
     const messages: ModelMessage[] = [
@@ -135,14 +135,16 @@ test("large JSON projections retain complete small query values within one share
     assert.equal(projection.valuesOmitted, expectOmitted);
     let retainedCharacters = 0;
     for (const [index, query] of projection.queries.entries()) {
-      const { value, ...navigation } = queries[index]!;
-      assert.deepEqual({ ...query, readState: undefined, value: undefined, valueOmitted: undefined },
-        { ...navigation, readState: undefined, value: undefined, valueOmitted: undefined });
-      assert.equal(query.readState.valuesComplete, queries[index]!.found !== false && !query.valueOmitted);
-      if (query.valueOmitted) assert.equal(Object.hasOwn(query, "value"), false, "no partial values masquerade as complete");
+      const { value, complete, ...navigation } = queries[index]!;
+      const { readState, value: projectedValue, valueOmitted, complete: projectedComplete, sourceComplete, ...projectedNavigation } = query;
+      assert.deepEqual(projectedNavigation, navigation);
+      assert.equal(sourceComplete, complete);
+      assert.equal(projectedComplete, !valueOmitted);
+      assert.equal(readState.valuesComplete, !valueOmitted);
+      if (valueOmitted) assert.equal(Object.hasOwn(query, "value"), false, "no partial values masquerade as complete");
       else {
-        assert.deepEqual(query.value, value);
-        retainedCharacters += JSON.stringify({ value: query.value }).length;
+        assert.deepEqual(projectedValue, value);
+        retainedCharacters += JSON.stringify({ value: projectedValue }).length;
       }
     }
     assert.ok(retainedCharacters <= 12_000);

@@ -27,7 +27,7 @@ test("same-Run recovery preserves an evidence conflict until a repaired observat
   let oldRef = "";
   let sawRepairContext = false;
   try {
-    const runs = new RunService({ database, skills: new SkillService(database), plannerFactory: singleStepTestPlanner,
+    const runs = new RunService({ database, skills: new SkillService(database), plannerFactory: singleStepTestPlanner, assessmentMode: "model",
       tools: [{ name: "inspect_filter", description: "Inspect a recorded filter", inputSchema: { type: "object" },
         executionMode: "parallel", replaySafe: true, parse: (value) => value,
         execute: async () => ({ predicate: ++reads === 1 ? "time >= 00 OR time <= 06" : "time >= 00 AND time <= 06" }) }],
@@ -135,7 +135,7 @@ test(`${transport} ${scenario.name} delivers the user goal after exact Result co
     const sourceSkill = (await skills.resolveForConversation("owner"))[0];
     const base = singleStepTestPlanner();
     const runs = new RunService({
-      database, skills, workspaceRoot,
+      database, skills, workspaceRoot, assessmentMode: "model",
       computerExecutableAliases: { "fixture-node": process.execPath },
       plannerFactory: () => ({ plan: async (task) => {
         const proposal = await base.plan(task);
@@ -269,7 +269,7 @@ test("fact acquisition synthesizes its owned facts before a delivery Step consum
   let consumedResultId = "";
   const scopes: string[] = [];
   try {
-    const runs = new RunService({ database, skills: new SkillService(database), maxSteps: 6,
+    const runs = new RunService({ database, skills: new SkillService(database), maxSteps: 6, assessmentMode: "model",
       plannerFactory: () => ({ plan: async () => ({
         schema: "agentloop.outcomePlan/v2", shape: "fact_then_produce", goal, selectedSkillIds: [], selectedSkillRoles: [], steps: [
           { id: "acquire", role: "fact_acquisition", objective: "取得两个仓库的库存事实。", dependencies: [], skillIds: [],
@@ -415,7 +415,7 @@ for (const approveRepair of [true, false]) {
     try {
       const base = singleStepTestPlanner();
       const runs = new RunService({
-        database, skills: new SkillService(database),
+        database, skills: new SkillService(database), assessmentMode: "model",
         plannerFactory: () => ({ plan: async (task) => {
           const proposal = await base.plan(task);
           return { ...proposal, steps: proposal.steps.map((step) => ({ ...step,
@@ -474,7 +474,8 @@ for (const approveRepair of [true, false]) {
       assert.equal(run.status, approveRepair ? "completed" : "failed", JSON.stringify(events.filter((event) => /failed|recovery/.test(event.type))));
       assert.equal(recoveryCalls, 1);
       assert.equal(fetches, approveRepair ? 3 : 2);
-      assert.ok(assessments >= 2);
+      if (approveRepair) assert.ok(assessments >= 2);
+      else assert.equal(assessments, 1, "an unchanged rejected candidate does not trigger another model assessment");
       assert.equal(events.some((event) => event.type === "candidate.evidence_boundary_accepted" || event.type === "candidate.validation_deferred"), false);
       assert.ok(events.some((event) => event.type === "run.repairing"));
       assert.equal(events.some((event) => event.type === "run.failed" && event.data.code === "CONFLICT"), false);
@@ -500,7 +501,7 @@ for (const approveRepair of [true, false]) {
     let sourceResultId: string | undefined;
     try {
       const runs = new RunService({
-        database, skills: new SkillService(database), plannerFactory: singleStepTestPlanner,
+        database, skills: new SkillService(database), plannerFactory: singleStepTestPlanner, assessmentMode: "model",
         recoveryPlannerFactory: () => ({ decide: async (input) => {
           assert.ok(input.canonicalGap);
           assert.equal(input.action.metadata.localRepairExhausted, true);
@@ -556,6 +557,10 @@ for (const approveRepair of [true, false]) {
       assert.equal(gaps[0]?.repairStepIds?.length, approveRepair ? 2 : 3);
       const events = await runs.events("owner", run.id);
       assert.equal(events.filter((event) => event.type === "recovery.repair_leaf_created").length, approveRepair ? 1 : 2);
+      const handoffs = await database.prepare("SELECT step_id, result_ref, source_step_id, payload_sha256 FROM recovery_result_handoffs WHERE run_id = ? ORDER BY plan_version").all(run.id) as Record<string, unknown>[];
+      assert.deepEqual(handoffs.map(handoff => handoff.step_id), gaps[0]?.repairStepIds?.slice(1));
+      assert.ok(handoffs.every(handoff => handoff.result_ref === sourceResultId && handoff.source_step_id === "test-step"));
+      assert.equal(new Set(handoffs.map(handoff => handoff.payload_sha256)).size, 1);
       assert.equal(events.some((event) => event.type === "terminal.delivery_committed"), approveRepair);
     } finally { database.close(); }
   });

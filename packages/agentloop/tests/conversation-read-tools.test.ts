@@ -132,7 +132,7 @@ test("reply can select a generic service reader and then a visible file without 
   const observe = { ...tool("observe_catalog", "read", false), execute: async () => { reads++; return { status: "live-observation" }; } };
   try {
     await writeFile(join(visible, "state.txt"), "file-observation");
-    const service = new RunService({ database: db, skills: new SkillService(db), workspaceRoot: root,
+    const service = new RunService({ database: db, skills: new SkillService(db), workspaceRoot: root, assessmentMode: "model",
       tools: [observe, tool("read_mutation", "write"), tool("unclassified")],
       assessorFactory: () => ({ assess: async input => {
         assessments++;
@@ -191,7 +191,7 @@ test("a reply reads a bound prior Result exactly and publishes its provenance wi
   const db = new AppDatabase(":memory:");
   let turn = 0, read = false, skippedRead = false, resultId = "";
   try {
-    const options = { database: db, skills: new SkillService(db), workspaceRoot: root,
+    const options = { database: db, skills: new SkillService(db), workspaceRoot: root, assessmentMode: "model",
       assessorFactory: () => ({ assess: async input => {
         const assessment = await approvingTestAssessor().assess(input);
         return input.evidence.candidateOutput.includes("unsupported answer") ? { ...assessment, approved: false,
@@ -301,7 +301,7 @@ for (const recovery of [false, true]) {
       },
     }));
     try {
-      const service = new RunService({ database: db, skills: new SkillService(db), workspaceRoot: root,
+      const service = new RunService({ database: db, skills: new SkillService(db), workspaceRoot: root, assessmentMode: "model",
         runToolProvider: { resolve: async input => {
           assert.deepEqual(input.connectionIds, [connectionId]);
           return available;

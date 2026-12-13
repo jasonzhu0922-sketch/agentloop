@@ -21,7 +21,7 @@ for (const continuation of ["stop", "alternate"] as const) {
     let failureResultId = "", gapId = "";
     const source = { id: "authorized-source", transport: "api" as const, capabilities: [{ id: "source.observe",
       category: "source_acquisition" as const, sourceKinds: ["api" as const], producesEvidenceKinds: ["source_summary" as const] }] };
-    const runs = new RunService({ database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 16,
+    const runs = new RunService({ database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 16, assessmentMode: "model",
       plannerFactory: () => ({ plan: async task => {
         const plan = await singleStepTestPlanner().plan(task);
         return { ...plan, steps: plan.steps.map(step => ({ ...step, requiredCapabilities: ["source.observe", "conversation_delivery"],
@@ -59,11 +59,12 @@ for (const continuation of ["stop", "alternate"] as const) {
         if (continuation === "stop") return { ...base, decision: "fail" as const, rationale: "No authorized independent source is available; stop until conditions change." };
         const failed = input.plan!.steps.find(step => step.id === input.failedBoundary!.stepId)!;
         const repair = repairLeafForFailedBoundary(failed, input.failedBoundary!, input.plan!.version);
+        if (recoveries > 1) assert.equal(input.revisionFeedback?.at(-1)?.stage, "result_handoff_admission");
         return { ...base, decision: "revise_plan" as const,
-          rationale: "Inspect the failed observation, then read the authorized independent endpoint once; stop if it also fails.",
+          rationale: "The failed observation is diagnostic. Read the authorized independent endpoint once; stop if it also fails.",
           planRevision: { schema: "agentloop.outcomePlan/v2" as const, shape: "recovery_patch" as const,
             goal: input.plan!.goal, selectedSkillIds: [], steps: [{ ...repair, id: "alternate-source",
-              inputResultRefs: [{ schema: "agentloop.resultRef/v1" as const, resultId: failureResultId }] }] } };
+              inputResultRefs: recoveries === 1 ? [{ schema: "agentloop.resultRef/v1" as const, resultId: failureResultId }] : [] }] } };
       } }),
       planRevisionAssessorFactory: () => ({ assess: async () => ({ approved: true, feedback: "The independent endpoint can establish the same total.", evidenceRefs: [failureResultId] }) }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
@@ -72,9 +73,6 @@ for (const continuation of ["stop", "alternate"] as const) {
           return { content: "The requested total could not be read; the source remains unavailable.", finishReason: "stop", toolCalls: [] };
         }
         if (recoveries > 0) {
-          if (!request.messages.some(message => message.role === "tool" && message.name === "read_result")) {
-            return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "inspect-failure", name: "read_result", arguments: { resultId: failureResultId } }] };
-          }
           if (alternativeReads === 0) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "alternate-read", name: "read_alternate", arguments: {} }] };
           return { content: "The total is 42 from the authorized independent endpoint.", finishReason: "stop", toolCalls: [] };
         }
@@ -89,7 +87,11 @@ for (const continuation of ["stop", "alternate"] as const) {
     assert.equal(primaryReads, 1);
     assert.equal(alternativeReads, continuation === "stop" ? 0 : 1);
     assert.equal(assessments, continuation === "stop" ? 1 : 2);
-    assert.equal(recoveries, 1);
+    assert.equal(recoveries, continuation === "stop" ? 1 : 2);
+    const rejectedHandoff = events.find(event => event.type === "recovery.proposal_rejected" && event.data.stage === "result_handoff_admission");
+    if (continuation === "alternate") assert.deepEqual(rejectedHandoff?.data.resultHandoff,
+      { resultId: failureResultId, reason: "source_action_not_successful" });
+    else assert.equal(rejectedHandoff, undefined);
     assert.equal(reports, continuation === "stop" ? 1 : 0);
     assert.ok(events.some(event => event.type === "candidate.repair_stopped"));
     const gap = (await new CanonicalRunStateRepository(database).get(run.id)).gaps.find(gap => gap.id === gapId)!;
@@ -181,7 +183,7 @@ for (const finish of ["complete", "stop"] as const) {
     let dependencyResultId = "";
     let reports = 0;
     try {
-      const runs = new RunService({ database, skills: new SkillService(database), maxSteps: 6,
+      const runs = new RunService({ database, skills: new SkillService(database), maxSteps: 6, assessmentMode: "model",
         plannerFactory: singleStepTestPlanner,
         tools: [{ name: "observe_total", description: "Observe an immutable total", inputSchema: { type: "object" },
           source: { id: "totals", transport: "api", capabilities: [{ id: "totals.observe", category: "source_acquisition",
@@ -304,7 +306,7 @@ test("a recovery exception reports later committed receipts rather than the orig
   let observations = 0;
   let reports = 0;
   try {
-    const runs = new RunService({ database, skills: new SkillService(database), plannerFactory: singleStepTestPlanner,
+    const runs = new RunService({ database, skills: new SkillService(database), plannerFactory: singleStepTestPlanner, assessmentMode: "model",
       tools: [{ name: "observe_artifact", description: "Observe current artifact checks", inputSchema: { type: "object" },
         executionMode: "parallel", replaySafe: true, parse: value => value,
         execute: async () => { observations += 1; return { artifact: { path: "result.png", bytes: 143656 }, verdict: "accepted", marker: "LATEST_ACCEPTED_ARTIFACT" }; } }],

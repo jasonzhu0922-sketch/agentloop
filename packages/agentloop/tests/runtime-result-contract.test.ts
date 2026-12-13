@@ -1249,6 +1249,7 @@ test("Step result publication accepts only Assessment-owned non-blocking caveats
       }],
       skills: [],
       evidenceDigest: "caveated",
+      evaluationContractDigest: plan.steps.find((step) => step.id === "caveated")!.executionBinding.evaluationContract!.digest,
       feedback: "Publish with an explicit caveat.",
       createdAt: Date.now(),
     });
@@ -1285,6 +1286,7 @@ test("Step result publication accepts only Assessment-owned non-blocking caveats
       }],
       skills: [],
       evidenceDigest: "blocked",
+      evaluationContractDigest: plan.steps.find((step) => step.id === "blocked")!.executionBinding.evaluationContract!.digest,
       feedback: "Blocking evidence conflict.",
       createdAt: Date.now(),
     });
@@ -1348,6 +1350,7 @@ test("Step result publication is fenced once its Run is terminal", async () => {
       criteria: [{ criterionId: "delivered", satisfied: true, evidenceRefs: ["candidate"] }],
       skills: [],
       evidenceDigest: "candidate",
+      evaluationContractDigest: plan.steps.find((step) => step.id === "publish")!.executionBinding.evaluationContract!.digest,
       feedback: "approved",
       createdAt: Date.now(),
     });

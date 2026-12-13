@@ -429,6 +429,12 @@ export class RuntimeResultRepository {
     }
   }
 
+  async hasRecoveryHandoff(input: {
+    readonly runId: string; readonly planId: string; readonly stepId: string; readonly actorUserId: string; readonly resultId: string;
+  }): Promise<boolean> {
+    return (await this.readRecoveryHandoffAuthorized(input)) !== undefined;
+  }
+
   private async readRecoveryHandoffAuthorized(input: {
     readonly resultId: string; readonly runId: string; readonly planId: string; readonly stepId: string; readonly actorUserId?: string;
   }): Promise<RuntimeResultRecord | undefined> {

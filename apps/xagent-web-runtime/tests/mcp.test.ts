@@ -16,11 +16,16 @@ const claim: Claim = {
   holder: { runtime_instance_id: 'runtime-loop-fixture', runtime_generation: 1, worker_id: 'worker', fencing_token: 2 },
 }
 const tool = { name: 'mcp_time_service_get_current_datetime', description: 'Time service', inputSchema: { type: 'object' }, readOnly: true }
+const alternateTool = { ...tool, name: 'mcp_alternate_get_current_datetime' }
 const invocationId = 'mcp-' + 'c'.repeat(64)
+const alternateInvocationId = 'mcp-' + 'd'.repeat(64)
 const subject = '请告诉我上海今天的具体时间。'
 
 test('Web-selected MCP executes inside a kernel Run and delivers the native receipt', async t => {
   const calls: string[] = []
+  const nativeCalls: string[] = []
+  let useAlternate = false
+  let primaryFailed = false
   let cancelBeforeAnswer: AbortController | undefined
   const model = createServer(async (request, response) => {
     let body = ''
@@ -56,8 +61,9 @@ test('Web-selected MCP executes inside a kernel Run and delivers the native rece
       })), skills: [], claimDependencies: [], concernResolutions: [], feedback: '', failedBoundary: null })
     }
     if (names.includes(tool.name) && !JSON.stringify(input.messages).includes('2026-12-01T12:30:00')) {
-      calls.push(tool.name)
-      return replyTool(response, input, tool.name, { timezone: 'Asia/Shanghai' })
+      const selected = primaryFailed ? alternateTool.name : tool.name
+      calls.push(selected)
+      return replyTool(response, input, selected, { timezone: 'Asia/Shanghai' })
     }
     cancelBeforeAnswer?.abort()
     return replyText(response, input, '上海当前时间是 12:30。')
@@ -93,14 +99,22 @@ test('Web-selected MCP executes inside a kernel Run and delivers the native rece
     files: { readInput: async () => assert.fail('no input'), publishArtifact: async () => assert.fail('no upload') },
     mcp: { async open(run) {
       assert.equal(run, claim)
+      const tools = useAlternate ? [tool, alternateTool] : [tool]
       return {
-        tools: [tool],
+        tools,
         async invoke(name, args, callId) {
-          assert.equal(name, tool.name)
+          assert.ok(tools.some(candidate => candidate.name === name))
           assert.deepEqual(args, { timezone: 'Asia/Shanghai' })
           assert.match(callId, /^agentloop-mcp-[a-f0-9]{64}$/)
-          return { status: 'succeeded', tools: [tool], value: {
-            invocation_id: invocationId, outcome: 'succeeded', receipt_status: 'recorded',
+          nativeCalls.push(name)
+          if (useAlternate && name === tool.name) {
+            primaryFailed = true
+            return { status: 'failed', tools, value: {
+              invocation_id: invocationId, outcome: 'failed', receipt_status: 'recorded', side_effect_state: 'none',
+            } }
+          }
+          return { status: 'succeeded', tools, value: {
+            invocation_id: name === tool.name ? invocationId : alternateInvocationId, outcome: 'succeeded', receipt_status: 'recorded',
             mcp_result: { structuredContent: { datetime: '2026-12-01T12:30:00+08:00' } },
           } }
         },
@@ -120,6 +134,18 @@ test('Web-selected MCP executes inside a kernel Run and delivers the native rece
   assert.equal(cancelled.status, 'cancelled')
   assert.equal(cancelled.result?.response, '')
   assert.deepEqual(cancelled.result?.mcpReceipts, outcome.result?.mcpReceipts)
+
+  cancelBeforeAnswer = undefined
+  useAlternate = true
+  nativeCalls.length = 0
+  const recovered = await execute(checkout, new AbortController().signal)
+  assert.equal(recovered.status, 'succeeded', JSON.stringify({ calls, nativeCalls, recovered }))
+  assert.deepEqual(nativeCalls, [tool.name, alternateTool.name])
+  assert.match(recovered.result!.response, /12:30/)
+  assert.deepEqual(recovered.result?.mcpReceipts, [
+    { invocationId, toolName: tool.name, outcome: 'failed', receiptStatus: 'recorded' },
+    { invocationId: alternateInvocationId, toolName: alternateTool.name, outcome: 'succeeded', receiptStatus: 'recorded' },
+  ])
 })
 
 test('accepts only discovered tools and never redispatches an uncertain effect', async () => {
@@ -161,5 +187,44 @@ test('preserves native receipts when approval is unavailable or the tool returns
     await assert.rejects(mcp.tools[0]!.execute({ grant, toolCallId: 'test' }, {}))
     assert.deepEqual(mcp.receipts, [{ invocationId, toolName: tool.name, outcome, receiptStatus }])
     assert.equal(mcp.failure?.code, code)
+  }
+})
+
+test('allows recovery only after a recorded read failure with no side effect', async () => {
+  const write = { ...tool, name: 'mcp_update_time', readOnly: false }
+  for (const [source, sideEffect, receiptStatus, canRecover] of [
+    [tool, 'none', 'recorded', true],
+    [tool, 'possible', 'recorded', false],
+    [tool, undefined, 'recorded', false],
+    [tool, 'none', 'failed', false],
+    [write, 'none', 'recorded', false],
+  ] as const) {
+    const tools = [...new Map([source, alternateTool, write].map(item => [item.name, item])).values()]
+    const nativeCalls: string[] = []
+    const session: McpSession = { tools, close() {}, async invoke(name) {
+      nativeCalls.push(name)
+      if (name === source.name) return { status: 'failed', tools, value: {
+        invocation_id: invocationId, outcome: 'failed', receipt_status: receiptStatus, side_effect_state: sideEffect,
+      } }
+      return { status: 'succeeded', tools, value: {
+        invocation_id: alternateInvocationId, outcome: 'succeeded', receipt_status: 'recorded', mcp_result: { content: [] },
+      } }
+    } }
+    const mcp = mcpRunTools(session, claim, new AbortController().signal)
+    const grant = createCapabilityGrant({ runId: 'kernel-run', actorUserId: 'actor', depth: 0,
+      allowedToolNames: tools.map(item => item.name), allowedSkillIds: [] })
+    const call = (name: string, toolCallId: string) => mcp.tools.find(item => item.name === name)!.execute({ grant, toolCallId }, {})
+    await assert.rejects(call(source.name, 'original'))
+    await assert.rejects(call(source.name, 'repeat'))
+    await assert.rejects(call(write.name, 'write'))
+    if (canRecover) {
+      await call(alternateTool.name, 'alternate')
+      assert.deepEqual(nativeCalls, [source.name, alternateTool.name])
+      assert.equal(mcp.failure, undefined)
+    } else {
+      await assert.rejects(call(alternateTool.name, 'alternate'))
+      assert.deepEqual(nativeCalls, [source.name])
+      assert.equal(mcp.failure?.code, 'RUN_MCP_EXECUTION_FAILED')
+    }
   }
 })

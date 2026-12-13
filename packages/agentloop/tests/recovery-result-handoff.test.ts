@@ -81,6 +81,13 @@ test("recovery handoff fails closed for foreign owner, failed producer and paylo
   try {
     const seeded = await seed(runtimePersistence(database)); const state = runtimePersistence(database); const results = new RuntimeResultRepository(state);
     assert.deepEqual(await results.validateRecoveryHandoff({ runId, ownerUserId: "other", resultId: seeded.result.ref.resultId }), { reason: "owner_mismatch" });
+    const scope = { runId, planId: seeded.planId, stepId: "failed.repair", actorUserId: "owner", resultId: seeded.result.ref.resultId };
+    assert.equal(await results.hasRecoveryHandoff(scope), true);
+    assert.equal(await results.hasRecoveryHandoff({ ...scope, actorUserId: "other" }), false);
+    assert.equal(await results.hasRecoveryHandoff({ ...scope, stepId: "source" }), false);
+    await state.records.update("recovery_result_handoffs", { plan_id: seeded.planId, step_id: scope.stepId, result_ref: scope.resultId },
+      () => ({ payload_sha256: "0".repeat(64) }));
+    assert.equal(await results.hasRecoveryHandoff(scope), false);
     await state.records.update("runtime_actions", { id: seeded.result.producer.actionId! }, () => ({ state: "failed", error_code: "FAILED" }));
     assert.deepEqual(await results.validateRecoveryHandoff({ runId, ownerUserId: "owner", resultId: seeded.result.ref.resultId }), { reason: "source_action_not_successful" });
     assert.equal(await results.readAuthorized({ runId, planId: seeded.planId, stepId: "failed.repair", actorUserId: "owner", resultId: seeded.result.ref.resultId }), undefined);
