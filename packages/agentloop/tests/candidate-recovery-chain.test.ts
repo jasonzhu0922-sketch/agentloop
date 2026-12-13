@@ -371,7 +371,7 @@ test("repeated prepare rejection enters canonical Recovery with prior Results an
         assert.ok(timeline.length > 0);
         assert.deepEqual([...timeline.map(event => event.seq)].sort((a, b) => a - b), timeline.map(event => event.seq));
         assert.ok(timeline.some(event => event.toolCallId === "context-read" && event.type === "tool.completed"));
-        assert.equal(timeline.filter(event => event.type === "tool.rejected").length, 3);
+        assert.equal(timeline.filter(event => event.type === "tool.rejected").length, 2);
         return { approved: true, feedback: "The repair preserves the committed context and changes the invalid invocation.", evidenceRefs: [contextResultId] };
       } }),
       tools: [
@@ -421,7 +421,7 @@ test("repeated prepare rejection enters canonical Recovery with prior Results an
         assert.equal(input.failedBoundary?.unmetCriteria?.[0]?.contractIssue,
           "The required operation never executed because its arguments failed Tool schema validation.");
         const rejectedCallIds = input.failedBoundary?.unmetCriteria?.[0]?.evidenceRefs ?? [];
-        assert.equal(rejectedCallIds.length, 3);
+        assert.equal(rejectedCallIds.length, 2);
         const prior = input.availableResults?.find(result => result.producer.toolName === "read_context");
         assert.ok(prior, "Recovery must receive the committed pre-failure Result");
         contextResultId = prior.result.resultId;
@@ -474,7 +474,7 @@ test("repeated prepare rejection enters canonical Recovery with prior Results an
     const events = await runs.events("owner", run.id);
     assert.equal(run.status, "completed", JSON.stringify(events.filter(event => /failed|rejected|recovery/.test(event.type))));
     assert.equal(contextReads, 1);
-    assert.equal(malformedQueries, 3);
+    assert.equal(malformedQueries, 2);
     assert.equal(correctedQueries, 1);
     assert.equal(recoveries, 1);
     assert.equal(events.some(event => event.type === "execution.diagnostic_recorded"), true);

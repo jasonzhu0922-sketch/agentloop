@@ -3,7 +3,7 @@ import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assertNoInferredCalendarDates, createRuntimeClock, parseRecurringTimeCondition, resolveTemporalScope, withRuntimeClock } from "../src/runtime/runtime-clock.ts";
+import { assertNoInferredCalendarDates, createRuntimeClock, parseRecurringTimeCondition, resolveTemporalScope, TemporalScopeFieldError, withRuntimeClock } from "../src/runtime/runtime-clock.ts";
 import { temporalEvidenceGap } from "../src/runtime/temporal-evidence.ts";
 import { RunService } from "../src/runtime/run-service.ts";
 import { SkillService } from "../src/skills/skill-service.ts";
@@ -11,6 +11,25 @@ import { AppDatabase } from "../src/storage/database.ts";
 import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 import type { ModelInvocation } from "../src/runtime/contracts.ts";
 import { AppError } from "../src/shared/errors.ts";
+
+test("natural calendar periods report the exact missing offset field and accept a complete year", () => {
+  const clock = createRuntimeClock(Date.parse("2026-12-07T06:21:00.095Z"), "Asia/Shanghai");
+  const input = "查询2026年销售情况";
+  for (const [spec, pointer] of [
+    [{ expression: "2026年", basis: "runtime_clock", alignment: "calendar_year" }, "/temporalScope/startPeriodOffset"],
+    [{ expression: "2026年", basis: "runtime_clock", alignment: "calendar_year", startPeriodOffset: 0 }, "/temporalScope/endPeriodOffset"],
+  ] as const) {
+    assert.throws(() => resolveTemporalScope(spec, clock, [input]), (error: unknown) => {
+      assert.ok(error instanceof TemporalScopeFieldError);
+      assert.equal(error.diagnostics[0]?.pointer, pointer);
+      return true;
+    });
+  }
+  const resolved = resolveTemporalScope({ expression: "2026年", basis: "runtime_clock", alignment: "calendar_year",
+    startPeriodOffset: 0, endPeriodOffset: 1 }, clock, [input]);
+  assert.equal(resolved.startInclusive, "2025-12-31T16:00:00.000Z");
+  assert.equal(resolved.endExclusive, "2026-12-31T16:00:00.000Z");
+});
 
 for (const fixture of [
   ...["continue_prior", "correct_prior", "refine_prior", "challenge_prior"].map((relation) => ({ relation, priorStatus: "completed", invalidQuote: false })),
@@ -136,6 +155,22 @@ test("calendar-month scopes preserve exact month buckets across year, leap day a
   assert.match(invocation.systemPrompt, /2025-11-30T16:00:00.000Z/);
 });
 
+test("single calendar periods derive one exclusive boundary across years and time zones", () => {
+  const clock = createRuntimeClock(Date.parse("2026-12-09T04:00:00Z"), "Asia/Shanghai");
+  const month = resolveTemporalScope({ expression: "7月份", basis: "runtime_clock", alignment: "calendar_month",
+    periodShape: "single", startMonthOffset: -5 }, clock, ["7月份销量最大的产品"]);
+  assert.equal(month.startInclusive, "2026-06-30T16:00:00.000Z");
+  assert.equal(month.endExclusive, "2026-07-31T16:00:00.000Z");
+  assert.equal(month.provenance?.authority, "derived_interpretation");
+  assert.equal(month.provenance?.specification.periodShape, "single");
+  const previousYear = resolveTemporalScope({ expression: "上季度", basis: "runtime_clock", alignment: "calendar_quarter",
+    periodShape: "single", startPeriodOffset: -1 }, createRuntimeClock(Date.parse("2026-01-01T12:00:00Z"), "America/New_York"), ["上季度"]);
+  assert.equal(previousYear.startInclusive, "2025-10-01T04:00:00.000Z");
+  assert.equal(previousYear.endExclusive, "2026-01-01T05:00:00.000Z");
+  assert.throws(() => resolveTemporalScope({ expression: "7月份", basis: "runtime_clock", alignment: "calendar_month",
+    periodShape: "single", startMonthOffset: -5, endMonthOffset: 0 }, clock, ["7月份"]), /derives its exclusive end/);
+});
+
 test("calendar days preserve DST boundaries and historical references do not mutate the clock", () => {
   const clock = createRuntimeClock(Date.parse("2026-11-01T16:00:00Z"), "America/New_York");
   const scope = resolveTemporalScope({ expression: "today", basis: "runtime_clock", startDayOffset: 0, endDayOffset: 1 }, clock, ["today"]);
@@ -186,7 +221,7 @@ test("all model phases use one persisted clock across midnight; derived bounds r
   const goal = "解释最近 5 天这个时间范围";
   try {
     const service = new RunService({ database, skills: new SkillService(database), workspaceRoot: root,
-      clock: () => now, timeZone: "Asia/Shanghai",
+      clock: () => now, timeZone: "Asia/Shanghai", assessmentMode: "model",
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         calls.push(request);
         if (request.runId.startsWith("conversation-turn:")) {
@@ -310,8 +345,8 @@ for (const simultaneous of [false, true]) test(`bounded resolver repair preserve
           assert.doesNotMatch(request.systemPrompt, /requiredCapabilityReferences must be/);
           assert.match(request.systemPrompt, /temporalScope.expression must quote/);
           const rejectedCalls = request.messages.filter((message) => message.role === "assistant" && message.toolCalls?.length);
-          const rejections = request.messages.filter((message) => message.role === "tool");
-          assert.equal(rejectedCalls.length, 2);
+          const rejections = request.messages.filter((message) => message.role === "user" && message.content.includes("agentloop.resolverRejection/v1"));
+          assert.equal(rejectedCalls.length, 0);
           assert.equal(rejections.length, 2);
           assert.ok(rejections.every((message) => JSON.parse(message.content).operationExecuted === false));
         }
@@ -319,7 +354,7 @@ for (const simultaneous of [false, true]) test(`bounded resolver repair preserve
           assert.match(request.systemPrompt, /requiredCapabilityReferences must be/);
           assert.match(request.systemPrompt, /userConstraints\[0\]: Keep runtime-derived ISO dates/);
           assert.match(request.systemPrompt, /temporalScope.expression must quote/);
-          assert.equal(request.messages.filter((message) => message.role === "tool").length, 1);
+          assert.equal(request.messages.filter((message) => message.role === "user" && message.content.includes("agentloop.resolverRejection/v1")).length, 1);
         }
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `intent-${attempts}`, name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,

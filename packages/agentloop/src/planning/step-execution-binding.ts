@@ -83,6 +83,7 @@ export function createStepExecutionBinding(input: {
   const targetIds = uniqueStrings(input.step.targetIds ?? []);
   return {
     schema: "agentloop.stepExecutionBinding/v1",
+    ...(input.step.executionContexts?.length ? { executionContexts: input.step.executionContexts } : {}),
     ...((input.step.inputResultRefs?.length ?? 0) === 0 ? {} : { inputResultRefs: input.step.inputResultRefs }),
     requiredCapabilities,
     resolvedToolNames,
@@ -366,7 +367,15 @@ export function requiredToolSourceIdsForConversationTurn(input: {
     && input.resolution.inputMode === "prior_result"
     && input.resolution.evidenceDemand === "none";
   if (reusesBoundPriorResult) return [];
-  const required = requiredToolSourceIdsFromInput(`${input.input}\n${input.effectiveGoal}`, input.allowedTools);
+  // The resolver distinguishes an explicitly requested resource from a subject
+  // that happens to contain one of its aliases. An explicit [] is a completed
+  // classification, not missing metadata: merging substring matches back in
+  // would turn catalog vocabulary into user authority. Keep the lexical path
+  // only for direct/legacy callers without this optional field. Never match
+  // model-authored effectiveGoal text as if it were the user's words.
+  const required = input.resolution?.requiredCapabilityReferences === undefined
+    ? requiredToolSourceIdsFromInput(input.input, input.allowedTools)
+    : [];
   const explicitSources = (input.resolution?.requiredCapabilityReferences ?? []).filter((item) => item.kind !== "skill");
   const resolvedSources = resolveCapabilityRequirements(explicitSources, [], input.allowedTools);
   const reusable = new Set(reusableToolSourceIdsForContinuation({
@@ -827,7 +836,7 @@ const CAPABILITY_DEFINITIONS: readonly PlanningCapability[] = [
     id: "skill_instruction_load",
     category: "skill_application",
     label: "Load selected Skill instructions",
-    produces: ["explicit_caveats"],
+    produces: [],
     sourceKinds: ["workspace_file"],
     sideEffect: "workspace_read",
     risk: "low",

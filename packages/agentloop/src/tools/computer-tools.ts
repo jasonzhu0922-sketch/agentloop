@@ -1,3 +1,6 @@
+import { delegatedSkillAction, revalidateDelegatedSkillAction } from "./tool-registry.ts";
+import { jsonQueryReadState } from "../runtime/json-read-state.ts";
+import { jsonSourceRead, projectJsonQueryNavigation, type JsonSourceQuery } from "../runtime/json-read-continuation.ts";
 import { createTableTools } from "./table-tools.ts";
 import { createHash } from "node:crypto";
 import { badRequest } from "../shared/errors.ts";
@@ -15,6 +18,8 @@ import { ComputerExecutor, type CommandRootMount } from "../computer/computer-ex
 import type { PatchFileInput, WriteFileMode } from "../computer/computer-executor.ts";
 import { validateSkillInput } from "../skills/skill-input-schema.ts";
 import { CONTENT_REFERENCE_WINDOW_CHARACTERS } from "../runtime/content-reference.ts";
+import { observationHash } from "../runtime/observation-identity.ts";
+import type { ObservationSelection } from "../runtime/observation-identity.ts";
 
 const MAX_COMMAND_ARGUMENTS = 200;
 const MAX_COMMAND_ARGUMENT_CHARACTERS = 4_096;
@@ -52,6 +57,8 @@ const JSON_READ_MAX_BYTES = 8_000_000;
 const JSON_READ_MAX_QUERIES = 20;
 const JSON_READ_MAX_POINTER_LENGTH = 1_000;
 const JSON_READ_MAX_ARRAY_LIMIT = 500;
+// Leave room for routing and summaries below the 12k model-value boundary.
+const JSON_READ_ARRAY_WINDOW_CHARACTERS = 8_000;
 const MAX_WRITE_CONTENT_CHARACTERS = 48_000;
 
 interface FileReadInput {
@@ -64,7 +71,16 @@ interface FileReadInput {
   characterOffset?: number;
   characterLimit?: number;
   queries?: JsonReadQuery[];
+  resumeQueries?: JsonReadQuery[];
 }
+
+const JSON_QUERY_SCHEMA = objectSchema(["pointer"], {
+  pointer: { type: "string", minLength: 0, maxLength: JSON_READ_MAX_POINTER_LENGTH, pattern: "^(?:/|$)",
+    description: "Exact RFC 6901 JSON Pointer. Escape each literal ~ in a key as ~0 and each literal / as ~1 before joining tokens with /. Copy sourcePointer from receipts when available. Empty string selects the root. found=false means this selector did not match; inspect the parent keys before concluding that the requested value is absent." },
+  itemOffset: { type: "integer", minimum: 0 }, itemCount: { type: "integer", minimum: 1, maximum: JSON_READ_MAX_ARRAY_LIMIT },
+  propertyOffset: { type: "integer", minimum: 0 }, propertyCount: { type: "integer", minimum: 1, maximum: 500 },
+  characterOffset: { type: "integer", minimum: 0 }, characterCount: { type: "integer", minimum: 1, maximum: 4096 },
+});
 
 const FILE_READ_SCHEMA = objectSchema(["path"], {
   path: { type: "string", minLength: 1, maxLength: 4_000 },
@@ -79,14 +95,14 @@ const FILE_READ_SCHEMA = objectSchema(["path"], {
     }),
     objectSchema(["kind"], {
       kind: { const: "json" }, queries: { type: "array", minItems: 1, maxItems: JSON_READ_MAX_QUERIES,
-        items: objectSchema(["pointer"], {
-          pointer: { type: "string", minLength: 0, maxLength: JSON_READ_MAX_POINTER_LENGTH, pattern: "^(?:/|$)" },
-          itemOffset: { type: "integer", minimum: 0 }, itemCount: { type: "integer", minimum: 1, maximum: JSON_READ_MAX_ARRAY_LIMIT },
-        }) },
+        items: { $ref: "#/$defs/jsonReadQuery" } },
+      resume: { type: "array", maxItems: 64, items: { $ref: "#/$defs/jsonReadQuery" },
+        description: "Copy from nextRead to resume the same pinned file after its current omitted value. Each selector is reauthorized; this is not a grant." },
     }),
     objectSchema(["kind"], { kind: { const: "metadata" } }),
   ] },
 });
+FILE_READ_SCHEMA.$defs = { jsonReadQuery: JSON_QUERY_SCHEMA };
 
 function assertReadKeys(record: Record<string, unknown>, keys: readonly string[], label: string): void {
   const extra = Object.keys(record).find(key => !keys.includes(key));
@@ -119,15 +135,17 @@ function parseFileRead(value: unknown): FileReadInput {
         characterLimit: requireBoundedInteger(select.characterCount ?? CONTENT_REFERENCE_WINDOW_CHARACTERS, "select.characterCount", 1, CONTENT_REFERENCE_WINDOW_CHARACTERS) };
     }
     if (select.kind === "json") {
-      assertReadKeys(select, ["kind", "queries"], "select");
+      assertReadKeys(select, ["kind", "queries", "resume"], "select");
       const raw = select.queries;
       if (raw !== undefined && (!Array.isArray(raw) || raw.length < 1 || raw.length > JSON_READ_MAX_QUERIES)) throw badRequest("select.queries must have 1 to 20 queries");
       const queries = raw === undefined ? undefined : (raw as unknown[]).map((entry, index) => {
         const query = requireRecord(entry, `select.queries[${index}]`);
-        assertReadKeys(query, ["pointer", "itemOffset", "itemCount"], `select.queries[${index}]`);
-        return { pointer: query.pointer, offset: query.itemOffset, limit: query.itemCount };
+        return publicJsonQuery(query, `select.queries[${index}]`);
       });
-      return { ...base, kind: "json", queries: parseJsonReadQueries(queries) };
+      if (select.resume !== undefined && (!Array.isArray(select.resume) || select.resume.length > 64)) throw badRequest("select.resume must contain at most 64 selectors");
+      const resume = (select.resume as unknown[] | undefined)?.map((value, index) => publicJsonQuery(requireRecord(value, `select.resume[${index}]`), `select.resume[${index}]`));
+      return { ...base, kind: "json", queries: parseJsonReadQueries(queries),
+        resumeQueries: resume?.length ? parseJsonReadQueries(resume, 64) : undefined };
     }
     throw badRequest("select.kind must be metadata, lines, characters, or json");
   }
@@ -146,7 +164,23 @@ function fileReadCall(path: string, expectedSha256: string, select: Record<strin
   return { name: "computer_read_file", arguments: { path, expectedSha256, select } };
 }
 
-async function readJsonFile(executor: ComputerExecutor, input: FileReadInput) {
+function publicJsonQuery(query: Record<string, unknown>, label: string) {
+  assertReadKeys(query, ["pointer", "itemOffset", "itemCount", "propertyOffset", "propertyCount", "characterOffset", "characterCount"], label);
+  return { pointer: query.pointer, offset: query.itemOffset, limit: query.itemCount,
+    propertyOffset: query.propertyOffset, propertyCount: query.propertyCount,
+    characterOffset: query.characterOffset, characterCount: query.characterCount };
+}
+
+function sourceSelector(query: JsonReadQuery): JsonSourceQuery {
+  return { pointer: query.pointer, ...(query.offset === undefined ? {} : { itemOffset: query.offset }),
+    ...(query.limit === undefined ? {} : { itemCount: query.limit }),
+    ...(query.propertyOffset === undefined ? {} : { propertyOffset: query.propertyOffset }),
+    ...(query.propertyCount === undefined ? {} : { propertyCount: query.propertyCount }),
+    ...(query.characterOffset === undefined ? {} : { characterOffset: query.characterOffset }),
+    ...(query.characterCount === undefined ? {} : { characterCount: query.characterCount }) };
+}
+
+async function readJsonFile(executor: ComputerExecutor, input: FileReadInput, admission?: ToolExecutionContext["readAdmission"]) {
   const file = await executor.readFile(input.path, JSON_READ_MAX_BYTES);
   if (input.expectedSha256 !== undefined && input.expectedSha256 !== file.sha256) throw badRequest("File version changed; read the file again before continuing");
   if (file.contentEncoding === "binary") return { ...file, path: file.resolvedPath ?? input.path, schema: "agentloop.fileObservation/v1", nextRead: null };
@@ -159,12 +193,51 @@ async function readJsonFile(executor: ComputerExecutor, input: FileReadInput) {
   const caveats: string[] = [];
   const queries = (input.queries ?? []).map((query, index) => {
     const result = readJsonPointer(document, query, caveats, index);
-    return { ...result, ...(result.nextOffset === undefined ? {} : { nextRead: typeof result.nextOffset === "number"
-      ? fileReadCall(path, sha256, { kind: "json", queries: [{ pointer: query.pointer, itemOffset: result.nextOffset, itemCount: query.limit ?? 50 }] })
-      : null }) };
+    const resume = (input.resumeQueries ?? []).map(sourceSelector);
+    const next = typeof result.nextOffset === "number" ? { ...sourceSelector(query),
+      ...(result.selectionKind === "properties" ? { propertyOffset: result.nextOffset, propertyCount: query.propertyCount ?? 16 }
+        : { itemOffset: result.nextOffset, itemCount: query.limit ?? 50 }) }
+      : typeof result.nextCharacterOffset === "number" ? { ...sourceSelector(query), characterOffset: result.nextCharacterOffset, characterCount: query.characterCount ?? 4096 } : undefined;
+    return { ...result, readState: jsonQueryReadState(result), ...(resume.length ? { resumeQueries: resume } : {}),
+      ...(next || resume.length || result.nextOffset !== undefined || result.nextCharacterOffset !== undefined ? {
+        nextRead: next ? jsonSourceRead(path, sha256, next, resume)
+          : resume.length ? jsonSourceRead(path, sha256, resume[0]!, resume.slice(1)) : null,
+      } : {}) };
   });
-  return { schema: "agentloop.jsonRead/v1", path, ...(file.requestedPath === undefined ? {} : { requestedPath: file.requestedPath }),
+  const result = { schema: "agentloop.jsonRead/v1", path, ...(file.requestedPath === undefined ? {} : { requestedPath: file.requestedPath }),
     ...(file.revisionId === undefined ? {} : { revisionId: file.revisionId }), bytes: file.bytes, sha256, root: summarizeJsonValue(document), queries, caveats };
+  if (!admission) return result;
+  // Source bytes stay in the pinned file. Admission chooses complete records
+  // before publication, so coverage/continuations describe what was read.
+  const allowed = admission.fits ? undefined : admission.take(JSON.stringify(result).length);
+  const fits = (value: unknown) => admission.fits ? admission.fits(JSON.stringify(value)) : JSON.stringify(value).length <= allowed!;
+  const commit = (value: unknown) => { if (admission.commit && !admission.commit(JSON.stringify(value))) throw badRequest("Context read capacity changed during admission", { reason: "read_capacity_insufficient" }); };
+  if (fits(result)) { commit(result); return result; }
+  let bounded: any = { ...result, queries: [...queries] };
+  for (let index = queries.length - 1; index >= 0 && !fits(bounded); index--) {
+    const original: any = queries[index];
+    if (!Object.hasOwn(original, "value")) continue;
+    if (Array.isArray(original.value)) {
+      const value = [...original.value];
+      while (value.length && !fits(bounded)) {
+        value.pop();
+        const nextOffset = (original.offset ?? 0) + value.length;
+        bounded.queries[index] = { ...original, value: [...value], returned: value.length, complete: false,
+          nextOffset, sourceRange: `${original.sourcePointer || "/"}[${original.offset ?? 0}:${nextOffset}]`,
+          nextRead: jsonSourceRead(path, sha256, { pointer: original.sourcePointer, itemOffset: nextOffset, itemCount: original.limit ?? 50 }),
+          readState: jsonQueryReadState({ ...original, value, returned: value.length, complete: false, nextOffset }) };
+      }
+    }
+    if (!fits(bounded) || Array.isArray(original.value) && original.value.length > 0 && bounded.queries[index].value?.length === 0) {
+      const navigation: Record<string, any> = projectJsonQueryNavigation(result, original, true);
+      bounded.queries[index] = { ...navigation, readState: jsonQueryReadState({ ...navigation, valueOmitted: true }) };
+    }
+  }
+  if (!fits(bounded)) throw badRequest("Context read capacity cannot contain the minimum JSON receipt; batch selectors or increase the model window", {
+    reason: "read_capacity_insufficient", allowedCharacters: allowed, requiredReceiptCharacters: JSON.stringify(bounded).length,
+    path, sha256, sourcePreserved: true });
+  commit(bounded);
+  return bounded;
 }
 
 export const DANGEROUS_COMPUTER_TOOL_NAMES = new Set([
@@ -200,31 +273,80 @@ export function createComputerTools(
       // A verified 12000-character window can expand sixfold in JSON escaping.
       // Keep serialization from corrupting a window already bounded by the reader.
       maxResultCharacters: CONTENT_REFERENCE_WINDOW_CHARACTERS * 6 + 32_000,
-      description: "Read UTF-8 workspace or @skills/<name>/ files using a relative path. Omit select for text; select.kind=metadata observes physical bytes/sha256 without decoding binary files; other selectors choose lines (1-based), characters (0-based, max 12000), or json (profile without queries; JSON Pointer queries with 0-based itemOffset/itemCount). Empty pointer selects the JSON root. Copy nextRead for continuation; expectedSha256 pins that file version. Keep revisionId as baseRevisionId for later patches. Use read_result for committed Runtime evidence.",
+      description: "Read UTF-8 workspace or @skills/<name>/ files using a relative path. Omit select for text; select.kind=metadata observes physical bytes/sha256 without decoding binary files; other selectors choose lines (1-based), characters (0-based, max 12000), or json (profile without queries; JSON Pointer queries with 0-based itemOffset/itemCount for arrays, propertyOffset/propertyCount for objects, characterOffset/characterCount for strings). Empty pointer selects the JSON root. Copy the complete nextRead for continuation: it fills omitted current values before later pages. Select other relevant pointers directly when sufficient. expectedSha256 pins that file version. Keep revisionId as baseRevisionId for later patches. Use read_result for committed Runtime evidence.",
       inputSchema: FILE_READ_SCHEMA,
       executionMode: "parallel",
       replaySafe: true,
       parse: parseFileRead,
+      observation: {
+        capture: async (context, value) => {
+          const input = value as FileReadInput;
+          return { capability: "agentloop.file.read", recipeVersion: "file-read/v1", implementationVersion: "file-read/v3",
+            arguments: input, dependencies: await executorForContext(executor, context).captureInputDependencies([input.path]),
+            sourceScope: { kind: "authorized_file", authorization: observationHash({
+              planId: context.grant.planId, stepId: context.grant.stepId, workspaceRoot: context.grant.workspaceRoot,
+              visibleDirectories: context.grant.visibleDirectories, uploadedSources: context.grant.uploadedSources,
+              skillExecutionRoots: context.grant.skillExecutionRoots,
+            }) } };
+        },
+        selections: (_input, result) => {
+          const record = result as Record<string, unknown>;
+          // This reader owns its protocol: operation/revision/receipt IDs stay
+          // in the saved Result, outside observation equivalence.
+          const keys = ["queries", "content", "root", "sheets", "bytes", "decoding", "truncated", "totalLines", "offset", "returnedLines", "characterOffset", "returnedCharacters", "nextOffset", "nextCharacterOffset"];
+          return keys.filter(key => record[key] !== undefined).map(key => ({ pointer: `/${key}`,
+            role: ["truncated", "nextOffset", "nextCharacterOffset", "totalLines"].includes(key) ? "completeness" : "value" } as ObservationSelection));
+        },
+      },
       execute: async (context, value) => {
         const input = value as FileReadInput;
         const scoped = executorForContext(executor, context);
-        if (input.kind === "json") return readJsonFile(scoped, input);
+        if (input.kind === "json") return readJsonFile(scoped, input, context.readAdmission);
         if (input.kind === "metadata") {
           const result = await scoped.inspectFile(input.path);
           if (input.expectedSha256 !== undefined && result.sha256 !== input.expectedSha256) throw badRequest("File version changed; read the file again before continuing");
           return { schema: "agentloop.fileObservation/v1", ...result, nextRead: null };
         }
-        const result = input.kind === "characters"
-          ? await scoped.readContentReference(input.path, input.characterOffset!, input.characterLimit!)
+        const characterLimit = (input.kind === "characters" || input.kind === "text") && !context.readAdmission?.fits
+          ? context.readAdmission?.take(input.characterLimit ?? CONTENT_REFERENCE_WINDOW_CHARACTERS) : undefined;
+        if (characterLimit !== undefined && characterLimit < 1) throw badRequest("Context read capacity exhausted; batch reads or increase the model window", { reason: "read_capacity_insufficient" });
+        const result = input.kind === "characters" || characterLimit !== undefined
+          ? await scoped.readContentReference(input.path, input.characterOffset ?? 0, characterLimit ?? input.characterLimit!)
           : await scoped.readFile(input.path, undefined, { offset: input.offset, limit: input.limit, ranges: input.ranges });
         const sha256 = result.sha256;
         if (input.expectedSha256 !== undefined && input.expectedSha256 !== sha256) throw badRequest("File version changed; read the file again before continuing");
         const path = "path" in result ? result.path : result.resolvedPath ?? input.path;
         const nextOffset = "nextCharacterOffset" in result ? result.nextCharacterOffset : result.nextOffset;
-        return { ...result, path, sha256, nextRead: typeof nextOffset === "number" ? fileReadCall(path, sha256,
-          input.kind === "characters"
-            ? { kind: "characters", characterOffset: nextOffset, characterCount: input.characterLimit }
+        let receipt: Record<string, any> = { ...result, path, sha256, nextRead: typeof nextOffset === "number" ? fileReadCall(path, sha256,
+          input.kind === "characters" || characterLimit !== undefined
+            ? { kind: "characters", characterOffset: nextOffset, characterCount: characterLimit ?? input.characterLimit }
             : { kind: "lines", startLine: nextOffset, lineCount: input.limit ?? 200 }) : null };
+        if (context.readAdmission?.fits && context.readAdmission.commit) {
+          const admission = context.readAdmission;
+          // Lines retain their requested units. A necessary oversized line
+          // batch gets an explicit capacity path, never a changed selector.
+          if (!admission.fits!(JSON.stringify(receipt)) && input.kind === "lines") throw badRequest("Selected line ranges exceed context read capacity; choose smaller ranges", {
+            reason: "read_capacity_insufficient", path, sha256, sourcePreserved: true });
+          if (!admission.fits!(JSON.stringify(receipt))) {
+            let count = Math.min(input.characterLimit ?? CONTENT_REFERENCE_WINDOW_CHARACTERS, CONTENT_REFERENCE_WINDOW_CHARACTERS);
+            do {
+              count = Math.floor(count / 2);
+              if (count < 1) throw badRequest("Minimum file receipt exceeds context capacity", { reason: "read_capacity_insufficient", path, sha256, sourcePreserved: true });
+              const bounded = await scoped.readContentReference(input.path, input.characterOffset ?? 0, count);
+              if (bounded.sha256 !== sha256) throw badRequest("File version changed during capacity admission");
+              receipt = { ...bounded, path, sha256, nextRead: bounded.nextCharacterOffset === undefined ? null : fileReadCall(path, sha256,
+                { kind: "characters", characterOffset: bounded.nextCharacterOffset, characterCount: count }) };
+            } while (!admission.fits!(JSON.stringify(receipt)));
+          }
+          if (!admission.commit!(JSON.stringify(receipt))) throw badRequest("File read capacity changed during admission", { reason: "read_capacity_insufficient" });
+        } else if (context.readAdmission && input.kind === "lines") {
+          const size = JSON.stringify(receipt).length;
+          const allowed = context.readAdmission.take(size);
+          if (size > allowed) throw badRequest("Selected line ranges exceed context read capacity; use smaller line ranges or a character window", {
+            reason: "read_capacity_insufficient", path, sha256, requiredCharacters: size, allowedCharacters: allowed,
+            sourcePreserved: true, selection: { offset: input.offset, limit: input.limit, ranges: input.ranges } });
+        }
+        return receipt;
       },
     },
     {
@@ -318,14 +440,7 @@ export function createComputerTools(
     {
       name: "computer_search_text",
       effect: "read",
-      description: [
-        "Search literal text recursively under the configured workspace root or an authorized read-only @skills/<skill-name> root. This is a pure-text search tool.",
-        "path must be relative to an authorized root; absolute paths are rejected.",
-        "Use this low-noise search tool instead of running shell grep/cat loops for file discovery.",
-        "For JSON files, use computer_read_file with select.kind=json; for committed Runtime evidence use read_result; use computer_search_text only when a location is unknown in plain text or a structured profile/manifest is insufficient.",
-        "contextBefore and contextAfter are line counts and must be integers from 0 through 20. maxMatches must be an integer from 1 through 200.",
-        "For character windows use computer_read_file or read_result. Do not pass character counts, character offsets, or token counts as contextBefore/contextAfter.",
-      ].join(" "),
+      description: "Use this pure-text search tool for literal text under workspace or authorized read-only @skills roots; path is relative. Use it when a plain-text location is unknown. For JSON use computer_read_file; for committed evidence use read_result. contextBefore/contextAfter are line counts from 0 through 20, never character counts, offsets, or tokens; maxMatches is 1 through 200.",
       inputSchema: objectSchema(["path", "query"], {
         path: { type: "string" },
         query: { type: "string" },
@@ -360,19 +475,11 @@ export function createComputerTools(
       effect: "write",
       boundedContent: {
         field: "content", targetField: "path",
-        continuationInstruction: "If multiple calls are necessary, create a contiguous prefix once with mode=create, then continue the same path from the last successful receipt. Each chunk is a consecutive byte slice of ONE file, not a standalone document; intermediate file syntax may be incomplete. Do not add temporary closing delimiters or placeholder endings to make a prefix look complete. Append writes literally at EOF; it never inserts inside or before existing closing delimiters. If the required insertion point is before the committed tail, use computer_patch_file with the current revisionId instead of append. Append inserts NO newline, separator, or whitespace. Preserve every intended boundary character explicitly in content; use the committed tail to choose the exact continuation. Do not repeat already committed chunks.",
       },
       description: [
-        "Create, overwrite, or append to a UTF-8 file under the workspace root; requires dangerous-tool consent.",
-        "path must be relative to the workspace root; absolute paths are rejected.",
-        "Use only mode for write behavior: create, overwrite, or append; omit mode for create. Append requires an existing file.",
-        "Append inserts no separator, newline, or whitespace. Include all required boundary characters in content explicitly; the inspection tail records the exact committed ending. Never assume a new call starts a new line.",
-        "A multi-call write is one continuous file: intermediate chunks may have incomplete syntax. Append writes at EOF, never inside a previously closed structure; use computer_patch_file for insertion before existing content.",
-        "This Tool may write authored HTML/CSS/JS directly, including paginated HTML, HTML-PPT, browser slide decks, custom visual pages, dashboards, apps, and interactions.",
-        `Keep each content value within the advertised ${MAX_WRITE_CONTENT_CHARACTERS}-character bound. Prefer writing the complete file in one call when it fits the model output window. Only split when the file exceeds that bound or an actual output truncation requires shorter calls; use create once, then append at EOF or patch an existing insertion point.`,
-        "When this write is the final instance of one Runtime-admitted delivery target, pass its deliveryTargetId. This selects an already-admitted target; it never creates a target and is optional for process/support files.",
-        "The result includes a Run-scoped revisionId. Use that opaque handle, not a hash, as baseRevisionId when making a subsequent computer_patch_file call.",
-        "The result also includes the write mode, final file sha256 as receipt-only evidence, final byte size, Markdown-style outline, and bounded first/last sample ranges as write-after-inspection evidence; cite that receipt before rereading the whole file.",
+        "Create, overwrite, or append a UTF-8 workspace file; requires dangerous-tool consent. path is relative to the workspace root. Use only mode for write behavior: create (default), overwrite, or append; append requires an existing file and adds no separator or newline.",
+        "Keep content within the schema character bound. The current output budget is in Runtime context: allow room for JSON escaping, write a fitting file in one call, and proactively split long or uncertain content after each successful receipt. Chunks form ONE final file and may have incomplete syntax. Never repeat committed chunks; append preserves boundary bytes exactly. Use computer_patch_file with the current revisionId for insertion before the tail.",
+        "This Tool can author HTML/CSS/JS and complete files such as paginated pages or dashboards. deliveryTargetId selects an existing admitted final target; omit for support files. The result revisionId, not sha256, is the baseRevisionId for a patch. The receipt gives bytes/hash and bounded write-after-inspection evidence; that proves file state, not semantic completion. Run verify_artifact_acceptance for generic file checks, required Skill content/render checks separately, and register intended user deliverables.",
       ].join(" "),
       inputSchema: objectSchema(["path", "content"], {
         path: { type: "string" },
@@ -440,7 +547,7 @@ export function createComputerTools(
         "Do not pass a hash or derive a version from any tool-result hash. If the revision is stale, reread the file and use its new revisionId.",
         "A failed patch may return patchRecovery with bounded current content, exact anchor candidates, and current.revisionId. Review that content and form new hunks; do not replay old hunks by swapping their revision. Read only missing target ranges if recovery content is insufficient. Successful patches return the next revisionId.",
         "When this patch advances the final instance of one Runtime-admitted delivery target, pass its deliveryTargetId; omit it for process/support files.",
-        "The result includes schema agentloop.filePatch/v2, before/after sha256 and byte counts, hunk line metadata, final inspection, and a standard artifactReceipt. After patching a deliverable, call verify_artifact_acceptance for the patched artifact.",
+        "The result includes schema agentloop.filePatch/v2, before/after sha256 and byte counts, hunk line metadata, final inspection, and a standard artifactReceipt. Run verify_artifact_acceptance for generic file checks and required content/render checks independently. To deliver the patched version, call register_artifacts.",
       ].join(" "),
       inputSchema: objectSchema(["path", "hunks", "baseRevisionId"], {
         path: { type: "string" },
@@ -509,31 +616,16 @@ export function createComputerTools(
     {
       name: "computer_run_command",
       effect: "write",
-      description: [
-        "Spawn an executable with an argument array and no shell; requires dangerous-tool consent.",
-        "command is the executable name and args is a separate array containing only its arguments; never put command inside args. Example: {command:'python3',args:['scripts/task.py','query','--request-json','{...}'],cwd:'@skills/hr-report-data'}.",
-        "command must be a bare executable name (no path separators or shell syntax).",
-        "cwd must be relative to the workspace root; absolute paths are rejected. For an authorized package Skill, cwd may also be the Runtime-provided @skills/<skill-name> execution root shown by load_skill; for an authorized visible directory, cwd may be the Runtime-provided @visible/<root-id> command root.",
-        "@skills/<skill-name> and @visible/<root-id> are virtual cwd aliases only; do not pass @skills/... or @visible/... as command arguments or write them into generated scripts as file paths.",
-        "Use @workspace/<relative-path> as a complete command argument for a task input, output, workspace, or QA directory. Runtime resolves it to this Run's actual workspace root; never copy or construct an absolute workspace path from prose.",
-        "Generated scripts that need read-only Skill assets should read the AGENTLOOP_SKILL_ROOT_* environment variable shown in execution context and join package-relative asset paths from there. Generated scripts that need task paths should join them from AGENTLOOP_WORKSPACE_ROOT.",
-        "When cwd is @skills/<skill-name>, relative task paths in arguments resolve under the read-only Skill package; use @workspace/... for task inputs, outputs, workspaces, and QA directories.",
-        "Command arguments must not reference filesystem paths outside the workspace root, the current command root, or another authorized command root.",
-        "Do not use a structured data artifact such as .json, .csv, .tsv, .xlsx, .doc, .docx, .pptx, or .pdf as a Python, Node, shell, or other interpreter entry point.",
-        "Do not pass multi-line or large inline programs through command arguments; write reusable scripts with computer_write_file, then run the script with a short command.",
-        "Original stdout/stderr belongs to the committed Runtime Result. The model-visible view may contain previews; read exact output through the same resultRef using read_result with pointer /stdout or /stderr and bounded character windows. Do not reopen a file or rerun the command solely to recover omitted output.",
-        "The result includes bounded fileChanges for workspace files created, modified, or deleted by the command; use that structured receipt instead of inferring artifacts from stdout text.",
-        "Generating code/specs/deliverables and modifying files in place are file operations, not immutable-input computations. Omit computationInputs for those operations and emit an operation-specific receipt rather than agentloop.commandComputation/v1. A computationEvidenceFailure rejects only the computation declaration; inspect exitCode and fileChanges before repeating any operation.",
-        "For a command that may create final user deliverables, declare outputBindings for each exact path when the target is known. Multiple paths for one target form its atomic current file set, replacing its previous set; include every member; pass [] for a support-only command. Runtime records omitted, partial, and unknown-target bindings as unbound observations, preserves fileChanges, and never creates targets or trusts stdout declarations.",
-        "computationInputs identifies immutable data files consumed by the command; never include the interpreter entrypoint, executable source file, or package-owned Skill script itself.",
-        "A package action that acquires facts directly from an external source and emits its own evidenceReceipt must omit computationInputs unless it also consumes an immutable workspace data file declared by the action as an evidence input.",
-        "For every command that derives facts from workspace data, pass each exact source path in computationInputs (for example, computationInputs:[{path:'series.json'}]). Its sole stdout JSON document must use agentloop.commandComputation/v1 with inputRefs:[{path:'series.json'}] in the same order and a non-empty facts object; inputs is not a valid stdout field. Runtime captures source hashes from computationInputs and will not infer source identity from stdout.",
-        `timeoutMs is optional, defaults to ${DEFAULT_COMMAND_TIMEOUT_MS}, and must be between ${MIN_COMMAND_TIMEOUT_MS} and ${MAX_COMMAND_TIMEOUT_MS}.`,
-      ].join(" "),
+      description: `Run a bare executable with args as a separate argv array, without a shell; requires dangerous-tool consent. command has no path or shell syntax. cwd is relative to an authorized workspace, directly executable Skill, or visible-directory root. Use @workspace/... for task paths; Skill assets use the Runtime-provided AGENTLOOP_SKILL_ROOT_* environment variable. Never access paths outside listed roots or pass @skills/@visible aliases as file arguments. Do not run a structured data artifact as an interpreter entrypoint or pass a large inline program; write scripts with computer_write_file first.
+
+For computations over immutable workspace data, declare each exact data path in computationInputs; never include the interpreter entrypoint, executable source file, or package-owned Skill script. Stdout must be one agentloop.commandComputation/v1 JSON object with matching inputRefs in the same order and non-empty facts. Do not infer source identity from stdout. An external-source Skill action with its own evidenceReceipt omits computationInputs unless it also consumes declared workspace data. File generation or modification is not an immutable-input computation: omit computationInputs and inspect exitCode/fileChanges before retrying an operation with a computationEvidenceFailure.
+
+For possible final deliverables, declare outputBindings for every exact path; paths for one target form its complete atomic file set. Pass [] for support-only work. Runtime selects existing targets and records omitted/partial bindings; stdout cannot create targets. Use fileChanges from the result instead of inferring files from stdout. Exact stdout/stderr remains in the committed Result; retrieve it using the same resultRef with read_result and /stdout or /stderr windows. Do not rerun solely to recover omitted output. timeoutMs is optional (default ${DEFAULT_COMMAND_TIMEOUT_MS}; range ${MIN_COMMAND_TIMEOUT_MS}-${MAX_COMMAND_TIMEOUT_MS}).`,
       inputSchema: COMMAND_INPUT_SCHEMA,
       executionMode: "exclusive",
       replaySafe: false,
       executionTimeoutMs: (value) => (value as { timeoutMs: number }).timeoutMs,
+      captureInputDependencies: (context, paths) => executorForContext(executor, context).captureInputDependencies(paths),
       preflight: async (context, value) => executorForContext(executor, context).preflightRunCommand(
         withWorkflowEvidenceBinding(context, value as { command: string; args: string[]; cwd: string; timeoutMs: number; computationInputs?: Array<{ path: string }> }),
       ),
@@ -558,6 +650,7 @@ export function createComputerTools(
         await executorForContext(executor, context).runCommand({
           ...withWorkflowEvidenceBinding(context, value as { command: string; args: string[]; cwd: string; timeoutMs: number; computationInputs?: Array<{ path: string }>; outputBindings?: Array<{ targetId: string; path: string }> }),
           signal: context.signal,
+          beforeLaunch: () => revalidateDelegatedSkillAction(context),
         }),
       ),
     },
@@ -567,10 +660,13 @@ export function createComputerTools(
 }
 
 export function executorForContext(executor: ComputerExecutor, context: ToolExecutionContext): ComputerExecutor {
+  const delegation = delegatedSkillAction(context);
   const commandRoots: CommandRootMount[] = [
     ...context.grant.skillExecutionRoots.map((root) => ({
       id: root.cwd,
       path: root.path,
+      ...(root.invocationMode === "named-actions" && !(delegation?.skillId === root.skillId && delegation.packageHash === root.packageHash)
+        ? { executionAccess: "references-only" as const, skillId: root.skillId, packageHash: root.packageHash } : {}),
     })),
     ...context.grant.visibleDirectories.map((root) => ({
       id: `@visible/${root.id}`,
@@ -689,7 +785,7 @@ function annotateCommandOutputBindings(
 function withWorkflowEvidenceBinding(
   context: ToolExecutionContext,
   value: { command: string; args: string[]; cwd: string; timeoutMs: number; computationInputs?: Array<{ path: string }>; skillActionBinding?: { skillId: string; packageHash: string; executorId: string; actionId: string } },
-): typeof value & { workflowEvidenceBinding?: { skillId: string; skillName: string; executorId: string; actionId: string; producesEvidenceKinds: readonly string[] } } {
+): typeof value & { workflowEvidenceInputs?: Array<{ path: string }>; workflowEvidenceBinding?: { skillId: string; skillName: string; executorId: string; actionId: string; producesEvidenceKinds: readonly string[] } } {
   const matches = (context.grant.workflowEvidenceBindings ?? []).filter((candidate) => {
     const action = value.skillActionBinding;
     if (action !== undefined && (candidate.skillId !== action.skillId || candidate.packageHash !== action.packageHash
@@ -705,11 +801,11 @@ function withWorkflowEvidenceBinding(
       variables.set(template, value.args[index]!);
       return index > 0;
     })) return false;
-    const boundInputPaths = candidate.evidenceInputArgumentIndexes.map((index) => value.args[index]!);
-    if (boundInputPaths.length === 0) return value.computationInputs === undefined;
+    const computationPaths = candidate.computationInputArgumentIndexes.map((index) => value.args[index]!);
+    if (computationPaths.length === 0) return value.computationInputs === undefined;
     return value.computationInputs !== undefined
-      && boundInputPaths.length === value.computationInputs.length
-      && boundInputPaths.every((path, index) => path === value.computationInputs![index]!.path);
+      && computationPaths.length === value.computationInputs.length
+      && computationPaths.every((path, index) => path === value.computationInputs![index]!.path);
   });
   if (matches.length > 1) throw badRequest("Command matches multiple package actions; invoke the named Skill action tool", {
     code: "invalid_tool_argument", phase: "prepare", path: "/args", keyword: "ambiguous_package_action",
@@ -718,6 +814,7 @@ function withWorkflowEvidenceBinding(
   const binding = matches[0];
   return binding === undefined ? value : {
     ...value,
+    workflowEvidenceInputs: binding.evidenceInputArgumentIndexes.map(index => ({ path: value.args[index]! })),
     workflowEvidenceBinding: {
       skillId: binding.skillId,
       skillName: binding.skillName,
@@ -776,11 +873,15 @@ interface JsonReadQuery {
   readonly pointer: string;
   readonly offset?: number;
   readonly limit?: number;
+  readonly propertyOffset?: number;
+  readonly propertyCount?: number;
+  readonly characterOffset?: number;
+  readonly characterCount?: number;
 }
 
-function parseJsonReadQueries(value: unknown): JsonReadQuery[] | undefined {
+function parseJsonReadQueries(value: unknown, maximum = JSON_READ_MAX_QUERIES): JsonReadQuery[] | undefined {
   if (value === undefined) return undefined;
-  if (!Array.isArray(value) || value.length === 0 || value.length > JSON_READ_MAX_QUERIES) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > maximum) {
     throw badRequest(`queries must be an array with 1 to ${JSON_READ_MAX_QUERIES} entries`);
   }
   return value.map((item, index) => {
@@ -794,10 +895,16 @@ function parseJsonReadQueries(value: unknown): JsonReadQuery[] | undefined {
     if (pointer !== "" && !pointer.startsWith("/")) {
       throw badRequest(`queries[${index}].pointer must be an empty string or a JSON Pointer beginning with /`);
     }
+    const modes = [[record.offset, record.limit], [record.propertyOffset, record.propertyCount], [record.characterOffset, record.characterCount]];
+    if (modes.filter(values => values.some(value => value !== undefined)).length > 1) throw badRequest("A JSON query chooses only one window unit");
     return {
       pointer,
       offset: optionalBoundedInteger(record.offset, `queries[${index}].offset`, 0, Number.MAX_SAFE_INTEGER),
       limit: optionalBoundedInteger(record.limit, `queries[${index}].limit`, 1, JSON_READ_MAX_ARRAY_LIMIT),
+      propertyOffset: optionalBoundedInteger(record.propertyOffset, `queries[${index}].propertyOffset`, 0, Number.MAX_SAFE_INTEGER),
+      propertyCount: optionalBoundedInteger(record.propertyCount, `queries[${index}].propertyCount`, 1, 500),
+      characterOffset: optionalBoundedInteger(record.characterOffset, `queries[${index}].characterOffset`, 0, Number.MAX_SAFE_INTEGER),
+      characterCount: optionalBoundedInteger(record.characterCount, `queries[${index}].characterCount`, 1, 4096),
     };
   });
 }
@@ -818,6 +925,9 @@ function readJsonPointer(document: unknown, query: JsonReadQuery, caveats: strin
   readonly totalItems?: number;
   readonly nextOffset?: number | null;
   readonly sourceRange?: string;
+  readonly selectionKind?: "properties" | "characters";
+  readonly characterOffset?: number;
+  readonly nextCharacterOffset?: number | null;
 } {
   const selected = selectJsonPointer(document, query.pointer);
   const resultPointer = `/queries/${queryIndex}/value`;
@@ -828,15 +938,46 @@ function readJsonPointer(document: unknown, query: JsonReadQuery, caveats: strin
     found: false,
   };
   const value = selected.value;
+  if (query.characterOffset !== undefined || query.characterCount !== undefined) {
+    if (typeof value !== "string") throw badRequest("JSON character windows require a string value");
+    const offset = query.characterOffset ?? 0, count = query.characterCount ?? 4096;
+    const text = value.slice(offset, offset + count);
+    return { pointer: query.pointer, sourcePointer: query.pointer, resultPointer, found: true, selectionKind: "characters",
+      value: text, summary: summarizeJsonValue(value), characterOffset: offset,
+      nextCharacterOffset: offset + text.length < value.length ? offset + text.length : null,
+      complete: offset === 0 && text.length === value.length };
+  }
+  if (query.propertyOffset !== undefined || query.propertyCount !== undefined) {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) throw badRequest("JSON property windows require an object value");
+    const entries = Object.entries(value), offset = query.propertyOffset ?? 0, limit = query.propertyCount ?? 16;
+    const window: [string, unknown][] = []; let characters = 2;
+    for (const entry of entries.slice(offset, offset + limit)) {
+      const size = JSON.stringify(entry).length;
+      if (window.length && characters + size > JSON_READ_ARRAY_WINDOW_CHARACTERS) break;
+      window.push(entry); characters += size;
+    }
+    return { pointer: query.pointer, sourcePointer: query.pointer, resultPointer, found: true, selectionKind: "properties",
+      value: Object.fromEntries(window), summary: summarizeJsonValue(value), offset, limit, returned: window.length, totalItems: entries.length,
+      nextOffset: offset + window.length < entries.length ? offset + window.length : null, complete: offset === 0 && window.length === entries.length };
+  }
   if (Array.isArray(value)) {
     const offset = query.offset ?? 0;
     const limit = query.limit ?? 50;
-    const window = value.slice(offset, offset + limit);
+    const window: unknown[] = [];
+    let characters = 2;
+    for (const item of value.slice(offset, offset + limit)) {
+      const itemCharacters = JSON.stringify(item).length + (window.length === 0 ? 0 : 1);
+      // One large item still advances. Projection provides exact child reads;
+      // individual records are never split or replaced by summaries.
+      if (window.length > 0 && characters + itemCharacters > JSON_READ_ARRAY_WINDOW_CHARACTERS) break;
+      window.push(item);
+      characters += itemCharacters;
+    }
     const nextOffset = offset + window.length < value.length ? offset + window.length : null;
     if (window.length < value.length) {
       caveats.push(`Query ${query.pointer || "/"} returned ${window.length} of ${value.length} array items at offset ${offset}; ${nextOffset === null
         ? "no later source items remain. Earlier items are outside this window."
-        : `copy nextRead to continue this file version at itemOffset ${nextOffset}.`}`);
+        : `copy nextRead to continue this file version at itemOffset ${nextOffset} only when those missing rows affect the requested answer. A partial page supports only its observed rows; use an authorized computation tool on the pinned source for whole-table counts or grouping rather than reading every row.`}`);
     }
     return {
       pointer: query.pointer,
@@ -854,20 +995,16 @@ function readJsonPointer(document: unknown, query: JsonReadQuery, caveats: strin
       sourceRange: `${query.pointer || "/"}[${offset}:${offset + window.length}]`,
     };
   }
-  // A small selected object is content, regardless of nesting depth. The old
-  // depth reducer turned legitimate leaf values into type summaries even when
-  // the whole selection fit one normal Result read window.
-  const caveatStart = caveats.length;
-  const selectedValue = JSON.stringify(value).length <= CONTENT_REFERENCE_WINDOW_CHARACTERS
-    ? value : boundJsonValue(value, caveats, query.pointer || "/");
+  // Persist exact selected values. Model projection can omit large content
+  // with continuations; read_result must still address the original leaves.
   return {
     pointer: query.pointer,
     sourcePointer: query.pointer,
     resultPointer,
     found: true,
     summary: summarizeJsonValue(value),
-    value: selectedValue,
-    complete: caveats.length === caveatStart,
+    value,
+    complete: true,
     sourceRange: query.pointer || "/",
   };
 }
@@ -919,30 +1056,6 @@ function summarizeJsonValue(value: unknown, depth = 0): JsonValueSummary {
     };
   }
   return { type: value === null ? "null" : typeof value };
-}
-
-function boundJsonValue(value: unknown, caveats: string[], pointer: string, depth = 0): unknown {
-  if (typeof value === "string") {
-    if (value.length <= 4_000) return value;
-    caveats.push(`String at ${pointer} was truncated to 4000 characters.`);
-    return `${value.slice(0, 4_000)}...`;
-  }
-  if (Array.isArray(value)) {
-    const maxItems = 50;
-    if (value.length > maxItems) caveats.push(`Array at ${pointer} was truncated to ${maxItems} of ${value.length} items.`);
-    return value.slice(0, maxItems).map((item, index) => boundJsonValue(item, caveats, `${pointer}/${index}`, depth + 1));
-  }
-  if (typeof value === "object" && value !== null) {
-    if (depth >= 4) {
-      caveats.push(`Object at ${pointer} was summarized after depth 4.`);
-      return summarizeJsonValue(value, depth);
-    }
-    const entries = Object.entries(value as Record<string, unknown>);
-    const maxKeys = 80;
-    if (entries.length > maxKeys) caveats.push(`Object at ${pointer} was truncated to ${maxKeys} of ${entries.length} keys.`);
-    return Object.fromEntries(entries.slice(0, maxKeys).map(([key, child]) => [key, boundJsonValue(child, caveats, `${pointer}/${key}`, depth + 1)]));
-  }
-  return value;
 }
 
 const MAX_ACCEPTANCE_CHECKS = 50;

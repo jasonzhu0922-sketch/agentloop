@@ -60,7 +60,15 @@ export function createSkillLoader(skills: readonly PrivateSkill[]): RuntimeTool<
     execute: async (context, value) => {
       if (context.signal?.aborted) throw new AppError("CANCELLED", "Skill loading cancelled", 499);
       const skill = byReference.get((value as { name: string }).name);
-      if (skill === undefined || !context.grant.allowedSkillIds.has(skill.id)) throw notFound("Skill");
+      if (skill === undefined) {
+        // Recovery hints are scoped to this step's grant. Executor IDs are
+        // not Skill aliases, and failed loads must not activate anything.
+        const names = skills.filter(item => context.grant.allowedSkillIds.has(item.id))
+          .map(item => item.name).sort().slice(0, 16);
+        throw new AppError("NOT_FOUND", names.length === 0 ? "Skill not found"
+          : `Skill not found. Use an exact Skill name or ID from the current step catalog, not an executor ID. Authorized Skill names: ${JSON.stringify(names)}.`, 404);
+      }
+      if (!context.grant.allowedSkillIds.has(skill.id)) throw notFound("Skill");
       let executionEntrypoints: Awaited<ReturnType<typeof readSkillExecutionManifest>> = [];
       if (skill.package !== undefined) {
         try {
@@ -82,6 +90,9 @@ export function createSkillLoader(skills: readonly PrivateSkill[]): RuntimeTool<
         executionCwd: skillExecutionCwd,
         executionRootEnvName: skillExecutionRootEnvName,
         executionEntrypoints,
+        invocationMode: context.grant.skillExecutionRoots.find(root => root.skillId === skill.id)?.invocationMode,
+        allowedActionToolNames: new Set([...context.grant.allowedToolNames].filter(name =>
+          context.grant.allowedToolNames.has("computer_run_command") && context.grant.directToolNames?.has(name) !== false)),
       });
     },
   };

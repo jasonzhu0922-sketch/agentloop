@@ -8,10 +8,23 @@ export type JsonSchema = Readonly<Record<string, unknown>>;
  * user message. It is encoded into the provider's native protocol only at the
  * model boundary. The Runtime, not the model, owns its content and version.
  */
+export interface RuntimePromptSections {
+  readonly schema: "agentloop.runtimePromptSections/v1";
+  readonly legacyContentSha256: string;
+  readonly sections: readonly {
+    readonly key: string;
+    readonly stability: "stable" | "dynamic";
+    readonly content: string;
+  }[];
+}
+
+export type PromptLayout = "legacy" | "stable-prefix-v1" | "history-prefix-v1";
+
 export interface RuntimeContextSnapshot {
   readonly id: string;
   readonly phase: "planning" | "execution" | "assessment" | "compaction";
   readonly content: string;
+  readonly promptSections?: RuntimePromptSections;
   /** The Result bindings serialized in this same server-authored Context. */
   readonly resultBindings?: readonly RuntimeResultBinding[];
   readonly boundResults?: import("./bound-result-preparation.ts").BoundResultPreparation;
@@ -66,6 +79,8 @@ export interface RuntimeDeliveryCandidate {
   /** Claims are target-scoped; evidence and Assessment decide whether they are accepted. */
   readonly deliveryClaims: readonly RuntimeDeliveryClaim[];
   readonly deliveryReceipt?: RuntimeDeliveryReceipt;
+  /** Runtime-resolved registered selections, submitted with this exact candidate. */
+  readonly deliveryBindings?: readonly import("./work-product-semantics.ts").WorkProductDeliveryBinding[];
 }
 
 export interface RuntimeDeliveryClaim {
@@ -83,7 +98,9 @@ export interface RuntimeDeliveryArtifact {
   readonly sha256: string;
   readonly bytes: number;
   readonly observedByToolCallId: string;
+  /** Legacy verifier identity; empty when a registration supplies the file evidence. */
   readonly acceptanceToolCallId: string;
+  readonly registrationToolCallId?: string;
 }
 
 export interface ModelToolCall {
@@ -107,6 +124,8 @@ export type ModelMessage =
     }
   | {
       readonly role: "tool";
+      readonly toolReceipt?: import("./tool-output-protocol.ts").ToolReceipt;
+      readonly runtimeObservation?: import("./observation-identity.ts").RuntimeObservation;
       readonly toolCallId: string;
       readonly name: string;
       readonly content: string;
@@ -130,8 +149,11 @@ export interface ModelToolDefinition {
  * adapters decide how to encode that state for their supported wire protocol.
  */
 export interface ModelInvocation {
+  /** Trusted Runtime policy, shared across model profiles; never a vendor parameter. */
+  readonly promptLayout?: PromptLayout;
   readonly runId: string;
   readonly systemPrompt: string;
+  readonly systemPromptSections?: RuntimePromptSections;
   readonly phase: RuntimeContextSnapshot["phase"];
   /**
    * True only for ModelPlanner's formal OutcomePlan request. This is separate
@@ -172,6 +194,13 @@ export interface ModelResponse extends ModelProviderIdentity {
     /** Provider-reported input tokens written to cache; absent when unsupported. */
     cacheWriteInputTokens?: number;
   }>;
+  /** Based on raw provider fields, not SDK default zero values. */
+  readonly cacheUsageReporting?: "reported" | "unreported";
+  readonly promptDiagnostics?: Readonly<{
+    promptLayout: PromptLayout;
+    attempts: readonly Readonly<Record<string, unknown>>[];
+    fallbackReason?: "peer_legacy_only" | "proxy_size_limit";
+  }>;
   /** Sanitized wire-level evidence for a streaming provider response. */
   readonly streamReceipt?: ModelStreamReceipt;
   /** Inclusive timing evidence. Overlapping transport, SDK, and sink durations are not additive. */
@@ -190,6 +219,7 @@ export interface ModelRequestLogContext {
   readonly toolCount: number;
   readonly toolChoice: string;
   readonly runtimeContextPlacement: string;
+  readonly promptLayout?: PromptLayout;
 }
 
 export interface ModelStreamRawCaptureRef {
@@ -302,6 +332,10 @@ export type ModelRetryReporter = (info: ModelRetryInfo) => void | Promise<void>;
 export interface ModelAdapter {
   /** Explicit adapter guarantee; unknown adapters conservatively retain native exchanges. */
   readonly completedExchangePolicy?: "retain" | "releasable";
+  /** Additional protocol guarantee for completed exchanges carrying reasoning.
+   * Omitted/retain preserves the exact native continuation. This never grants
+   * permission to release unfinished calls, unknown effects or opaque state. */
+  readonly reasoningHistoryPolicy?: "retain" | "releasable";
   readonly limits: Readonly<{
     contextWindowTokens: number;
     maxOutputTokens: number;
@@ -342,6 +376,8 @@ export interface ModelAdapter {
 }
 
 export interface CapabilityGrant {
+  /** Admitted host context available to domain tools; it confers no additional capability. */
+  readonly executionContexts?: readonly import("../planning/execution-context.ts").HostExecutionContext[];
   readonly evaluationContract?: import("../planning/evaluation-contract.ts").GoalEvaluationContract;
   readonly actorUserId: string;
   readonly runId: string;
@@ -360,6 +396,8 @@ export interface CapabilityGrant {
   /** Runtime-admitted artifact targets owned by the current execution leaf. */
   readonly artifactTargetIds?: readonly string[];
   readonly allowedToolNames: ReadonlySet<string>;
+  /** Optional narrowing of direct model calls. Internal delegates still require allowedToolNames. */
+  readonly directToolNames?: ReadonlySet<string>;
   readonly allowedSkillIds: ReadonlySet<string>;
 }
 
@@ -397,6 +435,9 @@ export interface SkillExecutionRootGrant {
   readonly name: string;
   readonly cwd: string;
   readonly path: string;
+  readonly packageHash?: string;
+  /** Absent preserves legacy package/script access. */
+  readonly invocationMode?: "named-actions" | "mixed";
 }
 
 export interface RuntimeEvent {
@@ -422,6 +463,8 @@ export interface RuntimeCompletionCaveat {
 }
 
 export interface AgentLoopToolEvidence {
+  readonly toolReceipt?: import("./tool-output-protocol.ts").ToolReceipt;
+  readonly runtimeObservation?: import("./observation-identity.ts").RuntimeObservation;
   readonly toolCallId: string;
   readonly toolName: string;
   /** Model-facing interface, when different from the canonical execution operation. */
@@ -439,6 +482,17 @@ export interface AgentLoopToolEvidence {
   readonly exitCode?: number | null;
   readonly isError: boolean;
   readonly failurePhase?: "prepare" | "execute" | "operation" | "runtime";
+  /** Runtime execution-failure identity retained across context and Plan recovery. */
+  readonly executionFailure?: {
+    readonly schema: "agentloop.executionFailure/v1";
+    readonly operationFingerprint: string;
+    readonly failureFamilyFingerprint: string;
+    readonly failureClass: import("./execution-failure-guard.ts").ExecutionFailureClass;
+    readonly gapId?: string;
+    readonly state: import("./execution-failure-guard.ts").ExecutionCircuitState;
+    readonly decision: import("./execution-failure-guard.ts").ExecutionGuardDecision;
+    readonly materialProgress: boolean;
+  };
 }
 
 export interface CandidateCompletionContext {
@@ -457,14 +511,22 @@ export interface CandidateCompletionContext {
   readonly activatedSkillNames: readonly string[];
   /** Runtime-derived basis of the current admitted Step, excluding assessment bookkeeping. */
   readonly decisionBasisDigest?: string;
+  /** Observation membership only; interpretation/publication cannot satisfy new_observation. */
+  readonly observationBasisDigest?: string;
   readonly contextSummary?: string;
   readonly decisionWorkingSet?: import("./decision-working-set.ts").DecisionWorkingSet;
   readonly currentDecisionView?: import("./current-decision-view.ts").CurrentDecisionViewProjection;
+  /** Complete Runtime facts for validation; never derived from the prompt projection. */
+  readonly fullDecisionView?: import("./current-decision-view.ts").CurrentDecisionView;
 }
 
 export interface CandidateCompletionEvaluation {
   readonly approved: boolean;
   readonly feedback: string;
+  /** Approval permits workflow progression; only the declared method describes the checks. */
+  readonly approvalPolicy?: "auto_approve" | "assessed";
+  readonly assessmentMethod?: "rule" | "model";
+  readonly skillQaPerformed?: boolean;
   /** A holistic assessor rejected the candidate for a substantive gap. */
   readonly requiresEvidenceProgress?: boolean;
   /** Runtime blocked this candidate because that substantive gap has no new evidence. */

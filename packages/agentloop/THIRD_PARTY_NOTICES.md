@@ -4,6 +4,15 @@ AgentLoop contains adapted control-flow and scheduling logic plus an unmodified
 Skill package from the following MIT-licensed projects. References are
 pinned so the provenance of each port or fixture is auditable.
 
+## Acorn
+
+- Source: <https://github.com/acornjs/acorn>
+- Runtime package: `acorn` 8.15.0, pinned with integrity in `package-lock.json`.
+- Use: tokenize Node inline source for command path preflight without treating
+  JavaScript comments and regex literals as filesystem paths.
+- License: MIT, copyright 2012-2022 various contributors. The npm dependency
+  retains its complete `LICENSE` and contributor attribution.
+
 ## Noto Sans SC
 
 - Source: Adobe / Google Noto Fonts

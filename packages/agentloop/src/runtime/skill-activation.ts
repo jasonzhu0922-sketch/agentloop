@@ -74,6 +74,7 @@ export function deriveSkillLifecycle(events: readonly RuntimeEvent[], skills: re
   const loaded = new Map<string, SkillActivation>();
   const bodies = new Map<string, { body: string; bodySha256: string }>();
   const expired = new Map<string, SkillActivation>();
+  const changedInstallations = new Set<string>();
   for (const event of events) {
     if (event.type === "skill.activation.expired") {
       const expiration = event.data;
@@ -86,6 +87,7 @@ export function deriveSkillLifecycle(events: readonly RuntimeEvent[], skills: re
         if (sameInstallation(selected, expiration) && selected?.activationId === expiration.activationId) {
           active.delete(expiration.skillId);
           expired.set(expiration.skillId, selected);
+          if (expiration.reason === "installation_changed") changedInstallations.add(expiration.skillId);
         }
       }
       continue;
@@ -107,20 +109,26 @@ export function deriveSkillLifecycle(events: readonly RuntimeEvent[], skills: re
       ...(data.packageHash === undefined ? {} : { packageHash: data.packageHash as string }),
       actorUserId: grant.actorUserId, runId: grant.runId, planId: grant.planId, stepId: grant.stepId,
     };
+    const body = event.data.result;
+    const commit = resultCommits.get(event.data.toolCallId)!;
+    const bodySha256 = typeof body === "string" && body.length > 0 ? createHash("sha256").update(body).digest("hex") : undefined;
+    const bodyVerified = bodySha256 !== undefined && commit.data.resultSha256 === bodySha256 && commit.data.resultCharacters === (body as string).length;
+    // New loaders ensure the requested composition. Historical events retain
+    // their original switch semantics. Compare exact acknowledged bytes too:
+    // same installation alone cannot preserve unavailable/changed instructions.
+    const previous = active.get(activation.skillId);
+    const unchanged = data.transitionMode === "ensure" && previous !== undefined
+      && sameInstallation(previous, activation) && active.size === new Set([...retained.map(skill => skill.skillId), activation.skillId]).size
+      && bodyVerified && bodies.get(previous.activationId!)?.bodySha256 === bodySha256;
+    if (unchanged) { loaded.set(activation.skillId, previous); continue; }
     // Apply the historical switch before checking CURRENT authorization/package
     // identity. A revoked or replaced successor must not resurrect its predecessor.
     active = new Map(retained.map(skill => [skill.skillId, active.get(skill.skillId)!]));
     expired.clear();
+    changedInstallations.clear();
     active.set(activation.skillId, activation);
     loaded.set(activation.skillId, activation);
-    const body = event.data.result;
-    const commit = resultCommits.get(event.data.toolCallId)!;
-    if (typeof body === "string" && body.length > 0) {
-      const bodySha256 = createHash("sha256").update(body).digest("hex");
-      if (commit.data.resultSha256 === bodySha256 && commit.data.resultCharacters === body.length) {
-        bodies.set(activation.activationId!, { body, bodySha256 });
-      }
-    }
+    if (bodyVerified) bodies.set(activation.activationId!, { body: body as string, bodySha256: bodySha256! });
   }
   const current = (activation: SkillActivation): boolean => {
     const skill = skillsById.get(activation.skillId);
@@ -134,7 +142,7 @@ export function deriveSkillLifecycle(events: readonly RuntimeEvent[], skills: re
   const reloadRequired: SkillReloadRequirement[] = [...active.values(), ...expired.values()].flatMap(activation => {
     const skill = skillsById.get(activation.skillId);
     if (!skill || !activationMatchesGrant(activation, grant) || skill.ownerUserId !== undefined && skill.ownerUserId !== grant.actorUserId) return [];
-    const reason = expired.has(activation.skillId) ? "activation_expired" : !current(activation) ? "installation_changed"
+    const reason = changedInstallations.has(activation.skillId) ? "installation_changed" : expired.has(activation.skillId) ? "activation_expired" : !current(activation) ? "installation_changed"
       : !bodies.has(activation.activationId!) ? "acknowledged_body_unavailable" : undefined;
     return reason ? [{ activation, name: skill.name, reason, reload: { name: "load_skill", arguments: { name: skill.id } } }] : [];
   });
@@ -147,6 +155,23 @@ export function deriveSkillLifecycle(events: readonly RuntimeEvent[], skills: re
 /** Keep the existing projection API; it now returns only currently selected tools. */
 export function collectSkillActivations(events: readonly RuntimeEvent[], skills: readonly SkillIdentity[], grant: CapabilityGrant): SkillActivation[] {
   return deriveSkillLifecycle(events, skills, grant).active;
+}
+
+/** Historical acknowledged loads are selected by resolved identity and installation,
+ * never by load_skill's spelling. A new leaf still must load in its own scope. */
+export function recoverySkillLoads(events: readonly RuntimeEvent[], skills: readonly SkillIdentity[], grant: CapabilityGrant,
+  sourceStepIds: ReadonlySet<string>): readonly { skillId: string; sourceToolCallId: string; reload: { name: "load_skill"; arguments: { name: string } } }[] {
+  const scopes = new Map<string, { planId: string; stepId: string }>();
+  for (const event of events) {
+    const activation = event.data.skillActivation as SkillActivation | undefined;
+    if (event.type !== "tool.completed" || !activation?.planId || !activation.stepId || !sourceStepIds.has(activation.stepId)
+      || activation.actorUserId !== grant.actorUserId || activation.runId !== grant.runId) continue;
+    scopes.set(`${activation.planId}/${activation.stepId}`, { planId: activation.planId, stepId: activation.stepId });
+  }
+  const loads = [...scopes.values()].flatMap(scope => deriveSkillLifecycle(events, skills, { ...grant, ...scope }).active);
+  return [...new Map(loads.filter(load => load.activationId).map(load => [load.skillId, {
+    skillId: load.skillId, sourceToolCallId: load.activationId!, reload: { name: "load_skill" as const, arguments: { name: load.skillId } },
+  }])).values()];
 }
 
 function sameScope(activation: SkillActivation, grant: CapabilityGrant): boolean {

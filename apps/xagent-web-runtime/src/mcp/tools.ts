@@ -54,7 +54,7 @@ export function mcpRunTools(session: McpSession, claim: Claim, signal: AbortSign
     }
   }
 
-  function tool(definition: McpTool, execute: RuntimeTool<Payload>['execute']): RuntimeTool<Payload> {
+  function tool(definition: McpTool, execute: RuntimeTool<Payload>['execute']) {
     const discovery = definition.name === searchTool
     return {
       name: definition.name, description: definition.description, inputSchema: definition.inputSchema,
@@ -64,7 +64,7 @@ export function mcpRunTools(session: McpSession, claim: Claim, signal: AbortSign
       }] },
       effect: definition.readOnly ? 'read' : 'write',
       executionMode: 'exclusive', replaySafe: discovery, parse: object, execute,
-    }
+    } satisfies RuntimeTool<Payload>
   }
 
   const initial = visible.map(definition => tool(definition, (context, args) => invoke(definition.name, args, context)))

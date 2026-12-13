@@ -11,6 +11,8 @@ export interface RuntimeHumanLoopAnswer {
   readonly eventSeq: number;
   readonly planId?: string;
   readonly stepId?: string;
+  readonly origin: import("./human-loop.ts").HumanLoopOrigin;
+  readonly resumeMode: import("./human-loop.ts").HumanLoopRequest["resume"]["mode"];
   readonly question: {
     readonly kind: HumanLoopKind;
     readonly title: string;

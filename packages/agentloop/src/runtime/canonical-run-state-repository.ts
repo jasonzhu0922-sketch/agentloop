@@ -1,6 +1,7 @@
 import { runtimePersistence, type RuntimePersistence, type RuntimePersistenceInput } from "../storage/runtime-records.ts";
 import { AppError, notFound } from "../shared/errors.ts";
 import type { CanonicalRunState } from "./canonical-run-state.ts";
+import { assertRunPlanningState } from "../planning/progressive-plan.ts";
 
 interface CanonicalRunStateRow {
   run_id: string;
@@ -20,6 +21,7 @@ export class CanonicalRunStateRepository {
   }
 
   async create(state: CanonicalRunState): Promise<CanonicalRunState> {
+    assertPlanningProtocol(state);
     await this.connection.transaction(async () => {
       await this.connection.records.insert("canonical_run_states", {
         run_id: state.runId, state_id: state.stateId, intent_id: state.intent.id,
@@ -53,10 +55,25 @@ export class CanonicalRunStateRepository {
     if (input.state.revision !== input.expectedRevision + 1) {
       throw new TypeError("Canonical Run State writer must advance exactly one revision");
     }
+    assertPlanningProtocol(input.state);
     await this.connection.transaction(async () => {
       const previous = await this.get(input.state.runId);
+      const oldPlanning = previous.planningState, nextPlanning = input.state.planningState;
+      if (oldPlanning && nextPlanning) {
+        if (nextPlanning.revision < oldPlanning.revision || nextPlanning.revision > oldPlanning.revision + 1) throw new AppError("CONFLICT", "Invalid planning state revision transition", 409);
+        if (nextPlanning.revision === oldPlanning.revision && JSON.stringify(nextPlanning) !== JSON.stringify(oldPlanning)) throw new AppError("CONFLICT", "Planning state changed without its own revision", 409);
+        if (oldPlanning.obligations.some(old => !nextPlanning.obligations.some(item => item.id === old.id && item.targetId === old.targetId && item.intentId === old.intentId && item.intentRevision === old.intentRevision
+          && (old.status === "open" || item.status === old.status)))) throw new AppError("CONFLICT", "Planning obligation identity or closed status cannot be removed or rewritten", 409);
+      }
+      if (JSON.stringify(previous.planningState?.limits) !== JSON.stringify(input.state.planningState?.limits)) throw new AppError("CONFLICT", "Run planning budgets are immutable", 409);
       if (previous.evaluationContractVersion !== input.state.evaluationContractVersion) {
         throw new AppError("CONFLICT", "An active Run cannot change its evaluation contract version", 409);
+      }
+      if (previous.assessmentMode !== input.state.assessmentMode) {
+        throw new AppError("CONFLICT", "An active Run cannot change its completion assessment mode", 409);
+      }
+      if (JSON.stringify(previous.executionProtocol) !== JSON.stringify(input.state.executionProtocol)) {
+        throw new AppError("CONFLICT", "An active Run cannot change its planning or candidate protocol", 409);
       }
       const changes = await this.connection.records.update("canonical_run_states", {
         run_id: input.state.runId, state_id: input.state.stateId, intent_id: input.state.intent.id, revision: input.expectedRevision,
@@ -84,6 +101,12 @@ function parseState(row: CanonicalRunStateRow): CanonicalRunState {
   if (
     parsed.schema !== "agentloop.canonicalRunState/v1"
     || (parsed.evaluationContractVersion !== undefined && parsed.evaluationContractVersion !== "agentloop.goalEvaluationContract/v1")
+    || (parsed.assessmentMode !== undefined && parsed.assessmentMode !== "auto_approve" && parsed.assessmentMode !== "model")
+    || (parsed.executionProtocol !== undefined && (!parsed.executionProtocol
+      || !["v1", "v2"].includes(parsed.executionProtocol.planningDraft)
+      || typeof parsed.executionProtocol.stepCandidateControl !== "boolean"
+      || (parsed.executionProtocol.candidateDeliveries !== undefined && parsed.executionProtocol.candidateDeliveries !== "artifact-ref-v1")
+      || (parsed.executionProtocol.planAdmission !== undefined && parsed.executionProtocol.planAdmission !== "progressive-v1")))
     || parsed.runId !== row.run_id
     || parsed.stateId !== row.state_id
     || parsed.intent?.id !== row.intent_id
@@ -91,5 +114,13 @@ function parseState(row: CanonicalRunStateRow): CanonicalRunState {
   ) {
     throw new Error(`Canonical Run State ${row.run_id} failed identity validation`);
   }
+  assertPlanningProtocol(parsed as CanonicalRunState);
   return parsed as CanonicalRunState;
+}
+
+function assertPlanningProtocol(state: CanonicalRunState): void {
+  if ((state.executionProtocol?.planAdmission === "progressive-v1") !== (state.planningState !== undefined)) {
+    throw new AppError("CONFLICT", "Run planning protocol and state must be persisted together", 409);
+  }
+  if (state.planningState) assertRunPlanningState(state.planningState);
 }

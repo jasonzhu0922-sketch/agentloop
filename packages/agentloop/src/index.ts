@@ -24,6 +24,8 @@ export type {
 } from "./acceptance/artifact-acceptance-provider.ts";
 export type { ArtifactVerificationCapability } from "./acceptance/verification-capabilities.ts";
 export type { GoalEvaluationContract } from "./planning/evaluation-contract.ts";
+export { createRunPlanningState, assertPlanningExecution, assertRunPlanningState } from "./planning/progressive-plan.ts";
+export type { PlanAdmissionPolicy, PlanAdmissionMetadata, PlanningObligation, RunPlanningState, ProgressivePlanningOptions } from "./planning/progressive-plan.ts";
 export { collectRenderEnvironmentEvidence } from "./acceptance/render-environment.ts";
 export type {
   BinaryProbe,
@@ -60,12 +62,15 @@ export {
   loadMcpToolsFromConfigWithFactory,
   loadOptionalMcpToolsFromConfigFile,
   parseMcpServersConfig,
+  probeMcpServer,
+  MCP_HTTP_PROTOCOL_VERSIONS,
 } from "./mcp/mcp-loader.ts";
 export type {
   FailedMcpServer,
   LoadedMcpIntegration,
   LoadedMcpServer,
   McpAuthConfig,
+  McpConnectionProbe,
   McpLoaderOptions,
   McpServerRegistration,
   McpServersConfig,
@@ -88,6 +93,23 @@ export type {
   WebToolsOptions,
 } from "./tools/index.ts";
 export { runAgentLoop } from "./runtime/agent-loop.ts";
+export type { ContextPolicy, ContextAssembly } from "./runtime/context-assembler.ts";
+export {
+  ExecutionFailureGuard,
+  DEFAULT_EXECUTION_FAILURE_GUARD_POLICY,
+  classifyExecutionFailure,
+  operationFingerprint,
+  failureFamilyFingerprint,
+} from "./runtime/execution-failure-guard.ts";
+export type {
+  ExecutionCircuitState,
+  ExecutionFailureClass,
+  ExecutionFailureGuardPolicy,
+  ExecutionFailureGuardState,
+  ExecutionFailureSummary,
+  ExecutionGuardDecision,
+  ExecutionGuardResult,
+} from "./runtime/execution-failure-guard.ts";
 export {
   createRuntimeCapabilitySnapshot,
   createRuntimeCapabilitySnapshotFromSources,
@@ -207,6 +229,10 @@ export type { ArtifactQueryEvent, ArtifactQueryRun } from "./runtime/runtime-art
 export { RuntimeWorkspaceService } from "./runtime/runtime-workspace-service.ts";
 export { RuntimeEventQueryService } from "./runtime/runtime-event-query-service.ts";
 export { RuntimeActionRepository } from "./runtime/runtime-action-repository.ts";
+export { createToolReceipt, defineToolOutput, inspectToolOutput } from "./runtime/tool-output-protocol.ts";
+export type { ToolOutput, ToolReceipt, ToolContinuationAction, ToolOutputInspection } from "./runtime/tool-output-protocol.ts";
+export { classifyToolOperationOutcome } from "./runtime/tool-operation-outcome.ts";
+export type { ToolOperationOutcome, ToolOperationStatus, ToolInvocationStatus } from "./runtime/tool-operation-outcome.ts";
 export { RuntimeResultRepository } from "./runtime/runtime-result-repository.ts";
 export { requestedArtifactTargets, understandTask } from "./runtime/task-intent.ts";
 export type {
@@ -227,6 +253,7 @@ export {
   startCanonicalStep,
 } from "./runtime/canonical-run-state.ts";
 export type {
+  AssessmentMode,
   CanonicalGoalGap,
   CanonicalRunPhase,
   CanonicalRunState,
@@ -279,6 +306,9 @@ export type {
   RuntimeDecisionOption,
 } from "./runtime/decision-ledger.ts";
 export { RunService } from "./runtime/run-service.ts";
+// Hosts with their own cached transcript must apply the same delivery boundary
+// as Runtime event replay, including to pre-upgrade records.
+export { publicDeliveryText as publicRuntimeDeliveryText } from "./runtime/internal-runtime-markup.ts";
 export type { RunToolProvider, RuntimeCapabilitySnapshotProvider, RunStartHostOptions, RunStartPersistence } from "./runtime/run-service.ts";
 export { assertUploadedSourceContent } from "./runtime/source-intake-service.ts";
 export { RunCheckpointRepository } from "./runtime/run-checkpoint-repository.ts";
@@ -380,7 +410,16 @@ export type { SourceChunkRow, SourceRow } from "./storage/repositories/source-re
 export { admitPlan } from "./planning/admission.ts";
 export { DEFAULT_MAX_PLANNING_TURNS, MAX_SUPPORTED_PLANNING_TURNS, ModelPlanner } from "./planning/planner.ts";
 export type { ModelPlannerOptions } from "./planning/planner.ts";
-export { ModelStepAssessor, ProfiledRuleStepAssessor, RuleBasedStepAssessor } from "./planning/assessor.ts";
+export { compilePlanDraft } from "./planning/planner.ts";
+export { PLAN_DRAFT_SCHEMA, PLAN_DRAFT_TOOL, PLAN_DRAFT_V2_SCHEMA, PLAN_DRAFT_V2_TOOL } from "./planning/plan-draft.ts";
+export type { PlanDraft, PlanDraftV2 } from "./planning/plan-draft.ts";
+export type { PlanningCheckpoint } from "./planning/planning-checkpoint.ts";
+export type { PlanDiagnostic } from "./planning/plan-diagnostics.ts";
+export type { InitialPlanningFailure } from "./planning/initial-planning.ts";
+export type { HostExecutionContext } from "./planning/execution-context.ts";
+export { parseHostExecutionContexts } from "./planning/execution-context.ts";
+export { buildRecoveryRevision } from "./planning/recovery-revision.ts";
+export { AutoApprovedStepAssessor, ModelStepAssessor, ProfiledRuleStepAssessor, RuleBasedStepAssessor } from "./planning/assessor.ts";
 export type { AssessmentReadSource, AssessmentEvidenceReferenceAudit } from "./planning/assessment-evidence-references.ts";
 export { DependencyScheduler } from "./planning/scheduler.ts";
 export { PlanRepository } from "./planning/plan-repository.ts";
@@ -437,6 +476,7 @@ export { RuntimeRecordMaintenance, FileRuntimeArchiveStore, SqlRuntimeSummarySin
 export { exportRuntimeRecords, importRuntimeRecords, validateRuntimeTransfer, writeRuntimeTransfer, readRuntimeTransfer, type RuntimeTransferManifest } from "./storage/runtime-record-transfer.ts";
 
 export { streamRuntimeRun } from "./runtime/runtime-run-stream.ts";
+export type { IncompleteAssessment } from "./runtime/assessment-checkpoint.ts";
 
 export * from "./storage/runtime-history.ts";
 export * from "./storage/runtime-history-factory.ts";
@@ -448,3 +488,19 @@ export { DELIVERY_BINDING_CAPABILITY } from "./tools/delivery-binding-tool.ts";
 export type { RuntimeToolCapability } from "./runtime/run-service.ts";
 
 export type { BoundResultPreparation } from "./runtime/bound-result-preparation.ts";
+
+export { ArtifactRegistrationService } from "./runtime/artifact-registration.ts";
+export type { ArtifactRegistrationFile, RegisteredArtifact } from "./runtime/artifact-registration.ts";
+export { createArtifactRegistrationTool } from "./tools/artifact-registration-tool.ts";
+
+export { registeredArtifactRef, workspaceArtifactRef, assessmentArtifactFacts } from "./runtime/artifact-reference.ts";
+export type { AssessmentArtifactFacts, AssessmentRegisteredArtifact } from "./runtime/artifact-reference.ts";
+export type { RuntimeObservation, ObservationSelector, ObservationSelection, ObservationDependency, ObservationRequest,
+  ToolObservationAdapter, SkillObservationRecipe, ObservationInputReference } from "./runtime/observation-identity.ts";
+export { projectObservationResult } from "./runtime/observation-identity.ts";
+
+export { assertModelPromptSections, legacyModelInvocation, appendDynamicPromptSection } from "./runtime/prompt-sections.ts";
+export { assertPromptLayout, withPromptLayout } from "./runtime/prompt-configuration.ts";
+
+export type { SkillInvocationBinding } from "./runtime/skill-invocation-policy.ts";
+export type { ToolInvocationDiagnostic } from "./tools/tool-invocation-diagnostic.ts";

@@ -162,7 +162,7 @@ for (const mismatch of ["unknown", "duplicate", "missing", "criterion", "alias_d
       if (mismatch === "duplicate" || mismatch === "alias_duplicate") assert.deepEqual(error.details?.duplicateIds, [input.skills[0]!.id]);
       return true;
     });
-    assert.equal(calls, 3);
-    assert.equal(events.filter((event) => event.type === "assessment.validation.rejected").length, 3);
+    assert.equal(calls, 2);
+    assert.equal(events.filter((event) => event.type === "assessment.validation.rejected").length, 2);
   });
 }

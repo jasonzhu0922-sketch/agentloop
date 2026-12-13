@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ModelPlanner } from "../src/planning/planner.ts";
 import { runAgentLoop } from "../src/runtime/agent-loop.ts";
+import { reconstructExecutionFailureGuardState } from "../src/runtime/execution-failure-guard.ts";
 import { buildRuntimeDeliveryCandidate, deliveryClaimsForCurrentTargetBindings } from "../src/runtime/delivery-candidate.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
@@ -9,6 +10,7 @@ import { formatPracticePromptAugmentation } from "../src/runtime/dynamic-prompt.
 import { resolvePracticeProfileResolution, type PracticeProfileCatalog } from "../src/runtime/practice-profiles.ts";
 import { observedSourceKindsFromToolEvidence } from "../src/runtime/source-family-observation.ts";
 import { createStepExecutionStrategyProfile, type StepExecutionStrategy } from "../src/runtime/step-execution-strategy.ts";
+import { renderPromptBlocks } from "../src/runtime/prompt-sections.ts";
 import { classifyTaskIntent, understandTask } from "../src/runtime/task-intent.ts";
 import { inferOperationProfile } from "../src/runtime/operation-profiles.ts";
 import {
@@ -49,6 +51,176 @@ test("authoring a helper does not declare a computation or discharge missing sou
   assert.equal(completed?.pendingComputation, undefined);
   assert.equal(deriveRuntimeStepEvidenceState({ policy: artifactProgressPolicyForTest(["artifact_path"], [{ id: "artifact", kind: "code", terminalRequired: true }]), evidence: [source] })?.pendingComputation, undefined);
   assert.equal(deriveRuntimeStepEvidenceState({ policy: artifactProgressPolicyForTest(["artifact_path"], [{ id: "artifact", kind: "document", format: "pdf", terminalRequired: true }]), evidence: [source] })?.pendingComputation, undefined);
+});
+
+test("execution failure guard stops repeated command failures before a third side effect", async () => {
+  let executions = 0;
+  let turns = 0;
+  const events: RuntimeEvent[] = [];
+  const tools: RuntimeTool<unknown>[] = [{
+    name: "computer_run_command",
+    description: "Run a command",
+    inputSchema: { type: "object" },
+    parse: value => value,
+    execute: async () => { executions += 1; return { exitCode: 1, stderr: "build failed" }; },
+  }];
+  const grant = makeGrant(["computer_run_command"]);
+  await assert.rejects(() => runAgentLoop({
+    runId: grant.runId,
+    systemPrompt: "Execute the requested command.",
+    input: "Run the build.",
+    model: {
+      limits: TEST_MODEL_LIMITS,
+      complete: async request => {
+        turns += 1;
+        assert.ok(request.runtimeContext?.content.includes("runtime_execution_feedback") || turns === 1);
+        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `build-${turns}`, name: "computer_run_command", arguments: { command: "python3 build.py", cwd: "/workspace", args: [] } }] };
+      },
+    },
+    tools: new ToolRegistry(tools),
+    grant,
+    maxSteps: 20,
+    emit: event => { events.push(event); },
+  }), error => {
+    assert.ok(error instanceof AppError);
+    assert.equal(error.code, "STEP_NOT_COMPLETED");
+    assert.equal(error.details?.reason, "execution_failure_circuit_open");
+    return true;
+  });
+  assert.equal(executions, 2);
+  assert.equal(events.some(event => event.type === "execution.failure_circuit_opened"), true);
+  const observed = events.filter(event => event.type === "execution.failure_observed");
+  assert.equal(observed.length > 0, true);
+  // Recovery rebuilds per-call failure identity from these events.
+  assert.equal(typeof observed[0]?.data.toolCallId, "string");
+  assert.equal(typeof observed[0]?.data.operationFingerprint, "string");
+  const reconstructed = reconstructExecutionFailureGuardState(events);
+  assert.equal(Object.values(reconstructed.scopes).some(scope => scope.totalFailures === 2), true);
+  assert.equal(Object.values(reconstructed.scopes).some(scope => scope.quarantinedOperationFingerprints.length === 1), true);
+});
+
+test("strategy-change advice lets a repaired operation complete after four same-family failures", async () => {
+  let turns = 0;
+  let executions = 0;
+  const events: RuntimeEvent[] = [];
+  const grant = makeGrant(["computer_run_command"]);
+  const result = await runAgentLoop({
+    runId: grant.runId, grant, systemPrompt: "Run the build.", input: "Build the output.", maxSteps: 12,
+    tools: new ToolRegistry([{
+      name: "computer_run_command", description: "Build", inputSchema: { type: "object" }, parse: value => value,
+      execute: async () => {
+        executions += 1;
+        return executions <= 4 ? { exitCode: 1, stderr: "build failed" }
+          : { exitCode: 0, fileChanges: [{ path: "dist/output.txt", changeType: "created" }] };
+      },
+    }]),
+    model: { limits: TEST_MODEL_LIMITS, complete: async request => {
+      turns += 1;
+      if (turns === 4 || turns === 5) {
+        assert.match(request.runtimeContext?.content ?? "", /runtime_execution_failure_guard/);
+      }
+      return turns <= 5
+        ? { content: "", finishReason: "tool_calls", toolCalls: [{ id: `build-${turns}`, name: "computer_run_command",
+          arguments: { command: `build-strategy-${turns}`, cwd: "/workspace" } }] }
+        : { content: "Build completed.", finishReason: "stop", toolCalls: [] };
+    } },
+    evaluateCandidate: async () => ({ approved: true, feedback: "The repaired operation produced the output." }),
+    emit: event => { events.push(event); },
+  });
+  assert.equal(result.output, "Build completed.");
+  assert.equal(executions, 5);
+  assert.equal(events.filter(event => event.type === "execution.failure_observed").length, 4);
+  assert.equal(events.some(event => event.type === "execution.failure_circuit_opened"), false);
+  assert.equal(events.some(event => event.type === "execution.failure_circuit_recovered" && event.data.materialProgress === true), true);
+});
+
+test("cancelling during failure repair stops model and Tool dispatch without a failure report", async () => {
+  const controller = new AbortController();
+  const events: RuntimeEvent[] = [];
+  let turns = 0;
+  let executions = 0;
+  const grant = makeGrant(["computer_run_command"]);
+  await assert.rejects(runAgentLoop({
+    runId: grant.runId, grant, systemPrompt: "Build", input: "Build", maxSteps: 20, signal: controller.signal,
+    tools: new ToolRegistry([{
+      name: "computer_run_command", description: "Build", inputSchema: { type: "object" }, parse: value => value,
+      execute: async () => { executions += 1; return { exitCode: 1, stderr: "build failed" }; },
+    }]),
+    model: { limits: TEST_MODEL_LIMITS, complete: async () => {
+      turns += 1;
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `build-${turns}`,
+        name: "computer_run_command", arguments: { command: "build", cwd: "/workspace" } }] };
+    } },
+    emit: event => {
+      events.push(event);
+      if (event.type === "execution.failure_observed" && event.data.totalFailures === 2) controller.abort();
+    },
+  }), error => error instanceof AppError && error.code === "CANCELLED");
+  assert.equal(turns, 2);
+  assert.equal(executions, 2);
+  assert.equal(events.filter(event => event.type === "execution.failure_observed").length, 2);
+  assert.equal(events.some(event => event.type === "failure_report.started" || event.type === "execution.failure_circuit_opened"), false);
+});
+
+test("a successful unrelated command does not reset the Gap failure budget", async () => {
+  let executions = 0;
+  let turns = 0;
+  const commands: string[] = [];
+  const tools: RuntimeTool<unknown>[] = [{
+    name: "computer_run_command",
+    description: "Run a command",
+    inputSchema: { type: "object" },
+    parse: value => value,
+    execute: async (_context, value) => {
+      const command = (value as { command: string }).command;
+      commands.push(command);
+      if (command === "ls") {
+        return {
+          exitCode: 0,
+          stdout: "",
+          executionReceipt: {
+            schema: "agentloop.commandExecutionReceipt/v1",
+            startState: "started",
+            completionState: "exited",
+            effectScope: "workspace",
+            workspaceFileChanges: { coverage: "complete", count: 0 },
+          },
+        };
+      }
+      executions += 1;
+      return { exitCode: 1, stderr: "build failed" };
+    },
+  }];
+  const grant = makeGrant(["computer_run_command"]);
+  const commandsByTurn = ["python3 build.py", "python3 build.py", "ls", "python3 build.py"];
+  await assert.rejects(() => runAgentLoop({
+    runId: grant.runId,
+    systemPrompt: "Execute the requested command.",
+    input: "Run the build.",
+    model: {
+      limits: TEST_MODEL_LIMITS,
+      complete: async () => {
+        turns += 1;
+        return {
+          content: "",
+          finishReason: "tool_calls",
+          toolCalls: [{ id: `call-${turns}`, name: "computer_run_command", arguments: { command: commandsByTurn[turns - 1], cwd: "/workspace", args: [] } }],
+        };
+      },
+    },
+    tools: new ToolRegistry(tools),
+    grant,
+    maxSteps: 20,
+    emit: () => {},
+  }), error => {
+    assert.ok(error instanceof AppError);
+    assert.equal(error.code, "STEP_NOT_COMPLETED");
+    return true;
+  });
+  // The exit-0 `ls` carried an executionReceipt but changed nothing, so the
+  // quarantined build command is still blocked before its third side effect.
+  assert.deepEqual(commands, ["python3 build.py", "python3 build.py", "ls"]);
+  assert.equal(executions, 2);
 });
 
 test("source-only step still needs source evidence after writing a helper", async () => {
@@ -251,7 +423,7 @@ test("parallel tools settle into model source order while completion events stay
   assert.deepEqual(completionNames, ["fast_square", "slow_double"]);
 });
 
-test("ModelPlanner emits a strict Responses schema with every leaf property required", async () => {
+test("ModelPlanner emits a compact draft schema with a closed leaf and explicit target IDs", async () => {
   let capturedSchema: Record<string, unknown> | undefined;
   const model: ModelAdapter = {
     limits: TEST_MODEL_LIMITS,
@@ -264,24 +436,8 @@ test("ModelPlanner emits a strict Responses schema with every leaf property requ
           id: "strict-schema-plan",
           name: "submit_outcome_plan",
           arguments: {
-            schema: "agentloop.outcomePlan/v2",
-            goal: "Answer the question.",
-            shape: "single_leaf",
-            roundScope: null,
-            selectedSkillRoles: [],
-            leaves: [{
-              id: "answer",
-              objective: "Answer the question.",
-              dependsOn: [],
-              role: "deliver",
-              skillIds: [],
-              requiredCapabilities: [],
-              sourceConstraint: null,
-              evidenceContract: null,
-              targetIds: [],
-              requiredFacts: [],
-              resultRequirements: [],
-            }],
+            schema: "agentloop.planDraft/v1",
+            leaves: [{ key: "answer", objective: "Answer the question.", targetIds: [] }],
           },
         }],
       };
@@ -305,13 +461,9 @@ test("ModelPlanner emits a strict Responses schema with every leaf property requ
     .items as Record<string, unknown>;
   assert.equal(leafSchema.additionalProperties, false);
   const leafProperties = leafSchema.properties as Record<string, unknown>;
-  assert.ok(Array.isArray(leafSchema.required));
-  assert.deepEqual([...leafSchema.required].sort(), Object.keys(leafProperties).sort());
-  const { description, ...targetIds } = leafProperties.targetIds as Record<string, unknown>;
-  assert.match(String(description), /Runtime-owned and immutable/);
-  assert.deepEqual(targetIds, {
-    type: "array", maxItems: 0, items: { type: "string" },
-  });
+  assert.deepEqual(leafSchema.required, ["key", "objective", "targetIds"]);
+  assert.equal((leafProperties.targetIds as Record<string, unknown>).type, "array");
+  assert.ok(leafProperties.skillBindings);
 });
 
 test("execution turns use the model-declared output budget", async () => {
@@ -3565,7 +3717,7 @@ test("repeated prepare-stage argument rejection produces a recoverable Step boun
     executionMode: "exclusive",
     replaySafe: false,
     parse: (value) => {
-      const record = value as { mode?: string; overwrite?: boolean };
+      const record = (typeof value === "string" ? JSON.parse(value) : value) as { mode?: string; overwrite?: boolean };
       if (record.mode !== undefined && record.overwrite !== undefined) {
         throw new AppError("BAD_REQUEST", "mode and overwrite cannot both be set; use exactly one", 400);
       }
@@ -3580,16 +3732,15 @@ test("repeated prepare-stage argument rejection produces a recoverable Step boun
     limits: TEST_MODEL_LIMITS,
     complete: async (request) => {
       calls += 1;
-      if (calls > 1) {
-        assert.match(request.runtimeContext?.content ?? "", /runtime_tool_argument_repair/);
-      }
       return {
         content: "",
         finishReason: "tool_calls",
         toolCalls: [{
           id: `write-invalid-${calls}`,
           name: "computer_write_file",
-          arguments: { path: "report.md", content: "hello\n", mode: "create", overwrite: false },
+          arguments: calls === 1
+            ? { path: "report.md", content: "hello\n", mode: "create", overwrite: false }
+            : JSON.stringify({ overwrite: false, mode: "create", content: "hello\n", path: "report.md" }),
         }],
       };
     },
@@ -3618,18 +3769,56 @@ test("repeated prepare-stage argument rejection produces a recoverable Step boun
     (error: unknown) => error instanceof AppError
       && error.code === "STEP_NOT_COMPLETED"
       && error.details?.reason === "repeated_prepare_rejection"
+      && error.details?.origin === "execution_diagnostic"
       && error.details?.repairExhausted === true
       && (error.details?.failedBoundary as any)?.suggestedRepairShape === "repair_leaf"
       && (error.details?.failedBoundary as any)?.unmetCriteria?.[0]?.criterionId === "valid_tool_invocation",
   );
 
-  assert.equal(calls, 4); // One terminal report after the no-progress stop.
+  assert.equal(calls, 3); // Two invalid attempts, followed by the bounded failure-report turn.
   assert.equal(executions, 0);
   const noProgress = events.filter((event) => event.type === "loop.no_progress");
-  assert.equal(noProgress.length, 2);
+  assert.equal(noProgress.length, 1);
   assert.equal(noProgress.at(-1)?.data.stalled, true);
   assert.equal(persistedBoundary.stepId, "write-report");
-  assert.equal(persistedBoundary.repairPrerequisite, "new_observation");
+  assert.equal(persistedBoundary.repairPrerequisite, "existing_evidence");
+});
+
+test("a structured no-effect Skill handler rejection stops identical retries after one correction turn", async () => {
+  let modelCalls = 0;
+  let executions = 0;
+  const diagnostic = { schema: "agentloop.actionInputDiagnostic/v1", stage: "handler", schemaVersion: "agentloop.skillExecutors/v2",
+    action: { skillId: "fixture-skill", executorId: "reader", actionId: "lookup" }, code: "handler_contract_mismatch",
+    jsonPointer: "/request/keys", category: "unknown_field", allowedStructure: { allowedFields: ["request", "queries"] },
+    executed: false, sideEffect: "none", safeToRetry: true, repairScope: "/request/keys" };
+  const tool: RuntimeTool<unknown> = {
+    name: "skill_fixture_lookup", description: "Read fixture", schemaVersion: "agentloop.skillExecutors/v2",
+    skillActionIdentity: { skillId: "fixture-skill", packageHash: "a".repeat(64), executorId: "reader", actionId: "lookup" },
+    inputSchema: { type: "object" }, executionMode: "exclusive", replaySafe: true, effect: "read",
+    parse: value => typeof value === "string" ? JSON.parse(value) : value,
+    execute: async () => { executions++; return { exitCode: 2, stderr: "handler rejected", actionInputDiagnostic: diagnostic }; },
+  };
+  const model: ModelAdapter = { limits: TEST_MODEL_LIMITS, complete: async () => {
+    modelCalls++;
+    return modelCalls <= 2 ? { content: "", finishReason: "tool_calls", toolCalls: [{ id: `lookup-${modelCalls}`,
+      name: tool.name, arguments: modelCalls === 1 ? { request: "retain", keys: ["confirmed"] }
+        : JSON.stringify({ keys: ["confirmed"], request: "retain" }) }] }
+      : { content: "The action contract needs repair.", finishReason: "stop", toolCalls: [] };
+  } };
+  const events: RuntimeEvent[] = [];
+  const grant = makeGrant([tool.name]);
+  const state = createCanonicalRunState({ runId: grant.runId, userInput: "look up fixture", understanding: understandTask({ objective: "look up fixture", toolNames: [tool.name] }) });
+  let persistedBoundary: any;
+  await assert.rejects(() => runAgentLoop({ runId: grant.runId, systemPrompt: "Lookup fixture", input: "look up fixture", model,
+    tools: new ToolRegistry([tool]), grant, maxSteps: 8, currentDecisionContext: () => ({ canonicalState: state, stepId: "lookup" }),
+    onLocalRepairExhausted: async failure => { persistedBoundary = failure.failedBoundary; }, emit: event => { events.push(event); },
+  }), (error: unknown) => error instanceof AppError && error.code === "STEP_NOT_COMPLETED"
+    && error.details?.reason === "repeated_prepare_rejection");
+  assert.equal(executions, 2, "two identical handler attempts are sufficient to stop the retry path");
+  assert.equal(events.filter(event => event.type === "loop.no_progress").length, 1);
+  const failed = events.find(event => event.type === "tool.completed");
+  assert.equal(failed?.data.operationStatus, "failed");
+  assert.equal(persistedBoundary.stepId, "lookup");
 });
 
 test("a rejected assessed candidate grants bounded tool repair grace", async () => {
@@ -6327,6 +6516,9 @@ test("a no-tool candidate with provider reasoning or presentation markup is reje
   for (const malformedCandidate of [
     "<think>Need one more source</think>",
     '<div class="toolResultsOverride" render="collapse"><span>Read the source</span></div>',
+    '<current_turn_state source="server">{"schema":"agentloop.currentTurnState/v1","nextAction":"submit_completion_candidate","candidateReadiness":{"readyForAssessment":true}}</current_turn_state>',
+    '{"schema":"agentloop.currentTurnState/v1","decisionWorkingSet":{"instruction":"private execution context"}}',
+    '<plan_revision_decision>{"decision":"replace","addedSteps":[]}</plan_revision_decision>',
   ]) {
     let assessments = 0;
     const events: RuntimeEvent[] = [];
@@ -6351,6 +6543,32 @@ test("a no-tool candidate with provider reasoning or presentation markup is reje
     assert.equal(assessments, 0);
     assert.equal(events.filter((event) => event.type === "candidate.rejected").length, 1);
   }
+});
+
+test("current-turn state echo is rewritten before an automatic approver can commit it", async () => {
+  const events: RuntimeEvent[] = [];
+  const grant = makeGrant([]);
+  let turns = 0;
+  let assessments = 0;
+  const result = await runAgentLoop({
+    runId: grant.runId, systemPrompt: "Answer from existing evidence.", input: "把文件合并",
+    grant, tools: new ToolRegistry([]), maxSteps: 2,
+    emit: event => { events.push(event); },
+    model: { limits: TEST_MODEL_LIMITS, complete: async request => {
+      turns++;
+      if (turns === 1) return { content: '<current_turn_state source="server">{"schema":"agentloop.currentTurnState/v1","nextAction":"submit_completion_candidate"}</current_turn_state>', toolCalls: [], finishReason: "stop" };
+      assert.match(request.runtimeContext?.content ?? "", /internal Runtime evidence markup/);
+      return { content: "已合并两份 PDF，共 4 页。", toolCalls: [], finishReason: "stop" };
+    } },
+    evaluateCandidate: async candidate => {
+      assessments++;
+      assert.equal(candidate.output, "已合并两份 PDF，共 4 页。");
+      return { approved: true, feedback: "Automatically approved" };
+    },
+  });
+  assert.equal(result.output, "已合并两份 PDF，共 4 页。");
+  assert.equal(assessments, 1);
+  assert.equal(events.filter(event => event.type === "candidate.rejected").length, 1);
 });
 
 test("an invalid final convergence candidate receives bounded repair grace before the Run limit", async () => {
@@ -6753,6 +6971,79 @@ test("streaming turns emit live deltas before the durable assistant checkpoint",
     .map(({ index }) => index);
   assert.equal(streamingIndices.every((index) => index < committedIndex), true);
   assert.equal(events.some((event) => event.type === "tool.completed"), true);
+});
+
+test("streamed current-turn state is withheld and the Run fails safely", async () => {
+  const events: RuntimeEvent[] = [];
+  const grant = makeGrant([]);
+  const echo = '<current_turn_state source="server">{"schema":"agentloop.currentTurnState/v1","decisionWorkingSet":{"instruction":"PRIVATE-CONTEXT"}}</current_turn_state>';
+  await assert.rejects(runAgentLoop({
+    runId: grant.runId, systemPrompt: "Answer directly.", input: "把文件合并", grant,
+    tools: new ToolRegistry([]), maxSteps: 2, emit: event => { events.push(event); },
+    model: {
+      limits: TEST_MODEL_LIMITS,
+      complete: async () => { throw new Error("stream expected"); },
+      streamComplete: async (_request, sink) => {
+        const content = echo;
+        for (const text of content) await sink({ type: "text_delta", text });
+        return { content, toolCalls: [], finishReason: "stop" };
+      },
+    },
+  }), error => error instanceof AppError && error.code === "STEP_NOT_COMPLETED");
+  const live = events.filter(event => event.type === "assistant.streaming");
+  assert.ok(live.length > 0);
+  for (const event of live) assert.doesNotMatch(String(event.data.content), /current_turn_state|currentTurnState|PRIVATE-CONTEXT/);
+  assert.equal(events.find(event => event.type === "candidate.rejected")?.data.output, "本次答复包含内部运行信息，已隐藏。");
+  assert.equal(events.some(event => ["candidate.approved", "loop.completed"].includes(event.type)), false);
+});
+
+test("server-owned prompt provenance permits one rewrite without the protected body and then fails safely", async () => {
+  const events: RuntimeEvent[] = [];
+  const grant = makeGrant([]);
+  const internalJson = JSON.stringify({ schema: "conversation.reuse/v1", privateEvidence: "PRIVATE-REUSE-EVIDENCE-317bd8bd" });
+  const protectedBody = `<server_context kind="reuse">\n${internalJson}\n</server_context>`;
+  const runtimePrompt = renderPromptBlocks([
+    { key: "runtime.base", content: "Use available runtime context to answer the user." },
+    { key: "runtime.reuse", content: protectedBody, stability: "dynamic" },
+  ]);
+  let calls = 0;
+  let requestsWithProtectedBody = 0;
+  await assert.rejects(runAgentLoop({
+    runId: grant.runId, grant, systemPrompt: "Answer the user.",
+    runtimeContext: { phase: "execution", ...runtimePrompt }, input: "Summarize the prior result.",
+    tools: new ToolRegistry([]), maxSteps: 2, candidateRepairAssessmentLimit: 3,
+    model: { limits: TEST_MODEL_LIMITS, complete: async request => {
+      calls += 1;
+      if (request.runtimeContext?.content.includes(internalJson)) requestsWithProtectedBody += 1;
+      return { content: protectedBody, toolCalls: [], finishReason: "stop" };
+    } },
+    emit: event => { events.push(event); },
+  }), error => error instanceof AppError && error.code === "STEP_NOT_COMPLETED");
+  assert.ok(calls <= 4);
+  assert.equal(requestsWithProtectedBody, 1, "only the first request may contain the protected JSON body");
+  assert.equal(events.some(event => event.type === "assistant.streaming" && String(event.data.content).includes("PRIVATE-REUSE-EVIDENCE-317bd8bd")), false);
+  assert.equal(events.find(event => event.type === "assistant.committed")?.data.content, "");
+  assert.equal(events.find(event => event.type === "candidate.rejected")?.data.output, "本次答复包含内部运行信息，已隐藏。");
+  assert.equal(events.find(event => event.type === "candidate.repair_limit_blocked")?.data.output, "本次答复包含内部运行信息，已隐藏。");
+  assert.equal(events.some(event => ["candidate.approved", "loop.completed"].includes(event.type)), false);
+  assert.equal(events.some(event => JSON.stringify(event.data).includes("PRIVATE-REUSE-EVIDENCE-317bd8bd")), false,
+    JSON.stringify(events.filter(event => JSON.stringify(event.data).includes("PRIVATE-REUSE-EVIDENCE-317bd8bd"))));
+});
+
+test("ordinary conclusions derived from server-owned evidence remain deliverable", async () => {
+  const grant = makeGrant([]);
+  const internalJson = JSON.stringify({ schema: "conversation.reuse/v1", approvedTotal: 42, privateEvidence: "PRIVATE-DERIVATION-ONLY" });
+  const runtimePrompt = renderPromptBlocks([
+    { key: "runtime.base", content: "Use available runtime context." },
+    { key: "runtime.reuse", content: `<server_context>\n${internalJson}\n</server_context>`, stability: "dynamic" },
+  ]);
+  const result = await runAgentLoop({
+    runId: grant.runId, grant, systemPrompt: "Answer the user.", runtimeContext: { phase: "execution", ...runtimePrompt },
+    input: "What was the approved total?", tools: new ToolRegistry([]), maxSteps: 1,
+    model: { limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "The approved total was 42.", toolCalls: [], finishReason: "stop" }) },
+    evaluateCandidate: async () => ({ approved: true, feedback: "Supported answer." }),
+  });
+  assert.equal(result.output, "The approved total was 42.");
 });
 
 test("assistant checkpoints persist provider reasoning continuation", async () => {

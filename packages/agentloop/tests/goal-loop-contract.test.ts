@@ -410,7 +410,7 @@ test("an interrupted claimed planning recovery resumes after reconciliation", as
       planningCalls += 1;
       await emit?.({ type: "planning.started", data: { maxPlanningTurns: 1 } });
       await emit?.({ type: "planning.turn.started", data: { turn: 1 } });
-      if (planningCalls === 1) return { goal: task.canonicalState.intent.userInput, selectedSkillIds: [], steps: [] };
+      if (planningCalls === 1) throw new AppError("PLANNING_ERROR", "Transient planning failure", 422);
       return await base.plan(task);
     } }),
   });
@@ -430,7 +430,7 @@ test("an interrupted claimed planning recovery resumes after reconciliation", as
     }
     assert.equal((await runs.get("owner", run.id)).status, "completed");
     const events = await runs.events("owner", run.id);
-    assert.equal(events.filter((event) => event.type === "planning.final_admission.failed").length, 1);
+    assert.equal(events.filter((event) => event.type === "planning.final_admission.failed").length, 0);
     assert.equal(events.filter((event) => event.type === "run.completed").length, 1);
   } finally { await database.close(); await rm(directory, { recursive: true, force: true }); }
 });
@@ -511,31 +511,81 @@ test("cancellation during planning recovery cannot admit a late Plan", async () 
   } finally { release?.(); await database.close(); }
 });
 
-test("planning recovery refuses a changed Skill version before executing tools", async () => {
-  const database = new AppDatabase(":memory:");
-  let calls = 0;
-  try {
-    const skills = new SkillService(database);
-    const skill = await skills.create("owner", { name: "sample-skill", description: "Sample", instructions: "Original instructions" });
-    const model = { limits: TEST_MODEL_LIMITS, complete: async () => ({ content: "done", finishReason: "stop" as const, toolCalls: [] }) };
-    const runs = new RunService({ database, skills, modelFactory: () => model,
-      plannerFactory: () => ({ plan: async (_task, _signal, emit) => {
-        calls += 1;
+for (const mode of ["unrelated-update", "selected-update", "revoked", "added", "legacy-versions"] as const) test(`planning recovery rebases its current authorized Skill catalog after reopen: ${mode}`, async () => {
+  const directory = await mkdtemp(join(tmpdir(), "planning-catalog-"));
+  const path = join(directory, "state.sqlite");
+  let database = new AppDatabase(path), calls = 0, executions = 0;
+  let selectedId = "", addedId = "", revoked = false;
+  const { createHash } = await import("node:crypto");
+  const createService = () => {
+    const skills = new SkillService(database, { selectVisibleSkills: async ({ skills }) => revoked ? skills.filter(skill => skill.id !== selectedId) : skills });
+    const runs = new RunService({ database, skills, workspaceRoot: directory, maxSteps: 3,
+      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+        executions++;
+        if (!request.messages.some(message => message.role === "tool" && message.name === "load_skill")) return {
+          content: "", finishReason: "tool_calls", toolCalls: [{ id: "load-current", name: "load_skill", arguments: { name: "sample-skill" } }],
+        };
+        const body = request.systemPrompt + "\n" + request.runtimeContext?.content;
+        assert.match(body, mode === "selected-update" ? /CURRENT_SKILL_BODY/ : /ORIGINAL_SKILL_BODY/);
+        if (mode === "selected-update") assert.doesNotMatch(body, /ORIGINAL_SKILL_BODY/);
+        return { content: "The supplied answer.", finishReason: "stop", toolCalls: [] };
+      } }), assessorFactory: () => approvingTestAssessor(),
+      plannerFactory: () => ({ plan: async (task, _signal, emit) => {
+        calls++;
         await emit?.({ type: "planning.started", data: { maxPlanningTurns: 1 } });
         await emit?.({ type: "planning.turn.started", data: { turn: 1 } });
-        throw new AppError("PLANNING_ERROR", "plan failed", 422);
-      } }) });
-    const run = await runs.execute("owner", "Answer the question.");
+        if (calls === 1) throw new AppError("PLANNING_ERROR", "Controlled initial draft rejection", 422);
+        assert.ok(!task.availableSkills.some(skill => skill.id === addedId && addedId));
+        if (mode === "revoked") {
+          assert.ok(!task.availableSkills.some(skill => skill.id === selectedId));
+          const proposal = await singleStepTestPlanner().plan(task);
+          return { ...proposal, selectedSkillIds: [selectedId], steps: proposal.steps.map(step => ({ ...step, skillIds: [selectedId] })) };
+        }
+        assert.equal(task.availableSkills.find(skill => skill.id === selectedId)?.instructions,
+          mode === "selected-update" ? "CURRENT_SKILL_BODY" : "ORIGINAL_SKILL_BODY");
+        return singleStepTestPlanner().plan({ ...task, availableSkills: task.availableSkills.filter(skill => skill.id === selectedId) });
+      } }),
+    });
+    return { skills, runs };
+  };
+  try {
+    let { skills, runs } = createService();
+    selectedId = (await skills.create("owner", { name: "sample-skill", description: "Answer the supplied question", instructions: "ORIGINAL_SKILL_BODY" })).id;
+    const unused = await skills.create("owner", { name: "unused-style", description: "Unrelated style", instructions: "Old style" });
+    const run = await runs.execute("owner", "Use sample-skill to answer the supplied question.");
     const request = await runs.currentHumanLoop("owner", run.id);
-    await database.prepare("UPDATE skills SET content_hash = ? WHERE id = ?").run("changed", skill.id);
-    await runs.respondHumanLoop("owner", run.id, request!.id, true, request!.revision);
-    for (let attempt = 0; attempt < 200 && (await runs.get("owner", run.id)).status === "running"; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.ok(request);
+    if (mode === "unrelated-update" || mode === "selected-update") {
+      const body = mode === "selected-update" ? "CURRENT_SKILL_BODY" : "New unrelated style";
+      await database.prepare("UPDATE skills SET instructions = ?, content_hash = ?, version = version + 1 WHERE id = ?")
+        .run(body, createHash("sha256").update(body).digest("hex"), mode === "selected-update" ? selectedId : unused.id);
     }
-    assert.equal((await runs.get("owner", run.id)).status, "failed");
-    assert.equal(calls, 1);
-    assert.equal((await database.prepare("SELECT id FROM plans WHERE run_id = ?").all(run.id)).length, 0);
-  } finally { await database.close(); }
+    if (mode === "revoked") revoked = true;
+    if (mode === "added") addedId = (await skills.create("owner", { name: "new-skill", description: "Newly authorized after this Run", instructions: "Must not enter old Run" })).id;
+    if (mode === "legacy-versions") {
+      const row = await database.prepare("SELECT context_json FROM run_planning_recovery WHERE run_id = ?").get<{ context_json: string }>(run.id);
+      const context = JSON.parse(row!.context_json); delete context.skillVersions;
+      await database.prepare("UPDATE run_planning_recovery SET context_json = ? WHERE run_id = ?").run(JSON.stringify(context), run.id);
+    }
+    await database.close(); database = new AppDatabase(path);
+    ({ runs } = createService());
+    await runs.respondHumanLoop("owner", run.id, request.id, true, request.revision);
+    await runs.whenRunIdle(run.id);
+    const result = await runs.get("owner", run.id);
+    assert.equal(result.status, mode === "revoked" ? "failed" : "completed", JSON.stringify((await runs.events("owner", run.id)).filter(event => /failed|rejected/.test(event.type))));
+    assert.equal(calls, 2, "a directory change does not add or reset planning attempts");
+    assert.equal(executions, mode === "revoked" ? 0 : 2, "revoked instructions never execute");
+    const events = await runs.events("owner", run.id);
+    assert.ok(!events.some(event => event.type === "run.failed" && String(event.data.message).includes("recorded versions")));
+    if (mode !== "added") assert.equal(events.filter(event => event.type === "planning.catalog.rebased").length, 1);
+    const row = await database.prepare("SELECT context_json FROM run_planning_recovery WHERE run_id = ?").get<{ context_json: string }>(run.id);
+    const context = JSON.parse(row!.context_json);
+    assert.ok(!context.allowedSkillIds.includes(addedId));
+    if (mode === "revoked") assert.ok(!context.allowedSkillIds.includes(selectedId));
+    const budget = await database.prepare("SELECT used_turns, max_turns FROM run_planning_budgets WHERE run_id = ?")
+      .get<{ used_turns: number; max_turns: number }>(run.id);
+    assert.deepEqual({ ...budget }, { used_turns: 2, max_turns: 2 });
+  } finally { await database.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
 test("failed conversation intent resolution preserves its own bounded model-call budget", async () => {
@@ -859,17 +909,18 @@ for (const duplicate of [false, true]) {
 
 test("Recovery parsing preserves result criteria, original source identities and user provenance", () => {
   const { state, proposal, basis } = fixture();
+  const current = admitPlan({ runId: state.runId, canonicalState: state, proposal, availableSkills: [], availableToolNames: new Set() });
   const { requirement: _requirement, intentId: _intentId, ...basisMetadata } = basis;
   const sourceConstraint = { requiredToolSourceIds: ["records"], requiredUploadedSourceIds: [], requiredVisibleDirectoryIds: [] };
-  const step = { ...proposal.steps[0], role: "repair", targetIds: [], sourceConstraint,
+  const step = { ...proposal.steps[0], id: "repair", role: "repair", targetIds: [], sourceConstraint,
     requiredFacts: [{ id: "totals", description: "The two recorded totals", evidenceKinds: ["source_summary"], basis }] };
   const decision = parseRecoveryDecision({ id: "recovery", name: "submit_recovery_decision", arguments: {
     actionId: "action", expectedActionRevision: 1, decision: "revise_plan", rationale: "Repair the comparison", evidenceRefs: [],
-    planRevision: { retainedStepIds: [], ...proposal, shape: "recovery_patch", steps: [{ ...step,
+    planRevision: { ...proposal, retainedStepIds: current.steps.map(step => step.id), shape: "recovery_patch", steps: [{ ...step,
       successCriteria: recoveryModelCriteria(step.successCriteria),
       requiredFacts: step.requiredFacts.map((fact) => ({ ...fact, basis: basisMetadata })),
     }] },
-  } }, state);
+  } }, state, current);
   const parsed = decision.planRevision!.steps[0]!;
   assert.deepEqual(parsed.successCriteria, step.successCriteria);
   assert.deepEqual(parsed.requiredFacts, step.requiredFacts);
@@ -879,29 +930,31 @@ test("Recovery parsing preserves result criteria, original source identities and
 
 test("Recovery parsing treats a null sourceConstraint as absent while rejecting malformed constraints", () => {
   const { state, proposal } = fixture();
-  const step = { ...proposal.steps[0], role: "repair", targetIds: [], sourceConstraint: null,
+  const current = admitPlan({ runId: state.runId, canonicalState: state, proposal, availableSkills: [], availableToolNames: new Set() });
+  const step = { ...proposal.steps[0], id: "repair", role: "repair", targetIds: [], sourceConstraint: null,
     successCriteria: recoveryModelCriteria(proposal.steps[0]!.successCriteria) };
   const decision = parseRecoveryDecision({ id: "recovery-null-source", name: "submit_recovery_decision", arguments: {
     actionId: "action", expectedActionRevision: 1, decision: "revise_plan", rationale: "Repair the comparison", evidenceRefs: [],
-    planRevision: { retainedStepIds: [], ...proposal, shape: "recovery_patch", steps: [step] },
-  }}, state);
+    planRevision: { ...proposal, retainedStepIds: current.steps.map(step => step.id), shape: "recovery_patch", steps: [step] },
+  }}, state, current);
   assert.equal(decision.planRevision!.steps[0]!.sourceConstraint, undefined);
   for (const malformed of ["records", [], false, 0, { requiredToolSourceIds: null }, { requiredUploadedSourceIds: [12] }]) {
     assert.throws(() => parseRecoveryDecision({ id: "recovery-bad-source", name: "submit_recovery_decision", arguments: {
       actionId: "action", expectedActionRevision: 1, decision: "revise_plan", rationale: "Repair the comparison", evidenceRefs: [],
-      planRevision: { retainedStepIds: [], ...proposal, shape: "recovery_patch", steps: [{ ...step, sourceConstraint: malformed }] },
-    }}, state), (error: any) => error.code === "PLANNING_ERROR");
+      planRevision: { ...proposal, retainedStepIds: current.steps.map(step => step.id), shape: "recovery_patch", steps: [{ ...step, sourceConstraint: malformed }] },
+    }}, state, current), (error: any) => error.code === "PLANNING_ERROR");
   }
 });
 
 test("Recovery parsing rejects delivery criteria that Admission derives from target ownership", () => {
   const { state, proposal } = fixture();
+  const current = admitPlan({ runId: state.runId, canonicalState: state, proposal, availableSkills: [], availableToolNames: new Set() });
   const targetId = "delivery-target";
   assert.throws(() => parseRecoveryDecision({ id: "recovery-derived-target", name: "submit_recovery_decision", arguments: {
     actionId: "action", expectedActionRevision: 1, decision: "revise_plan", rationale: "Repair the result", evidenceRefs: [],
-    planRevision: { retainedStepIds: [], ...proposal, shape: "recovery_patch", steps: [{ ...proposal.steps[0], id: "repair", targetIds: [targetId],
+    planRevision: { ...proposal, retainedStepIds: current.steps.map(step => step.id), shape: "recovery_patch", steps: [{ ...proposal.steps[0], id: "repair", targetIds: [targetId],
       successCriteria: [{ id: `delivery_target:${targetId}`, description: "Derived target criterion", source: "task" }] }] },
-  } }, state), /Runtime-derived delivery_target:delivery-target/);
+  } }, state, current), /Runtime-derived delivery_target:delivery-target/);
 });
 
 test("an invalid Recovery response commits a stopped Outcome and retains the open Gap", async () => {
@@ -1098,4 +1151,51 @@ test("Recovery projects editable criteria separately and Admission alone restore
   assert.equal(decision.planRevision!.steps[0]!.successCriteria[0]!.basis!.requirement, userInput);
   const revised = admitPlan({ runId: state.runId, canonicalState: state, proposal: decision.planRevision!, availableSkills: [], availableToolNames: new Set() });
   assert.equal(revised.steps[0]!.successCriteria.filter(criterion => criterion.id === "delivery_target:comparison").length, 1);
+});
+
+for (const changedPackage of ["unrelated", "selected"] as const) test(`planning retry refreshes a real directory package without invalidating unrelated work: ${changedPackage}`, async () => {
+  const { mkdir, writeFile } = await import("node:fs/promises");
+  const { removeSkillPackage } = await import("../src/skills/skill-package.ts");
+  const directory = await mkdtemp(join(tmpdir(), "planning-package-refresh-"));
+  const catalog = join(directory, "catalog"), store = join(directory, "packages"), filename = join(directory, "state.sqlite");
+  await mkdir(join(directory, "workspace"));
+  const body = (name: string, value: string) => `---\nname: ${name}\ndescription: Answer the supplied question using this workflow\n---\n${value}\n`;
+  for (const name of ["sample-skill", "other-style"]) {
+    await mkdir(join(catalog, name), { recursive: true });
+    await writeFile(join(catalog, name, "SKILL.md"), body(name, "ORIGINAL_PACKAGE_BODY"));
+  }
+  let database = new AppDatabase(filename), calls = 0;
+  const createService = () => new RunService({ database, workspaceRoot: join(directory, "workspace"), maxSteps: 3,
+    skills: new SkillService(database, { skillDirectory: catalog, packageStoreRoot: store }),
+    plannerFactory: () => ({ plan: async (task, _signal, emit) => {
+      calls++; await emit?.({ type: "planning.started", data: { maxPlanningTurns: 1 } });
+      await emit?.({ type: "planning.turn.started", data: { turn: 1 } });
+      if (calls === 1) throw new AppError("PLANNING_ERROR", "Controlled initial draft rejection", 422);
+      return singleStepTestPlanner().plan({ ...task, availableSkills: task.availableSkills.filter(skill => skill.name === "sample-skill") });
+    } }), assessorFactory: () => approvingTestAssessor(),
+    modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+      if (!request.messages.some(message => message.role === "tool" && message.name === "load_skill")) return {
+        content: "", finishReason: "tool_calls", toolCalls: [{ id: "load-current-package", name: "load_skill", arguments: { name: "sample-skill" } }],
+      };
+      const current = request.systemPrompt + "\n" + request.runtimeContext?.content;
+      assert.match(current, changedPackage === "selected" ? /CURRENT_PACKAGE_BODY/ : /ORIGINAL_PACKAGE_BODY/);
+      if (changedPackage === "selected") assert.doesNotMatch(current, /ORIGINAL_PACKAGE_BODY/);
+      return { content: "The supplied answer.", finishReason: "stop", toolCalls: [] };
+    } }),
+  });
+  try {
+    let runs = createService();
+    const run = await runs.execute("owner", "Use sample-skill to answer the supplied question.");
+    const request = await runs.currentHumanLoop("owner", run.id);
+    const changed = changedPackage === "selected" ? "sample-skill" : "other-style";
+    await writeFile(join(catalog, changed, "SKILL.md"), body(changed, "CURRENT_PACKAGE_BODY"));
+    await database.close(); database = new AppDatabase(filename); runs = createService();
+    await runs.respondHumanLoop("owner", run.id, request!.id, true, request!.revision);
+    await runs.whenRunIdle(run.id);
+    const events = await runs.events("owner", run.id);
+    assert.equal((await runs.get("owner", run.id)).status, "completed", JSON.stringify(events.filter(event => /failed|rejected/.test(event.type))));
+    assert.equal(calls, 2);
+    assert.deepEqual(events.find(event => event.type === "planning.catalog.rebased")!.data.changedSkillIds, [`discovered:${changed}`]);
+    assert.ok(events.some(event => event.type === "tool.completed" && event.data.toolName === "load_skill"));
+  } finally { await database.close(); await removeSkillPackage(store); await rm(directory, { recursive: true, force: true }); }
 });

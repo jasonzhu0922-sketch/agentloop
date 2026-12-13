@@ -258,7 +258,7 @@ test("Conversation entry classifies with Runtime-owned external context handles"
       assessorFactory: () => approvingTestAssessor(),
     });
 
-    const executionRun = await runs.executeConversation(owner.user.id, "帮我分析一下这个绩效评价情况", {
+    const executionRun = await runs.executeConversation(owner.user.id, "帮我分析一下这个绩效评价情况，注意分组打分差异", {
       allowDangerousTools: true,
       visibleDirectories: [visible],
     });
@@ -273,6 +273,8 @@ test("Conversation entry classifies with Runtime-owned external context handles"
     assert.match(model.intentContexts[0] ?? "", /agentloop\.conversationTurnContext\/v1/);
     assert.match(model.intentContexts[0] ?? "", /"visibleDirectories":\[/);
     assert.deepEqual(planner.visibleDirectoryCounts, [1, 1]);
+    assert.deepEqual(planner.structuredRequirements[0], [{ id: "group-score-difference", kind: "acceptance",
+      statement: "分析时突出各组打分差异", basis: "explicit" }]);
     assert.deepEqual(planner.responseOnlyFlags, [false, true]);
     assert.equal(planner.availableToolNameSnapshots[0]?.includes("visible_find_files"), true);
     assert.equal(planner.availableToolNameSnapshots[0]?.includes("visible_read_files"), true);
@@ -384,6 +386,51 @@ test("a structured prior-artifact transform overrides an erroneous source-resear
     await database.close();
     await fs.rm(workspace, { recursive: true, force: true });
   }
+});
+
+test("6d150825: RunService retains the PPTX output when resolving an existing HTML input", async () => {
+  const workspace = await fs.mkdtemp(join(tmpdir(), "agentloop-html-to-pptx-"));
+  const database = new AppDatabase(":memory:");
+  const latest = "能把这个网页转成ppt吗？";
+  let captured: TaskSpec | undefined;
+  const initialPlanner = singleStepTestPlanner();
+  const writer = new ConversationWriteModel();
+  try {
+    const runs = new RunService({ database, skills: new SkillService(database), workspaceRoot: workspace,
+      modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
+        if (!request.runId.startsWith("conversation-turn:")) return writer.complete(request);
+        return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve-conversion", name: "resolve_conversation_turn",
+          arguments: { mode: "execute", relation: "refine_prior", inputMode: "prior_artifact",
+            targetGoalCandidateId: "goal_candidate_1", targetArtifact: { path: "prior.html" },
+            effectiveGoal: "把已有 HTML 幻灯片转换为 PPTX，内容与页序保持一致。",
+            taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "transform_artifact", requiresExecution: true,
+              deliverables: [{ targetId: "deck", purpose: "与已有网页内容和页序一致的 PPTX", expectedArtifactCount: 1,
+                action: "create", kind: "presentation", format: "pptx", surface: "workspace_artifact" }] },
+            evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
+            memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+          } }] };
+      } }),
+      plannerFactory: () => ({ plan: async task => {
+        if (task.canonicalState.intent.userInput !== latest) return initialPlanner.plan(task);
+        captured = task;
+        throw new AppError("PLANNING_ERROR", "conversion input/output boundary captured", 422);
+      } }), assessorFactory: () => approvingTestAssessor(),
+    });
+    const prior = await runs.execute("owner", "write prior.html as initial", { allowDangerousTools: true });
+    assert.ok((await runs.processArtifacts("owner", prior.id)).some(artifact => artifact.path === "prior.html"));
+    await assert.rejects(runs.executeConversation("owner", latest, { conversationId: prior.conversationId,
+      allowDangerousTools: true }), /conversion input\/output boundary captured/);
+    assert.ok(captured);
+    assert.deepEqual(captured.canonicalState.intent.turnResolution?.targetArtifact, { runId: prior.id, path: "prior.html" });
+    assert.equal(captured.canonicalState.intent.understanding.intent.artifactKind, "presentation");
+    assert.equal(captured.canonicalState.intent.understanding.deliverable.action, "create");
+    assert.equal(captured.canonicalState.intent.understanding.format, "pptx");
+    assert.equal(captured.canonicalState.targets.deck.kind, "presentation");
+    assert.equal(captured.canonicalState.targets.deck.format, "pptx");
+    const events = await runs.events("owner", captured.runId);
+    assert.equal((events.find(event => event.type === "planning.task.understood")?.data.intent as { artifactKind: string }).artifactKind,
+      "presentation");
+  } finally { database.close(); await fs.rm(workspace, { recursive: true, force: true }); }
 });
 
 test("a prior-artifact transform keeps implementation artifacts out of canonical terminal deliverables", async () => {
@@ -1670,6 +1717,7 @@ class VisibleDirectoryPlanner implements Planner {
 
 class RecordingVisibleDirectoryPlanner implements Planner {
   readonly visibleDirectoryCounts: number[] = [];
+  readonly structuredRequirements: NonNullable<TaskSpec["canonicalState"]["intent"]["turnResolution"]>["requirements"][] = [];
   readonly availableToolNameSnapshots: string[][] = [];
   readonly responseOnlyFlags: boolean[] = [];
   lastAvailableToolNames: readonly string[] = [];
@@ -1678,6 +1726,7 @@ class RecordingVisibleDirectoryPlanner implements Planner {
     const hasVisibleTools = task.availableToolNames.includes("visible_find_files")
       && task.availableToolNames.includes("visible_read_file");
     const taskUnderstanding = task.canonicalState.intent.understanding;
+    this.structuredRequirements.push(task.canonicalState.intent.turnResolution?.requirements ?? []);
     const sourceGrounded = taskUnderstanding.evidence.need !== "none";
     this.visibleDirectoryCounts.push(task.visibleDirectories?.length ?? 0);
     this.availableToolNameSnapshots.push([...task.availableToolNames]);
@@ -1863,7 +1912,8 @@ class ContextAwareConversationIntentModel implements ModelAdapter {
             mode,
             relation: "new_goal",
             inputMode: "none",
-            effectiveGoal: latest,
+            requirements: latest.includes("分组") ? [{ id: "group-score-difference", kind: "acceptance",
+              statement: "分析时突出各组打分差异", basis: "explicit" }] : [], effectiveGoal: latest,
             taskIntent: {
               schema: "agentloop.conversationTaskIntent/v1",
               operation: latest.includes("生成") ? "create_artifact" : mode === "execute" ? "analysis" : "answer",

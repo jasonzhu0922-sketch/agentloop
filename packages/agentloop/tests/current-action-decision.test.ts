@@ -125,12 +125,11 @@ for (const invalid of ["foreign-step", "foreign-run", "future", "not-presented",
   });
 }
 
-test("repeated successful writes are locatable but remain separate effects and require no repair-only turn", () => {
+test("undeclared repeated writes remain separate effects and never acquire a guessed request identity", () => {
   const messages = [...pair(1, decision(), { written: true }, { tool: "mutate" }),
     ...pair(2, decision(["source1"], { progress: "The file was created", remaining: "Its content must be read", purpose: "Repeat with an explicit changed reason" }), { written: true }, { tool: "mutate" })];
   const result = derive(messages);
-  assert.equal(result.view.currentDecision!.priorMatchingSuccess!.count, 1);
-  assert.equal(result.view.currentDecision!.priorMatchingSuccess!.toolCallId, "source1");
+  assert.equal(result.view.currentDecision!.priorMatchingSuccess, undefined);
   assert.equal(result.view.currentEvidence!.length, 2, "matching writes are never coalesced");
   assert.equal(result.view.currentDecision!.outcome.operationStatus, "succeeded");
   assert.equal(result.rejections.length, 0);

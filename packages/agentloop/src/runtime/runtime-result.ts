@@ -389,7 +389,7 @@ export function parseRuntimeResultRef(value: unknown): RuntimeResultRef | undefi
   return { schema: "agentloop.resultRef/v1", resultId: record.resultId };
 }
 
-function serializeRuntimeResult(value: unknown): { content: string; format: "json" | "text" } {
+export function serializeRuntimeResult(value: unknown): { content: string; format: "json" | "text" } {
   if (typeof value === "string") return { content: value, format: "text" };
   try {
     return { content: JSON.stringify(value) ?? "null", format: "json" };

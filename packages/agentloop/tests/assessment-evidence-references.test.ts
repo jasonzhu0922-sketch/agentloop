@@ -94,13 +94,19 @@ test("original encoding pointer rejection supplies an exact source, then repairs
   let turns = 0;
   const result = await new ModelStepAssessor({ limits, async complete(invocation) {
     turns++;
-    if (turns === 1) return response(input, fixture("pointer").rejectedReference);
+    if (turns === 1) {
+      const result = response(input, call.resultRef!.resultId);
+      result.toolCalls[0].arguments.criteria[0].evidenceRefs = [fixture("pointer").rejectedReference];
+      return result;
+    }
     const directive = JSON.parse(invocation.runtimeContext!.content.split("<runtime_directive>\n")[1]!.split("\n</runtime_directive>")[0]!);
     const details = directive.assessmentRepair.validationDetails;
     assert.equal(details.referenceError, "encoding_pointer_not_citable");
     assert.equal(details.field, "criteria[0].evidenceRefs[0]");
     assert.ok(details.allowedReferences.includes(call.resultRef!.resultId));
-    return response(input, call.resultRef!.resultId);
+    return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "repair", name: "repair_assessment", arguments: {
+      path: "/criteria/0/evidenceRefs/0", replacementJson: JSON.stringify(call.resultRef!.resultId),
+    } }] };
   } }).assess(input);
   assert.equal(turns, 2);
   assert.equal(result.approved, false);
@@ -172,7 +178,7 @@ for (const [scenario, reason] of [
     let turns = 0;
     await assert.rejects(new ModelStepAssessor({ limits, async complete() { turns++; return response(input, ref); } }).assess(input),
       (error: unknown) => error instanceof AppError && error.code === "ASSESSMENT_ERROR" && error.details?.referenceError === reason);
-    assert.equal(turns, 3);
+    assert.equal(turns, 2);
   });
 }
 
@@ -343,7 +349,7 @@ for (const view of ["result", "producer_exchange", "step_history_then_exchange"]
     const database = new AppDatabase(":memory:");
     let businessCalls = 0, executionTurns = 0, assessmentTurns = 0, sourceId = "";
     try {
-      const runs = new RunService({ database, skills: new SkillService(database),
+      const runs = new RunService({ assessmentMode: "model", database, skills: new SkillService(database),
         tools: [{ name: "fixture_read", description: "Read a neutral local fixture", inputSchema: { type: "object" },
           executionMode: "parallel", replaySafe: true, parse: value => value,
           execute: async () => { businessCalls++; return { detail: "The observed value is 42." }; } }],
@@ -454,7 +460,7 @@ test("an acknowledged assessment read is rehydrated from its durable Action with
   const database = new AppDatabase(":memory:");
   let businessCalls = 0, turns = 0, sourceId = "", restored = false;
   try {
-    const runs = new RunService({ database, skills: new SkillService(database),
+    const runs = new RunService({ assessmentMode: "model", database, skills: new SkillService(database),
       tools: [{ name: "fixture_read", description: "Read a neutral fixture", inputSchema: { type: "object" }, executionMode: "parallel",
         replaySafe: true, parse: value => value, execute: async () => { businessCalls++; return { detail: "42" }; } }],
       plannerFactory: () => ({ async plan(task) {

@@ -1,3 +1,4 @@
+import { commitPlanningAdmission } from "../planning/progressive-plan.ts";
 import { randomUUID } from "node:crypto";
 import { AppError } from "../shared/errors.ts";
 import type { ConversationTurnResolution, ExecutionPlan, FailedBoundary, SkillComplianceAssessment, StepEvidence } from "../planning/contracts.ts";
@@ -5,7 +6,7 @@ import type { StructuredTaskUnderstanding } from "./task-intent.ts";
 import type { WorkProductObservationState } from "./work-product-observations.ts";
 import type { WorkProductSemantics } from "./work-product-semantics.ts";
 import type { RuntimeDeliveryClaim } from "./contracts.ts";
-import type { RuntimeClock } from "./runtime-clock.ts";
+import { reviseTemporalScope, type RuntimeClock } from "./runtime-clock.ts";
 
 export type CanonicalRunPhase =
   | "understood"
@@ -16,6 +17,13 @@ export type CanonicalRunPhase =
   | "completed"
   | "failed"
   | "cancelled";
+
+/**
+ * Completion assessment policy is fixed when a Run starts.  An automatic
+ * approval still records an assessment for the terminal/result contract; it
+ * only avoids asking the model to adjudicate the already-produced candidate.
+ */
+export type AssessmentMode = "auto_approve" | "model";
 
 export type CanonicalStepStatus = "pending" | "running" | "satisfied" | "repairable" | "blocked" | "retired";
 
@@ -63,6 +71,7 @@ export interface CanonicalStepProgress {
 }
 
 export interface CanonicalDeliveryTarget {
+  readonly temporalScopeVersion?: number;
   /** Admitted result obligations survive replacement of their producing Step. */
   readonly requirements?: readonly import("../planning/contracts.ts").SuccessCriterion[];
   readonly targetId: string;
@@ -86,10 +95,13 @@ export interface CanonicalDeliveryTarget {
     readonly sha256: string;
     readonly bytes: number;
     readonly observedByToolCallId: string;
+    /** Registered snapshots remain valid independently of later workspace writes. */
+    readonly registrationToolCallId?: string;
     readonly boundAt: number;
   };
   readonly artifactBindings?: readonly NonNullable<CanonicalDeliveryTarget["artifactBinding"]>[];
   readonly claims: readonly {
+    readonly temporalScopeVersion?: number;
     readonly stepId: string;
     readonly assessmentId: string;
     /** Accepted conversation material survives retirement of its producing Step. */
@@ -102,8 +114,13 @@ export interface CanonicalDeliveryTarget {
 }
 
 export interface CanonicalRunState {
-  /** Absent only on persisted legacy Runs; never inferred from a new host. */
+  readonly planningState?: import("../planning/progressive-plan.ts").RunPlanningState;
+  /** Optional on historical Runs; absence preserves legacy control behavior. */
+  readonly executionProtocol?: { readonly planningDraft: "v1" | "v2"; readonly stepCandidateControl: boolean; readonly candidateDeliveries?: "artifact-ref-v1"; readonly planAdmission?: "progressive-v1" };
+  /** Absent on historical snapshots; those snapshots are readable but cannot use an older evaluator. */
   readonly evaluationContractVersion?: "agentloop.goalEvaluationContract/v1";
+  /** Absent only on legacy Runs, which retain the historical model assessment. */
+  readonly assessmentMode?: AssessmentMode;
   readonly schema: "agentloop.canonicalRunState/v1";
   readonly stateId: string;
   readonly runId: string;
@@ -139,8 +156,11 @@ export interface CanonicalRunState {
 }
 
 export function createCanonicalRunState(input: {
-  readonly enableGoalEvaluationContract?: boolean;
+  readonly executionProtocol?: CanonicalRunState["executionProtocol"];
+  /** New Runs default to a recorded automatic approval before terminal commit. */
+  readonly assessmentMode?: AssessmentMode;
   readonly runId: string;
+  readonly planningState?: import("../planning/progressive-plan.ts").RunPlanningState;
   readonly userInput: string;
   readonly runtimeClock?: RuntimeClock;
   readonly turnResolution?: ConversationTurnResolution;
@@ -175,7 +195,10 @@ export function createCanonicalRunState(input: {
     openedAt: now,
   }));
   const state: CanonicalRunState = Object.freeze({
-    ...(input.enableGoalEvaluationContract === true ? { evaluationContractVersion: "agentloop.goalEvaluationContract/v1" as const } : {}),
+    ...(input.executionProtocol === undefined && input.planningState === undefined ? {} : { executionProtocol: Object.freeze({ planningDraft: "v1" as const, stepCandidateControl: false, ...input.executionProtocol, ...(input.planningState ? { planAdmission: "progressive-v1" as const } : {}) }) }),
+    ...(input.planningState === undefined ? {} : { planningState: input.planningState }),
+    evaluationContractVersion: "agentloop.goalEvaluationContract/v1" as const,
+    assessmentMode: input.assessmentMode ?? "auto_approve",
     schema: "agentloop.canonicalRunState/v1",
     stateId: randomUUID(),
     runId: input.runId,
@@ -276,7 +299,7 @@ export function canonicalRunStateRef(state: CanonicalRunState): CanonicalRunStat
 
 export function bindCanonicalPlan(
   state: CanonicalRunState,
-  plan: Pick<ExecutionPlan, "id" | "runId" | "version" | "steps">,
+  plan: Pick<ExecutionPlan, "id" | "runId" | "version" | "steps" | "admission" | "roundScope">,
   now = Date.now(),
 ): CanonicalRunState {
   assertMutable(state);
@@ -291,6 +314,7 @@ export function bindCanonicalPlan(
     updatedAt: now,
   }]));
   return next(state, {
+    ...(state.planningState === undefined ? {} : { planningState: commitPlanningAdmission(state, plan) }),
     phase: "planned",
     plan: Object.freeze({ id: plan.id, version: plan.version }),
     steps: Object.freeze(steps),
@@ -343,9 +367,34 @@ export function amendCanonicalIntent(state: CanonicalRunState, input: {
   return result;
 }
 
+/** Recovery candidate only; the ordinary canonical transaction adopts it with
+ * the revised Plan. Prior Results/claims and the immutable clock stay intact. */
+export function proposeTemporalScopeRevision(state: CanonicalRunState, revision: NonNullable<import("../planning/contracts.ts").PlanProposal["temporalScopeRevision"]>): CanonicalRunState {
+  assertMutable(state);
+  const intent = state.intent;
+  if (!intent.runtimeClock || !intent.turnResolution) throw conflict("Temporal correction requires the persisted Run clock and resolution");
+  const temporalScope = reviseTemporalScope(intent.turnResolution.temporalScope, revision, intent.runtimeClock,
+    [intent.userInput, intent.originalUserInput ?? intent.userInput]);
+  const rangeChanged = temporalScope.corrections?.at(-1)?.rangeChanged === true;
+  return { ...state, intent: { ...intent, turnResolution: { ...intent.turnResolution, temporalScope } },
+    ...(rangeChanged ? {
+      targets: Object.fromEntries(Object.entries(state.targets).map(([id, target]) => [id, { ...target, status: "open" as const, temporalScopeVersion: temporalScope.interpretationVersion }])),
+      gaps: state.gaps.map(gap => gap.targetId === undefined ? gap : { ...gap, status: "open" as const, resolvedAt: undefined }),
+    } : {}),
+  };
+}
+
+/** Only invalidated accepted target producers can retire for reassessment. */
+export function temporalReassessmentStepIds(state: CanonicalRunState, plan: Pick<ExecutionPlan, "steps">): readonly string[] {
+  const scope = state.intent.turnResolution?.temporalScope;
+  if (!scope?.corrections?.some(correction => correction.rangeChanged)) return [];
+  return plan.steps.filter(step => step.status === "completed" && step.retiredAt === undefined
+    && step.executionBinding.targetIds.some(id => state.targets[id]?.status === "open" && state.targets[id]?.temporalScopeVersion === scope.interpretationVersion)).map(step => step.id);
+}
+
 export function reviseCanonicalPlan(
   state: CanonicalRunState,
-  plan: Pick<ExecutionPlan, "id" | "runId" | "version" | "steps">,
+  plan: Pick<ExecutionPlan, "id" | "runId" | "version" | "steps" | "admission" | "roundScope">,
   now = Date.now(),
   repairs: readonly { readonly gapId: string; readonly replacementStepIds: readonly string[] }[] = [],
 ): CanonicalRunState {
@@ -377,6 +426,7 @@ export function reviseCanonicalPlan(
     });
   }
   return next(state, {
+    ...(state.planningState === undefined ? {} : { planningState: commitPlanningAdmission(state, plan) }),
     phase: "planned",
     plan: Object.freeze({ id: plan.id, version: plan.version }),
     steps: Object.freeze(steps),
@@ -423,6 +473,11 @@ export function recordCanonicalAssessment(
   now = Date.now(),
 ): CanonicalRunState {
   assertMutable(state);
+  if (evidence.deliveryCandidate?.deliveryBindings !== undefined) {
+    // Candidate identity and its assessment form one canonical transition.
+    const selected = reconcileCanonicalDeliveryTargetBindings(state, { stepId: assessment.stepId, bindings: evidence.deliveryCandidate.deliveryBindings, now });
+    state = { ...selected, revision: state.revision };
+  }
   const step = requiredStep(state, assessment.stepId);
   if (step.evaluationContractDigest !== undefined && step.evaluationContractDigest !== assessment.evaluationContractDigest) {
     throw conflict("Assessment does not reference this canonical Step evaluation contract");
@@ -434,7 +489,7 @@ export function recordCanonicalAssessment(
   const acceptedTargetIds = new Set(assessment.criteria
     .filter((criterion) => criterion.satisfied && criterion.targetId !== undefined)
     .map((criterion) => criterion.targetId!)
-    .filter((targetId) => step.targetIds.includes(targetId))
+    .filter((targetId) => state.planningState?.currentAdmission?.mode !== "provisional" && step.targetIds.includes(targetId))
     .filter((targetId) => step.evaluationContractDigest === undefined || assessment.criteria.every(criterion =>
       criterion.blocking !== true || criterion.satisfied || criterion.targetId !== undefined && criterion.targetId !== targetId))
     .filter((targetId) => deliveryClaimMatchesCurrentTargetBinding(
@@ -447,7 +502,9 @@ export function recordCanonicalAssessment(
     return [targetId, Object.freeze({
       ...target,
       status: "accepted" as const,
+      ...(state.intent.turnResolution?.temporalScope === undefined ? {} : { temporalScopeVersion: state.intent.turnResolution.temporalScope.interpretationVersion ?? 1 }),
       claims: Object.freeze([...target.claims, {
+        ...(state.intent.turnResolution?.temporalScope === undefined ? {} : { temporalScopeVersion: state.intent.turnResolution.temporalScope.interpretationVersion ?? 1 }),
         stepId: assessment.stepId,
         assessmentId: assessment.id,
         ...(target.surface === "conversation" ? { output: evidence.deliveryCandidate!.output } : {}),
@@ -580,6 +637,7 @@ export function reconcileCanonicalDeliveryTargetBindings(
     // was retired. Any later committed observation can invalidate that identity.
     const currentBindings = target.artifactBindings ?? (target.artifactBinding === undefined ? [] : [target.artifactBinding]);
     const invalidated = currentBindings.some((binding) => {
+      if (binding.registrationToolCallId !== undefined) return false;
       const object = input.observations?.objects.find((item) => item.path === binding.path);
       if (object === undefined) return false;
       const version = object.versions.find((item) => item.id === object.currentVersionId);
@@ -618,10 +676,12 @@ export function reconcileCanonicalDeliveryTargetBindings(
       sha256: binding.sha256,
       bytes: binding.bytes,
       observedByToolCallId: binding.observedByToolCallId,
+      ...(state.executionProtocol?.candidateDeliveries !== "artifact-ref-v1" || binding.registrationToolCallId === undefined
+        ? {} : { registrationToolCallId: binding.registrationToolCallId }),
       boundAt: now,
     }));
     const identity = (binding: NonNullable<CanonicalDeliveryTarget["artifactBinding"]>) =>
-      JSON.stringify([binding.targetId, binding.stepId, binding.declarationId, binding.path, binding.versionId, binding.sha256, binding.bytes, binding.observedByToolCallId]);
+      JSON.stringify([binding.targetId, binding.stepId, binding.declarationId, binding.path, binding.versionId, binding.sha256, binding.bytes, binding.observedByToolCallId, binding.registrationToolCallId]);
     const current = target.artifactBindings ?? (target.artifactBinding === undefined ? [] : [target.artifactBinding]);
     if (!invalidated && current.length === nextBindings.length
       && current.map(identity).sort().every((value, index) => value === nextBindings.map(identity).sort()[index])) return [targetId, target];
@@ -659,6 +719,10 @@ export function recordCanonicalStepResult(
 
 export function markCanonicalReadyForTerminal(state: CanonicalRunState, now = Date.now()): CanonicalRunState {
   assertMutable(state);
+  if (state.planningState && (state.planningState.currentAdmission?.mode !== "final"
+    || state.planningState.obligations.some(o => o.status === "open"))) {
+    throw conflict("Canonical completion requires final admission with no open planning obligations");
+  }
   const steps = Object.values(state.steps).filter((step) => step.status !== "retired");
   if (steps.length === 0 || steps.some((step) => step.status !== "satisfied")) {
     throw conflict("Canonical state cannot become terminal-ready before every Step is satisfied");
@@ -706,6 +770,7 @@ function bindTargetOwners(
 export function acceptedCanonicalDelivery(target: CanonicalDeliveryTarget): CanonicalDeliveryTarget["claims"][number] | undefined {
   if (target.status !== "accepted") return undefined;
   return [...target.claims].reverse().find((claim) => claim.assessmentId.length > 0
+    && (target.temporalScopeVersion === undefined || (claim.temporalScopeVersion ?? 1) === target.temporalScopeVersion)
     && (target.surface !== "conversation" || (claim.output?.trim().length ?? 0) > 0)
     && deliveryClaimMatchesCurrentTargetBinding(target, { ...claim, targetId: target.targetId }));
 }
@@ -743,7 +808,7 @@ function deliveryClaimMatchesCurrentTargetBinding(
     && artifact.versionId === binding.versionId
     && artifact.sha256 === binding.sha256
     && artifact.bytes === binding.bytes
-    && artifact.observedByToolCallId === binding.observedByToolCallId && artifact.acceptanceToolCallId.length > 0));
+    && artifact.observedByToolCallId === binding.observedByToolCallId && (artifact.acceptanceToolCallId.length > 0 || (artifact.registrationToolCallId?.length ?? 0) > 0)));
 }
 
 export function commitCanonicalTerminal(

@@ -83,6 +83,34 @@ async function execute(f: Fixture, respond: (request: ModelInvocation, turn: num
 }
 const payload = { request: { text: ' 中文 " \\ $(literal) ', count: 4, enabled: false } };
 
+test("an executor ID fails explicitly and offers only current-step Skill identities for correction", async t => {
+  const f = await fixture(t);
+  const grant = { ...f.grant, allowedSkillIds: new Set([f.skills[0]!.id]) };
+  const loader = createSkillLoader(f.skills);
+  await assert.rejects(loader.execute({ grant }, loader.parse({ name: "catalog" })), (error: unknown) => {
+    assert.ok(error instanceof AppError);
+    assert.equal(error.code, "NOT_FOUND");
+    assert.match(error.message, /not an executor ID/);
+    assert.ok(error.message.includes(f.skills[0]!.name));
+    assert.ok(!error.message.includes(f.skills[1]!.name), "an unauthorized Skill must not enter recovery hints");
+    return true;
+  });
+  await assert.rejects(loader.execute({ grant }, loader.parse({ name: f.skills[1]!.name })), /Skill not found$/);
+  const execution = await execute(f, (request, turn) => {
+    if (turn === 1) return invoke("executor-as-skill", "load_skill", { name: "catalog" });
+    if (turn === 2) {
+      assert.deepEqual(actionNames(request), [], "failed load activates no actions");
+      assert.ok(JSON.stringify(request).includes("Authorized Skill names"));
+      return invoke("correct-load", "load_skill", { name: f.skills[0]!.name });
+    }
+    assert.deepEqual(actionNames(request), f.actions.slice(0, 3).map(tool => tool.name).sort());
+    return done;
+  }, { grant });
+  assert.equal(execution.requests.length, 3);
+  assert.deepEqual(execution.result.activatedSkillNames, [f.skills[0]!.name]);
+  assert.ok(!execution.events.some(event => event.type === "tool.completed" && event.data.toolCallId === "executor-as-skill"));
+});
+
 for (const streaming of [false, true]) test(`final ${streaming ? "streaming" : "ordinary"} requests expand only committed loaded Skills and keep their entire action set`, async t => {
   const f = await fixture(t);
   const firstNames = f.actions.slice(0, 3).map(tool => tool.name).sort();

@@ -1,3 +1,5 @@
+import { markActionFailedBeforeEffect } from "../runtime/action-effect.ts";
+import { invocationDenied } from "../tools/tool-invocation-diagnostic.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { sandboxCommand, type CommandSandboxPolicy } from "./command-sandbox.ts";
@@ -5,6 +7,7 @@ import { createReadStream, promises as fs, realpathSync, statSync } from "node:f
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
+import { tokenizer } from "acorn";
 import { AppError, badRequest, conflict, forbidden } from "../shared/errors.ts";
 import {
   createHumanLoopControlSignal,
@@ -137,6 +140,12 @@ interface SkillWorkflowEvidenceBinding {
   readonly executorId: string;
   readonly actionId: string;
   readonly producesEvidenceKinds: readonly string[];
+}
+
+interface WorkflowEvidenceFailure {
+  readonly kind: "input_changed";
+  readonly remedy: "repair_workflow_evidence";
+  readonly sourcePaths: readonly string[];
 }
 
 interface DirectoryFieldProfile {
@@ -286,6 +295,9 @@ interface SearchPathProjection {
 export interface CommandRootMount {
   readonly id: string;
   readonly path: string;
+  readonly executionAccess?: "references-only";
+  readonly skillId?: string;
+  readonly packageHash?: string;
 }
 
 export interface HostCommandRequest {
@@ -296,6 +308,8 @@ export interface HostCommandRequest {
   readonly environment: Readonly<Record<string, string>>;
   readonly timeoutMs: number;
   readonly signal?: AbortSignal;
+  /** Trusted Runtime restriction; supporting transports must enforce it for descendants too. */
+  readonly deniedReadRoots?: readonly string[];
 }
 export interface HostCommandResult {
   readonly stdout: string;
@@ -305,7 +319,10 @@ export interface HostCommandResult {
   readonly timedOut?: boolean;
 }
 /** Undefined selects native spawn. Accepted requests must honor cancellation/deadline and must never be replayed. */
-export type HostCommandRunner = (request: HostCommandRequest) => Promise<HostCommandResult> | undefined;
+export type HostCommandRunner = ((request: HostCommandRequest) => Promise<HostCommandResult> | undefined) & {
+  /** Explicit host attestation. Old transports remain supported without protected sibling roots. */
+  readonly supportsInvocationIsolation?: true;
+};
 
 export interface ComputerExecutorOptions {
   readonly commandSandbox?: CommandSandboxPolicy;
@@ -377,7 +394,7 @@ export class ComputerExecutor {
       if (!statSync(canonical).isDirectory()) {
         throw new TypeError(`Command root ${root.id} must identify a directory`);
       }
-      return { id: root.id, path: canonical };
+      return { ...root, id: root.id, path: canonical };
     }));
     if (options.fileRevisionScope !== undefined && (options.fileRevisionScope.length === 0 || options.fileRevisionScope.length > 4_000)) {
       throw new TypeError("File revision scope must be a non-empty string of at most 4000 characters");
@@ -1578,9 +1595,12 @@ export class ComputerExecutor {
     cwd: string;
     timeoutMs: number;
     computationInputs?: readonly CommandComputationInput[];
+    workflowEvidenceInputs?: readonly CommandComputationInput[];
     outputBindings?: readonly { readonly targetId: string; readonly path: string }[];
     workflowEvidenceBinding?: SkillWorkflowEvidenceBinding;
     signal?: AbortSignal;
+    /** Trusted executor callback; never a model argument. */
+    beforeLaunch?: () => Promise<void>;
   }): Promise<{
     exitCode: number | null;
     signal: string | null;
@@ -1599,6 +1619,8 @@ export class ComputerExecutor {
     evidenceReceipt?: Record<string, unknown>;
     computationReceipt?: Record<string, unknown>;
     workflowEvidenceReceipt?: Record<string, unknown>;
+    workflowEvidenceError?: string;
+    workflowEvidenceFailure?: WorkflowEvidenceFailure;
     computationEvidenceError?: string;
     computationEvidenceFailure?: CommandComputationFailure;
     /** Facts parsed from a computation envelope whose source binding was not accepted. */
@@ -1623,6 +1645,7 @@ export class ComputerExecutor {
     cwd: string;
     timeoutMs: number;
     computationInputs?: readonly CommandComputationInput[];
+    workflowEvidenceInputs?: readonly CommandComputationInput[];
     workflowEvidenceBinding?: SkillWorkflowEvidenceBinding;
   }): Promise<void> {
     const args = this.resolveCommandArgumentAliases(input.args);
@@ -1634,10 +1657,12 @@ export class ComputerExecutor {
       throw badRequest(commandMismatch);
     }
     const cwdResolution = await this.resolveCommandCwd(input.cwd);
-    await this.assertCommandArgumentsDoNotEscape(args, cwdResolution);
+    const executable = basename(this.executableAliases.get(input.command) ?? input.command).replace(/\.exe$/iu, "");
+    const pathInputs = commandArgumentPathInputs(executable, args);
+    await this.assertCommandInvocationRoots(pathInputs, cwdResolution);
+    await this.assertCommandArgumentsDoNotEscape(pathInputs, cwdResolution);
     const cwd = cwdResolution.path;
     if (!(await fs.stat(cwd)).isDirectory()) throw badRequest("cwd must be a directory");
-    const executable = basename(this.executableAliases.get(input.command) ?? input.command).replace(/\.exe$/iu, "");
     if (isSourceFileInterpreter(executable) && !args.some(arg => ["-e", "--eval", "-c", "-m", "-"].includes(arg))) {
       const entrypoint = args.find(arg => !arg.startsWith("-") && isPotentialEntrypointPath(arg));
       if (entrypoint !== undefined) {
@@ -1650,7 +1675,8 @@ export class ComputerExecutor {
         }
       }
     }
-    await this.captureCommandComputationInputs(input.computationInputs ?? []);
+    await this.captureCommandInputs(input.computationInputs ?? []);
+    await this.captureCommandInputs(input.workflowEvidenceInputs ?? []);
   }
 
   private async runCommandAfterPreflight(input: {
@@ -1659,9 +1685,12 @@ export class ComputerExecutor {
     cwd: string;
     timeoutMs: number;
     computationInputs?: readonly CommandComputationInput[];
+    workflowEvidenceInputs?: readonly CommandComputationInput[];
     outputBindings?: readonly { readonly targetId: string; readonly path: string }[];
     workflowEvidenceBinding?: SkillWorkflowEvidenceBinding;
     signal?: AbortSignal;
+    /** Trusted executor callback; never a model argument. */
+    beforeLaunch?: () => Promise<void>;
   }): Promise<{
     exitCode: number | null;
     signal: string | null;
@@ -1678,6 +1707,8 @@ export class ComputerExecutor {
     evidenceReceipt?: Record<string, unknown>;
     computationReceipt?: Record<string, unknown>;
     workflowEvidenceReceipt?: Record<string, unknown>;
+    workflowEvidenceError?: string;
+    workflowEvidenceFailure?: WorkflowEvidenceFailure;
     computationEvidenceError?: string;
     computationEvidenceFailure?: CommandComputationFailure;
     computationObservation?: Record<string, unknown>;
@@ -1691,14 +1722,26 @@ export class ComputerExecutor {
   }> {
     const cwdResolution = await this.resolveCommandCwd(input.cwd);
     const args = this.resolveCommandArgumentAliases(input.args);
-    const computationInputs = await this.captureCommandComputationInputs(input.computationInputs ?? []);
+    const computationInputs = await this.captureCommandInputs(input.computationInputs ?? []);
+    const workflowEvidenceInputs = await this.captureCommandInputs(input.workflowEvidenceInputs ?? []);
     const cwd = cwdResolution.path;
-    const launch = this.commandSandbox === undefined ? undefined : await sandboxCommand({
+    const deniedReadRoots = this.commandRoots.filter(root => root.executionAccess === "references-only").map(root => root.path);
+    if (deniedReadRoots.length && this.commandRunner && this.commandRunner.supportsInvocationIsolation !== true && this.commandSandbox === undefined) {
+      // The host transport may own credential isolation or effect controls.
+      // An automatic local spawn must never bypass it to enforce a new policy.
+      throw invocationDenied("The configured Host command transport cannot enforce this package invocation boundary. Use a named action or configure a compatible isolated command transport.", {
+        code: "host_command_isolation_required", phase: "preflight", toolName: "computer_run_command", operationToolName: "computer_run_command",
+      });
+    }
+    // Interpreters can import or spawn a protected script indirectly. Enforce
+    // this in the inherited OS sandbox without inspecting generated code.
+    const sandboxPolicy = this.commandSandbox ?? (deniedReadRoots.length && !this.commandRunner ? { mode: "required" as const } : undefined);
+    const launch = sandboxPolicy === undefined ? undefined : await sandboxCommand({
       command: this.executableAliases.get(input.command) ?? input.command, args,
       workspaceRoot: this.workspaceRoot,
       readOnlyRoots: [...this.readOnlyRoots, ...this.commandRoots.map(root => root.path)],
-      policy: this.commandSandbox,
-    });
+      policy: sandboxPolicy, deniedReadRoots,
+    }).catch(error => { throw markActionFailedBeforeEffect(error); });
     const beforeFiles = await this.snapshotWorkspaceFiles();
     const complete = async ({ stdout, stderr, exitCode, signal, timedOut = false }: HostCommandResult & { timedOut?: boolean }) => {
       const cancelled = input.signal?.aborted === true;
@@ -1735,7 +1778,7 @@ export class ComputerExecutor {
       });
       const workflowEvidence = await this.bindSkillWorkflowEvidence({
         binding: input.workflowEvidenceBinding,
-        inputs: computationInputs,
+        inputs: workflowEvidenceInputs,
         command: input.command,
         args: input.args,
         exitCode: timedOut || cancelled ? null : exitCode,
@@ -1775,21 +1818,28 @@ export class ComputerExecutor {
         ...(computationEvidence.error === undefined ? {} : { computationEvidenceError: computationEvidence.error }),
         ...(computationEvidence.failure === undefined ? {} : { computationEvidenceFailure: computationEvidence.failure }),
         ...(computationEvidence.observation === undefined ? {} : { computationObservation: computationEvidence.observation }),
-        ...(workflowEvidence === undefined ? {} : { workflowEvidenceReceipt: workflowEvidence }),
+        ...(workflowEvidence.receipt === undefined ? {} : { workflowEvidenceReceipt: workflowEvidence.receipt }),
+        ...(workflowEvidence.error === undefined ? {} : { workflowEvidenceError: workflowEvidence.error }),
+        ...(workflowEvidence.failure === undefined ? {} : { workflowEvidenceFailure: workflowEvidence.failure }),
       } as const;
     };
     // A host transport cannot bypass an explicitly configured OS sandbox.
     // Preflight, snapshots and evidence normalization remain executor-owned.
+    await input.beforeLaunch?.();
     assertCommandNotAborted(input.signal);
-    const hosted = this.commandSandbox === undefined ? this.commandRunner?.({
+    const hosted = launch === undefined ? this.commandRunner?.({
       command: input.command, executable: this.executableAliases.get(input.command) ?? input.command,
       args, cwd, environment: Object.fromEntries(Object.entries(buildCommandEnvironment({
         ...commandRootEnvironment(this.commandRoots), ...this.commandEnvironment,
         AGENTLOOP_WORKSPACE_ROOT: this.workspaceRoot,
         ...(this.fileRevisionScope === undefined ? {} : { AGENTLOOP_RUN_ID: this.fileRevisionScope }),
       })).filter((entry): entry is [string, string] => typeof entry[1] === "string")), timeoutMs: input.timeoutMs, signal: input.signal,
+      ...(deniedReadRoots.length ? { deniedReadRoots: Object.freeze([...deniedReadRoots]) } : {}),
     }) : undefined;
     if (hosted !== undefined) return complete(await hosted);
+    if (deniedReadRoots.length && launch === undefined) throw invocationDenied("The Host transport did not accept this isolated command; execution was not started.", {
+      code: "host_command_isolation_required", phase: "preflight", toolName: "computer_run_command", operationToolName: "computer_run_command",
+    });
     return new Promise((resolvePromise, rejectPromise) => {
       const stdoutChunks: Buffer[] = [];
       const stderrChunks: Buffer[] = [];
@@ -1871,14 +1921,32 @@ export class ComputerExecutor {
     });
   }
 
-  private async captureCommandComputationInputs(
+  /** Captures only explicit authorized files; independent of computation envelopes. */
+  async captureInputDependencies(paths: readonly (string | ObservationInputReference)[]): Promise<readonly { path: string; sha256: string; bytes: number; captureFence: string; selection?: ObservationInputReference["selection"] }[]> {
+    return Promise.all(paths.map(async reference => {
+      const { path, selection } = typeof reference === "string" ? { path: reference, selection: undefined } : reference;
+      const resolved = await this.resolveReadablePath(commandEvidencePath(path));
+      const before = await fs.stat(resolved.absolutePath, { bigint: true });
+      if (!before.isFile()) throw badRequest(`immutable observation input must be a file: ${path}`);
+      const fence = (stat: typeof before) => [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+      const selected = selection === undefined ? undefined : selectObservationText(await fs.readFile(resolved.absolutePath, "utf8"), selection);
+      if (selection !== undefined && selected === undefined) throw badRequest(`Observation dependency selection is absent: ${path}`);
+      const sha256 = selected === undefined ? await sha256File(resolved.absolutePath) : createHash("sha256").update(selected).digest("hex");
+      const after = await fs.stat(resolved.absolutePath, { bigint: true });
+      if (fence(before) !== fence(after)) throw badRequest(`Observation input changed while being captured: ${path}`);
+      return { path: resolved.workspacePath, sha256, bytes: selected === undefined ? Number(after.size) : Buffer.byteLength(selected),
+        captureFence: fence(after), ...(selection === undefined ? {} : { selection }) };
+    }));
+  }
+
+  private async captureCommandInputs(
     inputs: readonly CommandComputationInput[],
   ): Promise<readonly CapturedCommandComputationInput[]> {
     const captured: CapturedCommandComputationInput[] = [];
     for (const input of inputs) {
       const resolved = await this.resolveReadablePath(commandEvidencePath(input.path));
       const stat = await fs.stat(resolved.absolutePath);
-      if (!stat.isFile()) throw badRequest(`computation input must be a file: ${input.path}`);
+      if (!stat.isFile()) throw badRequest(`immutable command input must be a file: ${input.path}`);
       const sha256 = await sha256File(resolved.absolutePath);
       captured.push({ path: resolved.workspacePath, sha256, bytes: stat.size });
     }
@@ -2002,14 +2070,21 @@ export class ComputerExecutor {
     readonly truncated: boolean;
     readonly stdout: string;
     readonly stdoutRef?: CommandOutputReference;
-  }): Promise<Record<string, unknown> | undefined> {
-    if (input.binding === undefined || input.exitCode !== 0 || input.signal !== null || input.truncated) return undefined;
+  }): Promise<{ readonly receipt?: Record<string, unknown>; readonly error?: string; readonly failure?: WorkflowEvidenceFailure }> {
+    if (input.binding === undefined || input.exitCode !== 0 || input.signal !== null || input.truncated) return {};
+    const changedPaths: string[] = [];
     for (const source of input.inputs) {
-      const resolved = await this.resolveReadablePath(source.path);
-      if (await sha256File(resolved.absolutePath) !== source.sha256) return undefined;
+      const currentSha256 = await this.resolveReadablePath(source.path)
+        .then(resolved => sha256File(resolved.absolutePath))
+        .catch(() => undefined);
+      if (currentSha256 !== source.sha256) changedPaths.push(source.path);
     }
+    if (changedPaths.length > 0) return {
+      error: `Workflow evidence input changed during command execution: ${changedPaths.join(", ")}. The operation may have succeeded, but Runtime cannot publish trusted workflow provenance for the captured source bytes.`,
+      failure: { kind: "input_changed", remedy: "repair_workflow_evidence", sourcePaths: changedPaths },
+    };
     const reported = extractStdoutEvidenceReceipt(input.stdout);
-    if (reported === undefined) return undefined;
+    if (reported === undefined) return {};
     const reportedKinds = runtimeEvidenceKindArrays(reported);
     const declared = new Set(input.binding.producesEvidenceKinds);
     const evidenceKinds = {
@@ -2017,7 +2092,7 @@ export class ComputerExecutor {
       caveated: reportedKinds.caveated.filter(kind => declared.has(kind)),
       failed: reportedKinds.failed.filter(kind => declared.has(kind)),
     };
-    if (Object.values(evidenceKinds).every(kinds => kinds.length === 0)) return undefined;
+    if (Object.values(evidenceKinds).every(kinds => kinds.length === 0)) return {};
     const output = {
       stream: "stdout",
       sha256: createHash("sha256").update(input.stdout).digest("hex"),
@@ -2025,7 +2100,7 @@ export class ComputerExecutor {
       ...(input.stdoutRef === undefined ? {} : { path: input.stdoutRef.path }),
     };
     const material = JSON.stringify({ binding: input.binding, inputs: input.inputs, output, command: input.command, args: input.args });
-    return {
+    return { receipt: {
       schema: "agentloop.skillWorkflowEvidenceReceipt/v1",
       receiptId: createHash("sha256").update(material).digest("hex"),
       sourceType: "skill_workflow_action",
@@ -2039,7 +2114,7 @@ export class ComputerExecutor {
       output,
       evidenceKinds,
       ...(Array.isArray(reported.caveats) ? { caveats: reported.caveats } : {}),
-    };
+    } };
   }
 
   /** Store an audit copy without changing the canonical Tool Result's streams. */
@@ -2136,7 +2211,15 @@ export class ComputerExecutor {
 
   private lexicalPath(path: string): string {
     if (isAbsolute(path)) throw forbidden("Computer paths must be relative to the configured workspace root");
-    const target = resolve(this.workspaceRoot, path || ".");
+    const normalized = path.replace(/\\/g, "/");
+    // Tool receipts use the explicit Runtime alias. Resolve it at the same
+    // filesystem boundary as command arguments rather than as a literal name.
+    const relativePath = normalized === WORKSPACE_ARGUMENT_ALIAS
+      ? "."
+      : normalized.startsWith(`${WORKSPACE_ARGUMENT_ALIAS}/`)
+        ? normalized.slice(WORKSPACE_ARGUMENT_ALIAS.length + 1)
+        : normalized;
+    const target = resolve(this.workspaceRoot, relativePath || ".");
     this.assertContained(target);
     return target;
   }
@@ -2256,6 +2339,11 @@ export class ComputerExecutor {
   }
 
   private async resolveCommandCwd(path: string): Promise<CommandRootResolution> {
+    // Use the same Run-bound alias as command arguments. Resolve through the
+    // ordinary workspace path checks; no extra command root is authorized.
+    if (path === WORKSPACE_ARGUMENT_ALIAS || path.startsWith(`${WORKSPACE_ARGUMENT_ALIAS}/`)) {
+      return { path: await this.resolveExisting(path === WORKSPACE_ARGUMENT_ALIAS ? "." : path.slice(WORKSPACE_ARGUMENT_ALIAS.length + 1)), authorizationRoot: this.workspaceRoot };
+    }
     const mounted = await this.resolveCommandRootPath(path);
     if (mounted !== undefined) return mounted;
     return { path: await this.resolveExisting(path), authorizationRoot: this.workspaceRoot };
@@ -2298,6 +2386,26 @@ export class ComputerExecutor {
       return { path: canonical, authorizationRoot: root.path, readOnlyRoot: root };
     }
     return undefined;
+  }
+
+  private async assertCommandInvocationRoots(args: readonly string[], cwd: CommandRootResolution): Promise<void> {
+    const protectedRoots = this.commandRoots.filter(root => root.executionAccess === "references-only");
+    if (!protectedRoots.length) return;
+    const reject = (root: CommandRootMount): never => {
+      throw invocationDenied("This package permits execution only through its currently authorized named actions. Keep the task and existing inputs; select an action's native schema.", {
+        code: "direct_invocation_not_allowed", phase: "preflight", toolName: "computer_run_command", operationToolName: "computer_run_command",
+        binding: { state: "active", skillId: root.skillId, packageHash: root.packageHash },
+      });
+    };
+    for (const root of protectedRoots) if (isInsideRoot(cwd.path, root.path)) reject(root);
+    for (const argument of args) {
+      const candidates = [argument, ...absolutePathCandidates(argument), ...relativePathEscapeCandidates(argument)];
+      for (const candidate of candidates) {
+        const normalized = resolve(cwd.path, candidate);
+        const canonical = await fs.realpath(normalized).catch(() => normalized);
+        for (const root of protectedRoots) if (isInsideRoot(normalized, root.path) || isInsideRoot(canonical, root.path)) reject(root);
+      }
+    }
   }
 
   private async assertCommandArgumentsDoNotEscape(
@@ -2848,7 +2956,7 @@ async function summarizeFileChanges(
 }
 
 function commandRootEnvironment(roots: readonly CommandRootMount[]): Record<string, string> {
-  return Object.fromEntries(roots
+  return Object.fromEntries(roots.filter(root => root.executionAccess !== "references-only")
     .filter((root) => root.id.startsWith("@skills/"))
     .map((root) => [commandRootEnvironmentName(root.id), root.path]));
 }
@@ -2871,15 +2979,63 @@ function isInsideRoot(candidate: string, root: string): boolean {
   return offset === "" || (!offset.startsWith(`..${sep}`) && offset !== ".." && !isAbsolute(offset));
 }
 
+/** Inspect Node inline source as source, not as a shell argv/path string.
+ * Acorn discards comments and identifies regex literals, while decoded strings
+ * and template quasis (including interpolated expressions) remain checked.
+ * Other interpreters and ordinary argv keep the existing conservative scan.
+ */
+function commandArgumentPathInputs(executable: string, args: readonly string[]): string[] {
+  if (executable !== "node" && executable !== "nodejs") return [...args];
+  const result: string[] = [];
+  let optionsEnded = false;
+  for (let index = 0; index < args.length; index += 1) {
+    const argument = args[index]!;
+    if (optionsEnded || argument === "--") {
+      optionsEnded = true;
+      result.push(argument);
+      continue;
+    }
+    const separate = ["-e", "--eval", "-p", "--print"].includes(argument);
+    const attached = /^(?:--eval|--print)=(.*)$/su.exec(argument);
+    if (!separate && !attached) {
+      if (!argument.startsWith("-")) optionsEnded = true;
+      result.push(argument);
+      continue;
+    }
+    const source = attached?.[1] ?? args[++index];
+    if (source === undefined) { result.push(argument); continue; }
+    optionsEnded = true;
+    try {
+      const literals: string[] = [];
+      for (const token of tokenizer(source, { ecmaVersion: "latest", allowHashBang: true })) {
+        const value: unknown = (token as { readonly value?: unknown }).value;
+        if ((token.type.label === "string" || token.type.label === "template") && typeof value === "string") {
+          // Preserve literal contents for path checks. A leading blank marks
+          // embedded text rather than a complete absolute-path argv element.
+          literals.push(` ${value}`);
+        }
+      }
+      result.push(...literals);
+    } catch {
+      // Unknown or invalid source must not silently lose path checks. Node
+      // still owns syntax validation and its original diagnostic/exit status.
+      result.push(source);
+    }
+  }
+  return result;
+}
+
 function absolutePathCandidates(value: string): string[] {
   // A complete argv element is one path even when it contains spaces. Scan
   // embedded paths only for arguments that are not themselves absolute paths.
   if (isAbsolute(value)) return [value];
   const candidates: string[] = [];
-  const pattern = /(?:^|[\s"'=([<{,])((?:\/[^\s"'`<>|;&),\]}]+)+)/gu;
+  // '<' introduces markup, not a filesystem argument (e.g. </h1>).
+  // Quoted paths inside source remain checked, including '/etc/passwd'.
+  const pattern = /(?:^|[\s"'=([{,])((?:\/[^\s"'`<>|;&),\]}]+)+)/gu;
   for (const match of value.matchAll(pattern)) {
     const candidate = match[1]?.replace(/[.:]+$/u, "");
-    if (candidate === undefined || candidate === "/" || candidate.startsWith("//")) continue;
+    if (candidate === undefined || candidate === "/" || candidate === "/*" || candidate.startsWith("//")) continue;
     candidates.push(candidate);
   }
   return candidates;
@@ -3133,3 +3289,4 @@ async function physicalFileIdentity(path: string): Promise<{ sha256: string; byt
   if (textReadable) { try { decoder.decode(); } catch { textReadable = false; } }
   return { sha256: hash.digest("hex"), bytes, textReadable };
 }
+import { selectObservationText, type ObservationInputReference } from "../runtime/observation-identity.ts";

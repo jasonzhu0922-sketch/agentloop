@@ -1,3 +1,4 @@
+import { fixtureObservation } from "./runtime-test-helpers.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
@@ -34,6 +35,7 @@ const receiptWithIdentity = (id: string, value = 42): RuntimeEvent => {
   const resultRef = { schema: "agentloop.resultRef/v1" as const, resultId: `rr_${suffix}-1111-4111-8111-111111111111` };
   return { type: "tool.completed", data: { toolCallId: id, toolName: "inspect",
     result: JSON.stringify({ value, detail: "Same exact observation", resultRef }), resultRef,
+    runtimeObservation: fixtureObservation({ value, detail: "Same exact observation" }, { key: "A" }),
     invocationStatus: "completed", operationStatus: "succeeded" } };
 };
 const decisionCheckpoint = (id: string): RuntimeEvent => ({ type: "assistant.committed", data: {

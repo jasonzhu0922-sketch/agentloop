@@ -1,0 +1,159 @@
+{
+  "schema": "agentloop.skillExecutors/v3",
+  "executors": [
+    {
+      "id": "records",
+      "description": "Neutral finite observations",
+      "command": "fixture-node",
+      "script": "scripts/observe.mjs",
+      "actions": [
+        {
+          "id": "execute",
+          "description": "Observe exact values and publish a selected file",
+          "effect": "read",
+          "replayPolicy": "safe",
+          "args": [
+            "{{request}}",
+            "{{source}}",
+            "{{output}}"
+          ],
+          "result": "Exact records with scope and coverage",
+          "inputs": [
+            {
+              "name": "request",
+              "required": true,
+              "serialization": "json",
+              "description": "Effective selection and limits",
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "entity": {
+                    "type": "string"
+                  },
+                  "period": {
+                    "type": "string"
+                  },
+                  "format": {
+                    "type": "string"
+                  },
+                  "sourceVersion": {
+                    "type": "string"
+                  },
+                  "authorizationScope": {
+                    "type": "string"
+                  },
+                  "note": {
+                    "type": "string"
+                  },
+                  "columns": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "limit": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "entity",
+                  "period",
+                  "format",
+                  "sourceVersion",
+                  "authorizationScope",
+                  "columns",
+                  "limit"
+                ]
+              }
+            },
+            {
+              "name": "source",
+              "required": true,
+              "serialization": "text",
+              "description": "source",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "output",
+              "required": true,
+              "serialization": "text",
+              "description": "output",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "observation": {
+            "schema": "agentloop.observationRecipe/v1",
+            "capability": "neutral-records",
+            "source": {
+              "id": "neutral-catalog",
+              "version": "unknown"
+            },
+            "semanticInputs": [
+              "request"
+            ],
+            "dependencyInputs": [
+              "source"
+            ],
+            "publicationInputs": [
+              "output"
+            ],
+            "selections": [
+              {
+                "role": "value",
+                "pointer": "/stdout",
+                "encoding": "json-string",
+                "select": "/dataset"
+              },
+              {
+                "role": "scope",
+                "pointer": "/stdout",
+                "encoding": "json-string",
+                "select": "/scope"
+              },
+              {
+                "role": "completeness",
+                "pointer": "/stdout",
+                "encoding": "json-string",
+                "select": "/coverage"
+              },
+              {
+                "role": "status",
+                "pointer": "/stdout",
+                "encoding": "json-string",
+                "select": "/status"
+              },
+              {
+                "role": "caveats",
+                "pointer": "/stdout",
+                "encoding": "json-string",
+                "select": "/caveats"
+              }
+            ],
+            "acquisition": {
+              "kind": {
+                "pointer": "/stdout",
+                "encoding": "json-string",
+                "select": "/acquisition/kind"
+              },
+              "origin": {
+                "pointer": "/stdout",
+                "encoding": "json-string",
+                "select": "/acquisition/origin"
+              },
+              "collectedAt": {
+                "pointer": "/stdout",
+                "encoding": "json-string",
+                "select": "/acquisition/collectedAt"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

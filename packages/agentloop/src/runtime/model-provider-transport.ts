@@ -1,5 +1,6 @@
 import { createParser } from "eventsource-parser";
 import { AppError } from "../shared/errors.ts";
+import { assertInputTokens, estimateProviderInputTokens } from "./model-input-budget.ts";
 import type { ModelInvocation, ModelRequestLogContext, ModelStreamRawCaptureWriter } from "./contracts.ts";
 import * as policy from "./model-provider-policy.ts";
 import { performance } from "node:perf_hooks";
@@ -26,6 +27,7 @@ export class ProviderTransport {
   response?: Response;
   jsonPayload?: RecordValue;
   terminal?: RecordValue;
+  rawUsage?: RecordValue;
   failure?: unknown;
   diagnostics: policy.StreamFailureDiagnostics = {
     eventsSeen: 0, hadSinkEmission: false, readChunkCount: 0, sseEventCount: 0,
@@ -44,7 +46,11 @@ export class ProviderTransport {
     apiKey: string;
     model: string;
     budget: policy.ModelResponseBudget;
+    limits: Readonly<{ contextWindowTokens: number; maxOutputTokens: number }>;
     parameters: Readonly<Record<string, unknown>>;
+    /** Opt-in layouts must survive SDK conversion without authority loss. */
+    expectedRuntimeTail?: string;
+    observeWire?(wire: Record<string, unknown>, inputBudget?: ReturnType<typeof assertInputTokens>): void;
     recordActivity(): void;
     writer?: ModelStreamRawCaptureWriter;
     continuation?: readonly Record<string, unknown>[];
@@ -87,6 +93,21 @@ export class ProviderTransport {
             ? [{ type: item.role === "assistant" ? "output_text" : "input_text", text: item.content }] : item.content };
         });
       }
+      if (this.options.expectedRuntimeTail !== undefined) {
+        const items = this.options.protocol === "responses" ? wire.input : wire.messages;
+        const tail = Array.isArray(items) ? items.at(-1) : undefined;
+        const text = typeof tail?.content === "string" ? tail.content
+          : Array.isArray(tail?.content) ? tail.content.map((part: RecordValue) => part.text ?? "").join("") : undefined;
+        if (!["system", "developer"].includes(tail?.role) || text !== this.options.expectedRuntimeTail) {
+          throw new AppError("MODEL_ERROR", "Provider encoding did not preserve the current high-priority Runtime tail", 400,
+            { promptLayoutUnsupported: true });
+        }
+      }
+      // Authority, exact evidence and encrypted continuation have all reached
+      // their final SDK representation. Reject before HTTP, never truncate.
+      const inputBudget = this.options.invocation.phase === "planning" || this.options.invocation.phase === "assessment"
+        ? assertInputTokens(estimateProviderInputTokens(wire, this.options.protocol), this.options.limits, this.options.invocation, "provider_wire") : undefined;
+      this.options.observeWire?.(wire, inputBudget);
       const headers = Object.fromEntries(new Headers(init?.headers).entries());
       this.diagnostics.transportRequestStartedAt ??= Date.now();
       this.diagnostics.transportRequestStartedMono ??= performance.now();
@@ -101,6 +122,7 @@ export class ProviderTransport {
         const payload = await policy.readJsonResponseWithinLimit(response, this.options.budget);
         this.assertProtocol(payload);
         this.jsonPayload = payload as RecordValue;
+        this.rawUsage = this.jsonPayload.usage;
         const normalized = normalizeJsonPayload(payload as RecordValue, this.options.protocol);
         if (this.options.request.stream) {
           // Select the decoder for the received representation, without replaying
@@ -256,6 +278,8 @@ export class ProviderTransport {
 
   private observePayload(payload: RecordValue): void {
     const d = this.diagnostics;
+    if (payload.usage) this.rawUsage = payload.usage;
+    if (payload.response?.usage) this.rawUsage = payload.response.usage;
     const id = this.options.protocol === "responses" ? payload.response?.id : payload.id;
     if (typeof id === "string" && id) d.providerResponseId = id;
     if (this.options.protocol === "responses") {

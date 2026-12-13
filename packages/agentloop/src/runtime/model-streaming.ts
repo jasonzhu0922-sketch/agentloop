@@ -1,3 +1,5 @@
+import { promptDiagnosticsFromError } from "./prompt-cache-diagnostics.ts";
+import { mayContinueRuntimeContextEcho, publicAssistantContent } from "./internal-runtime-markup.ts";
 import { AppError } from "../shared/errors.ts";
 import type {
   ModelAdapter,
@@ -39,6 +41,8 @@ export interface ModelStreamingOptions {
    * user-facing assistant draft.
    */
   readonly responseVisibility?: "public" | "internal";
+  /** Original server-owned provenance retained when the request is safely rewritten. */
+  readonly protectedRuntimeContext?: import("./internal-runtime-markup.ts").RuntimeContextProvenance;
   /** Keep provider reasoning internal for phases such as planning. */
   readonly suppressReasoningContent?: boolean;
   /** Invoked when one tool call's arguments are confirmed complete. */
@@ -80,6 +84,8 @@ export async function completeWithRequestTelemetry(options: ModelRequestTelemetr
         toolCallCount: response.toolCalls.length,
         ...providerIdentity(response),
         ...(response.usage === undefined ? {} : { usage: response.usage }),
+        ...(response.cacheUsageReporting === undefined ? {} : { cacheUsageReporting: response.cacheUsageReporting }),
+        ...(response.promptDiagnostics === undefined ? {} : { promptDiagnostics: response.promptDiagnostics }),
         ...(response.streamReceipt === undefined ? {} : { streamReceipt: response.streamReceipt }),
         ...(response.performanceTiming === undefined ? {} : { performanceTiming: response.performanceTiming }),
       },
@@ -97,6 +103,7 @@ export async function completeWithRequestTelemetry(options: ModelRequestTelemetr
         durationMs: Date.now() - startedAt,
         ...(typeof (error as { code?: unknown })?.code === "string" ? { code: (error as { code: string }).code } : {}),
         message: safeErrorMessage(error),
+        ...(promptDiagnosticsFromError(error) === undefined ? {} : { promptDiagnostics: promptDiagnosticsFromError(error) }),
         ...identity,
         ...(performanceTiming === undefined ? {} : { performanceTiming }),
         ...(streamReceipt === undefined ? {} : { streamReceipt }),
@@ -126,6 +133,7 @@ export async function completeWithStreaming(options: ModelStreamingOptions): Pro
   const contextComposition = modelInvocationComposition(invocation);
   const startedAt = Date.now();
   let firstEventAt: number | undefined;
+  let firstVisibleAt: number | undefined;
   await emit({ type: "model.request.started", data: { ...base, ...visibility, request, contextComposition } });
   const completed = async (response: ModelResponse): Promise<ModelResponse> => {
     await emit({
@@ -136,11 +144,14 @@ export async function completeWithStreaming(options: ModelStreamingOptions): Pro
         request,
         durationMs: Date.now() - startedAt,
         ...(firstEventAt === undefined ? {} : { timeToFirstEventMs: firstEventAt - startedAt }),
+        ...(firstVisibleAt === undefined ? {} : { timeToFirstVisibleOutputMs: firstVisibleAt - startedAt }),
         finishReason: response.finishReason,
         contentLength: response.content.length,
         toolCallCount: response.toolCalls.length,
         ...providerIdentity(response),
         ...(response.usage === undefined ? {} : { usage: response.usage }),
+        ...(response.cacheUsageReporting === undefined ? {} : { cacheUsageReporting: response.cacheUsageReporting }),
+        ...(response.promptDiagnostics === undefined ? {} : { promptDiagnostics: response.promptDiagnostics }),
         ...(response.streamReceipt === undefined ? {} : { streamReceipt: response.streamReceipt }),
         ...(response.performanceTiming === undefined ? {} : { performanceTiming: response.performanceTiming }),
       },
@@ -159,8 +170,10 @@ export async function completeWithStreaming(options: ModelStreamingOptions): Pro
         request,
         durationMs: Date.now() - startedAt,
         ...(firstEventAt === undefined ? {} : { timeToFirstEventMs: firstEventAt - startedAt }),
+        ...(firstVisibleAt === undefined ? {} : { timeToFirstVisibleOutputMs: firstVisibleAt - startedAt }),
         ...(typeof (error as { code?: unknown })?.code === "string" ? { code: (error as { code: string }).code } : {}),
         message: safeErrorMessage(error),
+        ...(promptDiagnosticsFromError(error) === undefined ? {} : { promptDiagnostics: promptDiagnosticsFromError(error) }),
         ...identity,
         ...(performanceTiming === undefined ? {} : { performanceTiming }),
         ...(streamReceipt === undefined ? {} : { streamReceipt }),
@@ -201,7 +214,8 @@ export async function completeWithStreaming(options: ModelStreamingOptions): Pro
       type: "assistant.streaming",
       data: {
         ...base,
-        content: partialContent,
+        content: mayContinueRuntimeContextEcho(partialContent, options.protectedRuntimeContext ?? invocation.runtimeContext)
+          ? "" : publicAssistantContent(partialContent),
         ...(partialReasoningContent.length === 0 ? {} : { reasoningContent: partialReasoningContent }),
         toolCalls: snapshot(),
       },
@@ -225,6 +239,7 @@ export async function completeWithStreaming(options: ModelStreamingOptions): Pro
         });
       }
       if (event.type === "text_delta") {
+        if (event.text.length > 0 && firstVisibleAt === undefined) firstVisibleAt = Date.now();
         partialContent += event.text;
       } else if (event.type === "reasoning_delta") {
         if (!suppressReasoningEvents) partialReasoningContent += event.text;
@@ -335,6 +350,13 @@ function decisionContextDiagnostics(invocation: ModelInvocation): Record<string,
     currentStateAndProducts: assessment ? measure({ canonicalRunState: assessment.canonicalRunState, currentDecisionView: assessment.currentDecisionView }) : section("loop_step_frame"),
     currentWorkingSetAndHistoryIndex: assessment ? measure(assessment.decisionWorkingSet ?? {}) : section("decision_working_set"),
     historicalHints: section("execution_history"),
+    structuredSummary: section("structured_summary"),
+    exactNativeBodyOverlap: (() => {
+      const repeated = invocation.messages.filter(message => message.role === 'tool' && message.content.length > 0
+        && (content.includes(message.content) || content.includes(JSON.stringify(message.content).slice(1, -1))));
+      return { accounting: 'exact_string_overlap_only_not_semantic_equivalence; subcomponent_not_additive',
+        toolMessages: repeated.length, characters: repeated.reduce((sum, message) => sum + message.content.length, 0) };
+    })(),
     currentSemanticState: measure(items.filter(item => !["decision", "commitment"].includes(item.category ?? ""))),
     semanticHistoricalHints: measure(items.filter(item => ["decision", "commitment"].includes(item.category ?? ""))),
     exactCurrentEvidence: measure(workingSet?.currentEvidence ?? []),

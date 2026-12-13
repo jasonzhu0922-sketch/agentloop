@@ -12,12 +12,15 @@ import { parseJsonRecord } from "./tool-result-evidence.ts";
 export function selectRecoveryWorkProducts(input: {
   runId: string; workspaceId: string; events: readonly RecoveryEvent[];
   sourceStepIds: readonly string[]; targetIds: readonly string[]; selectedCallIds: ReadonlySet<string>;
+  /** Exact responsibility/replacement lineage admitted by the Runtime. */
+  intermediateStepIds?: readonly string[];
 }): { events: RuntimeEvent[]; paths: string[]; toolCallIds: string[] } {
   let stepId: string | undefined;
   const sourceSteps = new Set(input.sourceStepIds), targets = new Set(input.targetIds);
   const candidates: Array<{ event: RecoveryEvent; stepId: string; paths: string[] }> = [];
   const relevantPaths = new Set<string>();
   const selected = new Set(input.selectedCallIds);
+  const intermediateSteps = new Set(input.intermediateStepIds ?? []);
   for (const event of input.events) {
     if (event.type === "plan.step.started") stepId = String(event.data.stepId);
     if (!stepId || !sourceSteps.has(stepId)) continue;
@@ -46,7 +49,9 @@ export function selectRecoveryWorkProducts(input: {
       seq: candidate.event.seq, evidence: { toolCallId: d.toolCallId, toolName: d.toolName,
         result: typeof d.result === "string" ? d.result : "", isError: !["tool.completed", "recovery.work_product_observed"].includes(candidate.event.type) } });
     candidate.paths = normalized.observations.map(item => item.path);
-    if (selected.has(d.toolCallId) || normalized.observations.some(item => item.deliveryTargetId && targets.has(item.deliveryTargetId))) {
+    const ownedIntermediate = intermediateSteps.has(candidate.stepId) && normalized.observations.some(item =>
+      ["created", "modified", "deleted"].includes(item.kind) && item.basis !== "receipt");
+    if (selected.has(d.toolCallId) || ownedIntermediate || normalized.observations.some(item => item.deliveryTargetId && targets.has(item.deliveryTargetId))) {
       selected.add(d.toolCallId);
       candidate.paths.forEach(path => relevantPaths.add(path));
       const receipt = root?.computationReceipt as { sourceRefs?: Array<{ path?: string }> } | undefined;

@@ -55,7 +55,8 @@ export function buildStepRuntimeContextSnapshot(input: {
   const stepDependencyContexts = buildStepDependencyContexts(input.step, input.plan, stepSemanticFrame);
   const resultBindings = runtimeResultBindingsForStep(input.plan, input.step);
   const hasStructuredJsonArtifactDependencies = hasStructuredJsonArtifacts(stepDependencyContexts);
-  const conversationReuseContext = buildConversationReuseContext(input.conversationWorkingSet);
+  const conversationReuseContext = buildConversationReuseContext(input.conversationWorkingSet, resultBindings,
+    resolvedToolNames.includes("read_result"));
   const boundOutcomeConversion = boundOutcomeConversionDirective(input);
   const planStepHandoffFrame = buildPlanStepHandoffFrame(input.step, input.plan, stepSemanticFrame);
   const evidenceAcquisitionDiscipline = buildEvidenceAcquisitionDiscipline({
@@ -79,8 +80,11 @@ export function buildStepRuntimeContextSnapshot(input: {
           instruction: "Use the step execution binding to understand the current objective, evidence contract, and preferred tool families. Choose among currently exposed Run-authorized tools to satisfy that contract.",
           marginalBenefitDecision: "Before every next action, decide whether it has material expected benefit for an unmet current-step success criterion. Prefer the action with the greatest evidence or acceptance gain. Do not act merely to continue the loop: when no authorized action can materially improve the current evidence, directly submit a concise completion candidate with explicit caveats for the remaining gap.",
           beforeWritingCustomCode: "Before writing a script or custom code to create, convert, inspect, or verify an artifact, check whether an exposed purpose-built Tool or loaded Skill workflow already handles that operation.",
-          beforeAcquiringEvidence: "Before searching, listing directories, reading source files, or re-running extraction, inspect resultBindings, stepDependencyContexts, and conversationReuseContext. Every Tool, Step, and Run result uses the same Runtime Result identity; relation=dependency and cross-Run continuation relations differ only in how the current step consumes that identity. Use available summaries first, then read_result with the opaque resultId when more content is needed. Reuse existing satisfied receipts, source summaries, and artifact references first; acquire new evidence only for missing, stale, unresolved conflicts, or explicitly refreshed requirements. A prior result's source lineage is provenance, not a reason to reacquire it. When successful scope-matched current-stage evidence conflicts with a dependency, use the current-stage evidence for this stage and preserve the dependency as provenance. When several missing facts are independent, batch the reads/searches/queries in the same turn instead of fetching one fact, waiting for assessment, and then fetching the next.",
+          ...(input.requiresFileOutput ? { incrementalProduction: "Use the loaded Skill's supported production path. Prove a small representative artifact through its build/check path before expanding large content; then validate meaningful batches against their current source versions. Keep verified material and repair the named issue locally. Prefer a check that resolves the present uncertainty over more unchecked authoring or rewriting a generator. Intermediate checks prove their own scope, not final usability or completion." } : {}),
+          beforeAcquiringEvidence: "Before searching, listing directories, reading source files, or re-running extraction, inspect resultBindings, stepDependencyContexts, and conversationReuseContext. Every Tool, Step, and Run result uses the same Runtime Result identity; relation=dependency and cross-Run continuation relations differ only in how the current step consumes that identity. Historical candidate summaries are discovery hints only: they are not current bound inputs, evidence, or read coverage. Use prepared bound content first. Only call read_result for an ID in readableResultIds; an unbound candidate is never a reader target. Reuse existing satisfied receipts, source summaries, and artifact references first; acquire new evidence only for missing, stale, unresolved conflicts, or explicitly refreshed requirements. A prior result's source lineage is provenance, not a reason to reacquire it. When successful scope-matched current-stage evidence conflicts with a dependency, use the current-stage evidence for this stage and preserve the dependency as provenance. When several missing facts are independent, batch the reads/searches/queries in the same turn instead of fetching one fact, waiting for assessment, and then fetching the next.",
         },
+        ...(input.plan.admission === undefined ? {} : { planAdmission: input.plan.admission, roundScope: input.plan.roundScope,
+          ...(input.plan.admission.mode === "provisional" ? { admissionBoundary: "Complete only the admitted local work and publish it for assessment. This Plan supports final targets without owning them. Its Result is intermediate evidence; final delivery requires a new admitted Plan. Existing grants and effect controls remain authoritative." } : {}) }),
         currentPlanStep: {
           id: input.step.id,
           objective: input.step.objective,
@@ -150,7 +154,8 @@ export function buildStepRuntimeContextSnapshot(input: {
           skillId: root.skillId,
           name: root.name,
           cwd: root.cwd,
-          env: skillExecutionRootEnvName(root),
+          ...(root.invocationMode === undefined ? {} : { invocationMode: root.invocationMode }),
+          ...(root.invocationMode === "named-actions" ? {} : { env: skillExecutionRootEnvName(root) }),
           readOnly: true,
         })),
         ...(input.conversationWorkingSet?.evidenceLedger === undefined
@@ -534,12 +539,14 @@ function skillArtifactWorkflowDiscipline(
       cwd: root.cwd,
       name: root.name,
       readOnly: true,
-      usage: "Use this cwd to run package scripts and read package assets; do not create outputs relative to this root.",
+      usage: root.invocationMode === "named-actions"
+        ? "Named-action-only: use current named tools with business inputs. This root is for read-only references, not direct command execution."
+        : "Use this cwd for authorized auxiliary scripts and read-only assets; declared actions use named tools. Do not create outputs relative to this root.",
     })),
     writableWorkspaceRoot: workspaceRoot,
     rules: [
-      "If computer_run_command cwd is a read-only @skills/<name> root, invoke its package entrypoint directly with relative script arguments such as scripts/<script>; never create outputs relative to that root.",
-      "While cwd is @skills/<name>, every writable argument such as --workspace, --output, --outdir, input-output workspace paths, or generated source paths must be an absolute path under writableWorkspaceRoot.",
+      "Named-action-only roots require their named tools; local_script is internal transport. A command admitted for a workspace, visible directory or auxiliary-script root does not authorize direct execution of another package's protected scripts.",
+      "For a root admitting direct scripts, use its provided cwd and relative script path. Pass writable task paths as @workspace/<relative-path>; Runtime resolves this to the current workspace. Never create outputs relative to a read-only package root.",
       "After the required Skill entrypoint and generated brief/readiness file are read, move to authoring or building the artifact. Do not continue listing, searching, or reading Skill references unless a validator, build, render, or acceptance diagnostic identifies a concrete missing field or contract.",
       "Do not add optional strict QA or fail-on-warning command flags merely because a Skill supports them. Use strict QA gates only when the currentPlanStep evidenceContract, the user request, or a concrete Skill delivery rubric requires that QA evidence; otherwise surface warnings and complete only the declared evidenceContract. Runtime still records current-version file evidence; verifier availability must not add acceptance, openability, or format-check obligations.",
       "Completion still requires the currentPlanStep evidenceContract; Skill instructions, command success, and fileChanges are inputs to that evidence, not terminal completion by themselves.",
@@ -725,11 +732,23 @@ function summarizeStepEvidence(evidence: StepEvidence | undefined): {
 
 function buildConversationReuseContext(
   workset: ConversationWorkingSet | undefined,
+  resultBindings: readonly RuntimeResultBinding[],
+  canReadBoundResults: boolean,
 ):
   | {
-      readonly schema: "agentloop.conversationReuseContext/v1";
+      readonly schema: "agentloop.conversationReuseContext/v2";
       readonly instruction: string;
       readonly resultCards?: NonNullable<ConversationWorkingSet["resultCards"]>;
+      readonly historicalResultCandidates?: readonly {
+        readonly candidateId: string;
+        readonly kind: NonNullable<ConversationWorkingSet["resultCards"]>[number]["kind"];
+        readonly summary: string;
+        readonly summaryTruncated: boolean;
+        readonly characters: number;
+        readonly goal: string;
+        readonly status: "candidate_only";
+      }[];
+      readonly readableResultIds: readonly string[];
       readonly reusableArtifacts: ConversationWorkingSet["reusableArtifacts"];
       readonly sourceSummaries?: NonNullable<ConversationWorkingSet["evidenceLedger"]>["sourceSummaries"];
       readonly completedStepContexts?: NonNullable<ConversationWorkingSet["completedStepContexts"]>;
@@ -738,16 +757,30 @@ function buildConversationReuseContext(
   | undefined {
   if (workset === undefined) return undefined;
   const resultCards = workset.resultCards ?? [];
+  const boundResultIds = new Set(resultBindings.map(binding => binding.result.resultId));
+  const boundCards = resultCards.filter(card => boundResultIds.has(card.result.resultId));
+  const historicalResultCandidates = resultCards.flatMap((card, index) => boundResultIds.has(card.result.resultId) ? [] : [{
+    candidateId: `result_candidate_${index + 1}`,
+    kind: card.kind,
+    summary: card.summary,
+    summaryTruncated: card.summaryTruncated,
+    characters: card.characters,
+    goal: card.goal,
+    status: "candidate_only" as const,
+  }]);
+  const readableResultIds = canReadBoundResults ? resultBindings.map(binding => binding.result.resultId) : [];
   const sourceSummaries = workset.evidenceLedger?.sourceSummaries ?? [];
   const completedStepContexts = workset.completedStepContexts ?? [];
   const userDecisions = workset.userDecisions ?? [];
   if (resultCards.length === 0 && workset.reusableArtifacts.length === 0 && sourceSummaries.length === 0 && completedStepContexts.length === 0 && userDecisions.length === 0) return undefined;
   return {
-    schema: "agentloop.conversationReuseContext/v1",
+    schema: "agentloop.conversationReuseContext/v2",
     instruction:
-      "Use prior accepted Runtime results, step contexts, conversation artifacts, and source summaries as reusable context before re-running equivalent acquisition. A ResultRef is an immutable Runtime identity: use read_result when the compact ResultCard summary is insufficient. Re-read or regenerate source material only when the current user request requires freshness, stricter verification, missing facts, or unresolved conflict. A prior result's source lineage is provenance, not an automatic instruction to reacquire it. Step contexts describe completed process boundaries and capability lineage only; they contain no result content and cannot substitute for a ResultBinding. Historical userDecisions describe choices in their original task only. Use them to make a required confirmation informed and concise; they never become this Run's decisionLedger or waive a Skill confirmation. Bind new subjects, periods and requested values from the current task and validate current source definitions; do not reuse old numeric answers for changed parameters.",
+      "Use prepared current-step Result inputs, step contexts, conversation artifacts, and source summaries before re-running equivalent acquisition. resultCards are bound inputs for this step; read omitted content only through readableResultIds. historicalResultCandidates are discovery hints, not current evidence, bindings, read coverage, or reader authorization. A prior result's source lineage is provenance, not an automatic instruction to reacquire it. Step contexts describe completed process boundaries and capability lineage only; they contain no result content and cannot substitute for a ResultBinding. Historical userDecisions describe choices in their original task only. Use them to make a required confirmation informed and concise; they never become this Run's decisionLedger or waive a Skill confirmation. Bind new subjects, periods and requested values from the current task and validate current source definitions; do not reuse old numeric answers for changed parameters.",
     ...(userDecisions.length === 0 ? {} : { userDecisions }),
-    ...(resultCards.length === 0 ? {} : { resultCards }),
+    ...(boundCards.length === 0 ? {} : { resultCards: boundCards }),
+    ...(historicalResultCandidates.length === 0 ? {} : { historicalResultCandidates }),
+    readableResultIds,
     reusableArtifacts: workset.reusableArtifacts,
     ...(sourceSummaries.length === 0 ? {} : { sourceSummaries }),
     ...(completedStepContexts.length === 0 ? {} : { completedStepContexts }),

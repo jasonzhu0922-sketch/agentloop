@@ -1,0 +1,18 @@
+{
+  "schema": "agentloop.skillDeclaration/v1",
+  "identity": {
+    "name": "build-dashboard",
+    "description": "Build an HTML dashboard from a dataset."
+  },
+  "activation": {
+    "semanticTags": [],
+    "intentExamples": []
+  },
+  "workflow": {
+    "roles": ["primary_builder"],
+    "artifactKinds": ["html"],
+    "sourceKinds": ["dataset"],
+    "qaKinds": [],
+    "requiredSkills": []
+  }
+}

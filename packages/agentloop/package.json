@@ -37,6 +37,7 @@
     "@ai-sdk/openai": "4.0.111",
     "@ai-sdk/openai-compatible": "3.0.87",
     "@ai-sdk/provider": "4.0.37",
+    "acorn": "8.15.0",
     "docx": "^9.7.1",
     "eventsource-parser": "3.1.1",
     "jszip": "^3.10.1",

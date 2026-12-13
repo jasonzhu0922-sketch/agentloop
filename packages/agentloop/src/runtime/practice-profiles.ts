@@ -20,6 +20,11 @@ export interface PracticeProfile {
   readonly enabled?: boolean;
   readonly name?: string;
   readonly priority?: number;
+  /** Optional execution scope. Legacy profiles keep their task-wide meaning. */
+  readonly executionScope?: {
+    readonly leafRoles?: readonly ("fact_acquisition" | "produce" | "deliver" | "repair")[];
+    readonly artifactKinds?: readonly ArtifactKind[];
+  };
   readonly appliesTo?: {
     readonly operationProfiles?: readonly StructuredTaskOperationProfile[];
     readonly artifactKinds?: readonly ArtifactKind[];
@@ -61,6 +66,7 @@ export interface PracticeProfileSelection {
   readonly contentHash: string;
   readonly reason: string;
   readonly guidance: PracticeProfile["guidance"];
+  readonly executionScope?: PracticeProfile["executionScope"];
 }
 
 /** A persisted Runtime observation, distinct from a prompt-authority decision. */
@@ -173,6 +179,7 @@ export function resolvePracticeProfileResolution(
     contentHash: practiceProfileHash(profile),
     reason: matchingReason(profile, task),
     guidance: boundedGuidance(profile.guidance, maxInstructions, seenInstructions),
+    ...(profile.executionScope === undefined ? {} : { executionScope: structuredClone(profile.executionScope) }),
   }));
   return {
     schema: "agentloop.practiceProfileResolution/v1",
@@ -214,6 +221,10 @@ function assertPracticeProfile(profile: PracticeProfile, ids: ReadonlySet<string
   if (profile.guidance === null || typeof profile.guidance !== "object" || Array.isArray(profile.guidance)) throw new TypeError(`practice profile ${profile.id} guidance must be an object`);
   assertGuidanceLines(profile.guidance.instructions, `practice profile ${profile.id} guidance.instructions`);
   if (profile.guidance.antiPatterns !== undefined) assertGuidanceLines(profile.guidance.antiPatterns, `practice profile ${profile.id} guidance.antiPatterns`);
+  if (profile.executionScope !== undefined) {
+    assertSubset(profile.executionScope.leafRoles, new Set(["fact_acquisition", "produce", "deliver", "repair"]), `practice profile ${profile.id} leafRoles`);
+    assertSubset(profile.executionScope.artifactKinds, ARTIFACT_KINDS, `practice profile ${profile.id} execution artifactKinds`);
+  }
   const appliesTo = profile.appliesTo;
   if (appliesTo === undefined) return;
   assertSubset(appliesTo.operationProfiles, OPERATION_PROFILES, `practice profile ${profile.id} operationProfiles`);
@@ -260,6 +271,7 @@ function practiceProfileHash(profile: PracticeProfile): string {
     ...(profile.name === undefined ? {} : { name: profile.name }),
     ...(profile.priority === undefined ? {} : { priority: profile.priority }),
     ...(profile.appliesTo === undefined ? {} : { appliesTo: profile.appliesTo }),
+    ...(profile.executionScope === undefined ? {} : { executionScope: profile.executionScope }),
     guidance: profile.guidance,
   })).digest("hex");
 }

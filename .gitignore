@@ -40,3 +40,6 @@ apps/agentloop-desktop/release/
 
 # Immutable local kernel releases and atomic current channel
 .releases/
+
+# Private business Agent modules; never part of public source distribution
+.private-agent-modules/

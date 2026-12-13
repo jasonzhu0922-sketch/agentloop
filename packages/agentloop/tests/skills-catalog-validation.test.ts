@@ -15,7 +15,7 @@ import { createSkillLoader } from "../src/tools/skill-loader.ts";
 
 const SKILL_DIRECTORY = resolve(import.meta.dirname, "fixtures/skill-catalog");
 const EXPECTED_SKILL_NAMES = [
-  "data-analysis", "data-platform-query", "docx", "hr-report-data",
+  "build-dashboard", "data-analysis", "data-platform-query", "docx", "hr-report-data",
   "mysql-steel-data", "pdf", "pptx", "research", "steel-market-analysis",
 ];
 const EXPECTED_SKILL_NAMES_BY_CATALOG_ORDER = [...EXPECTED_SKILL_NAMES].sort((left, right) => left.localeCompare(right, "en"));

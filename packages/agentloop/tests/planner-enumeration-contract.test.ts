@@ -139,7 +139,7 @@ test("an artifact edit with no factual lookup keeps its exact output requirement
   const proposal = await new ModelPlanner({
     limits: { contextWindowTokens: 40_000, maxOutputTokens: 2_048 },
     async complete(request) {
-      assert.match(JSON.stringify(request.tools[0]!.inputSchema), /Use \[\] for artifact edits that request no factual lookup/);
+      assert.match(request.systemPrompt, /Omit requiredFacts when none is needed/);
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "edit-workbook", name: "submit_outcome_plan", arguments: {
         schema: "agentloop.outcomePlan/v2", goal: objective, shape: "single_leaf", selectedSkillRoles: [],
         leaves: [{ id: "edit", objective, requiredFacts: [], dependsOn: [], role: "produce", skillIds: [],
@@ -271,7 +271,7 @@ test("requested facts survive model planning, persisted admission, execution and
     complete: async (request) => {
       const schema = JSON.stringify(request.tools[0]?.inputSchema);
       assert.match(schema, /requiredFacts/);
-      assert.match(request.systemPrompt, /before selecting source capabilities/);
+      assert.match(request.systemPrompt, /Choose sources by coverage and freshness of every required fact/);
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "fact-plan", name: "submit_outcome_plan", arguments: {
         schema: "agentloop.outcomePlan/v2", goal: objective, shape: "single_leaf", selectedSkillRoles: [],
         leaves: [{ id: "answer", objective, requiredFacts: facts, dependsOn: [], role: "deliver", skillIds: [],

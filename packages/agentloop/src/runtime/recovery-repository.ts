@@ -136,6 +136,7 @@ export class RecoveryRepository {
         decision: proposal.decision,
         evidenceRefs: proposal.evidenceRefs,
         ...(proposal.planRevision === undefined ? {} : {
+          planChangeMode: proposal.planRevision.replan === true ? "replan" : "revision",
           retainedStepIds: proposal.planRevision.retainedStepIds ?? [],
           proposedNewStepIds: proposal.planRevision.steps.map(step => step.id),
         }),
@@ -258,7 +259,7 @@ export class RecoveryRepository {
     await this.database.transaction(async () => {
       const decision = await this.requireRow(input.decisionId);
       if (decision.state !== "submitted" || decision.decision !== "revise_plan") {
-        throw new AppError("CONFLICT", "Plan revision assessment requires a submitted revise_plan decision", 409);
+        throw new AppError("CONFLICT", "Plan revision assessment requires a submitted Plan change decision", 409);
       }
       await this.database.records.insert("plan_revision_assessments", { id, recovery_decision_id: input.decisionId, plan_id: input.planId,
         approved: input.assessment.approved ? 1 : 0, feedback: input.assessment.feedback,

@@ -16,6 +16,76 @@ import { createVisibleDirectoryTools } from "../src/tools/visible-directory-tool
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { artifactMatchesExpectedKind, artifactMatchesExpectedTarget } from "../src/runtime/tool-progress-policy.ts";
 import { ToolRegistry } from "../src/tools/tool-registry.ts";
+import { OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";
+
+test("file read shares its exact JSON query schema locally and write budget descriptions stay concise", () => {
+  const tools = createComputerTools(new ComputerExecutor(tmpdir()));
+  const read = tools.find(tool => tool.name === "computer_read_file")!;
+  const schema = read.inputSchema as any;
+  const jsonSelector = schema.properties.select.oneOf.find((selector: any) => selector.properties.kind.const === "json");
+  assert.equal(jsonSelector.properties.queries.items.$ref, "#/$defs/jsonReadQuery");
+  assert.equal(jsonSelector.properties.resume.items.$ref, "#/$defs/jsonReadQuery");
+  assert.equal(schema.$defs.jsonReadQuery.type, "object");
+  assert.equal(schema.$defs.jsonReadQuery.additionalProperties, false);
+  assert.deepEqual(schema.$defs.jsonReadQuery.required, ["pointer"]);
+  assert.equal(schema.$defs.jsonReadQuery.properties.pointer.maxLength, 1_000);
+  assert.equal(schema.$defs.jsonReadQuery.properties.itemCount.maximum, 500);
+  assert.equal(schema.$defs.jsonReadQuery.properties.characterCount.maximum, 4_096);
+
+  const write = tools.find(tool => tool.name === "computer_write_file")!;
+  assert.ok(write.description.length < 1_600, `write description is ${write.description.length} chars`);
+  assert.match(write.description, /dangerous-tool consent/);
+  assert.match(write.description, /no separator or newline/);
+  assert.match(write.description, /current output budget is in Runtime context/);
+  assert.match(write.description, /current revisionId/);
+  assert.match(write.description, /not semantic completion/);
+  const search = tools.find(tool => tool.name === "computer_search_text")!;
+  assert.ok(search.description.length < 500, `search description is ${search.description.length} chars`);
+  assert.match(search.description, /contextBefore\/contextAfter are line counts/);
+  assert.match(search.description, /committed evidence use read_result/);
+});
+
+test("file read local schema references survive both provider SDK request encoders", async t => {
+  const previous = globalThis.fetch;
+  t.after(() => { globalThis.fetch = previous; });
+  const fileTool = createComputerTools(new ComputerExecutor(tmpdir())).find(tool => tool.name === "computer_read_file")!;
+  const definition = { name: fileTool.name, description: fileTool.description, inputSchema: fileTool.inputSchema };
+  const sent: any[] = [];
+  globalThis.fetch = async (url, init) => {
+    sent.push(JSON.parse(String(init?.body)));
+    const body = String(url).includes("/responses")
+      ? { id: "resp_schema_probe", status: "completed", output: [{ id: "msg_schema_probe", type: "message", role: "assistant",
+        content: [{ type: "output_text", text: "ok", annotations: [] }] }] }
+      : { choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "ok" } }] };
+    return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+  };
+  for (const Model of [OpenAICompatibleModel, ResponsesModel]) {
+    const model = new Model({ baseUrl: "https://tool-schema.example.test/v1", apiKey: "synthetic", model: "schema-probe",
+      contextWindowTokens: 32_000, maxOutputTokens: 1024, maxAttempts: 1 });
+    await model.complete({ runId: "tool-schema-wire-contract", phase: "execution", systemPrompt: "Use the tool schema.",
+      messages: [{ role: "user", content: "Read a selected JSON field." }], tools: [definition] });
+    const wire = sent.at(-1)!;
+    const encoded = (wire.tools as any[]).find(item => (item.function ?? item).name === definition.name);
+    const parameters = encoded.function?.parameters ?? encoded.parameters;
+    assert.deepEqual(parameters, definition.inputSchema, `${Model.name} must preserve the complete Runtime schema`);
+    assert.equal(parameters.$defs.jsonReadQuery.properties.pointer.type, "string");
+    const json = parameters.properties.select.oneOf.find((selector: any) => selector.properties.kind.const === "json");
+    assert.equal(json.properties.queries.items.$ref, "#/$defs/jsonReadQuery");
+    assert.equal(json.properties.resume.items.$ref, "#/$defs/jsonReadQuery");
+    assert.equal(json.properties.resume.items.$ref, json.properties.queries.items.$ref);
+  }
+
+  // A model-produced call using the compact schema's slash selector still
+  // passes the unchanged Runtime preparation/parser boundary.
+  const allowed = new ToolRegistry(createComputerTools(new ComputerExecutor(tmpdir()))).materialize(grant(["computer_read_file"]));
+  const prepared = allowed.prepare({ id: "schema-ref-roundtrip", name: "computer_read_file", arguments: {
+    path: "evidence.json", select: { kind: "json", queries: [{ pointer: "/" }] },
+  } });
+  const parsed = prepared.input as any;
+  assert.equal(parsed.path, "evidence.json");
+  assert.equal(parsed.kind, "json");
+  assert.equal(parsed.queries[0].pointer, "/");
+});
 
 const require = createRequire(import.meta.url);
 const JSZip = require("jszip") as { new(): { file(path: string, content: string): unknown; generateAsync(options: { type: "nodebuffer" }): Promise<Buffer> } };
@@ -111,6 +181,20 @@ test("computer_read_file resolves a missing bare filename from a nested evidence
   }
 });
 
+test("computer_read_file resolves the explicit @workspace alias", async () => {
+  const root = await fs.mkdtemp(join(tmpdir(), "agentloop-workspace-alias-"));
+  try {
+    await fs.mkdir(join(root, "semantic-mcp"), { recursive: true });
+    await fs.writeFile(join(root, "semantic-mcp", "context.json"), "{\"ok\":true}");
+    const executor = new ComputerExecutor(root);
+    const result = await executor.readFile("@workspace/semantic-mcp/context.json");
+    assert.equal(result.content, "{\"ok\":true}");
+    await assert.rejects(() => executor.readFile("@workspace/../outside.json"), (error: unknown) => hasCode(error, "FORBIDDEN"));
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
 test("computer_read_file returns structured pointer windows for durable artifacts", async () => {
   const root = await fs.mkdtemp(join(tmpdir(), "agentloop-json-read-"));
   try {
@@ -135,11 +219,10 @@ test("computer_read_file returns structured pointer windows for durable artifact
     }, null, 2));
     const registry = new ToolRegistry(createComputerTools(new ComputerExecutor(root)));
     const allowed = registry.materialize(grant(["computer_read_file"]));
-    const schema = allowed.definitions[0]!.inputSchema as {
-      properties: { select: { oneOf: Array<{ properties: { queries: { items: { properties: { pointer: { minLength: number; pattern: string } } } } } }> } };
-    };
-    assert.equal(schema.properties.select.oneOf[2].properties.queries.items.properties.pointer.minLength, 0);
-    assert.equal(new RegExp(schema.properties.select.oneOf[2].properties.queries.items.properties.pointer.pattern).test(""), true);
+    const schema = allowed.definitions[0]!.inputSchema as any;
+    const jsonQuery = schema.$defs.jsonReadQuery;
+    assert.equal(jsonQuery.properties.pointer.minLength, 0);
+    assert.equal(new RegExp(jsonQuery.properties.pointer.pattern).test(""), true);
     const prepared = allowed.prepare({
       id: "read-json",
       name: "computer_read_file",
@@ -173,6 +256,7 @@ test("computer_read_file returns structured pointer windows for durable artifact
       summary: { type: "string" },
       value: "agentloop.visibleTableExtraction/v1",
       sourceRange: "/schema",
+      readState: { schema: "agentloop.jsonQueryReadState/v1", valuesComplete: true, hasMore: undefined, sourceComplete: true },
     });
     assert.equal(result.queries[1]?.returned, 1);
     assert.equal(result.queries[1]?.totalItems, 2);
@@ -255,11 +339,10 @@ test("computer_read_file distinguishes root values from profiles and preserves b
     assert.equal((selected.queries[0] as any).complete, true);
     await fs.writeFile(join(root, "large.json"), JSON.stringify({ rows: Array.from({ length: 60 }, (_, i) => i), text: "x".repeat(15000) }));
     const large = await read("large.json", [{ pointer: "" }]);
-    assert.equal((large.queries[0] as any).complete, false);
-    assert.equal((large.queries[0]?.value as any).rows.length, 50);
-    assert.equal((large.queries[0]?.value as any).text.length, 4003);
-    assert.match(large.caveats.join("\n"), /truncated to 50 of 60/);
-    assert.match(large.caveats.join("\n"), /truncated to 4000/);
+    assert.equal((large.queries[0] as any).complete, true, "stored Result retains exact source values");
+    assert.equal((large.queries[0]?.value as any).rows.length, 60);
+    assert.equal((large.queries[0]?.value as any).text.length, 15000);
+    assert.deepEqual(large.caveats, []);
     assert.equal((await read("object.json", [{ pointer: "/" }])).queries[0]?.value, "empty key");
     assert.equal((await read("object.json", [{ pointer: "/ " }])).queries[0]?.value, "space key");
     assert.equal((await read("object.json", [{ pointer: "/tail " }])).queries[0]?.value, "trailing key");
@@ -874,9 +957,9 @@ test("computer_write_file appends chunks and receipts the final file state", asy
     const allowed = registry.materialize(grant(["computer_write_file"]));
     const definition = allowed.definitions.find((tool) => tool.name === "computer_write_file");
     assert.match(definition?.description ?? "", /Use only mode for write behavior/);
-    assert.match(definition?.description ?? "", /Append requires an existing file/);
-    assert.match(definition?.description ?? "", /48000-character bound/);
-    assert.match(definition?.description ?? "", /final file sha256/);
+    assert.match(definition?.description ?? "", /append requires an existing file/);
+    assert.match(definition?.description ?? "", /schema character bound/);
+    assert.match(definition?.description ?? "", /sha256/);
     const writeSchemaProperties = definition?.inputSchema.properties as Record<string, unknown> | undefined;
     assert.equal(writeSchemaProperties?.overwrite, undefined);
     assert.equal((writeSchemaProperties?.content as { maxLength?: number })?.maxLength, 48_000);
@@ -1802,7 +1885,7 @@ test("computer_run_command stores large stdout as reusable content-addressed evi
     })));
     const allowed = registry.materialize(grant(["computer_run_command"]));
     const definition = allowed.definitions.find((tool) => tool.name === "computer_run_command");
-    assert.match(definition?.description ?? "", /same resultRef using read_result/);
+    assert.match(definition?.description ?? "", /same resultRef with read_result/);
     const prepared = allowed.prepare({
       id: "large-output",
       name: "computer_run_command",
@@ -1866,6 +1949,7 @@ test("computer_run_command binds a zero-input external-source Skill action witho
         script: "scripts/query.mjs",
         argumentTemplates: ["scripts/query.mjs", "items", "--q", "{{query}}"],
         evidenceInputArgumentIndexes: [],
+        computationInputArgumentIndexes: [],
         producesEvidenceKinds: ["source_summary", "source_urls"],
       }],
       allowedToolNames: ["computer_run_command"],
@@ -3762,10 +3846,10 @@ test("computer_search_text description routes structured results and distinguish
   const definition = registry.materialize(grant(["computer_search_text"])).definitions[0]!;
   assert.match(definition.description, /pure-text search/i);
   assert.match(definition.description, /JSON.*computer_read_file/i);
-  assert.match(definition.description, /contextBefore.*contextAfter.*0 through 20/i);
+  assert.match(definition.description, /contextBefore.*contextAfter.*line counts from 0 through 20/i);
   assert.match(definition.description, /maxMatches.*1 through 200/i);
-  assert.match(definition.description, /computer_read_file or read_result/i);
-  assert.match(definition.description, /character counts|character offsets|token counts/i);
+  assert.match(definition.description, /computer_read_file.*committed evidence.*read_result/i);
+  assert.match(definition.description, /character counts, offsets, or tokens/i);
 });
 
 test("computer search executor rejects out-of-range windows instead of truncating them", async () => {

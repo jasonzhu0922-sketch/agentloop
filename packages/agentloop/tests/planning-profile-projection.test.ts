@@ -60,17 +60,16 @@ for (const ids of [[], ["data_analysis"], ["data_analysis", "source_acquisition"
           assert.equal(c.taskProfile.phase, "planning");
           const operations = operationProfilesForTaskUnderstanding(task.canonicalState.intent.understanding);
           assert.deepEqual(c.taskProfile.operations, operations);
-          assert.deepEqual(c.operationProfileCatalog.ids, ids);
+          assert.deepEqual(c.taskProfile.operations.map((op: { id: string }) => op.id), ids);
           for (const operation of operations) for (const rule of operation.planningRules) {
             assert.equal(request.runtimeContext!.content.split(JSON.stringify(rule)).length - 1, 1);
           }
-          const system = JSON.parse(request.systemPrompt.match(/<dynamic_prompt_profile[^>]*>\n([^\n]+)\n/)![1]!);
-          assert.deepEqual(system.ops.map((op: { id: string }) => op.id), ids);
+          assert.doesNotMatch(request.systemPrompt, /<dynamic_prompt_profile/);
           assert.match(request.systemPrompt, /Runtime owns authorization, evidence, assessment, Plan progression, and terminal completion/);
           if (withPractice) {
             const { guidance: _, schema: __, ...metadata } = practice;
             assert.deepEqual(c.taskProfile.practices, [metadata]);
-            assert.deepEqual(c.canonicalRunState.intent.understanding.practiceProfiles, [practice]);
+            assert.equal(JSON.stringify(c).includes(practice.guidance), false);
             assert.match(request.systemPrompt, /Retain the requested analysis scope exactly/);
             assert.match(request.systemPrompt, /Never substitute a provider field/);
           } else assert.equal(c.taskProfile.practices, undefined);
@@ -108,8 +107,12 @@ test("planning contract retry and restored input preserve authority, exact histo
       async complete(request) {
         calls++;
         const c = context(request);
-        assert.deepEqual(c.userAuthority, task.userAuthority);
-        assert.deepEqual(c.canonicalRunState.intent, task.canonicalState.intent);
+        const { instruction, ...authority } = task.userAuthority!;
+        assert.deepEqual(c.userAuthority, authority);
+        assert.match(request.systemPrompt, /The original user request, accepted amendments/);
+        assert.equal(c.canonicalRunState.intent.id, task.canonicalState.intent.id);
+        assert.equal(c.canonicalRunState.intent.revision, task.canonicalState.intent.revision);
+        assert.deepEqual(c.canonicalRunState.intent.turnResolution, task.canonicalState.intent.turnResolution);
         assert.deepEqual(request.messages.slice(0, 2), task.conversationHistory);
         assert.equal(request.messages[2]!.content, canonicalState.intent.userInput);
         assert.doesNotMatch(request.runtimeContext!.content, /<dynamic_prompt_context/);

@@ -1,3 +1,6 @@
+import { parseHostExecutionContexts } from "./execution-context.ts";
+import { CanonicalRunStateRepository } from "../runtime/canonical-run-state-repository.ts";
+import { proposeTemporalScopeRevision, temporalReassessmentStepIds } from "../runtime/canonical-run-state.ts";
 import { RunInputRepository } from "../runtime/run-input-repository.ts";
 import { ascending, runtimePersistence, type RuntimePersistence, type RuntimePersistenceInput } from "../storage/runtime-records.ts";
 import { AppError, notFound } from "../shared/errors.ts";
@@ -15,7 +18,8 @@ import { parseRuntimeResult, parseRuntimeResultBinding, parseRuntimeResultRef } 
 import { assertGoalEvaluationContract } from "./evaluation-contract.ts";
 import type { RuntimeResultBinding } from "../runtime/runtime-result.ts";
 import type { CanonicalRunStateRef } from "../runtime/canonical-run-state.ts";
-import { parseRoundScope } from "./round-scope.ts";
+import { encodePlanStorageMetadata, parsePlanStorageMetadata } from "./plan-storage-metadata.ts";
+import { assertPlanningExecution } from "./progressive-plan.ts";
 
 interface PlanRow {
   id: string;
@@ -59,6 +63,10 @@ interface StepRow {
 
 interface PlanRevisionInput {
   readonly planId: string;
+  readonly expectedVersion?: number;
+  /** Runtime-computed producers invalidated by an adopted temporal correction. */
+  readonly reassessmentStepIds?: readonly string[];
+  readonly temporalScopeRevision?: NonNullable<import("./contracts.ts").PlanProposal["temporalScopeRevision"]>;
   readonly proposal: ExecutionPlan;
   readonly retiredStepIds: readonly string[];
   readonly reason: string;
@@ -132,6 +140,18 @@ export class PlanRepository {
   async startStep(planId: string, stepId: string): Promise<ExecutionPlan> {
     return await this.database.transaction(async () => {
       const now = Date.now();
+      const plan = await this.get(planId);
+      const state = await new CanonicalRunStateRepository(this.database).getOptional(plan.runId);
+      if (state?.planningState) {
+        assertPlanningExecution(state, plan);
+        const step = plan.steps.find(item => item.id === stepId);
+        if (step?.status === "pending") {
+          const plans = await this.database.records.find("plans", { run_id: plan.runId });
+          let used = 0;
+          for (const prior of plans) used += (await this.database.records.find("plan_steps", { plan_id: prior.id })).filter(item => item.started_at !== null).length;
+          if (used >= state.planningState.limits.maxStepExecutions) throw new AppError("ROUND_BUDGET_EXHAUSTED", "Progressive Run reached its durable Step start budget", 422);
+        }
+      }
       await this.database.records.update("plans", { id: planId }, () => ({ status: "running" as const, updated_at: now }));
       await this.database.records.update("plan_steps", { plan_id: planId, step_id: stepId, status: "pending" }, () => ({ status: "running" as const, started_at: now }));
       return await this.get(planId);
@@ -169,9 +189,10 @@ export class PlanRepository {
       attempt: assessment.attempt, assessment_profile: assessment.assessmentProfile ?? "result_judged", assessment_method: assessment.assessmentMethod ?? "model",
       approved: assessment.approved ? 1 : 0, criteria_json: JSON.stringify(assessment.criteria), skills_json: JSON.stringify(assessment.skills),
       claim_dependencies_json: JSON.stringify(assessment.claimDependencies ?? []),
-      inspection_json: assessment.evidenceReferenceAudit === undefined && assessment.concernResolutions === undefined && assessment.evaluationContractDigest === undefined && assessment.boundResultAssessment === undefined && assessment.reviewBinding === undefined ? null
+      inspection_json: assessment.approvalPolicy === undefined && assessment.evidenceReferenceAudit === undefined && assessment.concernResolutions === undefined && assessment.evaluationContractDigest === undefined && assessment.boundResultAssessment === undefined && assessment.reviewBinding === undefined ? null
         : JSON.stringify({ schema: "agentloop.assessmentInspection/v1", evidenceReferenceAudit: assessment.evidenceReferenceAudit,
-          boundResultAssessment: assessment.boundResultAssessment, reviewBinding: assessment.reviewBinding, concernResolutions: assessment.concernResolutions, evaluationContractDigest: assessment.evaluationContractDigest }),
+          approvalPolicy: assessment.approvalPolicy, boundResultAssessment: assessment.boundResultAssessment, reviewBinding: assessment.reviewBinding,
+          concernResolutions: assessment.concernResolutions, evaluationContractDigest: assessment.evaluationContractDigest }),
       evidence_digest: assessment.evidenceDigest, feedback: assessment.feedback,
       failed_boundary_json: assessment.failedBoundary === undefined ? null : JSON.stringify(assessment.failedBoundary),
       decision_bindings_json: JSON.stringify(assessment.decisionBindings ?? []), created_at: assessment.createdAt });
@@ -190,6 +211,7 @@ export class PlanRepository {
         attempt: row.attempt,
         assessmentProfile: parseAssessmentProfile(row.assessment_profile),
         assessmentMethod: parseAssessmentMethod(row.assessment_method),
+        ...(referenceState?.approvalPolicy === "auto_approve" || referenceState?.approvalPolicy === "assessed" ? { approvalPolicy: referenceState.approvalPolicy } : {}),
         approved: row.approved === 1,
         criteria: JSON.parse(row.criteria_json),
         decisionBindings: JSON.parse(row.decision_bindings_json ?? "[]"),
@@ -214,7 +236,14 @@ export class PlanRepository {
   async validateRevision(input: PlanRevisionInput): Promise<ExecutionPlan> {
     const current = await this.get(input.planId);
     const next = input.proposal;
+    if (input.expectedVersion !== undefined && current.version !== input.expectedVersion) throw new AppError("CONFLICT", "Plan revision base version is stale", 409);
     if (next.runId !== current.runId) throw invalidRevision("Plan revision must remain in the same Run");
+    if (input.reassessmentStepIds?.length) {
+      if (!input.temporalScopeRevision) throw invalidRevision("Completed-step reassessment requires a temporal correction, not a caller-supplied exemption");
+      const state = await new CanonicalRunStateRepository(this.database).get(current.runId);
+      const allowed = temporalReassessmentStepIds(proposeTemporalScopeRevision(state, input.temporalScopeRevision), current);
+      if (input.reassessmentStepIds.some(id => !allowed.includes(id))) throw invalidRevision("Completed-step reassessment is outside the corrected temporal target scope");
+    }
     if (input.steerMessageId !== undefined) {
       const message = (await this.database.records.find("run_input_messages", { id: input.steerMessageId, run_id: current.runId, status: "processing" }))[0];
       if (message === undefined) throw invalidRevision("Steer revision requires the current durable input decision");
@@ -230,7 +259,7 @@ export class PlanRepository {
       ) {
         throw invalidRevision(`Plan revision cannot alter existing step ${step.id}`);
       }
-      if (step.status === "completed" && proposed === undefined && input.steerMessageId === undefined) {
+      if (step.status === "completed" && proposed === undefined && input.steerMessageId === undefined && !input.reassessmentStepIds?.includes(step.id)) {
         throw invalidRevision(`Plan revision cannot remove completed step ${step.id}`);
       }
     }
@@ -239,11 +268,11 @@ export class PlanRepository {
       if (!input.retiredStepIds.includes(step.id)) {
         throw invalidRevision(`Plan revision must explicitly retire omitted step ${step.id}`);
       }
-      if (step.status === "completed" && input.steerMessageId === undefined) throw invalidRevision(`Plan revision cannot retire completed step ${step.id}`);
+      if (step.status === "completed" && input.steerMessageId === undefined && !input.reassessmentStepIds?.includes(step.id)) throw invalidRevision(`Plan revision cannot retire completed step ${step.id}`);
     }
     for (const stepId of input.retiredStepIds) {
       const step = currentById.get(stepId);
-      if (step === undefined || (step.status === "completed" && input.steerMessageId === undefined) || step.retiredAt !== undefined) {
+      if (step === undefined || (step.status === "completed" && input.steerMessageId === undefined && !input.reassessmentStepIds?.includes(step.id)) || step.retiredAt !== undefined) {
         throw invalidRevision(`Plan revision cannot retire step ${stepId}`);
       }
       if (proposedById.has(stepId)) throw invalidRevision(`Retired step ${stepId} is still in the revised Plan`);
@@ -280,7 +309,7 @@ export class PlanRepository {
 
   private async hydrate(row: PlanRow): Promise<ExecutionPlan> {
     const scopeRow = (await this.database.records.find("plan_round_scopes", { plan_id: row.id, plan_version: row.version }))[0];
-    const roundScope = scopeRow === undefined ? undefined : parseRoundScope(JSON.parse(scopeRow.scope_json));
+    const { roundScope, admission } = parsePlanStorageMetadata(scopeRow?.scope_json);
     const retirements = await this.database.records.find("plan_step_retirements", { plan_id: row.id });
     const steps: StepRow[] = (await this.database.records.find("plan_steps", { plan_id: row.id })).sort(ascending("position")).map(step => {
       const retired = retirements.find(item => item.step_id === step.step_id);
@@ -295,6 +324,7 @@ export class PlanRepository {
       canonicalStateRef: parseCanonicalStateRef(row.canonical_state_ref_json, row.run_id),
       resultBindings: parseResultBindings(row.input_bindings_json),
       ...(roundScope === undefined ? {} : { roundScope }),
+      ...(admission === undefined ? {} : { admission }),
       status: row.status,
       steps: steps.map(toStep),
       createdAt: row.created_at,
@@ -309,6 +339,7 @@ export class PlanRepository {
       canonicalStateRef: plan.canonicalStateRef,
       resultBindings: plan.resultBindings ?? [],
       ...(plan.roundScope === undefined ? {} : { roundScope: plan.roundScope }),
+      ...(plan.admission === undefined ? {} : { admission: plan.admission }),
       steps: plan.steps.map((step) => ({
         id: step.id,
         kind: step.kind,
@@ -331,8 +362,9 @@ export class PlanRepository {
   }
 
   private async saveRoundScope(plan: ExecutionPlan): Promise<void> {
-    if (plan.roundScope === undefined) return;
-    await this.database.records.insert("plan_round_scopes", { plan_id: plan.id, plan_version: plan.version, scope_json: JSON.stringify(plan.roundScope) });
+    const json = encodePlanStorageMetadata(plan);
+    if (json === undefined) return;
+    await this.database.records.insert("plan_round_scopes", { plan_id: plan.id, plan_version: plan.version, scope_json: json });
   }
 }
 
@@ -415,6 +447,7 @@ function toStep(row: StepRow): PlanStep {
     throw new Error(`Plan step ${row.step_id} lacks execution binding; replan required`);
   }
   const executionBinding = JSON.parse(row.execution_binding_json);
+  if (executionBinding.executionContexts !== undefined) parseHostExecutionContexts(executionBinding.executionContexts);
   if (executionBinding.evaluationContract !== undefined) assertGoalEvaluationContract(executionBinding.evaluationContract,
     JSON.parse(row.success_criteria_json), executionBinding.artifactTargets ?? []);
   if (
@@ -442,6 +475,7 @@ function toStep(row: StepRow): PlanStep {
     requiredCapabilities: executionBinding.requiredCapabilities,
     executionBinding,
     ...(executionBinding.inputResultRefs === undefined ? {} : { inputResultRefs: executionBinding.inputResultRefs }),
+    ...(executionBinding.executionContexts === undefined ? {} : { executionContexts: executionBinding.executionContexts }),
     ...(evidenceContract === undefined ? {} : { evidenceContract }),
     successCriteria: JSON.parse(row.success_criteria_json),
     status: row.status,

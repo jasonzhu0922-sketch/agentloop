@@ -2,7 +2,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { RunService, StoredRunEvent } from "./run-service.ts";
 import type { LiveRunEvent, LiveRunProgress } from "./run-event-hub.ts";
 const TERMINAL = new Set(["run.completed", "run.failed", "run.cancelled"]);
-const REFRESH = new Set(["human_loop.requested", "run.waiting_user", "human_loop.answered", ...TERMINAL]);
+const REFRESH = new Set(["human_loop.requested", "run.waiting_user", "human_loop.answered", "assessment.incomplete",
+  "assessment.retry.started", "assessment.retry.completed", "assessment.retry.interrupted", ...TERMINAL]);
 
 export async function streamRuntimeRun(input: {
   runs: RunService; actorUserId: string; runId: string; after: number; request: IncomingMessage; response: ServerResponse;

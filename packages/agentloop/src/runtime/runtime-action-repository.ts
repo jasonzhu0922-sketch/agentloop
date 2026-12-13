@@ -1,3 +1,5 @@
+import { CanonicalRunStateRepository } from "./canonical-run-state-repository.ts";
+import { createRunPlanningState } from "../planning/progressive-plan.ts";
 import { RunInputRepository } from "./run-input-repository.ts";
 import { ascending, recordTransaction, runtimePersistence, type RuntimePersistence, type RuntimePersistenceInput } from "../storage/runtime-records.ts";
 import { appendRunEvent, appendRunEvents } from "../storage/repositories/run-event-sequencer.ts";
@@ -6,10 +8,12 @@ import { AppError } from "../shared/errors.ts";
 import {
   failureEffectState,
   failedResultEffectState,
+  completedToolEffectState,
   type RuntimeActionEffectState,
 } from "./action-effect.ts";
 import type { RuntimeResultRecord } from "./runtime-result.ts";
 import { runtimePerformanceSpan, withRuntimePerformanceContext } from "../diagnostics/runtime-performance.ts";
+import { classifyToolOperationOutcome, type ToolOperationOutcome } from './tool-operation-outcome.ts';
 
 export type RuntimeActionKind =
   | "planning"
@@ -139,6 +143,7 @@ export class RuntimeActionRepository {
             ...(typeof input.metadata?.toolName === "string" ? { toolName: input.metadata.toolName } : {}),
           }, operation);
           const resultFailureCode = input.resultFailureCode?.(value);
+          const toolOperationOutcome = input.kind === 'tool_call' ? classifyToolOperationOutcome(value) : undefined;
           const result = await runtimePerformanceSpan("action.prepare_result", { category: "action", actionKind: input.kind },
             async () => await input.prepareResult?.(value, action));
           await this.flushPendingEvents?.(input.runId);
@@ -146,7 +151,7 @@ export class RuntimeActionRepository {
             await this.commitResult(action.id, action.fence, result, resultFailureCode === undefined ? undefined : {
               code: resultFailureCode,
               effectState: input.resultFailureEffectState?.(value) ?? failedResultEffectState(value),
-            }));
+            }, toolOperationOutcome));
           return value;
         } catch (error) {
           await runtimePerformanceSpan("action.fail", { category: "action", actionKind: input.kind, code: errorCode(error) },
@@ -179,6 +184,19 @@ export class RuntimeActionRepository {
       const run = (await this.database.records.find("runs", { id: input.runId }))[0];
       if (run === undefined || run.status !== "running") {
         throw new AppError("CONFLICT", "Cannot dispatch an Action for a terminal Run", 409);
+      }
+      if (input.kind === "planning" && metadata.phase === "planning" && typeof metadata.requestId === "string") {
+        const canonical = await new CanonicalRunStateRepository(this.database).getOptional(input.runId);
+        const recovery = (await this.database.records.find("run_planning_recovery", { run_id: input.runId }))[0];
+        const context = recovery ? JSON.parse(recovery.context_json) : undefined;
+        const limits = canonical?.planningState?.limits ?? (context?.progressivePlanning ? createRunPlanningState(context.progressivePlanning).limits : undefined);
+        if (limits) {
+          const used = (await this.database.records.find("runtime_actions", { run_id: input.runId, kind: "planning" })).filter(row => {
+            const data = JSON.parse(row.metadata_json);
+            return data.phase === "planning" && typeof data.requestId === "string";
+          }).length;
+          if (used >= limits.maxPlanningCalls) throw new AppError("ROUND_BUDGET_EXHAUSTED", "Progressive Run reached its durable planning call budget", 422);
+        }
       }
       await this.database.records.insert("runtime_actions", { id, run_id: input.runId, plan_id: input.planId ?? null, step_id: input.stepId ?? null,
         kind: input.kind, state: "dispatched", attempt: 1, max_attempts: 1, replay_policy: input.replayPolicy, deadline_at: deadlineAt,
@@ -213,7 +231,8 @@ export class RuntimeActionRepository {
         const stranded = action.state === "failed" && action.error_code === "EXECUTION_AUTHORITY_LOST";
         const legacyPaused = action.state === "recovery_required" && recovery?.action_id === action.id && recovery.state === "waiting_recovery";
         const legacyReason = stringMetadataField(action.metadata_json, "reason");
-        if (!expired && !stranded && (!legacyPaused || legacyReason === "assessment_failed_boundary" || legacyReason === "human_loop_requested")) continue;
+        if (!expired && !stranded && (!legacyPaused || legacyReason === "assessment_failed_boundary" || legacyReason === "human_loop_requested"
+          || legacyReason === "assessment_incomplete" || legacyReason === "assessment_continuation")) continue;
         if (!stranded) {
           await this.database.records.update("runtime_actions", { id: action.id, state: action.state, fence: action.fence, revision: action.revision }, row =>
             ({ state: "failed" as const, lease_until: expired ? null : row.lease_until, error_code: "EXECUTION_AUTHORITY_LOST", effect_state: "unknown" as const,
@@ -371,7 +390,7 @@ export class RuntimeActionRepository {
   }
 
   private async commitResult(actionId: string, fence: number, runtimeResult?: RuntimeResultRecord,
-    failure?: { readonly code: string; readonly effectState: RuntimeActionEffectState }): Promise<void> {
+    failure?: { readonly code: string; readonly effectState: RuntimeActionEffectState }, toolOperationOutcome?: ToolOperationOutcome): Promise<void> {
     const now = Date.now();
     await recordTransaction(this.database, async () => {
       const row = await this.requireRow(actionId);
@@ -390,16 +409,20 @@ export class RuntimeActionRepository {
       }
       const metadata = JSON.parse(row.metadata_json) as Record<string, unknown>;
       const resultRef = runtimeResult?.ref.resultId;
-      const effectState = failure?.effectState ?? "applied";
+      const effectState = failure?.effectState ?? (toolOperationOutcome
+        ? completedToolEffectState(runtimeResult?.payload.content, toolOperationOutcome.status) : 'applied');
+      const nextMetadata = { ...metadata, ...(runtimeResult ? { runtimeResult } : {}),
+        ...(toolOperationOutcome ? { toolOperationOutcome } : {}) };
       const changed = await this.database.records.update("runtime_actions", { id: actionId, state: "dispatched", fence, revision: row.revision }, value =>
         ({ state: failure === undefined ? "succeeded" as const : "failed" as const, lease_until: null, error_code: failure?.code ?? null, effect_state: effectState,
-          result_ref: resultRef ?? null, metadata_json: JSON.stringify(runtimeResult === undefined ? metadata : { ...metadata, runtimeResult }),
+          result_ref: resultRef ?? null, metadata_json: JSON.stringify(nextMetadata),
           revision: value.revision + 1, updated_at: now, closed_at: now }));
       if (changed !== 1) throw new AppError("CONFLICT", "Runtime Action lease was lost before result commit", 409);
       await this.appendEvent(row.run_id, failure === undefined ? "action.result_committed" : "action.failed", {
         actionId,
         fence,
         effectState,
+        ...(toolOperationOutcome ? { operationStatus: toolOperationOutcome.status } : {}),
         ...(failure === undefined ? {} : { code: failure.code }),
         ...(resultRef === undefined ? {} : { resultRef }),
       }, now);

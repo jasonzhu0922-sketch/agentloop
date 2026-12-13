@@ -23,10 +23,15 @@ export interface OpenAICompatibleModelOptions {
    */
   readonly toolChoiceMode?: "native" | "constrained-as-auto" | "named-as-required";
   readonly runtimeContextPlacement?: RuntimeContextPlacement;
+  /** @deprecated Configure RunService.promptLayout / AgentLoopOptions.promptLayout instead. */
+  readonly promptLayout?: import("./contracts.ts").PromptLayout;
   /** Request a public reasoning summary from Responses-compatible models. */
   readonly reasoningSummary?: "auto" | "detailed";
   /** Keep provider-encrypted reasoning continuation in the Responses adapter only. */
   readonly reasoningEncryptedContent?: boolean;
+  /** Server-verified protocol capability, not an upstream generation parameter.
+   * Chat Completions defaults to retain; opaque continuation always retains. */
+  readonly reasoningHistoryPolicy?: "retain" | "releasable";
   /** Internal registry-owned store; never part of the Runtime model contract. */
   readonly reasoningContinuationStore?: ResponsesReasoningContinuationStore;
   /** Internal profile scope for the registry-owned store. */

@@ -3,9 +3,12 @@ import { promises as fs } from "node:fs";
 import { resolve } from "node:path";
 import { AppError, badRequest } from "../shared/errors.ts";
 import { requireRecord, requireString } from "../shared/validation.ts";
+import { inspectToolOutput } from "../runtime/tool-output-protocol.ts";
 import type { RuntimeTool, ToolSourceCapability } from "../tools/tool-registry.ts";
 
 const MCP_PROTOCOL_VERSION = "2025-06-18";
+/** Versions implemented by this HTTP tools client; older HTTP+SSE and future revisions need separate support. */
+export const MCP_HTTP_PROTOCOL_VERSIONS: readonly string[] = Object.freeze(["2025-06-18", "2025-03-26"]);
 const MCP_CLIENT_NAME = "agentloop";
 const MCP_CLIENT_VERSION = "0.1.0";
 const DEFAULT_MCP_REQUEST_TIMEOUT_MS = 30_000;
@@ -21,7 +24,7 @@ export interface McpServerRegistration {
   readonly displayName?: string;
   readonly transport: "http";
   readonly url: string;
-  /** Protocol version accepted by this server; defaults to the current client version. */
+  /** Preferred version in initialize; the server may negotiate another supported HTTP version. */
   readonly protocolVersion?: string;
   readonly headers?: Readonly<Record<string, string>>;
   readonly auth?: McpAuthConfig;
@@ -81,6 +84,37 @@ export interface McpLoaderOptions {
   readonly environment?: Readonly<Record<string, string | undefined>>;
 }
 
+/** Non-mutating connection check using the same HTTP/session transport as loaded Tools. */
+export interface McpConnectionProbe {
+  readonly ok: boolean;
+  readonly stage: "initialize" | "initialized" | "tools/list";
+  readonly requestedProtocolVersion: string;
+  readonly serverProtocolVersion?: string;
+  readonly toolCount?: number;
+  readonly toolNames?: readonly string[];
+  readonly hasMore?: boolean;
+  readonly message?: string;
+}
+export async function probeMcpServer(server: McpServerRegistration, options: McpLoaderOptions = {}): Promise<McpConnectionProbe> {
+  const requestedProtocolVersion = server.protocolVersion ?? MCP_PROTOCOL_VERSION;
+  let stage: McpConnectionProbe["stage"] = "initialize", serverProtocolVersion: string | undefined;
+  let session: McpSession | undefined;
+  try {
+    session = await createHttpMcpSession(server, options.environment ?? process.env, (response, accepted) => {
+      if (typeof response.result?.protocolVersion === "string") serverProtocolVersion = response.result.protocolVersion.slice(0, 64);
+      if (accepted) stage = "initialized";
+    });
+    stage = "tools/list";
+    const result = await session.request("tools/list");
+    if (!Array.isArray(result.tools) || result.tools.some(tool => !isRecord(tool) || typeof tool.name !== "string" || !tool.name || !isRecord(tool.inputSchema))) throw new Error("Invalid MCP tools/list response");
+    const tools = applyToolFilters(server, result.tools as McpToolDefinition[]);
+    return { ok: true, stage, requestedProtocolVersion, serverProtocolVersion, toolCount: tools.length,
+      toolNames: tools.slice(0, 20).map(tool => tool.name.slice(0, 160)), hasMore: typeof result.nextCursor === "string" && !!result.nextCursor };
+  } catch (error) {
+    return { ok: false, stage, requestedProtocolVersion, ...(serverProtocolVersion ? { serverProtocolVersion } : {}), message: error instanceof Error ? error.message : String(error) };
+  } finally { await session?.close().catch(() => undefined); }
+}
+
 export async function loadMcpToolsFromConfigFile(path: string, options: McpLoaderOptions = {}): Promise<LoadedMcpIntegration> {
   const raw = await fs.readFile(resolve(path), "utf8");
   return loadMcpToolsFromConfigDocument(raw, `MCP server configuration file ${resolve(path)}`, options);
@@ -124,7 +158,8 @@ export async function loadMcpToolsFromConfigWithFactory(
       const discoveredTools = await listAllTools(session);
       const filteredTools = applyToolFilters(server, discoveredTools);
       const trust = server.trust ?? config.defaultTrust ?? "untrusted";
-      const materialized = filteredTools.map((tool) => createRuntimeTool(server, trust, session, tool));
+      const names = new Map(filteredTools.map(tool => [tool.name, `mcp_${normalizeNamePart(server.key)}_${normalizeNamePart(tool.name)}`]));
+      const materialized = filteredTools.map((tool) => createRuntimeTool(server, trust, session, tool, names));
       loadedServers.push({ key: server.key, transport: server.transport, toolCount: materialized.length });
       tools.push(...materialized);
     } catch (error) {
@@ -234,6 +269,8 @@ interface McpToolDefinition {
 }
 
 interface JsonRpcResponse {
+  readonly jsonrpc?: unknown;
+  readonly id?: unknown;
   readonly result?: Record<string, unknown>;
   readonly error?: { readonly code: number; readonly message: string; readonly data?: unknown };
   readonly _mcpSessionId?: string;
@@ -244,6 +281,7 @@ function createRuntimeTool(
   trust: "trusted" | "untrusted",
   session: McpSession,
   tool: McpToolDefinition,
+  names: ReadonlyMap<string, string>,
 ): RuntimeTool<unknown> {
   const toolName = `mcp_${normalizeNamePart(server.key)}_${normalizeNamePart(tool.name)}`;
   return {
@@ -271,19 +309,31 @@ function createRuntimeTool(
     },
     async execute(context, input) {
       const result = await session.request("tools/call", { name: tool.name, arguments: input }, context.signal);
-      return normalizeToolCallResult(server, tool, result);
+      return normalizeToolCallResult(server, tool, result, names);
     },
   };
 }
 
-function normalizeToolCallResult(server: McpServerRegistration, tool: McpToolDefinition, result: Record<string, unknown>): Record<string, unknown> {
+function normalizeToolCallResult(server: McpServerRegistration, tool: McpToolDefinition, result: Record<string, unknown>, names: ReadonlyMap<string, string>): Record<string, unknown> {
   const content = Array.isArray(result.content) ? result.content : [];
   const text = content
     .map((item) => (isRecord(item) && item.type === "text" && typeof item.text === "string" ? item.text : JSON.stringify(item)))
     .join("\n");
   const structuredSourceSummary = structuredMcpSourceSummary(result, server, tool);
+  // Opt-in only through MCP structuredContent. Ordinary MCP content remains
+  // opaque. Continuations name tools in this server's advertised namespace;
+  // they cannot target arbitrary kernel tools or a different MCP server.
+  const payload = isRecord(result.structuredContent) ? result.structuredContent : undefined;
+  const declaration = inspectToolOutput(payload);
+  let toolOutput = payload?.toolOutput;
+  if (declaration.kind === "valid") {
+    const next = declaration.output.continuation;
+    toolOutput = { ...declaration.output, ...(next ? { continuation: { ...next,
+      actions: next.actions.map(action => ({ ...action, name: names.get(action.name) ?? "" })) } } : {}) };
+  }
   return {
     schema: "agentloop.mcpToolResult/v1",
+    ...(toolOutput === undefined ? {} : { toolOutput }),
     serverKey: server.key,
     toolName: tool.name,
     ...(text.length === 0 ? {} : { text }),
@@ -504,9 +554,11 @@ async function listAllTools(session: McpSession): Promise<readonly McpToolDefini
   });
 }
 
-async function createHttpMcpSession(server: McpServerRegistration, environment: Readonly<Record<string, string | undefined>>): Promise<McpSession> {
+async function createHttpMcpSession(server: McpServerRegistration, environment: Readonly<Record<string, string | undefined>>, inspectInitialize?: (response: JsonRpcResponse, accepted: boolean) => void): Promise<McpSession> {
   const baseUrl = resolveHttpRequestUrl(server, environment);
-  const protocolVersion = server.protocolVersion ?? MCP_PROTOCOL_VERSION;
+  const requestedVersion = server.protocolVersion ?? MCP_PROTOCOL_VERSION;
+  if (!MCP_HTTP_PROTOCOL_VERSIONS.includes(requestedVersion)) throw new Error(`Unsupported MCP requested protocol version: ${requestedVersion.slice(0, 64)}`);
+  let protocolVersion = requestedVersion;
   const startupTimeoutMs = server.timeoutMs ?? DEFAULT_MCP_REQUEST_TIMEOUT_MS;
   const headers = createMcpRequestHeaders(server, environment, "initialize", protocolVersion, { includeProtocolVersion: false });
   const initResponse = await postJsonRpc(baseUrl, headers, {
@@ -520,16 +572,34 @@ async function createHttpMcpSession(server: McpServerRegistration, environment: 
     },
   }, AbortSignal.timeout(startupTimeoutMs));
   if (initResponse._mcpSessionId !== undefined) headers.set("mcp-session-id", initResponse._mcpSessionId);
-  await postNotification(baseUrl, createMcpRequestHeadersFrom(headers, protocolVersion, "notifications/initialized"), {
-    jsonrpc: "2.0",
-    method: "notifications/initialized",
-  }, AbortSignal.timeout(startupTimeoutMs));
+  const closeProbeSession = async () => {
+    if (inspectInitialize && headers.has("mcp-session-id")) {
+      const response = await fetch(baseUrl, { method: "DELETE", headers, signal: AbortSignal.timeout(2000) });
+      await response.body?.cancel();
+    }
+  };
+  try {
+    inspectInitialize?.(initResponse, false);
+    if (initResponse.error) throw new Error(`MCP initialize rejected: ${initResponse.error.message}`);
+    const result = initResponse.result;
+    if (initResponse.jsonrpc !== "2.0" || ![1, "1"].includes(initResponse.id as number | string) || !isRecord(result)
+      || typeof result.protocolVersion !== "string" || !result.protocolVersion || result.protocolVersion.length > 64) throw new Error("Invalid MCP initialize response");
+    if (!MCP_HTTP_PROTOCOL_VERSIONS.includes(result.protocolVersion)) throw new Error(`Unsupported MCP server protocol version: ${result.protocolVersion}; requested ${requestedVersion}`);
+    protocolVersion = result.protocolVersion;
+    headers.set("mcp-protocol-version", protocolVersion);
+    inspectInitialize?.(initResponse, true);
+    await postNotification(baseUrl, createMcpRequestHeadersFrom(headers, protocolVersion, "notifications/initialized"), {
+      jsonrpc: "2.0",
+      method: "notifications/initialized",
+    }, AbortSignal.timeout(startupTimeoutMs));
+  } catch (error) { await closeProbeSession().catch(() => undefined); throw error; }
   let requestId = 2;
   return {
     // tools/list is called during Runtime startup without a caller signal;
     // bound it to the same per-server timeout as the initialization handshake.
     request: (method, params, signal) => requestHttpJsonRpc(baseUrl, headers, protocolVersion, method, params, signal ?? AbortSignal.timeout(startupTimeoutMs), requestId++),
-    close: async () => undefined,
+    // Only disposable probe sessions are closed; loaded Tool sessions keep their existing lifecycle.
+    close: closeProbeSession,
   };
 }
 

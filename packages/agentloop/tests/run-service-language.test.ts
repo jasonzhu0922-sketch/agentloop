@@ -207,6 +207,7 @@ test("response assessment receives confirmed local Memory facts used by the repl
   };
   try {
     const runs = new RunService({
+      assessmentMode: "model",
       database,
       skills: new SkillService(database),
       memory,

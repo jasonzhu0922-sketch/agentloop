@@ -45,6 +45,8 @@ export interface WorkProductObservation {
   readonly basis: "file_change" | "file_metadata" | "receipt" | "host_workspace_artifact";
   readonly bytes?: number;
   readonly sha256?: string;
+  /** Immutable registration handle; never replaces the live observation version. */
+  readonly artifactRef?: string;
   readonly operationStatus: "succeeded" | "failed" | "unknown";
   /** Optional model selection of an already-admitted delivery target, echoed by the producing Tool receipt. */
   readonly deliveryTargetId?: string;
@@ -175,11 +177,19 @@ export function normalizeWorkProductObservations(event: WorkProductToolEvent): {
       ...(kind === "deleted" || hash(value.sha256) === undefined ? {} : { sha256: hash(value.sha256) }),
       ...(deliveryTargetId(value) === undefined ? {} : { deliveryTargetId: deliveryTargetId(value) }),
       ...(deliveryBindingStatus(root) === undefined ? {} : { deliveryBindingStatus: deliveryBindingStatus(root) }),
+      ...(evidence.toolName === "register_artifacts" && status === "succeeded" && typeof value.artifactRef === "string" ? { artifactRef: value.artifactRef } : {}),
       operationStatus: status, source: location, checks,
     });
   };
   if (verifiedArtifact !== undefined) {
     add(verifiedArtifact, "/artifact", "observed", "host_workspace_artifact", verifiedArtifact.checks);
+  }
+
+  if (status === "succeeded" && evidence.toolName === "register_artifacts" && root.schema === "agentloop.artifactRegistration/v1" && Array.isArray(root.artifacts)) {
+    root.artifacts.forEach((value, index) => {
+      const artifact = record(value);
+      if (artifact !== undefined && record(artifact.registration)?.status === "registered") add(artifact, `/artifacts/${index}`, "observed", "receipt");
+    });
   }
 
   // This list is a transport-format adapter, not a business/extension classifier.

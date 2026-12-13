@@ -32,7 +32,7 @@ export function resolveCapabilityRequirements(
   const toolSourceIds = new Set<string>();
   const requestedSourceIds = new Set(requirements.flatMap((requirement) => requirement.kind === "tool_source"
     ? tools.flatMap((tool) => tool.source !== undefined
-      && [tool.source.id, ...(tool.source.aliases ?? [])].includes(requirement.reference)
+      && sourceIdentityValues(tool).includes(requirement.reference)
       ? [tool.source.id] : [])
     : []));
   for (const requirement of requirements) {
@@ -42,7 +42,7 @@ export function resolveCapabilityRequirements(
       else skillIds.add(skill.id);
     } else if (requirement.kind === "tool_source") {
       const sourceIds = new Set(tools.flatMap((tool) => tool.source !== undefined
-        && [tool.source.id, ...(tool.source.aliases ?? [])].includes(requirement.reference)
+        && sourceIdentityValues(tool).includes(requirement.reference)
         ? [tool.source.id] : []));
       if (sourceIds.size !== 1) missing.push(requirement);
       else toolSourceIds.add([...sourceIds][0]!);
@@ -59,6 +59,12 @@ export function resolveCapabilityRequirements(
     }
   }
   return { missing, skillIds: [...skillIds], toolSourceIds: [...toolSourceIds] };
+}
+
+/** Display names are host-approved source identities; ambiguous names still fail closed. */
+function sourceIdentityValues(tool: PlanningToolSummary): readonly string[] {
+  if (tool.source === undefined) return [];
+  return [tool.source.id, ...(tool.source.aliases ?? []), ...(tool.source.displayName === undefined ? [] : [tool.source.displayName])];
 }
 
 export function unavailableCapabilityOutput(missing: readonly RequiredCapabilityReference[], userInput: string): string {

@@ -1,3 +1,4 @@
+import { createRuntimeObservation, type ObservationDependency } from "../src/runtime/observation-identity.ts";
 import { randomUUID } from "node:crypto";
 import type { ArtifactTarget, Planner, StepAssessor } from "../src/planning/contracts.ts";
 import { planningCapabilitiesFromToolNames } from "../src/planning/step-execution-binding.ts";
@@ -31,6 +32,7 @@ export function committedEventsForMessages(messages: readonly ModelMessage[]): R
         toolCallId: message.toolCallId, toolName: message.name,
         ...(eventType === "tool.completed" ? { result: message.content } : { error: message.content }),
         ...message.executionOutcome,
+        ...(message.runtimeObservation ? { runtimeObservation: message.runtimeObservation } : {}),
       } },
     ];
   });
@@ -108,4 +110,14 @@ export function approvingTestAssessor(): StepAssessor {
       createdAt: Date.now(),
     }),
   };
+}
+
+/** Explicit neutral producer contract for synthetic event fixtures. Unknown
+ * tools do not receive this implicitly; real execution coverage uses Registry. */
+export function fixtureObservation(value: Record<string, unknown>, args: unknown = {}, capability = "fixture.read",
+  dependencies: readonly ObservationDependency[] = []) {
+  const { _agentloopContext: _, ...effective } = args && typeof args === "object" && !Array.isArray(args) ? args as Record<string, unknown> : {};
+  return createRuntimeObservation({ capability, recipeVersion: "fixture/v1", implementationVersion: "fixture/v1",
+    arguments: effective, dependencies, sourceScope: { fixtureSource: capability } }, value,
+    Object.keys(value).filter(key => key !== "resultRef").map(key => ({ role: "value" as const, pointer: `/${key.replace(/~/g, "~0").replace(/\//g, "~1")}` })));
 }

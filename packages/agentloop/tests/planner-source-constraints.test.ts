@@ -17,7 +17,7 @@ class RedundantSourceConstraintPlannerModel implements ModelAdapter {
 
   async complete(request: ModelInvocation): Promise<ModelResponse> {
     assert.equal(request.phase, "planning");
-    assert.match(JSON.stringify(request.tools[0]?.inputSchema), /"sourceConstraint":\{"type":"null"\}/);
+    assert.deepEqual((request.tools[0]?.inputSchema as any).properties.leaves.items.properties.inputs.items.properties.kind.enum, ["result", "uploaded_source", "visible_directory"]);
     assert.match(request.runtimeContext?.content ?? "", /"requiredToolSourceIds":\["ontoflow-jtbc"\]/);
     return {
       content: "",
@@ -189,6 +189,69 @@ test("Planner previews a proposal against the selected Skill capability closure"
   assert.deepEqual(proposal.steps[0]?.skillIds, [selectedSource.id]);
 });
 
+test("Planner Runtime-completes a required ToolSource on its unique acquisition leaf", async () => {
+  const runId = "run-auto-bind-required-source";
+  const tool = {
+    name: "mcp_baowu_search",
+    description: "Search the authorized Baowu data source.",
+    source: { id: "baowu-main-data-mcp", displayName: "宝武主数据 MCP", capabilities: [] },
+  };
+  const input = "Use 宝武主数据 MCP to find the requested record.";
+  const task: TaskSpec = {
+    runId,
+    canonicalState: createCanonicalRunState({
+      runId, userInput: input,
+      understanding: understandTask({ objective: input, toolNames: [tool.name] }),
+      requiredToolSourceIds: [tool.source.id], now: 1,
+    }),
+    availableSkills: [], availableToolNames: [tool.name], availableTools: [tool],
+  };
+  const model: ModelAdapter = {
+    limits: { contextWindowTokens: 40_000, maxOutputTokens: 2_048 },
+    async complete(): Promise<ModelResponse> {
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: {
+        schema: "agentloop.outcomePlan/v2", goal: input, shape: "single_leaf", selectedSkillRoles: [],
+        leaves: [{ id: "acquire", objective: "Find the requested record.", dependsOn: [], role: "fact_acquisition",
+          skillIds: [], requiredCapabilities: ["authorized_tool_use"], inputs: [], targetIds: [], requiredFacts: [],
+          evidenceContract: { requiredKinds: ["source_summary"], caveatPolicy: "mark_unverified_facts" },
+          successCriteria: [{ id: "source_summary", description: "The requested record is sourced.", source: "planner" }] }],
+      } }] };
+    },
+  };
+  const events: Array<{ type: string; data: Readonly<Record<string, unknown>> }> = [];
+  const proposal = await new ModelPlanner(model, { maxPlanningTurns: 1 }).plan(task, undefined, async event => { events.push(event); });
+  assert.deepEqual(proposal.steps[0]?.sourceConstraint?.requiredToolSourceIds, [tool.source.id]);
+  assert.ok(events.some(event => event.type === "planning.repair.decided" && event.data.strategy === "source_binding_auto"));
+});
+
+test("Admission reports a structured missing ToolSource diagnostic for Planner repair", () => {
+  const runId = "run-structured-source-diagnostic";
+  const sourceId = "baowu-main-data-mcp";
+  const taskText = "Use the Baowu MCP to read records.";
+  const task = planningRetryTask();
+  const canonicalState = createCanonicalRunState({ runId, userInput: taskText,
+    understanding: understandTask({ objective: taskText }), requiredToolSourceIds: [sourceId], now: 1 });
+  const tool = { name: "mcp_baowu_search", description: "Search.", source: { id: sourceId, capabilities: [] } };
+  const proposal = {
+    goal: taskText, schema: "agentloop.outcomePlan/v2" as const, shape: "single_leaf" as const, selectedSkillRoles: [],
+    steps: [{ id: "answer", objective: "Read records.", dependencies: [], role: "fact_acquisition" as const,
+      skillIds: [], requiredCapabilities: ["authorized_tool_use"], targetIds: [], requiredFacts: [],
+      evidenceContract: { requiredKinds: ["source_summary" as const], caveatPolicy: "mark_unverified_facts" as const },
+      successCriteria: [{ id: "source_summary", description: "Records are sourced.", source: "planner" as const }] }],
+  };
+  assert.throws(() => admitPlan({ runId, proposal, canonicalState, availableSkills: [],
+    availableToolNames: new Set([tool.name]), availableTools: [tool],
+    availableCapabilities: [{ id: "authorized_tool_use", sourceIds: ["other-source"], produces: ["source_summary", "explicit_caveats"],
+      sourceKinds: [], sideEffect: "external_read", risk: "medium" }] }), error => {
+    const diagnostic = (error as { details?: { planningDiagnostic?: unknown } }).details?.planningDiagnostic as any;
+    assert.equal(diagnostic?.schema, "agentloop.planningDiagnostic/v1");
+    assert.equal(diagnostic?.kind, "missing_tool_source_binding");
+    assert.deepEqual(diagnostic?.requiredSourceIds, [sourceId]);
+    assert.deepEqual(diagnostic?.eligibleStepIds, ["answer"]);
+    return true;
+  });
+});
+
 test("Planner records response and proposal failure boundaries without retaining model content", async () => {
   for (const [kind, response, stage] of [
     ["truncated response", { content: "private response", finishReason: "length", toolCalls: [] }, "response"],
@@ -281,7 +344,7 @@ function retryingPlannerModel(): { readonly model: ModelAdapter; readonly calls:
   };
 }
 
-test("submit_outcome_plan uses the provider-supported strict schema subset for dynamic bindings", async () => {
+test("PlanDraft uses a stable optional-field schema and validates concrete bindings in compilation", async () => {
   const source = {
     id: "source-design",
     originalName: "design.md",
@@ -332,14 +395,11 @@ test("submit_outcome_plan uses the provider-supported strict schema subset for d
       const properties = schema!.properties as any;
       assert.deepEqual(properties.roundScope.anyOf[1], { type: "null" });
       const leaf = properties.leaves.items;
-      const binding = leaf.properties.sourceConstraint.anyOf[0];
-      assert.equal(binding.additionalProperties, false);
-      assert.deepEqual(binding.required, ["bindings"]);
-      assert.equal(binding.properties.bindings.minItems, 1);
-      assert.deepEqual(leaf.properties.sourceConstraint.anyOf[1], { type: "null" });
-      const contract = leaf.properties.evidenceContract.anyOf[0];
-      assert.equal(contract.additionalProperties, false);
-      assert.deepEqual(contract.required, ["requiredKinds", "caveatPolicy"]);
+      assert.equal(leaf.properties.sourceConstraint, undefined);
+      assert.equal(leaf.properties.evidenceContract, undefined);
+      assert.deepEqual(leaf.properties.inputs.items.properties.kind.enum, ["result", "uploaded_source", "visible_directory"]);
+      assert.equal(leaf.required.includes("inputs"), false);
+      assert.equal(leaf.properties.receipts.minItems, undefined, "no additional receipts is an explicit valid strategy");
       return {
         content: "",
         finishReason: "tool_calls",
@@ -578,7 +638,7 @@ test("ModelPlanner rejects an unsafe configured planning turn limit", () => {
   assert.throws(() => new ModelPlanner(model, { maxPlanningTurns: MAX_SUPPORTED_PLANNING_TURNS + 1 }), /maxPlanningTurns must be a positive safe integer/);
 });
 
-test("Planner schema exposes no sourceConstraint namespace when canonical inputs contain only a ToolSource", async () => {
+test("Planner keeps ToolSources outside concrete input namespaces when no upload is authorized", async () => {
   const tools = [
     {
       name: "mcp_ontoflow_jtbc_call_rdb_sql_api_query",
@@ -765,7 +825,8 @@ test("source-grounded lookup permits research Rounds while preserving one canoni
       assert.ok(Number(leaves?.maxItems) > 1);
       assert.ok((properties?.roundScope as Record<string, unknown>) !== undefined);
       assert.equal((leafProperties?.targetIds as Record<string, unknown>)?.minItems, 0);
-      assert.deepEqual(((leafProperties?.targetIds as Record<string, unknown>)?.items as Record<string, unknown>)?.enum, [targetId]);
+      assert.deepEqual(((leafProperties?.targetIds as Record<string, unknown>)?.items as Record<string, unknown>)?.enum, undefined);
+      assert.match(request.runtimeContext!.content, new RegExp(targetId));
       return {
         content: "",
         finishReason: "tool_calls",
@@ -866,8 +927,15 @@ function webpageSummaryPlanningFixture() {
   };
 }
 
+async function admittedWebpageSummaryPlan(fixture: ReturnType<typeof webpageSummaryPlanningFixture>) {
+  const proposal = await new ModelPlanner({ limits: { contextWindowTokens: 40000, maxOutputTokens: 4096 },
+    complete: async () => fixture.response() }).plan(fixture.task);
+  return admitPlan({ ...fixture.task, proposal, availableToolNames: new Set(fixture.task.availableToolNames) });
+}
+
 test("Recovery Planner rejects duplicate criteria for the shared Runtime correction loop", async () => {
   const fixture = webpageSummaryPlanningFixture();
+  const currentPlan = await admittedWebpageSummaryPlan(fixture);
   let calls = 0;
   const model: ModelAdapter = {
     limits: { contextWindowTokens: 40_000, maxOutputTokens: 4_096 },
@@ -908,7 +976,7 @@ test("Recovery Planner rejects duplicate criteria for the shared Runtime correct
       attempt: 1, maxAttempts: 3, replayPolicy: "safe", fence: 1, revision: 1,
       metadata: {}, effectState: "not_started", createdAt: 1, updatedAt: 1,
     },
-    canonicalState: fixture.task.canonicalState,
+    canonicalState: fixture.task.canonicalState, plan: currentPlan,
     events: [], userResponses: [],
   };
   await assert.rejects(new ModelRecoveryPlanner(model).decide(input), /duplicate ids/);
@@ -945,6 +1013,7 @@ test("Recovery Planner retains referenced evidence outside the recent event wind
 
 test("Recovery Planner rejects a blocking execution method for the shared Runtime correction loop", async () => {
   const fixture = webpageSummaryPlanningFixture();
+  const currentPlan = await admittedWebpageSummaryPlan(fixture);
   let calls = 0;
   const model: ModelAdapter = {
     limits: { contextWindowTokens: 40_000, maxOutputTokens: 4_096 },
@@ -966,13 +1035,14 @@ test("Recovery Planner rejects a blocking execution method for the shared Runtim
   const input: RecoveryPlannerInput = { runId: fixture.task.runId, userInput: fixture.task.canonicalState.intent.userInput,
     action: { id: "recovery-action", runId: fixture.task.runId, kind: "recovery_review", state: "recovery_required",
       attempt: 1, maxAttempts: 3, replayPolicy: "safe", fence: 1, revision: 1, metadata: {}, effectState: "not_started", createdAt: 1, updatedAt: 1 },
-    canonicalState: fixture.task.canonicalState, events: [], userResponses: [] };
+    canonicalState: fixture.task.canonicalState, plan: currentPlan, events: [], userResponses: [] };
   await assert.rejects(new ModelRecoveryPlanner(model).decide(input), /cannot become a blocking user obligation/);
   assert.equal(calls, 1);
 });
 
 test("Recovery Planner requires a complete plan revision for revise_plan", async () => {
   const fixture = webpageSummaryPlanningFixture();
+  const currentPlan = await admittedWebpageSummaryPlan(fixture);
   let calls = 0;
   const model: ModelAdapter = {
     limits: { contextWindowTokens: 40_000, maxOutputTokens: 4_096 },
@@ -1013,7 +1083,7 @@ test("Recovery Planner requires a complete plan revision for revise_plan", async
       attempt: 1, maxAttempts: 3, replayPolicy: "safe", fence: 1, revision: 1,
       metadata: {}, effectState: "not_started", createdAt: 1, updatedAt: 1,
     },
-    canonicalState: fixture.task.canonicalState,
+    canonicalState: fixture.task.canonicalState, plan: currentPlan,
     events: [], userResponses: [],
   };
   await assert.rejects(new ModelRecoveryPlanner(model).decide(input), /planRevision is required/);
@@ -1156,14 +1226,14 @@ test("Recovery resubmits explicit ownership and downstream fact provenance throu
       limits: { contextWindowTokens: 40_000, maxOutputTokens: 4_096 },
       complete: async (request) => {
         const schema = request.tools[0]!.inputSchema as any;
-        const stepSchema = schema.properties.planRevision.properties.steps.items;
+        const stepSchema = schema.properties.planRevision.properties.steps.items.oneOf.find((variant: any) => variant.properties.contractMode.const === "define");
         assert.ok(stepSchema.required.includes("targetIds"));
         assert.ok(stepSchema.required.includes("dependencies"));
         assert.ok(stepSchema.properties.requiredFacts.items.required.includes("basis"));
         assert.equal(Object.hasOwn(stepSchema.properties.requiredFacts.items.properties.basis.properties, "requirement"), false);
         assert.equal(Object.hasOwn(stepSchema.properties.successCriteria.items.properties.basis.properties, "requirement"), false);
         assert.match(request.systemPrompt, /executionBinding.targetIds/);
-        assert.match(request.systemPrompt, /steps contains only new Step definitions/);
+        assert.match(request.systemPrompt, /contractMode=inherit_replacement/);
         const context = JSON.parse(request.runtimeContext!.content);
         assert.deepEqual(context.currentPlan.steps.map((step: any) => step.executionBinding.targetIds), [[], ["webpage-summary"]]);
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "correct-contract", name: "submit_recovery_decision", arguments: {
@@ -1197,10 +1267,16 @@ test("Recovery resubmits explicit ownership and downstream fact provenance throu
       await assert.rejects(recovery.decide(input), /(?:requirement|intentId) is Runtime-owned and must not be submitted/);
       continue;
     }
-    const decision = await recovery.decide(input);
+    let decision;
+    try { decision = await recovery.decide(input); }
+    catch (error) {
+      if (binding === "explicit") throw error;
+      assert.match(String(error), /changes an admitted definition|explicit criterionChanges|changes requiredFacts|changes targetIds|canonical targets|canonical delivery targets|unknown.*target|canonical intent|execution[ _]method/i);
+      continue;
+    }
     const readmit = () => admitPlan({ ...fixture.task, proposal: decision.planRevision!, availableToolNames: new Set(fixture.task.availableToolNames) });
     if (binding !== "explicit") {
-      assert.throws(readmit, /canonical targets|canonical delivery targets|unknown.*target|canonical intent|execution method/i);
+      assert.throws(readmit, /canonical targets|canonical delivery targets|unknown.*target|canonical intent|execution[ _]method/i);
       continue;
     }
     const revised = readmit();
@@ -1616,7 +1692,7 @@ for (const useDomainWorkflow of [true, false]) {
       limits: { contextWindowTokens: 40_000, maxOutputTokens: 4_096 },
       async complete(request) {
         const context = request.runtimeContext?.content ?? "";
-        assert.match(context, /Changing a conversational answer to a file adds production/);
+        assert.match(request.systemPrompt, /A file request does not replace the domain method/);
         assert.doesNotMatch(context, /"researchPlanningPolicy"|"maxSearches"|"source_summary_and_source_urls_are_recorded"/);
         assert.match(context, /<required_skill_names>report-data<\/required_skill_names>/);
         assert.match(context, /Planning cannot call load_skill/);

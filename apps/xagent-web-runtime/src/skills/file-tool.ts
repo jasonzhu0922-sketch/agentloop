@@ -37,7 +37,7 @@ export function createFileSkillTool<Input>(options: {
   let accepted: Awaited<ReturnType<ArtifactAcceptanceService['verify']>> | undefined
   let sourceRejections = 0
 
-  const tool: RuntimeTool<Input> = {
+  const tool = {
     ...options.definition,
     effect: 'write',
     source: { id: 'xagent.skill.file', capabilities: [{
@@ -81,7 +81,7 @@ export function createFileSkillTool<Input>(options: {
         throw error instanceof SkillSourceRejected ? markActionFailedBeforeEffect(failure) : failure
       }
     },
-  }
+  } satisfies RuntimeTool<Input>
   return {
     tool,
     get artifact() { return accepted?.artifact },

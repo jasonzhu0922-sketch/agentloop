@@ -1,3 +1,4 @@
+import { fixtureObservation } from "./runtime-test-helpers.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { deriveCurrentDecisionView, projectCurrentDecisionView } from "../src/runtime/current-decision-view.ts";
@@ -114,20 +115,20 @@ test("a newly committed generic tool fact changes the decision basis without cou
   const before = deriveCurrentDecisionView(input());
   const afterRead = deriveCurrentDecisionView({
     ...input(),
-    toolEvidence: [{ toolCallId: "read-1", toolName: "read_evidence", result: '{"source":"current"}', operationStatus: "succeeded", isError: false }],
+    toolEvidence: [{ toolCallId: "read-1", toolName: "read_evidence", result: '{"source":"current"}', invocationStatus: "completed", operationStatus: "succeeded", isError: false, runtimeObservation: fixtureObservation({ source: "current" }) }],
   });
   const afterDuplicateRead = deriveCurrentDecisionView({
     ...input(),
     toolEvidence: [
-      { toolCallId: "read-1", toolName: "read_evidence", result: '{"source":"current"}', operationStatus: "succeeded", isError: false },
-      { toolCallId: "read-2", toolName: "read_evidence", result: '{"source":"current"}', operationStatus: "succeeded", isError: false },
+      { toolCallId: "read-1", toolName: "read_evidence", result: '{"source":"current"}', invocationStatus: "completed", operationStatus: "succeeded", isError: false, runtimeObservation: fixtureObservation({ source: "current" }) },
+      { toolCallId: "read-2", toolName: "read_evidence", result: '{"source":"current"}', invocationStatus: "completed", operationStatus: "succeeded", isError: false, runtimeObservation: fixtureObservation({ source: "current" }) },
     ],
   });
   assert.notEqual(afterRead.identity.decisionBasisDigest, before.identity.decisionBasisDigest);
   assert.equal(afterDuplicateRead.identity.decisionBasisDigest, afterRead.identity.decisionBasisDigest);
 });
 
-test("new publication IDs cannot masquerade as new evidence, but source identity and content remain material", () => {
+test("unknown Result-reading envelopes cannot create source facts from publication IDs or claimed content", () => {
   const originalRef = { schema: "agentloop.resultRef/v1", resultId: "rr_11111111-1111-4111-8111-111111111111" };
   const freshRef = { ...originalRef, resultId: "rr_22222222-2222-4222-8222-222222222222" };
   const digest = (resultRef: unknown, content: string, sourceResultRef = originalRef) => deriveCurrentDecisionView({
@@ -136,8 +137,8 @@ test("new publication IDs cannot masquerade as new evidence, but source identity
       result: JSON.stringify({ resultRef, sourceResultRef, content }), isError: false }],
   }).identity.decisionBasisDigest;
   assert.equal(digest(originalRef, "observed"), digest(freshRef, "observed"));
-  assert.notEqual(digest(originalRef, "observed"), digest(freshRef, "changed"));
-  assert.notEqual(digest(originalRef, "observed"), digest(freshRef, "observed", freshRef));
+  assert.equal(digest(originalRef, "observed"), digest(freshRef, "changed"));
+  assert.equal(digest(originalRef, "observed"), digest(freshRef, "observed", freshRef));
 });
 
 function gap(overrides: Partial<CanonicalGoalGap> = {}): CanonicalGoalGap {
@@ -226,4 +227,30 @@ test("an admitted repair follows its current stage while the shared Gap stays op
   data.context.canonicalState.steps.build.status = "repairable";
   assert.equal(deriveCurrentDecisionView(data).nextAction, "revise_plan");
   assert.deepEqual(deriveCurrentDecisionView(data).currentGap.repairInProgressGapIds, []);
+});
+
+
+test("large rejected computations remain readable without becoming fixed prompt bodies", () => {
+  const data = input();
+  const observation = { schema: "agentloop.commandComputationObservation/v1", inputRefs: ["source.json"],
+    binding: { status: "unverified", declaredInputPaths: ["source.json"] },
+    facts: { rows: Array.from({ length: 5000 }, (_, i) => ({ i, value: "exact source evidence ".repeat(5) })) },
+    caveats: ["input binding is unverified"] };
+  const diagnostic = { toolCallId: "compute", resultRef: { schema: "agentloop.resultRef/v1", resultId: "rr_11111111-1111-4111-8111-111111111111" },
+    kind: "missing_inputs", error: "missing computationInputs", authentication: "unverified", applicability: "unknown", outputs: [], observation };
+  data.evidence.evidenceDecision = { diagnostics: [diagnostic], assessmentBlockers: [] };
+  const view = deriveCurrentDecisionView(data);
+  const before = JSON.stringify(view);
+  const projected: any = projectCurrentDecisionView(view);
+  const shown = projected.evidence.evidenceDecision.diagnostics[0];
+  assert.equal(shown.authentication, "unverified");
+  assert.equal(shown.error, diagnostic.error);
+  assert.deepEqual(shown.resultRef, diagnostic.resultRef);
+  assert.equal(shown.observation.sourceSchema, "agentloop.commandComputationObservation/v1");
+  assert.deepEqual(shown.observation.contentReference.resultRef, diagnostic.resultRef);
+  assert.equal(shown.observation.contentReference.pointer, "/computationObservation");
+  assert.equal(shown.observation.complete, false);
+  assert.ok(JSON.stringify(projected).length < 15000);
+  assert.equal(JSON.stringify(view), before, "projection must preserve canonical evidence and decision identity");
+  assert.deepEqual(view.evidence!.evidenceDecision!.diagnostics[0].observation, observation);
 });

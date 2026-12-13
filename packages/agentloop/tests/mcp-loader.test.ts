@@ -175,3 +175,92 @@ test("MCP effect metadata requires trusted read-only annotations independently o
     assert.equal(tool.replaySafe, false);
   }
 });
+
+test("MCP connection probes use production HTTP JSON/SSE, verify protocol and discovery, and never call business tools", async () => {
+  const { probeMcpServer } = await import("../src/mcp/mcp-loader.ts");
+  const original = globalThis.fetch;
+  const server = { key: "probe", transport: "http" as const, url: "https://fixture.invalid/mcp", timeoutMs: 20 };
+  try {
+    for (const sse of [false, true]) {
+      const methods: string[] = [];
+      globalThis.fetch = async (_url, init) => {
+        if (init?.method === "DELETE") { methods.push("DELETE"); return new Response(null, { status: 204 }); }
+        const body = JSON.parse(String(init?.body)); methods.push(body.method);
+        if (body.method === "notifications/initialized") return new Response(null, { status: 202 });
+        const result = body.method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "fixture", version: "1" } }
+          : { tools: [{ name: "fixture", inputSchema: { type: "object" } }] };
+        const rpc = JSON.stringify({ jsonrpc: "2.0", id: body.id, result });
+        return new Response(sse ? `data: ${rpc}\n\n` : rpc, { headers: { "content-type": sse ? "text/event-stream" : "application/json", "mcp-session-id": "disposable-probe" } });
+      };
+      const result = await probeMcpServer(server);
+      assert.equal(result.ok, true); assert.equal(result.toolCount, 1); assert.equal(result.serverProtocolVersion, "2025-06-18");
+      assert.deepEqual(methods, ["initialize", "notifications/initialized", "tools/list", "DELETE"]);
+    }
+    for (const failure of ["version", "rpc-error", "invalid-init", "invalid-tools", "http401", "notify"]) {
+      const methods: string[] = [];
+      globalThis.fetch = async (_url, init) => {
+        if (init?.method === "DELETE") return new Response(null, { status: 204 });
+        const body = JSON.parse(String(init?.body)); methods.push(body.method);
+        if (failure === "http401") return new Response("Unauthorized", { status: 401 });
+        if (body.method === "notifications/initialized") return new Response(null, { status: failure === "notify" ? 503 : 202 });
+        const result = body.method === "initialize" ? failure === "invalid-init" ? {} : { protocolVersion: failure === "version" ? "2024-11-05" : "2025-06-18" }
+          : { [failure === "invalid-tools" ? "not_tools" : "tools"]: [] };
+        return Response.json({ jsonrpc: "2.0", id: body.id, ...(failure === "rpc-error" ? { error: { code: -32600, message: "invalid initialize" } } : { result }) });
+      };
+      const result = await probeMcpServer(server);
+      assert.equal(result.ok, false, failure);
+      assert.equal(result.stage, failure === "invalid-tools" ? "tools/list" : failure === "notify" ? "initialized" : "initialize");
+      assert.ok(!methods.includes("tools/call"));
+      if (failure === "version") assert.deepEqual(methods, ["initialize"]);
+    }
+  } finally { globalThis.fetch = original; }
+});
+
+test("supported HTTP versions negotiate once and remain authoritative on every JSON/SSE probe and loaded Tool request", async () => {
+  const { probeMcpServer } = await import("../src/mcp/mcp-loader.ts");
+  const original = globalThis.fetch;
+  const server = { key: "negotiation", transport: "http" as const, url: "https://fixture.invalid/mcp", timeoutMs: 1000 };
+  try {
+    for (const wire of ["json", "sse"]) for (const version of ["2025-03-26", "2025-06-18"]) for (const preferred of [undefined, "2025-03-26"]) {
+      const calls: { method: string; protocol: string | null; body: any; session: string | null }[] = [];
+      globalThis.fetch = async (_url, init) => {
+        const body = init?.method === "DELETE" ? {} : JSON.parse(String(init?.body)), headers = new Headers(init?.headers);
+        calls.push({ method: init?.method === "DELETE" ? "DELETE" : body.method, protocol: headers.get("mcp-protocol-version"), session: headers.get("mcp-session-id"), body });
+        if (init?.method === "DELETE") return new Response(null, { status: 204 });
+        if (body.method === "initialize") {
+          assert.equal(body.params.protocolVersion, preferred ?? "2025-06-18");
+          assert.equal(headers.get("mcp-protocol-version"), null);
+        } else {
+          assert.equal(headers.get("mcp-protocol-version"), version, body.method);
+          assert.equal(headers.get("mcp-session-id"), "negotiated-session");
+        }
+        if (body.method === "notifications/initialized") return new Response(null, { status: 202 });
+        const result = body.method === "initialize" ? { protocolVersion: version } : body.method === "tools/list"
+          ? { tools: [{ name: "lookup", inputSchema: { type: "object" } }] } : { content: [{ type: "text", text: "Negotiated evidence" }] };
+        const rpc = JSON.stringify({ jsonrpc: "2.0", id: body.id, result });
+        return new Response(wire === "sse" ? `data: ${rpc}\n\n` : rpc, { headers: { "content-type": wire === "sse" ? "text/event-stream" : "application/json", "mcp-session-id": "negotiated-session" } });
+      };
+      const config = { ...server, ...(preferred ? { protocolVersion: preferred } : {}) };
+      const probe = await probeMcpServer(config);
+      assert.equal(probe.ok, true); assert.equal(probe.serverProtocolVersion, version);
+      assert.equal(calls.at(-1)!.method, "DELETE"); assert.equal(calls.at(-1)!.protocol, version);
+      calls.length = 0;
+      const loaded = await loadMcpToolsFromConfig({ servers: [config] });
+      assert.deepEqual(loaded.failedServers, []); assert.equal(loaded.tools.length, 1);
+      await loaded.tools[0]!.execute({ grant: { runId: "negotiation-run" } } as any, {});
+      assert.deepEqual(calls.map(call => call.method), ["initialize", "notifications/initialized", "tools/list", "tools/call"]);
+      assert.equal(calls[3].protocol, version);
+    }
+    for (const response of [{ protocolVersion: "2099-01-01" }, {}, { protocolVersion: 1 }]) {
+      const methods: string[] = [];
+      globalThis.fetch = async (_url, init) => {
+        const body = JSON.parse(String(init?.body)); methods.push(body.method);
+        return Response.json({ jsonrpc: "2.0", id: body.id, result: response });
+      };
+      assert.equal((await probeMcpServer(server)).ok, false);
+      const loaded = await loadMcpToolsFromConfig({ servers: [server] });
+      assert.equal(loaded.failedServers.length, 1); assert.equal(loaded.tools.length, 0);
+      assert.deepEqual(methods, ["initialize", "initialize"], "unsupported/malformed versions never enter normal operations");
+    }
+  } finally { globalThis.fetch = original; }
+});

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { RuntimeEventQueryService, publicRunEvent } from "../src/runtime/runtime-event-query-service.ts";
+import { INTERNAL_OUTPUT_WITHHELD } from "../src/runtime/internal-runtime-markup.ts";
 
 test("public event reads authorize first and remove provider-private reasoning", async () => {
   const authorizations: Array<[string, string]> = [];
@@ -22,6 +23,18 @@ test("public event reads authorize first and remove provider-private reasoning",
 
   const storedEvents = await queries.storedForRun("run-1");
   assert.equal(storedEvents[0]?.data.privateReasoningContent, "provider-state");
+});
+
+test("new planning drafts remain private in event reads and cannot become delivery content", () => {
+  const candidate = { schema: "agentloop.planDraft/v1", leaves: [{ key: "private", objective: "INTERNAL-ONLY", targetIds: [] }] };
+  const event = { seq: 1, type: "planning.draft.received", createdAt: 1, data: { revision: 1, privatePlanDraft: candidate } };
+  assert.deepEqual(publicRunEvent(event).data, { revision: 1 });
+  assert.deepEqual(event.data.privatePlanDraft, candidate);
+  for (const schema of ["planDraft", "planDraftCorrection", "planningCheckpoint", "planningDecisionView"]) {
+    const text = JSON.stringify({ schema: `agentloop.${schema}/v1`, instructions: "INTERNAL-ONLY" });
+    assert.equal(publicRunEvent({ ...event, type: "assistant.committed", data: { content: text } }).data.content, "");
+    assert.equal(publicRunEvent({ ...event, type: "run.completed", data: { output: text } }).data.output, INTERNAL_OUTPUT_WITHHELD);
+  }
 });
 
 test("public snapshots omit echoed runtime evidence and provider delimiters while preserving the durable event", () => {
@@ -53,6 +66,30 @@ test("latest event reads one durable row without requesting the full ledger", as
   assert.equal(fullReads, 0);
 });
 
+test("current-turn state stays private through every cumulative snapshot and historical terminal replay", async () => {
+  const content = '<current_turn_state source="server">\n{"schema":"agentloop.currentTurnState/v1","decisionWorkingSet":{"instruction":"PRIVATE-CONTEXT"}}\n</current_turn_state>';
+  for (let length = 1; length <= content.length; length++) {
+    const event = { seq: length, type: "assistant.streaming", data: { content: content.slice(0, length) }, createdAt: 1 };
+    assert.equal(publicRunEvent(event).data.content, "", `stream prefix length ${length}`);
+  }
+  for (const type of ["candidate.approved", "plan.step.completed", "terminal.delivery_committed", "run.completed"]) {
+    const row = { seq: 424, type, payload_json: JSON.stringify({ output: content, artifactRefs: ["ar-merged"] }), created_at: 1 };
+    const query = new RuntimeEventQueryService({ runs: { eventsByRun: async () => [row] }, authorizeRun: async () => {} });
+    const [visible] = await query.list("owner", "run-21a5");
+    assert.equal(visible.data.output, INTERNAL_OUTPUT_WITHHELD);
+    assert.deepEqual(visible.data.artifactRefs, ["ar-merged"]);
+    assert.equal((await query.storedForRun("run-21a5"))[0].data.output, content);
+  }
+  const json = '{"schema":"agentloop.currentTurnState/v1","decisionWorkingSet":{"instruction":"PRIVATE-CONTEXT"}}';
+  for (let length = 1; length <= json.length; length++) {
+    const visible = publicRunEvent({ seq: 1, type: "assistant.streaming", data: { content: json.slice(0, length) }, createdAt: 1 });
+    assert.doesNotMatch(String(visible.data.content), /agentloop|currentTurn|PRIVATE-CONTEXT/);
+  }
+  assert.equal(publicRunEvent({ seq: 1, type: "run.completed", data: { output: "已合并 4 页，参见 merged-pdf.pdf。" }, createdAt: 1 }).data.output, "已合并 4 页，参见 merged-pdf.pdf。");
+  const businessJson = '{"schema":"business.report/v1","total":4}';
+  assert.equal(publicRunEvent({ seq: 1, type: "assistant.streaming", data: { content: businessJson }, createdAt: 1 }).data.content, businessJson);
+});
+
 test("incremental event reads push the cursor into the repository", async () => {
   let fullReads = 0;
   const cursors: number[] = [];
@@ -71,4 +108,21 @@ test("incremental event reads push the cursor into the repository", async () => 
   }]);
   assert.deepEqual(cursors, [8]);
   assert.equal(fullReads, 0);
+});
+
+test("plan-revision prose stays private during partial streams and old intermediate-result replay", async () => {
+  const content = '<plan_revision_decision>\n{"decision":"replace","addedSteps":[{"id":"leaf-pptx-delivery"}]}\n</plan_revision_decision>';
+  for (let length = 1; length <= content.length; length++) {
+    assert.equal(publicRunEvent({ seq: length, type: "assistant.streaming", data: { content: content.slice(0, length) }, createdAt: 1 }).data.content, "");
+  }
+  for (const type of ["assistant.committed", "candidate.approved", "loop.completed", "plan.step.completed"]) {
+    const row = { seq: 132, type, payload_json: JSON.stringify({ content, output: content, partialOutput: content, candidateOutput: content }), created_at: 1 };
+    const query = new RuntimeEventQueryService({ runs: { eventsByRun: async () => [row] }, authorizeRun: async () => {} });
+    const [visible] = await query.list("owner", "af08db9f");
+    for (const key of ["output", "partialOutput", "candidateOutput"]) assert.equal(visible.data[key], INTERNAL_OUTPUT_WITHHELD);
+    if (type === "assistant.committed") assert.equal(visible.data.content, "");
+    assert.equal((await query.storedForRun("af08db9f"))[0].data.output, content);
+  }
+  assert.equal(publicRunEvent({ seq: 1, type: "assistant.committed", data: { content: "已读取资料。" + content + "继续生成演示文稿。" }, createdAt: 1 }).data.content,
+    "已读取资料。继续生成演示文稿。");
 });

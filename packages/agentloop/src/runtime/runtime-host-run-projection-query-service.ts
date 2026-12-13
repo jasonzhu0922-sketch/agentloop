@@ -1,4 +1,5 @@
 import type { RuntimeDeliveryReceipt } from "./contracts.ts";
+import { publicDeliveryText } from "./internal-runtime-markup.ts";
 import type { RuntimeHostPlanProjection } from "./runtime-plan-query-service.ts";
 import type { RuntimeOutcomeProjection } from "./runtime-outcome-query-service.ts";
 import type { ProcessArtifact } from "./process-artifacts.ts";
@@ -68,7 +69,7 @@ function hostOutcome(outcome: RuntimeOutcomeProjection): NonNullable<RuntimeHost
     status: outcome.status,
     reasonCode: outcome.reasonCode,
     ...(outcome.planId === undefined ? {} : { planId: outcome.planId }),
-    ...(outcome.output === undefined ? {} : { output: outcome.output }),
+    ...(outcome.output === undefined ? {} : { output: publicDeliveryText(outcome.output) }),
     ...(outcome.deliveryReceipt === undefined ? {} : { deliveryReceipt: outcome.deliveryReceipt }),
     committedAt: outcome.committedAt,
   };

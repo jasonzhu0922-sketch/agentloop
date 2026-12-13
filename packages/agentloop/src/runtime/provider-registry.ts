@@ -20,15 +20,15 @@ const MAX_TIMEOUT_MS = 30 * 60 * 1_000;
 
 const MODEL_PARAMETER_NAMES = [
   "providerKey", "providerModel", "displayName", "contextWindowTokens", "maxOutputTokens", "timeoutMs",
-  "maxAttempts", "retryDelayMs", "toolChoiceMode", "runtimeContextPlacement", "reasoningSummary",
-  "reasoningEncryptedContent", "reasoningEffort", "temperature", "topP", "thinkingMode", "enableThinking",
+  "maxAttempts", "retryDelayMs", "toolChoiceMode", "runtimeContextPlacement", "promptLayout", "reasoningSummary",
+  "reasoningEncryptedContent", "reasoningHistoryPolicy", "reasoningEffort", "temperature", "topP", "thinkingMode", "enableThinking",
   "thinkingEffort", "reasoningVisibility", "planningThinkingMode", "chatTemplateKwargs", "protocol", "reasoning", "providerOptions",
 ] as const;
 
 const PROVIDER_PARAMETER_NAMES = [
   "kind", "baseUrl", "apiKey", "apiKeyEnv", "defaultModel", "contextWindowTokens", "maxOutputTokens",
-  "timeoutMs", "maxAttempts", "retryDelayMs", "toolChoiceMode", "runtimeContextPlacement", "reasoningSummary",
-  "reasoningEncryptedContent", "reasoningEffort", "temperature", "topP", "thinkingMode", "enableThinking",
+  "timeoutMs", "maxAttempts", "retryDelayMs", "toolChoiceMode", "runtimeContextPlacement", "promptLayout", "reasoningSummary",
+  "reasoningEncryptedContent", "reasoningHistoryPolicy", "reasoningEffort", "temperature", "topP", "thinkingMode", "enableThinking",
   "thinkingEffort", "reasoningVisibility", "planningThinkingMode", "chatTemplateKwargs", "protocol", "reasoning", "providerOptions",
 ] as const;
 
@@ -57,8 +57,10 @@ interface OpenAICompatibleProviderConfig extends LlmProviderSummary {
   readonly retryDelayMs: number;
   readonly toolChoiceMode: "native" | "constrained-as-auto" | "named-as-required";
   readonly runtimeContextPlacement: RuntimeContextPlacement;
+  readonly promptLayout: import("./contracts.ts").PromptLayout;
   readonly reasoningSummary?: "auto" | "detailed";
   readonly reasoningEncryptedContent: boolean;
+  readonly reasoningHistoryPolicy?: "retain" | "releasable";
   readonly temperature?: number;
   readonly topP?: number;
   readonly reasoningEffort?: "none" | "low" | "medium" | "high";
@@ -86,8 +88,10 @@ interface OpenAICompatibleModelConfig extends LlmModelSummary {
   readonly retryDelayMs: number;
   readonly toolChoiceMode: "native" | "constrained-as-auto" | "named-as-required";
   readonly runtimeContextPlacement: RuntimeContextPlacement;
+  readonly promptLayout: import("./contracts.ts").PromptLayout;
   readonly reasoningSummary?: "auto" | "detailed";
   readonly reasoningEncryptedContent: boolean;
+  readonly reasoningHistoryPolicy?: "retain" | "releasable";
   readonly temperature?: number;
   readonly topP?: number;
   readonly reasoningEffort?: "none" | "low" | "medium" | "high";
@@ -248,6 +252,8 @@ export class LlmProviderRegistry {
       retryDelayMs: model.retryDelayMs,
       toolChoiceMode: model.toolChoiceMode,
       runtimeContextPlacement: model.runtimeContextPlacement,
+      promptLayout: model.promptLayout,
+      reasoningHistoryPolicy: model.reasoningHistoryPolicy,
       ...(model.reasoningSummary === undefined ? {} : { reasoningSummary: model.reasoningSummary }),
       ...(model.reasoningEncryptedContent ? {
         reasoningEncryptedContent: true,
@@ -375,6 +381,8 @@ function parseProvider(key: string, value: unknown, documentLabel: string): Open
   );
   const reasoningSummary = optionalReasoningSummary(config.reasoningSummary, `${label}.reasoningSummary`);
   const reasoningEncryptedContent = optionalBoolean(config.reasoningEncryptedContent, false, `${label}.reasoningEncryptedContent`);
+  const reasoningHistoryPolicy = optionalReasoningHistoryPolicy(config.reasoningHistoryPolicy, `${label}.reasoningHistoryPolicy`);
+  validateReasoningHistoryPolicy(reasoningEncryptedContent, reasoningHistoryPolicy, label);
   const temperature = optionalSamplingNumber(config.temperature, 2, `${label}.temperature`);
   const topP = optionalSamplingNumber(config.topP, 1, `${label}.topP`);
   const reasoningEffort = optionalReasoningEffort(config.reasoningEffort, `${label}.reasoningEffort`);
@@ -402,6 +410,9 @@ function parseProvider(key: string, value: unknown, documentLabel: string): Open
     throw new Error(`${label}.reasoningEffort for chat-completions must be none; low, medium, and high require responses`);
   }
   validateModelEditorFields(config, label);
+  if (config.promptLayout !== undefined && config.promptLayout !== "legacy" && config.runtimeContextPlacement === "user-envelope") {
+    throw new TypeError(`${label}: stable prompt layouts require system placement`);
+  }
   return {
     key: providerKey,
     kind: definition.id,
@@ -416,8 +427,10 @@ function parseProvider(key: string, value: unknown, documentLabel: string): Open
     retryDelayMs,
     toolChoiceMode,
     runtimeContextPlacement,
+    promptLayout: optionalPromptLayout(config.promptLayout, `${label}.promptLayout`),
     ...(reasoningSummary === undefined ? {} : { reasoningSummary }),
     reasoningEncryptedContent,
+    ...(reasoningHistoryPolicy === undefined ? {} : { reasoningHistoryPolicy }),
     ...(temperature === undefined ? {} : { temperature }),
     ...(topP === undefined ? {} : { topP }),
     ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
@@ -493,6 +506,8 @@ function parseModel(
     provider.reasoningEncryptedContent,
     `${label}.reasoningEncryptedContent`,
   );
+  const reasoningHistoryPolicy = optionalReasoningHistoryPolicy(config.reasoningHistoryPolicy, `${label}.reasoningHistoryPolicy`, provider.reasoningHistoryPolicy);
+  validateReasoningHistoryPolicy(reasoningEncryptedContent, reasoningHistoryPolicy, label);
   const reasoningVisibility = optionalReasoningVisibility(
     config.reasoningVisibility,
     `${label}.reasoningVisibility`,
@@ -525,6 +540,9 @@ function parseModel(
     throw new Error(`${label}.reasoningEffort for chat-completions must be none; low, medium, and high require responses`);
   }
   validateModelEditorFields(config, label);
+  if ((config.promptLayout ?? provider.promptLayout) !== "legacy" && (config.runtimeContextPlacement ?? provider.runtimeContextPlacement) === "user-envelope") {
+    throw new TypeError(`${label}: stable prompt layouts require system placement`);
+  }
   return {
     key: modelKey,
     displayName: optionalDisplayName(config.displayName, providerModel, `${label}.displayName`),
@@ -551,12 +569,14 @@ function parseModel(
       `${label}.runtimeContextPlacement`,
       provider.runtimeContextPlacement,
     ),
+    promptLayout: optionalPromptLayout(config.promptLayout, `${label}.promptLayout`, provider.promptLayout),
     reasoningSummary: optionalReasoningSummary(
       config.reasoningSummary,
       `${label}.reasoningSummary`,
       provider.reasoningSummary,
     ),
     reasoningEncryptedContent,
+    ...(reasoningHistoryPolicy === undefined ? {} : { reasoningHistoryPolicy }),
     ...(temperature === undefined ? {} : { temperature }),
     ...(topP === undefined ? {} : { topP }),
     ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
@@ -591,8 +611,10 @@ function legacyModelsFromProviders(
     retryDelayMs: provider.retryDelayMs,
     toolChoiceMode: provider.toolChoiceMode,
     runtimeContextPlacement: provider.runtimeContextPlacement,
+    promptLayout: provider.promptLayout,
     ...(provider.reasoningSummary === undefined ? {} : { reasoningSummary: provider.reasoningSummary }),
     reasoningEncryptedContent: provider.reasoningEncryptedContent,
+    ...(provider.reasoningHistoryPolicy === undefined ? {} : { reasoningHistoryPolicy: provider.reasoningHistoryPolicy }),
     ...(provider.temperature === undefined ? {} : { temperature: provider.temperature }),
     ...(provider.topP === undefined ? {} : { topP: provider.topP }),
     ...(provider.reasoningEffort === undefined ? {} : { reasoningEffort: provider.reasoningEffort }),
@@ -841,4 +863,20 @@ function validateSdkConfiguration(config: Record<string, unknown>, kind: ModelPr
     if (JSON.stringify(options).length > 65536) throw new TypeError(`${label}.providerOptions is too large`);
     if (Object.keys(options).some(key => (MODEL_SDK_RESERVED_OPTION_KEYS as readonly string[]).includes(key))) throw new TypeError(`${label}.providerOptions contains reserved fields`);
   }
+}
+
+function optionalPromptLayout(value: unknown, label: string, fallback: import("./contracts.ts").PromptLayout = "legacy"): import("./contracts.ts").PromptLayout {
+  if (value === undefined) return fallback;
+  if (value === "legacy" || value === "stable-prefix-v1" || value === "history-prefix-v1") return value;
+  throw new TypeError(`${label} must be legacy, stable-prefix-v1, or history-prefix-v1`);
+}
+
+function optionalReasoningHistoryPolicy(value: unknown, label: string, fallback?: "retain" | "releasable"): "retain" | "releasable" | undefined {
+  if (value === undefined) return fallback;
+  if (value !== "retain" && value !== "releasable") throw new TypeError(`${label} must be retain or releasable`);
+  return value;
+}
+
+function validateReasoningHistoryPolicy(encrypted: boolean, policy: "retain" | "releasable" | undefined, label: string): void {
+  if (encrypted && policy === "releasable") throw new TypeError(`${label}: encrypted reasoning continuation requires retained history`);
 }

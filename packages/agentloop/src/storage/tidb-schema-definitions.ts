@@ -255,6 +255,23 @@ CREATE TABLE IF NOT EXISTS plan_step_retirements (
         retired_at BIGINT NOT NULL,
         PRIMARY KEY(plan_id, step_id)
       );
+CREATE TABLE IF NOT EXISTS recovery_result_handoffs (
+        run_id VARCHAR(191) NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+        plan_id VARCHAR(191) NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+        plan_version BIGINT NOT NULL,
+        step_id VARCHAR(191) NOT NULL,
+        result_ref VARCHAR(191) NOT NULL,
+        source_plan_id VARCHAR(191) NOT NULL REFERENCES plans(id) ON DELETE RESTRICT,
+        source_step_id VARCHAR(191) NOT NULL,
+        source_action_id VARCHAR(191),
+        owner_user_id VARCHAR(191) NOT NULL,
+        payload_sha256 VARCHAR(128) NOT NULL,
+        recovery_action_id VARCHAR(191) NOT NULL REFERENCES runtime_actions(id) ON DELETE RESTRICT,
+        created_at BIGINT NOT NULL,
+        PRIMARY KEY(plan_id, step_id, result_ref)
+      );
+CREATE INDEX IF NOT EXISTS recovery_result_handoffs_result_idx
+        ON recovery_result_handoffs(run_id, result_ref);
 CREATE TABLE IF NOT EXISTS plan_revision_assessments (
         id VARCHAR(191) PRIMARY KEY,
         recovery_decision_id VARCHAR(191) NOT NULL UNIQUE REFERENCES recovery_decisions(id) ON DELETE CASCADE,
@@ -290,6 +307,15 @@ CREATE TABLE IF NOT EXISTS skill_compliance_assessments (
       );
 CREATE INDEX IF NOT EXISTS skill_assessment_step_idx
         ON skill_compliance_assessments(plan_id, step_id, attempt DESC);
+CREATE TABLE IF NOT EXISTS registered_artifacts (
+        run_id VARCHAR(191) NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+        artifact_id VARCHAR(191) NOT NULL,
+        owner_user_id VARCHAR(191) NOT NULL,
+        conversation_id VARCHAR(191),
+        descriptor_json LONGTEXT NOT NULL,
+        created_at BIGINT NOT NULL,
+        PRIMARY KEY(run_id, artifact_id)
+      );
 CREATE TABLE IF NOT EXISTS run_outcomes (
         run_id VARCHAR(191) PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
         plan_id VARCHAR(191) REFERENCES plans(id) ON DELETE CASCADE,

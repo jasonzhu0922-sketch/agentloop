@@ -25,6 +25,11 @@ export interface ProcessArtifact {
   readonly role: ProcessArtifactRole;
   readonly sourceTool: ArtifactSourceTool;
   readonly previewable: boolean;
+  readonly title?: string;
+  /** Preferred immutable snapshot reference, distinct from live observation versions. */
+  readonly artifactRef?: string;
+  /** File delivery fact only; does not imply business acceptance or task completion. */
+  readonly registration?: { readonly status: "registered"; readonly versionId: string; readonly registeredAt: number; readonly sourceRunId: string };
   readonly sha256?: string;
   readonly verification?: {
     readonly file: "verified" | "unverified";
@@ -36,7 +41,7 @@ export interface ProcessArtifact {
 }
 
 export type ProcessArtifactRole = "final" | "process";
-type ArtifactSourceTool = "computer_write_file" | "computer_patch_file" | "computer_run_command" | "convert_artifact" | "verify_artifact_acceptance";
+type ArtifactSourceTool = "register_artifacts" | "computer_write_file" | "computer_patch_file" | "computer_run_command" | "convert_artifact" | "verify_artifact_acceptance";
 
 function sourceToolPriority(sourceTool: ArtifactSourceTool): number {
   if (sourceTool === "convert_artifact") return 1;
@@ -243,10 +248,10 @@ export async function collectProcessArtifacts(input: {
         delivery: committed ? "committed" as const : "uncommitted" as const,
         targetIds, limitations,
       },
-      mimeType: mimeTypeFor(path),
+      mimeType: artifactMimeType(path),
       role,
       sourceTool: candidate.sourceTool,
-      previewable: isPreviewable(path),
+      previewable: artifactPreviewable(path),
     };
     const existing = artifacts.get(path);
     if (existing === undefined || sourceToolPriority(artifact.sourceTool) < sourceToolPriority(existing.sourceTool)) {
@@ -532,7 +537,7 @@ function isSafeRelativePath(path: string): boolean {
   return !normalized.split("/").some((part) => part === "" || part === "." || part === "..");
 }
 
-function mimeTypeFor(path: string): string {
+export function artifactMimeType(path: string): string {
   const extension = extensionFor(path);
   const types: Record<string, string> = {
     pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", svg: "image/svg+xml",
@@ -547,7 +552,7 @@ function mimeTypeFor(path: string): string {
   return types[extension] ?? "application/octet-stream";
 }
 
-function isPreviewable(path: string): boolean {
+export function artifactPreviewable(path: string): boolean {
   return /\.(?:pdf|png|jpe?g|webp|gif|svg|html?|md|txt|csv|json|docx?|pptx|xlsx|aac|flac|m4a|mp3|oga|ogg|opus|wav|weba)$/i.test(path);
 }
 

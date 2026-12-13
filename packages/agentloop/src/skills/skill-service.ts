@@ -403,6 +403,16 @@ export class SkillService {
     }));
   }
 
+  /** Package-declared action metadata for management, without user/Run bindings or executable grants. */
+  async discoveredActions(): Promise<{ skillName: string; executorId: string; actionId: string; description: string }[]> {
+    const actions = await Promise.all(this.directoryEntries.map(async entry => {
+      const executors = await readSkillExecutionManifest(entry.executionDirectory ?? entry.sourceDirectory);
+      return executors.flatMap(executor => executor.actions.map(action => ({ skillName: entry.inspection.name,
+        executorId: executor.id, actionId: action.id, description: action.description })));
+    }));
+    return actions.flat();
+  }
+
   async listAvailable(ownerUserId: string): Promise<SkillSummary[]> {
     return (await this.availableForOwner(ownerUserId)).map(toSkillSummary);
   }

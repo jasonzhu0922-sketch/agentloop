@@ -1,6 +1,7 @@
 import type { AgentLoopToolEvidence } from "./contracts.ts";
 import type { CurrentDecisionView } from "./current-decision-view.ts";
 import { currentActionDecisions, type DecisionWorkingSet } from "./decision-working-set.ts";
+import { projectObservationResult, successfulObservation } from "./observation-identity.ts";
 
 /** Assessment selects actual committed evidence from semantic dependencies.
  * Native continuation and execution compaction are deliberately not inputs.
@@ -45,10 +46,27 @@ export function projectDecisionEvidence(input: {
       required.add(ref); resultIds.add(ref);
     }
   }
-  return input.evidence.filter(item => !input.reconciledToolCallIds.has(item.toolCallId) && !input.historicalToolCallIds?.has(item.toolCallId)
+  const selected = input.evidence.filter(item => !input.reconciledToolCallIds.has(item.toolCallId) && !input.historicalToolCallIds?.has(item.toolCallId)
     || required.has(item.toolCallId) || resultIds.has(item.resultRef?.resultId ?? "")
     || input.unsafeEffectToolCallIds?.has(item.toolCallId)
     // An interpretation cannot erase an uncertain external effect.
     || item.operationStatus === "unknown" || item.invocationStatus === "failed"
     || item.toolName === "load_skill");
+  const observations = new Map<string, AgentLoopToolEvidence>();
+  const aliases = new Map<string, { toolCallId: string; resultRef: AgentLoopToolEvidence["resultRef"] }[]>();
+  for (const item of selected) {
+    const identity = successfulObservation(item);
+    if (!identity) continue;
+    observations.set(identity.signature!, item);
+    aliases.set(identity.signature!, [...(aliases.get(identity.signature!) ?? []), { toolCallId: item.toolCallId, resultRef: item.resultRef }]);
+  }
+  return selected.flatMap(item => {
+    const identity = successfulObservation(item);
+    if (!identity) return [item];
+    if (observations.get(identity.signature!) !== item) return [];
+    try {
+      const projection = projectObservationResult(JSON.parse(item.result));
+      return projection ? [{ ...item, result: JSON.stringify({ ...projection, invocationAliases: aliases.get(identity.signature!) }) }] : [item];
+    } catch { return [item]; }
+  });
 }

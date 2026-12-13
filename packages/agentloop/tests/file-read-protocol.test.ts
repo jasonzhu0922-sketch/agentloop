@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { ComputerExecutor } from "../src/computer/computer-executor.ts";
 import { ContextAssembler } from "../src/runtime/context-assembler.ts";
+import { runAgentLoop } from "../src/runtime/agent-loop.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import { createComputerTools } from "../src/tools/computer-tools.ts";
 import { createResultTool } from "../src/tools/result-tool.ts";
@@ -115,4 +116,78 @@ test("JSON receipts with patch revisions retain JSON values and versioned contin
   assert.equal(selector.pointer, "/queries/0/value");
   assert.equal(selector.offset, 0, "stored slices start at zero even when source pages start at 100");
   assert.equal(selector.sourceOffset, 100);
+});
+
+test("large JSON reads retain executable Result and source continuations across the first model projection", async () => {
+  const resultId = "rr_00000000-0000-0000-0000-000000000456";
+  const sha256 = "b".repeat(64);
+  const largeQueries = Array.from({ length: 5 }, (_, index) => ({
+    id: `context-${index}`,
+    payload: "x".repeat(13_000),
+    nested: { stable: `value-${index}`, more: "y".repeat(2_000) },
+  }));
+  let calls = 0;
+  let firstModelReceipt = "";
+  const output = await runAgentLoop({
+    runId: "large-json-projection", input: "Read the retained JSON evidence", systemPrompt: "Use exact protocol pointers.",
+    grant: createCapabilityGrant({ actorUserId: "owner", runId: "large-json-projection", planId: "plan", stepId: "step", depth: 0,
+      allowedToolNames: ["computer_read_file"], allowedSkillIds: [] }),
+    tools: new ToolRegistry([{
+      name: "computer_read_file", effect: "read", description: "fixture", inputSchema: { type: "object" }, executionMode: "parallel", replaySafe: true,
+      maxResultCharacters: 20_000, parse: value => value,
+      execute: async () => ({
+        schema: "agentloop.jsonRead/v1", path: "context.json", sha256, bytes: 1_860_000,
+        resultRef: { schema: "agentloop.resultRef/v1", resultId },
+        queries: [{ pointer: "/query_contexts", sourcePointer: "/query_contexts", resultPointer: "/queries/0/value",
+          found: true, complete: true, offset: 0, limit: 5, returned: 5, totalItems: 5, nextOffset: null,
+          sourceRange: "/query_contexts[0:5]", value: largeQueries },
+        { pointer: "/catalog_revision", sourcePointer: "/catalog_revision", resultPointer: "/queries/1/value",
+          found: true, complete: true, sourceRange: "/catalog_revision", value: "catalog-v1" }], caveats: [],
+      }),
+    }]),
+    maxSteps: 2,
+    model: { limits: { contextWindowTokens: 128_000, maxOutputTokens: 4_096 }, complete: async (input) => {
+      calls += 1;
+      if (calls === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "read", name: "computer_read_file", arguments: { path: "context.json" } }] };
+      const message = input.messages.find(message => message.role === "tool" && message.toolCallId === "read");
+      assert.ok(message);
+      firstModelReceipt = message.content;
+      const receipt = JSON.parse(message.content) as Record<string, any>;
+      assert.equal(receipt.schema, "agentloop.jsonRead/v1");
+      assert.equal(receipt.valuesOmitted, true);
+      assert.equal(receipt.queries[0].sourcePointer, "/query_contexts");
+      assert.equal(receipt.queries[0].resultPointer, "/queries/0/value");
+      assert.equal(receipt.queries[0].sourceRange, "/query_contexts[0:5]");
+      assert.equal(receipt.queries[0].sourceComplete, true);
+      assert.equal(receipt.queries[0].complete, false);
+      assert.equal(receipt.queries[0].valueOmitted, true);
+      assert.equal(receipt.queries[1].value, "catalog-v1", "a small sibling query survives the same first projection");
+      assert.equal(receipt.queries[1].valueOmitted, undefined);
+      const resultCall = receipt.queries[0].continuation.result.calls.find((call: any) => call.arguments.pointer.endsWith("/payload"));
+      assert.deepEqual(resultCall, { name: "read_result", arguments: { resultId, pointer: "/queries/0/value/0/payload", characterOffset: 0, characterLimit: 12_000 } });
+      const sourceCall = receipt.queries[0].continuation.source.calls.find((call: any) => call.arguments.select.queries[0].pointer.endsWith("/id"));
+      assert.deepEqual(sourceCall, { name: "computer_read_file", arguments: { path: "context.json", expectedSha256: sha256,
+        select: { kind: "json", queries: [{ pointer: "/query_contexts/0/id" }] } } });
+      assert.match(receipt.projection.instruction, /resultPointer.*source pointer/i);
+      return { content: "Projected continuations are usable.", finishReason: "stop", toolCalls: [] };
+    } },
+  });
+  assert.equal(output.output, "Projected continuations are usable.");
+  assert.equal(calls, 2);
+  const assembler = new ContextAssembler({ runId: "large-json-projection", systemPrompt: "Use exact evidence",
+    runtimeContext: { phase: "execution", content: "state" }, model: { limits: { contextWindowTokens: 64_000, maxOutputTokens: 4_096 },
+      complete: async () => { throw Error("No compaction needed"); } }, policy: { pruneProtectTokens: 100, preserveRecentTokens: 100 } });
+  assembler.setPromptProjectionPolicy({ schema: "agentloop.promptProjectionPolicy/v1", policyId: "force-json-projection",
+    mode: "custom", instruction: "retain JSON routing", adaptive: false, largeToolResultProjectionCharacters: 128, largeToolResultPreviewCharacters: 64 });
+  const assembled = await assembler.assemble([
+    { role: "assistant", content: "", toolCalls: [{ id: "read", name: "computer_read_file", arguments: { path: "context.json" } }] },
+    { role: "tool", toolCallId: "read", name: "computer_read_file", content: firstModelReceipt, isError: false },
+    { role: "assistant", content: "Use the continuation in the next turn. ".repeat(400) },
+  ], []);
+  const contextReceipt = JSON.parse(assembled.messages.find(message => message.role === "tool" && message.toolCallId === "read")!.content.split("\n\n")[0]!);
+  assert.equal(contextReceipt.schema, "agentloop.contextJsonRead/v1");
+  assert.equal(contextReceipt.queries[0].valueOmitted, true);
+  assert.equal(contextReceipt.queries[1].value, "catalog-v1");
+  assert.equal(contextReceipt.queries[0].continuation.result.calls[0].name, "read_result");
+  assert.equal(contextReceipt.queries[0].continuation.source.calls[0].arguments.expectedSha256, sha256);
 });

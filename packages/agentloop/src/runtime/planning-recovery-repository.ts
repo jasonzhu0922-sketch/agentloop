@@ -66,6 +66,13 @@ export class PlanningRecoveryRepository {
       row => ({ state: "resuming", resume_attempts: row.resume_attempts + 1 }), "Planning recovery is no longer actionable", true);
   }
 
+  /** Resume interrupted pre-admission work without granting extra budget or
+   * bypassing an outstanding user decision. The original context stays exact. */
+  async resumeInterrupted(runId: string, now: number): Promise<void> {
+    await this.change(runId, now, row => row.state === "prepared" || row.state === "resuming",
+      { state: "resuming" }, "Initial planning is not available for automatic continuation", true);
+  }
+
   async finish(runId: string, state: "completed" | "cancelled", now: number): Promise<void> {
     await this.change(runId, now, row => ["prepared", "waiting", "resuming"].includes(row.state), { state });
   }

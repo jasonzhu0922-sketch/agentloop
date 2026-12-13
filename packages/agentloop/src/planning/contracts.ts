@@ -98,6 +98,7 @@ export interface PlanningCapability {
 }
 
 export interface StepExecutionBinding {
+  readonly executionContexts?: readonly import("./execution-context.ts").HostExecutionContext[];
   readonly evaluationContract?: import("./evaluation-contract.ts").GoalEvaluationContract;
   readonly schema: "agentloop.stepExecutionBinding/v1";
   /** Explicit committed Results selected for this leaf and validated by Runtime. */
@@ -129,6 +130,11 @@ export interface StepEvidenceProducerBinding {
 }
 
 export interface TaskSpec {
+  readonly planAdmissionPolicy?: import("./progressive-plan.ts").PlanAdmissionPolicy;
+  /** Runtime checkpoint for interrupted planning, reused only for an identical decision basis. */
+  readonly planningCheckpoint?: import("./planning-checkpoint.ts").PlanningCheckpoint;
+  /** Host-authoritative scoped bindings/advice; never model-authored or appended to objective. */
+  readonly executionContexts?: readonly import("./execution-context.ts").HostExecutionContext[];
   readonly runId: string;
   /** The single Run-owned state read by Planner and every downstream phase. */
   readonly canonicalState: CanonicalRunState;
@@ -253,6 +259,15 @@ export interface RequiredCapabilityReference {
   readonly reference: string;
 }
 
+/** A user-requested semantic requirement, kept separate from the execution Plan. */
+export interface StructuredUserRequirement {
+  readonly id: string;
+  readonly kind: "scope" | "constraint" | "acceptance";
+  readonly statement: string;
+  /** Inferred items inform planning but cannot create a blocking user obligation. */
+  readonly basis: "explicit" | "inferred";
+}
+
 export interface ConversationTurnResolution {
   readonly schema: "agentloop.conversationTurnResolution/v1";
   readonly mode: ConversationTurnMode;
@@ -280,6 +295,8 @@ export interface ConversationTurnResolution {
    */
   readonly targetResult?: RuntimeResultRef;
   readonly effectiveGoal: string;
+  /** Optional only for persisted legacy resolutions; new resolver outputs include this field. */
+  readonly requirements?: readonly StructuredUserRequirement[];
   /**
    * The resolver's structured interpretation of the user goal.  This is
    * semantic input to Task Understanding, not a permission grant; Runtime
@@ -299,9 +316,14 @@ export interface ConversationTurnResolution {
   readonly memoryIntents: readonly MemoryIntentCandidate[];
   /** Derived time bounds are not explicit user constraints. */
   readonly temporalScope?: import("../runtime/runtime-clock.ts").ResolvedTemporalScope;
+  /** Latest-user scope amendments; absent in legacy history. Never inferred from a format. */
+  readonly scopeChanges?: readonly { readonly dimension: "temporal" | "subject" | "definition" | "refresh"; readonly sourceQuote: string }[];
+  /** Runtime-authored lineage, separate from the quote and calculated interval. */
+  readonly temporalScopeInheritance?: { readonly resultId: string; readonly producerRunId: string; readonly sourceRunId: string; readonly viaRunIds: readonly string[] };
   /** Recurring user condition, independent of any continuous date range. */
   readonly recurringTime?: import("../runtime/runtime-clock.ts").RecurringTimeCondition;
-  /** Explicit execution requirements, independent of catalog availability. */
+  /** Explicit execution requirements, independent of catalog availability.
+   * [] means no resource was explicitly required; absent preserves legacy resolution. */
   readonly requiredCapabilityReferences?: readonly RequiredCapabilityReference[];
   readonly source: "model" | "model_guarded";
 }
@@ -549,7 +571,19 @@ export interface RequiredFact {
 }
 
 export interface PlanStepProposal {
+  readonly executionContexts?: readonly import("./execution-context.ts").HostExecutionContext[];
   readonly id: string;
+  /** Recovery strategy inputs added to inherited inputs, without changing business contracts.
+   * Compiled away before admission/persistence; every ref still needs Runtime handoff validation. */
+  readonly additionalInputResultRefs?: readonly RuntimeResultRef[];
+  /** Recovery transport discriminator; the same replacement/admission boundary expands it. */
+  readonly contractMode?: "inherit_replacement" | "define";
+  /** Recovery references copy exact admitted definitions, including provenance. */
+  readonly retainedCriterionRefs?: readonly { readonly stepId: string; readonly criterionId: string }[];
+  /** Explicit semantic edits to a previously admitted condition. */
+  readonly criterionChanges?: readonly { readonly stepId: string; readonly criterionId: string; readonly rationale: string; readonly targetIds: readonly string[] }[];
+  /** Explicit edits to inherited business contracts; omission preserves authority. */
+  readonly contractChanges?: readonly { readonly field: "targetIds" | "sourceConstraint" | "inputResultRefs" | "requiredFacts" | "evidenceContract"; readonly rationale: string }[];
   /** Select existing Results; this declaration cannot create read authority. */
   readonly inputResultRefs?: readonly RuntimeResultRef[];
   readonly kind?: PlanStepKind;
@@ -570,8 +604,18 @@ export interface PlanStepProposal {
 
 export interface PlanProposal {
   readonly goal: string;
+  /** Optional for legacy full proposals; reference-based changes require it. */
+  readonly basePlanVersion?: number;
+  readonly temporalScopeRevision?: {
+    readonly expectedVersion: number;
+    readonly scope: Readonly<Record<string, unknown>>;
+    readonly reason: string;
+    readonly evidenceRefs: readonly string[];
+  };
   readonly schema?: "agentloop.outcomePlan/v2";
   readonly shape?: OutcomePlanShape;
+  /** Recovery-only full replanning mode; set only by the Recovery decision compiler. */
+  readonly replan?: boolean;
   readonly selectedSkillRoles?: readonly SelectedSkillRole[];
   readonly selectedSkillIds: readonly string[];
   readonly steps: readonly PlanStepProposal[];
@@ -583,13 +627,25 @@ export interface PlanProposal {
   readonly roundScope?: RoundScope;
 }
 
-export interface RoundScope {
+export interface LegacyRoundScope {
   readonly kind: "delivery" | "prerequisite";
   readonly targetIds: readonly string[];
   readonly purpose: string;
   readonly completionBoundary: string;
   readonly continuation: string;
 }
+
+/** v2 separates support from delivery ownership; v1 remains unchanged. */
+export interface ExplorationRoundScope {
+  readonly schema: "agentloop.roundScope/v2";
+  readonly kind: "exploration";
+  readonly supportsTargetIds: readonly string[];
+  readonly purpose: string;
+  readonly completionBoundary: string;
+  readonly continuation: string;
+  readonly stopCondition: string;
+}
+export type RoundScope = LegacyRoundScope | ExplorationRoundScope;
 
 export interface PlanStep extends PlanStepProposal {
   readonly kind: PlanStepKind;
@@ -619,6 +675,7 @@ export interface ExecutionPlan {
   /** Explicit, persisted Runtime Result inputs selected for this Plan. */
   readonly resultBindings?: readonly RuntimeResultBinding[];
   readonly roundScope?: RoundScope;
+  readonly admission?: import("./progressive-plan.ts").PlanAdmissionMetadata;
   readonly status: PlanStatus;
   readonly steps: readonly PlanStep[];
   readonly createdAt: number;
@@ -637,6 +694,17 @@ export interface ToolEvidence {
   readonly result: string;
   /** Runtime-authenticated result facts, persisted with the Step evidence. */
   readonly admittedEvidenceKinds?: readonly string[];
+  /** Runtime execution-failure identity retained across context and Plan recovery. */
+  readonly executionFailure?: {
+    readonly schema: "agentloop.executionFailure/v1";
+    readonly operationFingerprint: string;
+    readonly failureFamilyFingerprint: string;
+    readonly failureClass: import("../runtime/execution-failure-guard.ts").ExecutionFailureClass;
+    readonly gapId?: string;
+    readonly state: import("../runtime/execution-failure-guard.ts").ExecutionCircuitState;
+    readonly decision: import("../runtime/execution-failure-guard.ts").ExecutionGuardDecision;
+    readonly materialProgress: boolean;
+  };
 }
 
 export interface StepEvidence {
@@ -707,6 +775,8 @@ export interface ClaimDependencyAssessment {
   readonly versions: readonly {
     readonly path: string;
     readonly versionId: string;
+    readonly artifactRef?: string;
+    readonly identityKind?: "workspace_current" | "registered_snapshot";
   }[];
 }
 
@@ -773,6 +843,8 @@ export interface SkillComplianceAssessment {
   readonly attempt: number;
   readonly assessmentProfile?: AssessmentProfileId;
   readonly assessmentMethod?: AssessmentMethod;
+  /** Distinguishes a selected automatic policy from evidence based Assessment. */
+  readonly approvalPolicy?: "auto_approve" | "assessed";
   readonly approved: boolean;
   readonly criteria: readonly CriterionAssessment[];
   /** Server-owned HIL commitments evaluated alongside, not after, Assessment. */
@@ -792,10 +864,18 @@ export interface SkillComplianceAssessment {
 }
 
 export interface Planner {
+  /** Explicit opt-in for custom planners; includes planning turn budget events. */
+  readonly progressivePlanning?: "v1";
+  /** Optional stable Host identity for resuming technical correction across reopen. */
+  readonly identity?: { readonly id: string; readonly version: string; readonly kind: "deterministic" | "model" };
+  /** Correct an unadmitted candidate. This is initial planning, never Plan revision. */
+  repair?(task: TaskSpec, failure: import("./initial-planning.ts").InitialPlanningFailure, signal?: AbortSignal, emit?: RuntimeEventSink): Promise<PlanProposal>;
   plan(task: TaskSpec, signal?: AbortSignal, emit?: RuntimeEventSink): Promise<PlanProposal>;
 }
 
 export interface StepAssessmentInput {
+  /** Retained invalid model submission. This grants no approval or evidence authority. */
+  readonly assessmentRepair?: import("./assessment-repair.ts").AssessmentRepairState;
   readonly reviewSnapshot?: import("../runtime/step-lifecycle.ts").StepReviewSnapshot;
   readonly reviewContents?: readonly {
     readonly path: string; readonly sha256: string; readonly content: string; readonly truncated: boolean;
@@ -822,6 +902,8 @@ export interface StepAssessmentInput {
   };
   readonly decisionWorkingSet?: import("../runtime/decision-working-set.ts").DecisionWorkingSet;
   readonly currentDecisionView?: import("../runtime/current-decision-view.ts").CurrentDecisionViewProjection;
+  /** Host-only complete, authorized artifact inventory. Prompt directories may be truncated. */
+  readonly artifactFacts?: import("../runtime/artifact-reference.ts").AssessmentArtifactFacts;
   /** Server-authored ordered lifecycle for the cited Tool evidence. A later
    * event can establish only later state; it never rewrites an earlier call's
    * prerequisites or outcome. */
@@ -868,6 +950,8 @@ export interface StepAssessor {
 }
 
 export interface PlanRevisionAssessmentInput {
+  /** Neutral committed read frontier; metadata success is not task readiness. */
+  readonly jsonReadState?: ReturnType<typeof import("../runtime/json-read-state.ts").deriveJsonReadSelections>;
   readonly runId: string;
   readonly userInput: string;
   readonly canonicalState?: CanonicalRunState;
@@ -875,8 +959,16 @@ export interface PlanRevisionAssessmentInput {
   readonly currentPlan: ExecutionPlan;
   readonly proposal: PlanProposal;
   readonly retiredStepIds: readonly string[];
+  /** Runtime-resolved branch-local Result reuse. The assessor must use these
+   * bindings rather than treating a prior branch's raw rr_* as executable. */
+  readonly recoveryResultHandoffs?: readonly Readonly<{
+    stepId: string; resultId: string; sourcePlanId: string; sourceStepId: string;
+    sourceActionId?: string; payloadSha256: string;
+  }>[],
   /** Ordered persisted evidence relevant to the failed boundary. */
   readonly evidenceTimeline?: readonly PersistedEvidenceTimelineEntry[];
+  /** Same committed current-version projection consumed by execution/recovery. */
+  readonly currentDecisionView?: import("../runtime/current-decision-view.ts").CurrentDecisionViewProjection;
   readonly recoveryAction: Readonly<{
     id: string;
     kind: string;

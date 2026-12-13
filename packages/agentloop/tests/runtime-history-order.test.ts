@@ -22,7 +22,7 @@ function fixture() {
     step, toolCallId: id, toolName: "inspect", result, invocationStatus: "completed", operationStatus: status,
   });
   const read = (assistantEventSeq?: number) => reader.readHistoryAuthorized({ ...identity, resultId: "authorized", toolCallId: "call", assistantEventSeq }) as Promise<any>;
-  return { events, begin, early, checkpoint, receipt, read, add };
+  return { events, begin, early, checkpoint, receipt, read, add, reader };
 }
 
 test("streamed completed receipts survive both checkpoint orders and reconstruction", async () => {
@@ -56,5 +56,20 @@ test("orphan, mismatched, other-Step and cancelled receipts cannot attach to a l
       if (kind !== "no-receipt") f.receipt(kind === "wrong-turn" ? 2 : 1, "MISMATCH"); }
     f.checkpoint(1);
     const result = await f.read(); assert.equal(result.outcome, undefined, kind); assert.ok(result.gaps.length);
+  }
+});
+
+test("legacy name mappings recover only through the exact canonical Result producer", async () => {
+  for (const canonical of [true, false]) {
+    const f = fixture();
+    const ref = { schema: "agentloop.resultRef/v1", resultId: "rr_00000000-0000-4000-8000-000000000001" };
+    Object.assign(f.reader, { readAuthorized: async () => ({ kind: "tool", ref, producer: { ...identity, toolCallId: canonical ? "call" : "different-attempt", toolName: "inspect" }, publication: { status: "committed" } }) });
+    f.begin(); f.early(1);
+    f.add("tool.completed", { step: 1, toolCallId: "call", toolName: "computer_run_command", resultRef: ref,
+      result: '{"invokedToolName":"inspect","value":42}', invocationStatus: "completed", operationStatus: "succeeded" });
+    f.checkpoint(1);
+    const result = await f.read();
+    assert.equal(result.outcome?.toolName, canonical ? "computer_run_command" : undefined);
+    assert.equal(result.gaps.length === 0, canonical);
   }
 });

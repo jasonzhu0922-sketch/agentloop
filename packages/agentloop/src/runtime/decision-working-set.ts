@@ -1,3 +1,5 @@
+import { resultReadDiagnosticFromContent, resultReadFailureSelection, type ResultReadDiagnostic } from "../tools/result-read-diagnostic.ts";
+import { deriveJsonReadCoverage, deriveJsonReadSelections } from "./json-read-state.ts";
 import { createHash } from "node:crypto";
 import type { CommittedDecisionRecords } from "./committed-decision-records.ts";
 import type { ModelMessage } from "./contracts.ts";
@@ -5,6 +7,7 @@ import type { CurrentDecisionView } from "./current-decision-view.ts";
 import { parseRuntimeResultRef, type RuntimeResultRef } from "./runtime-result.ts";
 import { decisionContextArgumentUpdates, decisionContextArgumentDecisions } from "./decision-context-transport.ts";
 import { deriveCurrentEvidence, type CurrentEvidence, type CurrentEvidenceInventoryEntry } from "./current-evidence.ts";
+import { successfulObservation, observationFact, observationBasis } from "./observation-identity.ts";
 
 /** Derived from the existing committed transcript, never an authority or database. */
 export interface DecisionContextItem {
@@ -22,12 +25,17 @@ export interface DecisionContextItem {
   readonly version?: { path: string; versionId: string };
 }
 export interface DecisionWorkingSet {
+  /** Bounded negative observations. A diagnostic is not consumed evidence. */
+  readonly recentResultReadDiagnostics?: readonly { readonly toolCallId: string; readonly diagnostic: ResultReadDiagnostic; readonly correctionObserved?: { readonly toolCallId: string; readonly scope: "partial_selection_only" } }[];
+  readonly jsonReadState?: readonly ReturnType<typeof deriveJsonReadSelections>[];
+  readonly jsonReadCoverage?: ReturnType<typeof deriveJsonReadCoverage>;
   readonly schema: "agentloop.decisionWorkingSet/v1";
   readonly items: readonly DecisionContextItem[];
   /** Formal events are the semantic source. Legacy messages are an explicitly
    * degraded compatibility projection and cannot authorize history release. */
   readonly semanticSource: "committed_events" | "legacy_messages";
   readonly semanticBasisDigest: string;
+  readonly observationBasisDigest?: string;
   readonly historicalItemCount: number;
   readonly absorbedExchangeCount: number;
   readonly retainedExchangeCount: number;
@@ -50,7 +58,7 @@ export interface DecisionWorkingSet {
     readonly source: { readonly toolCallId: string; readonly toolName: string; readonly identity: CurrentDecisionView["identity"]; readonly result?: RuntimeResultRef };
     readonly outcome: { readonly invocationStatus: string; readonly operationStatus: string; readonly receipt: "committed" | "missing" };
     /** Matching arguments are a navigation hint, never permission to skip/retry effects. */
-    readonly priorMatchingSuccess?: { readonly count: number; readonly toolCallId: string; readonly result?: RuntimeResultRef };
+    readonly priorMatchingSuccess?: { readonly count: number; readonly toolCallId: string; readonly result?: RuntimeResultRef; readonly identityIntegrity?: "verified" | "unknown" };
   };
   /** Other actions in the same decision batch; none is overwritten by a sibling. */
   readonly parallelDecisions?: readonly NonNullable<DecisionWorkingSet["currentDecision"]>[];
@@ -87,7 +95,7 @@ export const DECISION_WORKING_SET_INSTRUCTION = [
   "Reuse stable item ids for the same subject/scope; preserve necessary exact values, conflicts and uncertainty. Distinct sources stay distinct. evidence accepts visible @e aliases, exact Result IDs or call IDs bound to this request. Use Runtime-prepared bound input Result IDs only when currently authorized; they are inputResults, not local Tool observations. Never invent references or cite an unexecuted call. Runtime checks provenance and presented revisions; all item content remains model interpretation.",
   "disposition=carry declares text contains ALL still-needed content of its cited observations; completed exchanges may then leave input if effect/protocol safety permits. retain keeps the original content. Do not claim carry merely to shorten input. version binds only an observed current file version. Superseded/deleted version-bound items leave the current view without resolving unrelated issues.",
   "To resolve an existing issue/unknown/promise, name its current id in resolves, explain the resolution and cite NEW successful evidence. A same-id finding may resolve its prior unknown incarnation. Tool success alone closes neither unrelated issues nor canonical gaps. Rejected updates preserve prior state/evidence and need no repair-only turn.",
-  'History remains durable. read_result(resultId=history.anchor.resultId,view="step_history",pointer="/entries",offset/limit) locates exchanges; view="producer_exchange",toolCallId retrieves exact arguments/text/receipts. Default view reads the authorized Result. Reuse acquired same-version windows. Never repeat effects to recover output; unknown effects do not authorize retries.',
+  'History remains durable. read_result(resultId=history.anchor.resultId,view="step_history",pointer="/entries",offset/limit) locates exchanges; view="producer_exchange",toolCallId retrieves exact arguments/text/receipts. Default view reads the authorized Result. Reuse acquired same-version windows. jsonReadCoverage merges exact consumed item ranges only within the same authorized source version. A final page with hasMore=false can have sourceComplete=false; combine it with earlier retained windows. Reading coverage never approves an answer. Never repeat effects to recover output; unknown effects do not authorize retries.',
 ].join("\n");
 
 /** Complete native exchanges only. Unknown, partial and provider state stay native. */
@@ -116,12 +124,19 @@ export function deriveDecisionWorkingSet(input: {
   readonly currentView?: CurrentDecisionView;
   /** Authoritative semantic input. messages only control native protocol release. */
   readonly records?: CommittedDecisionRecords;
-  /** Enabled only with an authorized history reader and releasable Provider. */
+  /** Enabled with an authorized history reader; native-required batches are
+   * inventoried semantically but do not duplicate their bodies in this view. */
   readonly materializeObservations?: boolean;
+  /** Native transport permission is separate from semantic evidence membership. */
+  readonly releaseNativeExchanges?: boolean;
+  /** Omission conservatively preserves reasoning-bearing native exchanges. */
+  readonly reasoningHistoryPolicy?: "retain" | "releasable";
   readonly evidenceBudgetCharacters?: number;
   readonly evidenceEntryCharacters?: number;
   /** Effectful first consumption uses the actual native action/result continuation. */
   readonly retainUnconsumedEffects?: boolean;
+  readonly retainUnconsumedReads?: boolean;
+  readonly releaseConsumedReads?: boolean;
 }) {
   const batches = exchanges(input.messages);
   const inScope = (identity: CurrentDecisionView["identity"] | undefined) => identity?.runId === input.runId
@@ -151,7 +166,8 @@ export function deriveDecisionWorkingSet(input: {
     if (!inScope(checkpoint.basis?.identity) || !checkpoint.basis || result.isError
       || result.executionOutcome?.invocationStatus !== "completed" || result.executionOutcome.operationStatus !== "succeeded") continue;
     const call = checkpoint.toolCalls.find(call => call.id === id)!;
-    const key = actionKey(call.name, call.arguments, checkpoint.basis);
+    const key = successfulObservation({ ...result, ...result.executionOutcome })?.requestKey;
+    if (key === undefined) continue;
     const entries = priorSuccesses.get(key) ?? [];
     entries.push({ availableAt: Math.max(checkpoint.position, result.position), result });
     priorSuccesses.set(key, entries);
@@ -162,6 +178,7 @@ export function deriveDecisionWorkingSet(input: {
   let parallelDecisions: DecisionWorkingSet["parallelDecisions"];
   let acceptedUpdateCount = 0;
   const absorbed = new Set<string>();
+  const resolvedEvidence = new Set<string>();
   const rejections: { at: number; index: number; reason: string }[] = [];
   const unresolvedRejections = new Map<string, NonNullable<DecisionWorkingSet["rejectedUpdates"]>[number]>();
   for (const checkpoint of records.checkpoints) {
@@ -202,8 +219,8 @@ export function deriveDecisionWorkingSet(input: {
       }
       unresolvedRejections.delete("action-decision");
       const sourceResult = byId.get(call.id)?.result;
-      const key = actionKey(call.name, call.arguments, basis);
-      const matching = priorSuccesses.get(key) ?? [];
+      const key = sourceResult ? successfulObservation({ ...sourceResult, ...sourceResult.executionOutcome })?.requestKey : undefined;
+      const matching = key === undefined ? [] : priorSuccesses.get(key) ?? [];
       let low = 0, high = matching.length;
       while (low < high) {
         const mid = (low + high) >>> 1;
@@ -224,6 +241,7 @@ export function deriveDecisionWorkingSet(input: {
         outcome: { invocationStatus: sourceResult?.executionOutcome?.invocationStatus ?? "unknown",
           operationStatus: sourceResult?.executionOutcome?.operationStatus ?? "unknown", receipt: sourceResult ? "committed" : "missing" },
         ...(previous ? { priorMatchingSuccess: { count: low, toolCallId: previous.toolCallId,
+          identityIntegrity: "verified",
           ...(observationRef(previous) ? { result: observationRef(previous) } : {}) } } : {}),
       });
     }
@@ -308,11 +326,18 @@ export function deriveDecisionWorkingSet(input: {
             || target.version && !basis.workProductVersions?.some(version => version.path === target.version!.path && version.versionId === target.version!.versionId)) {
             invalidResolution = "resolution_requires_presented_item"; break;
           }
-          if (!value.evidence.some(id => {
+          const newObservation = value.evidence.some(id => {
             const result = byId.get(id)!.result;
             return !result.isError && result.executionOutcome?.operationStatus === "succeeded"
               && !target.evidence.some(ref => ref.toolCallId === id);
-          })) { invalidResolution = "resolution_requires_new_successful_evidence"; break; }
+          });
+          // A model may correct its interpretation of already acquired facts.
+          // This retires only its own item, never a canonical evidence gap or
+          // physical failure. A new observation claim still needs new evidence.
+          const revisedInterpretation = ["inference", "decision"].includes(value.category as string) && value.text !== target.text
+            && value.evidence.some(id => target.evidence.some(ref => ref.toolCallId === id)
+              && byId.get(id)?.result.executionOutcome?.operationStatus === "succeeded");
+          if (!newObservation && !revisedInterpretation) { invalidResolution = "resolution_requires_new_successful_evidence"; break; }
           resolvedItems.push(target);
         }
         if (invalidResolution) { reject(invalidResolution); continue; }
@@ -338,6 +363,7 @@ export function deriveDecisionWorkingSet(input: {
       // canonical gap closure. Every target was pinned to the request revision
       // and checked above; the complete update is applied atomically.
       for (const target of resolvedItems) {
+        target.evidence.forEach(ref => resolvedEvidence.add(ref.toolCallId));
         // A finding can explicitly resolve its previous unknown incarnation
         // under the same stable id. Keep the new current fact; its supersedes
         // link already identifies the retired item revision.
@@ -368,8 +394,9 @@ export function deriveDecisionWorkingSet(input: {
   for (const binding of input.currentView?.contract.resultBindings ?? []) for (const [id, entry] of byId) {
     if (entry.result.resultRef?.resultId === binding.result.resultId) required.add(id);
   }
-  const candidates = new Set(batches.filter(batch => batch.assistant.reasoningContent === undefined
-    && inScope(batch.assistant.executionHistoryBasis?.identity)
+  // Reasoning is provider continuation, not a property of the tool's evidence.
+  // Derive semantic membership identically for thinking and non-thinking models.
+  const candidates = new Set(batches.filter(batch => inScope(batch.assistant.executionHistoryBasis?.identity)
     && batch.assistant.executionHistoryBasis?.identity.planId && batch.assistant.executionHistoryBasis.identity.stepId
     && batch.results.every(result => result.name !== "load_skill"
       && ["read", "write"].includes(batch.assistant.executionHistoryBasis!.toolEffects[result.name])
@@ -384,15 +411,24 @@ export function deriveDecisionWorkingSet(input: {
   const carriedDetail = new Set([...absorbed].filter(id => !required.has(id)));
   const frontier = records.checkpoints.filter(checkpoint => inScope(checkpoint.basis?.identity)).at(-1);
   const unconsumed = input.retainUnconsumedEffects
-    ? new Set(frontier?.toolCalls.filter(call => frontier.basis?.toolEffects[call.name] === "write").map(call => call.id)) : undefined;
-  const exact = deriveCurrentEvidence({ records, currentView: input.currentView, candidates, carried: carriedDetail, required,
-    nativeToolCallIds: unconsumed,
+    ? new Set(frontier?.toolCalls.filter(call => frontier.basis?.toolEffects[call.name] === "write"
+      || input.retainUnconsumedReads && frontier.basis?.toolEffects[call.name] === "read").map(call => call.id)) : undefined;
+  const requiresNativeReasoning = (batch: Exchange) => batch.assistant.reasoningContent !== undefined
+    && input.reasoningHistoryPolicy !== "releasable";
+  const nativeRequired = new Set([
+    ...(unconsumed ?? []),
+    ...batches.filter(batch => input.releaseNativeExchanges === false || requiresNativeReasoning(batch))
+      .flatMap(batch => batch.results.map(result => result.toolCallId)),
+  ]);
+  const exact = deriveCurrentEvidence({ records, currentView: input.currentView, candidates, carried: carriedDetail, resolved: resolvedEvidence, required,
+    releaseConsumedReads: input.releaseConsumedReads && input.releaseNativeExchanges,
+    nativeToolCallIds: nativeRequired,
     materialize: input.materializeObservations === true,
     maxCharacters: input.evidenceBudgetCharacters, maxEntryCharacters: input.evidenceEntryCharacters });
   for (const id of required) if (exact.nativeFallback.has(id)) absorbed.delete(id);
   const transferred = new Set([...absorbed, ...exact.materialized]);
   const semanticallyAccounted = new Set([...absorbed, ...exact.current, ...exact.historical]);
-  const releasable = batches.filter(batch => batch.assistant.reasoningContent === undefined
+  const releasable = batches.filter(batch => input.releaseNativeExchanges !== false && !requiresNativeReasoning(batch)
     && inScope(batch.assistant.executionHistoryBasis?.identity)
     && batch.results.every(result => transferred.has(result.toolCallId)
       && result.name !== "load_skill"
@@ -401,6 +437,25 @@ export function deriveDecisionWorkingSet(input: {
       && ["succeeded", "failed"].includes(result.executionOutcome.operationStatus ?? "")
       // A failed write can have partial or unknown effects even after invocation completes.
       && (batch.assistant.executionHistoryBasis!.toolEffects[result.name] !== "write" || result.executionOutcome.operationStatus === "succeeded")));
+  // Counts/sizes only: no private reasoning, tool arguments or evidence bodies.
+  // Reasons explain the projection; they never authorize a retry or release.
+  const releasedBatches = new Set(releasable);
+  const retainedReasons: Record<string, number> = {};
+  const retainedBatches = batches.filter(batch => !releasedBatches.has(batch));
+  for (const batch of retainedBatches) {
+    const reason = input.releaseNativeExchanges === false ? "native_release_unavailable"
+      : requiresNativeReasoning(batch) ? "reasoning_continuation_required"
+      : batch.results.some(result => unconsumed?.has(result.toolCallId)) ? "effect_first_consumption"
+      : batch.results.some(result => !candidates.has(result.toolCallId)) ? "ineligible_exchange"
+      : "evidence_not_transferred";
+    retainedReasons[reason] = (retainedReasons[reason] ?? 0) + 1;
+  }
+  const transportDiagnostics = {
+    retainedReasons,
+    nativeReasoningCharacters: retainedBatches.reduce((sum, batch) => sum + (batch.assistant.reasoningContent?.length ?? 0), 0),
+    nativeToolResultCharacters: retainedBatches.reduce((sum, batch) => sum + batch.results.reduce((size, result) => size + result.content.length, 0), 0),
+    materializedResultCharacters: exact.entries.reduce((sum, entry) => sum + entry.result.length, 0),
+  };
   const anchor = semanticSource === "legacy_messages" ? undefined : records.observations.flatMap(result => {
     const ref = result.resultRef ?? parseRuntimeResultRef(json(result.content)?.resultRef);
     const identity = byId.get(result.toolCallId)?.checkpoint.basis?.identity;
@@ -442,7 +497,7 @@ export function deriveDecisionWorkingSet(input: {
     const checkpoint = byId.get(result.toolCallId)?.checkpoint;
     const call = checkpoint?.toolCalls.find(candidate => candidate.id === result.toolCallId);
     return checkpoint && call && inScope(checkpoint.basis?.identity)
-      ? [[result.toolCallId, semanticObservationFact(call.name, call.arguments, result)] as const]
+      ? [[result.toolCallId, observationFact({ ...result, ...result.executionOutcome })] as const]
       : [];
   }));
   const evidenceFacts = exact.inventory.flatMap(entry => {
@@ -488,12 +543,79 @@ export function deriveDecisionWorkingSet(input: {
     })),
   };
   const semanticBasisDigest = semanticHash(semanticBasis).slice(0, 24);
+  // Historical/current membership, prose, call count and output publication
+  // cannot create a new observation for an evidence-dependent rejection.
+  const observationBasisDigest = observationBasis(records.observations.filter(result =>
+    inScope(byId.get(result.toolCallId)?.checkpoint.basis?.identity))
+    .map(result => ({ ...result, ...result.executionOutcome })));
   const referenceIdentity = input.currentView?.identity ?? latest?.basis?.identity;
   const evidenceReferenceScope = referenceIdentity?.planId && referenceIdentity.stepId ? {
     runId: input.runId, planId: referenceIdentity.planId, stepId: referenceIdentity.stepId,
   } : undefined;
+  // Legacy hosts can supply more than one leaf in a transcript. Even when
+  // source bytes match, consumed windows do not cross a leaf/revision grant.
+  const coverageScopes = new Map<string, { scope: { runId: string; planId: string; stepId: string; planVersion?: number }; observations: CommittedDecisionRecords["observations"][number][] }>();
+  for (const entry of byId.values()) {
+    const identity = entry.checkpoint.basis?.identity;
+    if (!identity || !inScope(identity) || !identity.planId || !identity.stepId) continue;
+    const scope = { runId: identity.runId, planId: identity.planId, stepId: identity.stepId, planVersion: identity.planVersion };
+    const key = JSON.stringify(scope);
+    const group = coverageScopes.get(key) ?? { scope, observations: [] as CommittedDecisionRecords["observations"][number][] };
+    group.observations.push(entry.result); coverageScopes.set(key, group);
+  }
+  // Explicit Runtime Result handoffs authorize selected historical reads for
+  // this leaf's navigation state. They do not import sibling/model declarations
+  // or reinterpret an old permission scope as the new one.
+  const coveredCalls = new Set([...coverageScopes.values()].flatMap(group => group.observations.map(entry => entry.toolCallId)));
+  const boundIds = new Set(input.currentView?.contract.resultBindings.map(binding => binding.result.resultId) ?? []);
+  const handedOff = records.observations.filter(entry => !coveredCalls.has(entry.toolCallId) && entry.resultRef && boundIds.has(entry.resultRef.resultId)
+    && (successfulObservation({ ...entry, ...entry.executionOutcome })?.request?.sourceScope as { runId?: string } | undefined)?.runId === input.runId);
+  if (handedOff.length && referenceIdentity?.planId && referenceIdentity.stepId) {
+    const scope = { runId: input.runId, planId: referenceIdentity.planId, stepId: referenceIdentity.stepId, planVersion: referenceIdentity.planVersion };
+    coverageScopes.set("explicit_result_handoff", { scope, observations: handedOff });
+  }
+  // Bound the prompt frontier across authorization/revision groups as well;
+  // older exact selections remain in authorized history/Results.
+  let remainingReadSelections = 32;
+  const jsonReadState = [...coverageScopes.values()].reverse().flatMap(group => {
+    if (!remainingReadSelections) return [];
+    const frontier = deriveJsonReadSelections(group.observations, input.currentView?.workProducts.objects, group.scope);
+    if (!frontier.selections.length) return [];
+    const selections = frontier.selections.slice(-remainingReadSelections);
+    remainingReadSelections -= selections.length;
+    return [{ ...frontier, selections, historicalSelectionCount: frontier.historicalSelectionCount + frontier.selections.length - selections.length }];
+  }).reverse();
+  const readDiagnostics = new Map<string, { toolCallId: string; diagnostic: ResultReadDiagnostic }>();
+  for (const observation of records.observations) {
+    if (!observation.isError || !inScope(byId.get(observation.toolCallId)?.checkpoint.basis?.identity)) continue;
+    const diagnostic = resultReadDiagnosticFromContent(observation.content);
+    if (!diagnostic) continue;
+    const key = JSON.stringify(resultReadFailureSelection(diagnostic));
+    readDiagnostics.delete(key);
+    readDiagnostics.set(key, { toolCallId: observation.toolCallId, diagnostic });
+  }
+  const diagnosticsWithCorrections = [...readDiagnostics.values()].map(entry => {
+    const error = records.observations.find(item => item.toolCallId === entry.toolCallId)!;
+    const corrected = records.observations.find(item => {
+      if (item.position <= error.position || item.isError || item.name !== "read_result"
+        || !inScope(byId.get(item.toolCallId)?.checkpoint.basis?.identity)) return false;
+      const result = json(item.content), source = record(result?.source), ref = record(result?.sourceResultRef);
+      return result?.schema === "agentloop.resultRead/v1" && ref?.resultId === entry.diagnostic.resultId
+        && source?.version === entry.diagnostic.version && source?.view === entry.diagnostic.view
+        && result?.pointer === entry.diagnostic.suggestedRead?.arguments.pointer;
+    });
+    return { ...entry, ...(corrected ? { correctionObserved: { toolCallId: corrected.toolCallId, scope: "partial_selection_only" as const } } : {}) };
+  });
+  let diagnosticBudget = 12000;
+  const recentResultReadDiagnostics = diagnosticsWithCorrections.slice(-8).reverse().filter(entry => {
+    const size = JSON.stringify(entry).length;
+    if (size > diagnosticBudget) return false;
+    diagnosticBudget -= size; return true;
+  }).reverse();
+  const jsonReadCoverage = [...coverageScopes.values()].flatMap(group => deriveJsonReadCoverage(group.observations, input.currentView?.workProducts.objects, group.scope));
   return {
     history: anchor,
+    transportDiagnostics,
     reconciledToolCallIds: absorbed,
     materializedToolCallIds: exact.materialized,
     historicalToolCallIds: exact.historical,
@@ -501,7 +623,8 @@ export function deriveDecisionWorkingSet(input: {
     items: active, allItems: [...items.values()], rejections, archived,
     messages: input.messages.filter((_, index) => !omitted.has(index)),
     view: {
-      schema: "agentloop.decisionWorkingSet/v1" as const, items: active, semanticSource, semanticBasisDigest,
+      ...(recentResultReadDiagnostics.length ? { recentResultReadDiagnostics } : {}),
+      schema: "agentloop.decisionWorkingSet/v1" as const, ...(jsonReadCoverage.length ? { jsonReadCoverage } : {}), ...(jsonReadState.length ? { jsonReadState } : {}), items: active, semanticSource, semanticBasisDigest, observationBasisDigest,
       evidenceInventory: exact.inventory,
       historicalItemCount: acceptedUpdateCount - active.length, absorbedExchangeCount: releasable.length,
       retainedExchangeCount: batches.length - releasable.length, rejectionCount: rejections.length,
@@ -552,44 +675,10 @@ function semanticSet<T>(values: readonly T[]): readonly T[] {
   const unique = new Map(values.map(value => [semanticHash(value), value]));
   return [...unique.entries()].sort(([left], [right]) => left.localeCompare(right, "en")).map(([, value]) => value);
 }
-function semanticObservationFact(
-  toolName: string,
-  args: unknown,
-  result: CommittedDecisionRecords["observations"][number],
-): Record<string, unknown> {
-  const parsed = json(result.content);
-  const content = parsed === undefined ? result.content : (() => {
-    const { resultRef: _publicationIdentity, ...body } = parsed;
-    return body;
-  })();
-  return {
-    toolName,
-    argumentsSha256: semanticHash(stripContextArguments(args)),
-    resultSha256: semanticHash(content),
-    isError: result.isError === true,
-    invocationStatus: result.executionOutcome?.invocationStatus ?? "unknown",
-    operationStatus: result.executionOutcome?.operationStatus ?? "unknown",
-  };
-}
-function stripContextArguments(value: unknown): unknown {
-  const args = record(value);
-  if (args === undefined) return value;
-  const { _agentloopContext: _context, ...operation } = args;
-  return operation;
-}
 function record(value: unknown): Record<string, unknown> | undefined { return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined; }
 function json(value: string): Record<string, unknown> | undefined { try { return record(JSON.parse(value)); } catch { return undefined; } }
 function text(value: unknown, max: number): value is string { return typeof value === "string" && value.trim().length > 0 && value.length <= max; }
 function strings(value: unknown, max: number): value is string[] { return Array.isArray(value) && value.length <= max && value.every(id => text(id, 200)); }
 function observationRef(result: CommittedDecisionRecords["observations"][number]): RuntimeResultRef | undefined {
   return result.resultRef ?? parseRuntimeResultRef(json(result.content)?.resultRef);
-}
-function actionKey(name: string, args: unknown, basis: NonNullable<CommittedDecisionRecords["checkpoints"][number]["basis"]>): string {
-  const { _agentloopContext: _, ...operation } = record(args) ?? {};
-  const encoded = JSON.stringify([basis.identity.runId, basis.identity.planId, basis.identity.stepId, name,
-    basis.toolEffects[name], record(args) ? operation : args,
-    (basis.workProductVersions ?? []).map(({ path, versionId }) => ({ path, versionId })).sort((a, b) => a.path.localeCompare(b.path))], (_key, value) =>
-    value && typeof value === "object" && !Array.isArray(value)
-      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value);
-  return createHash("sha256").update(encoded).digest("hex");
 }

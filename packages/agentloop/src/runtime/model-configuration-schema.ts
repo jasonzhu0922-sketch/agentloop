@@ -50,6 +50,7 @@ export const MODEL_SDK_RESERVED_OPTION_KEYS = [
   "apiKey", "apiKeyEnv", "baseUrl", "baseURL", "headers", "fetch", "abortSignal",
   "model", "messages", "input", "prompt", "instructions", "tools", "toolChoice", "tool_choice", "stream",
   "maxOutputTokens", "max_tokens", "max_completion_tokens", "max_output_tokens", "temperature", "topP", "top_p",
+  "reasoningHistoryPolicy", "promptLayout",
 ] as const;
 export const MODEL_CONFIGURATION_EDITOR_SCHEMA = {
   reservedProviderOptions: MODEL_SDK_RESERVED_OPTION_KEYS,
@@ -65,6 +66,7 @@ export const MODEL_CONFIGURATION_EDITOR_SCHEMA = {
     { key: "maxAttempts", label: "最多尝试次数", type: "number", group: "advanced", min: 1, max: 5, step: 1 },
     { key: "retryDelayMs", label: "重试间隔（毫秒）", type: "number", group: "advanced", min: 0, max: 30000, step: 1 },
     { key: "reasoningVisibility", label: "思考过程展示", type: "select", group: "advanced", hint: "仅控制界面展示，不会关闭模型思考。", options: [{ value: "visible", label: "显示" }, { value: "hidden", label: "隐藏" }] },
+    { key: "reasoningHistoryPolicy", label: "思考历史续接", type: "select", group: "advanced", hint: "Chat Completions 默认保留。仅在已确认服务允许释放完整工具交换时选择可释放；不改变思考强度。", options: [{ value: "retain", label: "保留原生历史" }, { value: "releasable", label: "服务允许释放已完成交换" }] },
     { key: "toolChoiceMode", label: "工具选择策略", type: "select", group: "advanced", options: [{ value: "native", label: "原生" }, { value: "constrained-as-auto", label: "受限选择转自动" }, { value: "named-as-required", label: "指定工具转必选" }] },
     { key: "runtimeContextPlacement", label: "运行上下文位置", type: "select", group: "advanced", options: [{ value: "system", label: "系统消息" }, { value: "user-envelope", label: "用户消息" }] },
   ] satisfies readonly ModelEditorField[],

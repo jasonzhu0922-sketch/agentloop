@@ -12,7 +12,7 @@ import { runAgentLoop } from "../src/runtime/agent-loop.ts";
 import { ToolRegistry } from "../src/tools/tool-registry.ts";
 import { createCapabilityGrant } from "../src/runtime/capability-grant.ts";
 import type { ModelAdapter, ModelMessage, RuntimeEvent } from "../src/runtime/contracts.ts";
-import { committedEventsForMessages } from "./runtime-test-helpers.ts";
+import { committedEventsForMessages, fixtureObservation } from "./runtime-test-helpers.ts";
 
 const identity = { runId: "exact-evidence", planId: "plan", stepId: "leaf", eventWatermark: 0,
   reducerVersion: "v1" as const, viewId: "view", decisionBasisDigest: "basis" };
@@ -27,6 +27,9 @@ function pair(n: number, args: unknown, value: unknown, toolName = "inspect"): M
   const ref = { schema: "agentloop.resultRef/v1", resultId: `rr_${n.toString(16).padStart(8, "0")}-1111-4111-8111-111111111111` };
   return [{ role: "assistant", content: "", toolCalls: [{ id, name: toolName, arguments: args }], executionHistoryBasis: basis },
     { role: "tool", toolCallId: id, name: toolName, content: JSON.stringify({ ...value as object, resultRef: ref }), isError: false,
+      ...(toolName === "mutate" ? {} : { runtimeObservation: fixtureObservation(value as Record<string, unknown>, args, toolName,
+        typeof (value as any).path === "string" && typeof (value as any).sha256 === "string"
+          ? [{ path: (value as any).path, sha256: (value as any).sha256, bytes: 1 }] : []) }),
       executionOutcome: { invocationStatus: "completed", operationStatus: "succeeded" } }];
 }
 function assembler(adapter = model, events?: readonly RuntimeEvent[]) {
@@ -267,7 +270,7 @@ test("restart including receipt-before-assistant reconstructs exact evidence and
   const events: RuntimeEvent[] = [];
   for (let n = 0; n < messages.length; n += 2) {
     const a = messages[n] as any, t = messages[n + 1] as any;
-    events.push({ type: "tool.completed", data: { toolName: t.name, toolCallId: t.toolCallId, result: t.content, ...t.executionOutcome } },
+    events.push({ type: "tool.completed", data: { toolName: t.name, toolCallId: t.toolCallId, result: t.content, runtimeObservation: t.runtimeObservation, ...t.executionOutcome } },
       { type: "assistant.committed", data: { ...a, finishReason: "tool_calls" } });
   }
   const restored = reconstructRecoveryTranscript({ stepId: "leaf", userInput: "HIL: A only, no publication", events: [

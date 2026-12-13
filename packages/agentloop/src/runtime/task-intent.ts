@@ -321,6 +321,9 @@ export function classifyTaskIntent(input: TaskIntentInput): TaskIntentClassifica
 /** Canonical Runtime-owned interpretation shared by Skill recall and Planner. */
 export function understandTask(input: TaskIntentInput & {
   readonly uploadedSources?: readonly UploadedSourceSummary[];
+  /** Format of the existing input artifact; never overrides a resolved output contract. */
+  readonly sourceArtifactKind?: Exclude<ArtifactKind, "none">;
+  /** @deprecated Use sourceArtifactKind. Kept for existing hosts; resolvedTaskIntent remains authoritative. */
   readonly targetArtifactKind?: Exclude<ArtifactKind, "none">;
   readonly practiceProfiles?: readonly PracticeProfileSelection[];
 }): StructuredTaskUnderstanding {
@@ -335,10 +338,6 @@ export function understandTask(input: TaskIntentInput & {
   // criteria. Those remain available in their own structured fields below;
   // they must not silently become part of the Planner's task description.
   const displayObjective = normalizePreservingCase(rawObjective);
-  const formatInput = normalizePreservingCase([
-    rawObjective,
-    ...(input.userConstraints ?? []),
-  ].join("\n"));
   const classifiedIntent = classifyTaskIntent(input);
   const uploadedSources = input.uploadedSources ?? [];
   const readySources = uploadedSources.filter((source) => source.status === "ready");
@@ -356,13 +355,20 @@ export function understandTask(input: TaskIntentInput & {
       wantsArtifact: true,
       wantsConversationAnswer: false,
     };
-  const intent = input.targetArtifactKind === undefined
+  // A prior artifact's format describes the transformation input. The
+  // resolver's deliverables describe the output and are authoritative when
+  // present (for example HTML -> PPTX). Preserve the legacy source-derived
+  // output fallback only for callers that have no structured task intent or
+  // explicit output format.
+  const sourceArtifactKind = input.sourceArtifactKind ?? input.targetArtifactKind;
+  const explicitOutputFormat = structuredOutputFormat(displayObjective, classifiedIntent, input.userConstraints);
+  const intent = input.resolvedTaskIntent !== undefined || sourceArtifactKind === undefined || explicitOutputFormat !== undefined
     ? nativeTransformationIntent
     : {
-      ...classifiedIntent,
+      ...nativeTransformationIntent,
       deliverySurface: "workspace_artifact" as const,
       artifactAction: "modify" as const,
-      artifactKind: input.targetArtifactKind,
+      artifactKind: sourceArtifactKind,
       sourceNeed: "none" as const,
       researchPolicy: undefined,
       wantsArtifact: true,
@@ -383,7 +389,9 @@ export function understandTask(input: TaskIntentInput & {
   const resolvedOutputFormat = input.resolvedTaskIntent === undefined
     ? undefined
     : [...input.resolvedTaskIntent.deliverables].reverse().find((item) => item.kind !== "none")?.format;
-  const outputFormat = resolvedOutputFormat ?? structuredOutputFormat(formatInput, intent) ?? implicitNativeFormat;
+  const outputFormat = resolvedOutputFormat
+    ?? structuredOutputFormat(displayObjective, intent, input.userConstraints)
+    ?? implicitNativeFormat;
   const task = structuredTaskText(displayObjective, intent);
   return {
     schema: "agentloop.taskUnderstanding/v1",
@@ -499,8 +507,22 @@ function structuredTaskText(value: string, intent: TaskIntentClassification): st
  * source for a PPTX report), so scanning it would let an input extension
  * override the user's output contract before Skill selection.
  */
-function structuredOutputFormat(value: string, intent: TaskIntentClassification): string | undefined {
+function structuredOutputFormat(
+  value: string,
+  intent: TaskIntentClassification,
+  constraints: readonly string[] = [],
+): string | undefined {
   if (!intent.wantsArtifact) return undefined;
+  // Constraints can name source files or quote source text. Only an explicit
+  // output-format declaration in that field may set the output encoding.
+  // Never concatenate it with the objective and rescan for a last action:
+  // even a filename such as "设计稿.md" contains an apparent creation verb.
+  for (const constraint of constraints) {
+    for (const qualifier of explicitDeliveryFormatQualifiers(normalizePreservingCase(constraint))) {
+      const format = structuredExplicitFormat(qualifier);
+      if (format !== undefined) return format;
+    }
+  }
   if (intent.artifactAction === "transform") return structuredExplicitFormat(artifactTransformationOutputClause(value));
   // Reuse the same delivery-only scope as artifact-kind classification.  A
   // format field is metadata for an already resolved output contract, never a

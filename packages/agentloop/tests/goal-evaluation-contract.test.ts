@@ -40,7 +40,7 @@ const deliverables = [
 const goal = "Generate summary.csv and report.html with revenue 800, cost 520 and profit 280.";
 const targets = deliverables.map(target => ({ id: target.targetId, deliveryTargetId: target.targetId, purpose: target.purpose, kind: target.kind, format: target.format, terminalRequired: true }));
 const criteria: SuccessCriterion[] = ["artifact_path", "artifact_non_empty", "format_matches_request", "artifact_openable", "artifact_acceptance"].map(id => ({ id, description: id, source: "task", blocking: true }));
-function state() { return createCanonicalRunState({ enableGoalEvaluationContract: true, runId: "contract-test", userInput: goal, understanding: understandTask({ objective: goal, resolvedTaskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true, deliverables } }) }); }
+function state() { return createCanonicalRunState({ runId: "contract-test", userInput: goal, understanding: understandTask({ objective: goal, resolvedTaskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true, deliverables } }) }); }
 // Protocol fixture only: the registered host verifier supplies exact test
 // observations; the kernel has no parser or rendering implementation.
 const formatCapability = { id: "fixture.format", version: "1", profiles: ["csv", "html", "docx", "xlsx", "pptx"],
@@ -85,7 +85,9 @@ test("Planner scopes result requirement IDs and repairs the exact invalid owners
   const result = await new ModelPlanner({ limits: TEST_MODEL_LIMITS, complete: async request => {
     calls++;
     const schema = request.tools[0]!.inputSchema as any;
-    assert.deepEqual(schema.properties.leaves.items.properties.resultRequirements.items.properties.targetIds.items.enum, ["csv", "html"]);
+    assert.equal(schema.properties.leaves.items.properties.resultRequirements.items.properties.targetIds.items.enum, undefined);
+    assert.match(request.runtimeContext!.content, /"targetId":"csv"/);
+    assert.match(request.runtimeContext!.content, /"targetId":"html"/);
     if (calls === 2) {
       assert.ok(request.runtimeContext!.content.includes("leaves[0].resultRequirements[0].targetIds"));
       assert.match(request.runtimeContext!.content, /foreign/);
@@ -105,20 +107,18 @@ test("Planner scopes result requirement IDs and repairs the exact invalid owners
   assert.equal(result.steps[0]!.successCriteria.filter(criterion => criterion.id.startsWith("result_requirement:")).length, 2);
 });
 
-test("new Runs pin the contract version and legacy Runs do not silently acquire it", async () => {
+test("new Runs always pin the only contract; reading historical records never migrates them", async () => {
   const current = state();
   assert.equal(current.evaluationContractVersion, "agentloop.goalEvaluationContract/v1");
   assert.ok(admitted(current).steps[0]!.executionBinding.evaluationContract);
-  const { evaluationContractVersion: _version, ...legacy } = current;
-  assert.equal(admitted(legacy).steps[0]!.executionBinding.evaluationContract, undefined);
+  const { evaluationContractVersion: _version, ...historical } = current;
   const database = new AppDatabase(":memory:");
   try {
     await new RunRepository(database).insertRun({ id: current.runId, ownerUserId: "owner", allowDangerousTools: false, input: goal, createdAt: 1 });
-    const states = new CanonicalRunStateRepository(database);
-    await states.create(legacy);
+    const states = new CanonicalRunStateRepository(database); await states.create(historical);
     assert.equal((await states.get(current.runId)).evaluationContractVersion, undefined);
-    await assert.rejects(states.commit({ expectedRevision: legacy.revision, state: { ...legacy, evaluationContractVersion: current.evaluationContractVersion, revision: legacy.revision + 1 }, reason: "host_upgrade" }), /cannot change its evaluation contract version/);
-    assert.equal((await states.get(current.runId)).revision, legacy.revision);
+    await assert.rejects(states.commit({ expectedRevision: historical.revision, state: { ...historical, evaluationContractVersion: current.evaluationContractVersion, revision: historical.revision + 1 }, reason: "host_upgrade" }), /cannot change its evaluation contract version/);
+    assert.equal((await states.get(current.runId)).revision, historical.revision);
   } finally { await database.close(); }
 });
 
@@ -267,7 +267,7 @@ test("full Run persists the same contract through execution, assessment and fina
   await workspace(async (root) => {
     const database = new AppDatabase(":memory:"); let wrote = false;
     try {
-      const runs = new RunService({ enableGoalEvaluationContract: true, database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 8,
+      const runs = new RunService({ database, workspaceRoot: root, skills: new SkillService(database), maxSteps: 8,
         plannerFactory: () => ({ plan: async () => ({ goal, selectedSkillIds: [], steps: [{ id: "produce", objective: goal, dependencies: [], skillIds: [], targetIds: ["csv", "html"], requiredCapabilities: ["workspace_artifact_write", "artifact_acceptance"], successCriteria: [{ id: "content", description: goal, source: "task", verification: "model_judged" }] }] }) }),
         assessorFactory: () => approvingTestAssessor(), modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
           if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: { mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal, evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true, deliverables } } }] };
