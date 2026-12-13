@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
+import { readAdmissionScope } from '../hub/admission.ts'
 import { identifier, object, positiveInteger, text, type Checkout, type Payload } from '../hub/client.ts'
 import { bindPresentationSkill } from '../skills/presentation.ts'
 import { bindResourceSkill } from '../skills/resources.ts'
@@ -22,14 +24,22 @@ function admittedTextReply(evidence: Payload, message: string): boolean {
     && admission.request_message_hash === createHash('sha256').update(message.trim()).digest('hex')
 }
 
-export function readRun({ grant, run }: Checkout) {
+export function readRun({ grant, run, claim }: Checkout) {
   const snapshot = object(run.input_snapshot)
   const input = object(grant.input)
   const context = object(snapshot.context)
   const scope = object(grant.mcp_scope)
   const trusted = object(run.trusted_runtime_context)
-  const connectorScope = object(trusted.connector_scope)
-  const evidence = object(connectorScope.evidence)
+  const { current, scope: admission, evidence } = readAdmissionScope(trusted)
+  if (current && (admission.scope_hash !== claim.snapshotRef || trusted.scope_hash !== claim.snapshotRef
+    || admission.scope_contract_version !== 2 || admission.scope_source !== 'mcp' || admission.policy_version !== 1
+    || typeof scope.revision !== 'number' || !Number.isSafeInteger(scope.revision) || scope.revision < 0
+    || admission.settings_revision !== scope.revision
+    || !isDeepStrictEqual(scope, evidence.mcp_scope)
+    || !isDeepStrictEqual(trusted.frozen_skill_selection, admission.frozen_skill_selection)
+    || !isDeepStrictEqual(grant.skills, admission.frozen_skill_selection))) {
+    throw new RunBlocked('RUN_SCOPE_MISMATCH', 'Hub 冻结的准入范围与本次运行授权不一致。')
+  }
   const catalog = object(evidence.mcp_catalog)
   const modelId = text(input.model_id)
   const message = text(input.message)
@@ -40,7 +50,7 @@ export function readRun({ grant, run }: Checkout) {
     || context.conversation_id !== run.conversation_id) {
     throw new RunBlocked('RUN_INPUT_MISMATCH', 'Hub 的运行输入和授权清单不一致。')
   }
-  const skillScope = readFrozenSkills(identifier(run.id), grant, connectorScope, evidence.retained_skill_packages)
+  const skillScope = readFrozenSkills(identifier(run.id), grant, admission, evidence.retained_skill_packages, current)
   verifySelectedSkill(context, skillScope)
   const presentation = skillScope.skills.some(skill => skill.id === 'pptx') ? bindPresentationSkill(skillScope) : undefined
   const resourceSkill = presentation ? undefined : bindResourceSkill(skillScope)

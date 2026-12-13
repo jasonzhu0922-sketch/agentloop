@@ -1,3 +1,4 @@
+import { readAdmissionScope } from './admission.ts'
 import { hubBase, HubError, object, text, type Checkout } from './client.ts'
 
 export function modelCredentialResolver(config: {
@@ -22,7 +23,7 @@ export function modelCredentialResolver(config: {
       // frozen scope still carries it and the broker verifies the binding.
       const trusted = object(run.trusted_runtime_context)
       if (trusted.scope_hash !== claim.snapshotRef) throw new HubError(502, 'RUN_MODEL_CREDENTIAL_BINDING_MISMATCH')
-      return object(object(trusted.connector_scope).evidence).tenant_id
+      return readAdmissionScope(trusted).evidence.tenant_id
     })()
     const response = await request(base + '/api/v1/internal/conversation-run-credentials/resolve', {
       method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),

@@ -2,13 +2,12 @@
 
 import asyncio
 from contextlib import suppress
+from importlib import import_module
 import json
 import os
 from pathlib import Path
 import re
 from uuid import uuid4
-
-import httpx
 
 FRAME_LIMIT = 1024 * 1024
 HOLDER_FIELDS = {"runtime_instance_id", "runtime_generation", "worker_id", "fencing_token"}
@@ -16,6 +15,16 @@ HOLDER_FIELDS = {"runtime_instance_id", "runtime_generation", "worker_id", "fenc
 
 class Rejected(Exception):
     pass
+
+
+def run_identity_api():
+    module = 'xagent.shared.security.run_identity'
+    try:
+        return import_module(module)
+    except ModuleNotFoundError as error:
+        if error.name != module:
+            raise
+        return import_module('xagent.shared.security.connector_execution')
 
 
 def required_secret(name):
@@ -103,7 +112,6 @@ async def handle(reader, writer, resources, http, hub, credential):
         from xagent.runtime.web_adapter.host import build_runtime_request
         from xagent.runtime.web_adapter.ports import WebSecurityPolicyPort
         from xagent.runtime.web_adapter.tool_gateway import CatalogBoundToolGateway
-        from xagent.shared.security.connector_execution import execution_identity_from_run, execution_identity_scope
         from xagent_runtime_kernel.ports import RuntimePorts
         from xagent_runtime_kernel.tool.catalog import ToolInvocationRequest
         from xagent_runtime_kernel.tool.gateway import RuntimeToolGateway
@@ -112,9 +120,10 @@ async def handle(reader, writer, resources, http, hub, credential):
         holder = claim[2]
         fence = {"worker_id": holder["worker_id"], "fencing_token": holder["fencing_token"]}
         run = await checkout(http, hub, credential, claim)
-        identity = execution_identity_from_run(run, **fence)
+        identity_api = run_identity_api()
+        identity = identity_api.execution_identity_from_run(run, **fence)
         request = build_runtime_request(run, **fence)
-        with execution_identity_scope(identity):
+        with identity_api.execution_identity_scope(identity):
             async with claim_mcp_executor(resources, run, request, **fence) as executor:
                 if executor is None:
                     raise Rejected("MCP_RUN_NOT_AUTHORIZED")
@@ -178,6 +187,8 @@ async def handle(reader, writer, resources, http, hub, credential):
 
 
 async def main():
+    import httpx
+
     credential = required_secret("AGENTLOOP_MCP_RUNTIME_CREDENTIAL")
     os.environ["XAGENTS_XG_SERVICE_TOKEN"] = required_secret("AGENTLOOP_MCP_OPS_SERVICE_TOKEN")
     os.environ["GATEWAY_SERVICE_TOKEN"] = required_secret("AGENTLOOP_MCP_GATEWAY_SERVICE_TOKEN")

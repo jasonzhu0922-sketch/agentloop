@@ -1,10 +1,9 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import { HubError, type Claim, type HubRuntime, type Outcome } from '../hub/client.ts'
-import { RunBlocked, type Execute } from './contracts.ts'
+import { cancelledOutcome, RunBlocked, type Execute } from './contracts.ts'
 
 type Timing = { heartbeatMs: number; renewalMs: number; pollMs: number }
 const timing: Timing = { heartbeatMs: 5_000, renewalMs: 3_000, pollMs: 1_000 }
-const cancelled: Outcome = { status: 'cancelled' }
 
 function isHubTransportError(error: unknown) {
   return error instanceof HubError && error.code === 'HUB_TRANSPORT_UNAVAILABLE'
@@ -50,10 +49,10 @@ export async function executeClaim(
     try {
       const checkout = await hub.checkout(claim, writeSignal)
       result = checkout.run.status === 'cancel_requested' || cancel.signal.aborted
-        ? cancelled : await execute(checkout, executionSignal)
+        ? cancelledOutcome() : await execute(checkout, executionSignal)
     } catch (error) {
       writeSignal.throwIfAborted()
-      if (cancel.signal.aborted) result = cancelled
+      if (cancel.signal.aborted) result = cancelledOutcome()
       else if (error instanceof RunBlocked) result = {
         status: 'blocked', error: { code: error.code, message: error.message },
       }
@@ -65,14 +64,14 @@ export async function executeClaim(
       }
     }
     writeSignal.throwIfAborted()
-    if (cancel.signal.aborted) result = cancelled
     let sequence = 0
-    if (result.status === 'succeeded' && result.result?.response) {
+    if (!cancel.signal.aborted && result.status === 'succeeded' && result.result?.response) {
       await hub.assistantText(claim, 1, result.result.response, writeSignal)
       sequence = 1
     }
     writeSignal.throwIfAborted()
-    await hub.outcome(claim, cancel.signal.aborted ? cancelled : result, sequence, writeSignal)
+    const outcome = cancel.signal.aborted ? cancelledOutcome(result.result?.mcpReceipts) : result
+    await hub.outcome(claim, outcome, sequence, writeSignal)
   } finally {
     renewalStop.abort()
     clearTimeout(deadline!)

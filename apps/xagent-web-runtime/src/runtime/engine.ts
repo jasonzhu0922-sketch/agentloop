@@ -9,7 +9,7 @@ import { mcpRunTools, mcpSourceId } from '../mcp/tools.ts'
 import { parsePresentationSource, presentationSourceTool, type PresentationSandbox } from '../skills/presentation.ts'
 import { openSkillResources } from '../skills/resources.ts'
 import { formatInput, readRun } from './checkout.ts'
-import { RunBlocked, type Execute } from './contracts.ts'
+import { cancelledOutcome, RunBlocked, type Execute } from './contracts.ts'
 
 type ModelCredential = (checkout: Checkout, signal: AbortSignal) => Promise<string>
 
@@ -95,6 +95,7 @@ export function createEngine(config: {
       const runs = new RunService({
         database,
         skills,
+        assessmentMode: 'model',
         modelFactory: (retry) => models.create(modelKey, retry),
         modelKeys: [modelKey], requireExplicitModel: true, workspaceRoot,
         ownerScopedWorkspace: true,
@@ -144,10 +145,10 @@ export function createEngine(config: {
       try {
         await runs.whenRunIdle(started.id)
         await cancellation
-        signal.throwIfAborted()
-        const finished = await runs.get(actor, started.id)
-        if (finished.status === 'cancelled') return { status: 'cancelled' }
         const receipts = mcp?.receipts ?? []
+        if (signal.aborted) return cancelledOutcome(receipts)
+        const finished = await runs.get(actor, started.id)
+        if (finished.status === 'cancelled') return cancelledOutcome(receipts)
         const partial = receipts.length ? { result: { response: '', mcpReceipts: receipts } } : {}
         if (fileSkill?.failure) return { status: 'blocked', error: {
           code: fileSkill.failure.code, message: fileSkill.failure.message,
@@ -201,6 +202,7 @@ export function createEngine(config: {
         return { status: 'failed', error: { code, message: 'AgentLoop 未生成可提交的回复。' }, ...partial }
       } catch (error) {
         const receipts = mcp?.receipts ?? []
+        if (signal.aborted) return cancelledOutcome(receipts)
         if (error instanceof RunBlocked && receipts.length) {
           return { status: 'blocked', error: { code: error.code, message: error.message },
             result: { response: '', mcpReceipts: receipts } }

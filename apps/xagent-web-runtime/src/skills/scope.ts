@@ -22,7 +22,7 @@ export function verifySelectedSkill(context: Payload, scope: FrozenSkills): void
   }
 }
 
-export function readFrozenSkills(runId: string, grant: Payload, scope: Payload, retained: unknown): FrozenSkills {
+export function readFrozenSkills(runId: string, grant: Payload, scope: Payload, retained: unknown, allowCatalogDependencies = false): FrozenSkills {
   const selection = object(grant.skills)
   const members = selection.member_capabilities ?? []
   const mcpDependencies = object(selection.mcp_dependencies_by_skill ?? {})
@@ -41,7 +41,9 @@ export function readFrozenSkills(runId: string, grant: Payload, scope: Payload, 
   if (allowed.size !== selection.active_skill_ids.length || allowed.size !== rows.length
     || new Set(rows.map(row => row.skill_id)).size !== rows.length
     || rows.some(row => !allowed.has(identifier(row.skill_id)))) throw mismatch()
-  if (Object.entries(mcpDependencies).some(([key, value]) => !allowed.has(key) || !Array.isArray(value))) throw mismatch()
+  const dependencies = Object.entries(mcpDependencies)
+  if (dependencies.some(([key, value]) => !Array.isArray(value)
+    || (!allowed.has(identifier(key)) && !allowCatalogDependencies))) throw mismatch()
   const expectedPackageCount = rows.filter(row => row.source_kind === 'market').length
   if (records.length !== expectedPackageCount || retainedRecords.length !== expectedPackageCount) throw mismatch()
   const consumed = new Set<Payload>()
@@ -61,7 +63,8 @@ export function readFrozenSkills(runId: string, grant: Payload, scope: Payload, 
     consumed.add(locator)
     return { id, row, retained: { ref, qualification } }
   })
-  return { skills, members, mcpDependencies }
+  // A catalog Skill's dependency is not an authorization to load that Skill.
+  return { skills, members, mcpDependencies: Object.fromEntries(dependencies.filter(([id]) => allowed.has(id))) }
 }
 
 function matchExactlyOne(values: unknown[], matches: (value: Payload) => boolean): Payload {

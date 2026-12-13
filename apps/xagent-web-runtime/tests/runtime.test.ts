@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { modelCredentialResolver } from '../src/hub/credentials.ts'
+import { readRun } from '../src/runtime/checkout.ts'
 import { createEngine } from '../src/runtime/engine.ts'
 import { HubRuntime, object, type Checkout, type Payload } from '../src/hub/client.ts'
 import { executeClaim } from '../src/runtime/worker.ts'
@@ -28,6 +29,8 @@ function protocol(options: {
   hasSkill?: boolean
   hasMcp?: boolean
   omitCheckoutTenant?: boolean
+  currentScope?: 'valid' | 'wrong_hash' | 'wrong_selection' | 'wrong_mcp_scope'
+  catalogSkillDependencies?: boolean
   admission?: 'direct_answer' | 'wrong_request' | 'capability_task'
 } = {}) {
   const seen: { path: string; key: string | null; body: Payload }[] = []
@@ -61,10 +64,36 @@ function protocol(options: {
       }
       if (path.endsWith('/execution-grants')) {
         const input = { message: question, model_id: hubModelId, attachments: [] }
+        const skills = { schema_version: 2, active_skill_ids: options.hasSkill ? ['docx'] : [], skills: [],
+          mcp_dependencies_by_skill: options.catalogSkillDependencies
+            ? { 'catalogued-skill': [{ server_id: 'catalogued-service', tool_name: 'read' }] } : {} }
+        const mcpScope = { mode: 'auto', policy_version: 2, server_ids: [], revision: 7 }
+        const evidence = {
+          tenant_id: 'tenant-1',
+          skill_selection: options.admission ? {
+            contract: 'skill-admission-selection/v2', source: 'authorized-directory-selection',
+            request_kind: options.admission === 'capability_task' ? 'capability_task' : 'direct_answer',
+            decision: 'none', skill_ids: [],
+            request_message_hash: createHash('sha256')
+              .update(options.admission === 'wrong_request' ? '另一个请求' : question).digest('hex'),
+          } : undefined,
+          mcp_catalog: { capabilities: options.hasMcp ? [{ serverId: 'catalogued-service' }] : [] },
+          mcp_scope: options.currentScope === 'wrong_mcp_scope' ? { ...mcpScope, server_ids: ['other-service'] } : mcpScope,
+        }
+        const trusted = options.currentScope ? {
+          scope_hash: snapshotRef,
+          frozen_skill_selection: options.currentScope === 'wrong_selection' ? { ...skills, active_skill_ids: ['docx'] } : skills,
+          admission_scope: {
+            scope_hash: options.currentScope === 'wrong_hash' ? 'b'.repeat(64) : snapshotRef,
+            scope_contract_version: 2, scope_source: 'mcp', policy_version: 1, settings_revision: mcpScope.revision,
+            evidence, frozen_skill_selection: skills,
+          },
+          // A valid historical field cannot excuse an inconsistent current scope.
+          ...(options.currentScope !== 'valid' ? { connector_scope: { evidence } } : {}),
+        } : { scope_hash: snapshotRef, connector_scope: { evidence } }
         return Response.json({
           run_id: runId, agent_code: 'loop', snapshot_ref: snapshotRef, skill_packages: [],
-          input, skills: { schema_version: 2, active_skill_ids: options.hasSkill ? ['docx'] : [], skills: [] },
-          mcp_scope: { mode: 'auto', policy_version: 2, server_ids: [] },
+          input, skills, mcp_scope: mcpScope,
           worker_checkout: {
             id: runId, agent_code: 'loop', scope_hash: snapshotRef, status: 'running', attempt: 1,
             runtime_instance_id: instance, runtime_generation: 4, worker_id: workerId,
@@ -75,17 +104,7 @@ function protocol(options: {
               message: question, model_id: hubModelId, files: [],
               context: { conversation_id: 'conversation-1', conversation_history: [] },
             },
-            trusted_runtime_context: { scope_hash: snapshotRef, connector_scope: { evidence: {
-              tenant_id: 'tenant-1',
-              skill_selection: options.admission ? {
-                contract: 'skill-admission-selection/v2', source: 'authorized-directory-selection',
-                request_kind: options.admission === 'capability_task' ? 'capability_task' : 'direct_answer',
-                decision: 'none', skill_ids: [],
-                request_message_hash: createHash('sha256')
-                  .update(options.admission === 'wrong_request' ? '另一个请求' : question).digest('hex'),
-              } : undefined,
-              mcp_catalog: { capabilities: options.hasMcp ? [{ serverId: 'catalogued-service' }] : [] },
-            } } },
+            trusted_runtime_context: trusted,
           },
         })
       }
@@ -156,17 +175,20 @@ test('refuses another Agent or mismatched fencing token before engine entry', as
 })
 
 test('propagates cancel and prevents writes after loss of lease', async () => {
+  const mcpReceipts = [{ invocationId: 'mcp-' + 'c'.repeat(64), toolName: 'time',
+    outcome: 'succeeded', receiptStatus: 'recorded' }] as const
   for (const mode of ['cancel', 'lost'] as const) {
     const { hub, seen } = protocol({ [mode]: true })
     let aborted = false
     const run = executeClaim(hub, await claimRun(hub), async (_checkout, engineSignal) => {
       await delay(2_000, undefined, { signal: engineSignal }).catch(() => { aborted = engineSignal.aborted })
-      return { status: 'succeeded', result: { response: 'must not be emitted' } }
+      return { status: 'succeeded', result: { response: 'must not be emitted', mcpReceipts } }
     }, signal, 15)
     if (mode === 'lost') await assert.rejects(run, { name: 'AbortError' })
     else {
       await run
       assert.equal(seen.at(-1)!.body.status, 'cancelled')
+      assert.deepEqual(seen.at(-1)!.body.result, { response: '', context: { mcp_invocation_receipts: mcpReceipts } })
     }
     assert.equal(aborted, true)
     assert.ok(!seen.some(request => request.path.endsWith('/events')))
@@ -324,6 +346,10 @@ test('calls the real AgentLoop kernel with only the scoped model key and sends t
   await executeClaim(shared.hub, await claimRun(shared.hub), execute, signal)
   assert.equal(shared.seen.at(-1)!.body.status, 'succeeded')
 
+  const current = protocol({ currentScope: 'valid', omitCheckoutTenant: true, catalogSkillDependencies: true })
+  await executeClaim(current.hub, await claimRun(current.hub), execute, signal)
+  assert.equal(current.seen.at(-1)!.body.status, 'succeeded', JSON.stringify(current.seen.at(-1)!.body))
+
   const blocked = protocol({ hasSkill: true })
   const before = calls.length
   brokerKey = 'invalid key'
@@ -342,4 +368,16 @@ test('calls the real AgentLoop kernel with only the scoped model key and sends t
     assert.equal(object(needsMcp.seen.at(-1)!.body.error).code, 'RUN_MCP_ADAPTER_REQUIRED')
   }
   assert.equal(calls.length, before)
+})
+
+test('blocks inconsistent current scope and never falls back to the legacy scope', async () => {
+  for (const currentScope of ['wrong_hash', 'wrong_selection', 'wrong_mcp_scope'] as const) {
+    const { hub, seen } = protocol({ currentScope })
+    await executeClaim(hub, await claimRun(hub), async checkout => {
+      readRun(checkout)
+      assert.fail('inconsistent scope passed checkout')
+    }, signal)
+    assert.equal(seen.at(-1)!.body.status, 'blocked', currentScope)
+    assert.equal(object(seen.at(-1)!.body.error).code, 'RUN_SCOPE_MISMATCH', currentScope)
+  }
 })

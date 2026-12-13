@@ -21,6 +21,7 @@ const subject = '请告诉我上海今天的具体时间。'
 
 test('Web-selected MCP executes inside a kernel Run and delivers the native receipt', async t => {
   const calls: string[] = []
+  let cancelBeforeAnswer: AbortController | undefined
   const model = createServer(async (request, response) => {
     let body = ''
     for await (const chunk of request) body += chunk
@@ -58,6 +59,7 @@ test('Web-selected MCP executes inside a kernel Run and delivers the native rece
       calls.push(tool.name)
       return replyTool(response, input, tool.name, { timezone: 'Asia/Shanghai' })
     }
+    cancelBeforeAnswer?.abort()
     return replyText(response, input, '上海当前时间是 12:30。')
   })
   await new Promise<void>(resolve => model.listen(0, '127.0.0.1', resolve))
@@ -65,16 +67,21 @@ test('Web-selected MCP executes inside a kernel Run and delivers the native rece
   t.after(async () => { model.closeAllConnections(); model.close(); await rm(root, { recursive: true, force: true }) })
   const address = model.address()
   assert.ok(address && typeof address === 'object')
+  const skills = { schema_version: 2, active_skill_ids: [], skills: [], mcp_dependencies_by_skill: {} }
+  const mcpScope = { mode: 'selected', policy_version: 2, server_ids: ['managed-time-service'], revision: 7 }
   const checkout: Checkout = {
     claim,
     grant: { input: { model_id: 'model', message: subject, attachments: [] },
-      skills: { schema_version: 2, active_skill_ids: [], skills: [] }, skill_packages: [],
-      mcp_scope: { mode: 'selected', policy_version: 2, server_ids: ['managed-time-service'] } },
+      skills, skill_packages: [], mcp_scope: mcpScope },
     run: { id: claim.runId, status: 'running', attempt: 1, user_id: 'actor', conversation_id: 'conversation',
       input_snapshot: { message: subject, model_id: 'model', files: [], context: {
         conversation_id: 'conversation', conversation_history: [],
       } },
-      trusted_runtime_context: { connector_scope: { evidence: { mcp_catalog: { capabilities: [] } } } } },
+      trusted_runtime_context: { scope_hash: claim.snapshotRef, frozen_skill_selection: skills, admission_scope: {
+        scope_hash: claim.snapshotRef, scope_contract_version: 2, scope_source: 'mcp', policy_version: 1,
+        settings_revision: mcpScope.revision, frozen_skill_selection: skills,
+        evidence: { mcp_catalog: { capabilities: [] }, mcp_scope: mcpScope },
+      } } },
   }
   let closed = false
   const execute = createEngine({
@@ -107,6 +114,12 @@ test('Web-selected MCP executes inside a kernel Run and delivers the native rece
   assert.match(outcome.result!.response, /12:30/)
   assert.deepEqual(outcome.result?.mcpReceipts, [{ invocationId, toolName: tool.name, outcome: 'succeeded', receiptStatus: 'recorded' }])
   assert.equal(closed, true)
+
+  cancelBeforeAnswer = new AbortController()
+  const cancelled = await execute(checkout, cancelBeforeAnswer.signal)
+  assert.equal(cancelled.status, 'cancelled')
+  assert.equal(cancelled.result?.response, '')
+  assert.deepEqual(cancelled.result?.mcpReceipts, outcome.result?.mcpReceipts)
 })
 
 test('accepts only discovered tools and never redispatches an uncertain effect', async () => {
@@ -131,4 +144,22 @@ test('accepts only discovered tools and never redispatches an uncertain effect',
   assert.deepEqual(calls, [searchTool, tool.name])
   assert.equal(mcp.failure?.code, 'RUN_MCP_EXECUTION_UNKNOWN')
   assert.equal(mcp.receipts[0]?.invocationId, invocationId)
+})
+
+test('preserves native receipts when approval is unavailable or the tool returns no result', async () => {
+  for (const [outcome, receiptStatus, code] of [
+    ['awaiting_approval', 'not_required', 'RUN_MCP_INTERACTION_REQUIRED'],
+    ['succeeded', 'recorded', 'RUN_MCP_RESULT_INCOMPLETE'],
+  ] as const) {
+    const session: McpSession = { tools: [tool], close() {}, async invoke() {
+      return { status: outcome === 'succeeded' ? 'succeeded' : 'failed', tools: [tool],
+        value: { invocation_id: invocationId, outcome, receipt_status: receiptStatus } }
+    } }
+    const mcp = mcpRunTools(session, claim, new AbortController().signal)
+    const grant = createCapabilityGrant({ runId: 'kernel-run', actorUserId: 'actor', depth: 0,
+      allowedToolNames: [tool.name], allowedSkillIds: [] })
+    await assert.rejects(mcp.tools[0]!.execute({ grant, toolCallId: 'test' }, {}))
+    assert.deepEqual(mcp.receipts, [{ invocationId, toolName: tool.name, outcome, receiptStatus }])
+    assert.equal(mcp.failure?.code, code)
+  }
 })

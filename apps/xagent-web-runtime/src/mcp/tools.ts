@@ -35,16 +35,21 @@ export function mcpRunTools(session: McpSession, claim: Claim, signal: AbortSign
           ({ name, description, inputSchema })) }
       }
       const receipt = nativeReceipt(name, reply.value)
+      const result = reply.value.mcp_result
       if (receipt) receipts.set(receipt.invocationId, receipt)
       if (receipt?.outcome === 'unknown') {
         failure = { code: 'RUN_MCP_EXECUTION_UNKNOWN', message: 'MCP 调用结果未知，请先核对调用回执。' }
+      } else if (receipt?.outcome === 'awaiting_approval' || receipt?.outcome === 'awaiting_input') {
+        failure = { code: 'RUN_MCP_INTERACTION_REQUIRED', message: 'MCP 工具需要审批或补充输入，当前 Runtime 无法继续。' }
       } else if (reply.status !== 'succeeded' || receipt?.outcome !== 'succeeded') {
         failure = { code: 'RUN_MCP_EXECUTION_FAILED', message: 'MCP 工具调用未成功。' }
       } else if (receipt.receiptStatus !== 'recorded') {
         failure = { code: 'RUN_MCP_RECEIPT_UNCONFIRMED', message: 'MCP 执行已返回，调用回执尚未确认。' }
+      } else if (!result || typeof result !== 'object' || Array.isArray(result)) {
+        failure = { code: 'RUN_MCP_RESULT_INCOMPLETE', message: '已收到 MCP 调用回执，但缺少工具结果。' }
       }
       if (failure) throw new AppError('BAD_REQUEST', failure.message, 422)
-      return { result: reply.value.mcp_result ?? {}, invocationId: receipt!.invocationId }
+      return { result, invocationId: receipt!.invocationId }
     } catch (error) {
       signal.throwIfAborted()
       if (isSearch) throw markActionFailedBeforeEffect(error)
@@ -91,7 +96,7 @@ export function mcpRunTools(session: McpSession, claim: Claim, signal: AbortSign
 function nativeReceipt(toolName: string, value: Payload): McpReceipt | undefined {
   const { invocation_id, outcome, receipt_status } = value
   if (typeof invocation_id !== 'string' || !/^mcp-[a-f0-9]{64}$/.test(invocation_id) || typeof outcome !== 'string'
-    || !['succeeded', 'failed', 'unknown', 'cancelled', 'awaiting_input'].includes(outcome)
+    || !['succeeded', 'failed', 'unknown', 'cancelled', 'awaiting_input', 'awaiting_approval'].includes(outcome)
     || (receipt_status !== 'recorded' && receipt_status !== 'failed' && receipt_status !== 'not_required')) return
   return { invocationId: invocation_id, toolName, outcome, receiptStatus: receipt_status }
 }

@@ -78,6 +78,7 @@ test('Web-selected plain Skill loads and reads the authorized resource inside th
       })
     }
     if (name === 'submit_assessment' || names.includes('submit_assessment')) {
+      calls.push('submit_assessment')
       return replyTool(response, input, 'submit_assessment', {
         criteria: ['delivered', 'requested_goal', 'delivery_target:answer'].map(criterionId => ({
           criterionId, satisfied: true, rationale: '已使用本轮授权的制度。', evidenceRefs: ['candidateOutput'],
@@ -163,7 +164,7 @@ test('Web-selected plain Skill loads and reads the authorized resource inside th
   assert.equal(outcome.status, 'succeeded', JSON.stringify({ calls, outcome }))
   assert.match(outcome.result?.response ?? '', /ZJ01/)
   assert.deepEqual(calls, ['resolve_conversation_turn', 'submit_outcome_plan', 'load_skill', 'skill_resource_list',
-    'reject-cross-skill-resource', 'skill_resource_read', 'skill_resource_read'])
+    'reject-cross-skill-resource', 'skill_resource_read', 'skill_resource_read', 'submit_assessment'])
   assert.deepEqual(readOffsets, [0, 4])
   assert.equal(downloads, 1)
   await assert.rejects(engine(checkoutFor({ id, scripts: [{ path: 'scripts/tool.py' }], connectors: [] }), signal),

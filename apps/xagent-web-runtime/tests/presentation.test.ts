@@ -47,6 +47,7 @@ test('a Web-selected file Skill publishes a verified file from an ordinary task 
   let renderDigest = fileHash
   let rejectNextSource = false
   let sawRepairFeedback = false
+  let assessmentAcceptsGoal = true
   let planSkillId = ''
   const sandbox = createServer(async (request, response) => {
     let body = ''
@@ -112,10 +113,11 @@ test('a Web-selected file Skill publishes a verified file from an ordinary task 
       // The Runtime checks the committed file evidence independently of this fixture judgment.
       return replyTool(response, input, 'submit_assessment', { criteria: [
         'requested_goal', 'delivery_target:deck', 'delivered', 'artifact_path', 'artifact_non_empty',
-      ].map(criterionId => ({
-        criterionId, satisfied: true, rationale: '文件已生成。',
-        evidenceRefs: ['candidateOutput'], contractCheck: { status: 'valid', rationale: '文件已生成。' },
-      })), skills: [{ skillId: planSkillId, status: 'followed', followed: true, violations: [], evidenceRefs: ['candidateOutput'], rationale: '按选择执行。' }],
+      ].map(criterionId => {
+        const satisfied = criterionId !== 'requested_goal' || assessmentAcceptsGoal
+        return { criterionId, satisfied, rationale: satisfied ? '文件已生成。' : '文件已生成，但正文不符合目标。',
+          evidenceRefs: ['candidateOutput'], contractCheck: { status: 'valid', rationale: '该条件属于本轮任务。' } }
+      }), skills: [{ skillId: planSkillId, status: 'followed', followed: true, violations: [], evidenceRefs: ['candidateOutput'], rationale: '按选择执行。' }],
       claimDependencies: [], concernResolutions: [], feedback: '', failedBoundary: null })
     }
     if (names.includes('load_skill') && !messages.includes('使用封面版式')) {
@@ -145,18 +147,25 @@ test('a Web-selected file Skill publishes a verified file from an ordinary task 
   const address = model.address()
   assert.ok(address && typeof address === 'object')
   const frozen = { ...selection, skills: [{ ...row, package_hash: packageHash }] }
+  const autoMcpScope = { mode: 'auto', policy_version: 2, server_ids: [] as string[], revision: 7 }
+  const admissionContext = (mcpScope: typeof autoMcpScope) => ({
+    scope_hash: sha256, frozen_skill_selection: frozen, admission_scope: {
+      scope_hash: sha256, scope_contract_version: 2, scope_source: 'mcp', policy_version: 1,
+      settings_revision: mcpScope.revision, frozen_skill_selection: frozen,
+      evidence: { mcp_scope: mcpScope, mcp_catalog: { capabilities: [] },
+        retained_skill_packages: [{ qualification: { ...qualification, packageSha256: packageHash } }] },
+    },
+  })
   const checkout: Checkout = {
     claim: { runId, snapshotRef: sha256, expiresAt: Date.now() + 30_000,
       holder: { runtime_instance_id: 'runtime-loop-test', runtime_generation: 1, worker_id: 'worker', fencing_token: 2 } },
     grant: { input: { model_id: 'model', message, attachments: [] }, skills: frozen,
       skill_packages: [{ ...entry, sha256: packageHash, content_path: entry.content_path.replace(sha256, packageHash) }],
-      mcp_scope: { mode: 'auto', policy_version: 2, server_ids: [] } },
+      mcp_scope: autoMcpScope },
     run: { id: runId, status: 'running', attempt: 1, user_id: 'actor', conversation_id: 'conversation',
       input_snapshot: { message, model_id: 'model', files: [],
         context: { conversation_id: 'conversation', conversation_history: [], selected_tool_type: 'skill', selected_tool_id: 'pptx' } },
-      trusted_runtime_context: { connector_scope: { frozen_skill_selection: frozen, evidence: {
-        mcp_catalog: { capabilities: [] }, retained_skill_packages: [{ qualification: { ...qualification, packageSha256: packageHash } }],
-      } } } },
+      trusted_runtime_context: admissionContext(autoMcpScope) },
   }
   const receipt = { object_id: 'e'.repeat(32), name: 'office.pptx', version: '1',
     url: '/artifact', size: file.length, zone: 'final_product' as const }
@@ -192,10 +201,19 @@ test('a Web-selected file Skill publishes a verified file from an ordinary task 
     },
   })
   const signal = new AbortController().signal
+  assessmentAcceptsGoal = false
+  const rejected = await engine(checkout, signal)
+  assert.equal(rejected.status, 'failed', 'independent assessment must reject the rendered file that misses the user goal')
+  assert.ok(calls.includes('/render') && calls.includes('submit_assessment'))
+  assert.equal(publications, 0)
+
+  assessmentAcceptsGoal = true
+  calls.length = 0
   const outcome = await engine(checkout, signal)
   assert.equal(outcome.status, 'succeeded', JSON.stringify({ calls, outcome }))
   assert.deepEqual(outcome.result?.artifacts, [receipt])
   assert.ok(calls.includes('resolve_conversation_turn'), 'Web-selected Skills must enter the same kernel Run as text')
+  assert.ok(calls.includes('submit_assessment'))
   assert.equal(calls.filter(call => call === '/render').length, 1)
 
   const snapshot = checkout.run.input_snapshot as { context: Record<string, unknown> }
@@ -221,9 +239,9 @@ test('a Web-selected file Skill publishes a verified file from an ordinary task 
   assert.equal(publications, 2)
 
   calls.length = 0
-  const combinedCheckout = { ...checkout, grant: { ...checkout.grant,
-    mcp_scope: { mode: 'selected', policy_version: 2, server_ids: ['clock'] },
-  } }
+  const selectedMcpScope = { ...autoMcpScope, mode: 'selected', server_ids: ['clock'] }
+  const combinedCheckout = { ...checkout, grant: { ...checkout.grant, mcp_scope: selectedMcpScope },
+    run: { ...checkout.run, trusted_runtime_context: admissionContext(selectedMcpScope) } }
   const combined = await engine(combinedCheckout, signal)
   assert.equal(combined.status, 'succeeded', JSON.stringify({ calls, outcome: combined }))
   assert.equal(calls.filter(call => call === 'resolve_conversation_turn').length, 1)
