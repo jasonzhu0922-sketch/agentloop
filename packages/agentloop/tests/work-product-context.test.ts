@@ -1,3 +1,4 @@
+import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -28,9 +29,9 @@ function memoryStore() {
   } };
 }
 function frame(request: ModelInvocation): any {
-  const match = request.runtimeContext?.content.match(/<loop_step_frame source="server">\n([\s\S]*?)\n<\/loop_step_frame>/);
-  assert.ok(match);
-  return JSON.parse(match[1]);
+  const view = readLoopStepFrame(request.runtimeContext?.content);
+  assert.ok(view);
+  return view;
 }
 const fixture = (id: string) => JSON.parse(readFileSync(new URL(`./fixtures/work-product/${id}.json`, import.meta.url), "utf8"));
 const completed = (seq: number, result: unknown): RuntimeEvent => ({ type: "tool.completed", data: {

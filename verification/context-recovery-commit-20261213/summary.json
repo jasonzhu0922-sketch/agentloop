@@ -1,0 +1,22 @@
+{
+  "schema": "agentloop.contextRecoveryCommitSnapshot/v1",
+  "baseCommit": "feaa4c9d417f74001b3512044f5f47181d909c09",
+  "scope": "Context assembly, exact sharing, current projections, recovery goal-based replanning, matching tests and documentation.",
+  "excludedPendingWork": [
+    "requiredFacts removal",
+    "V2 default migration and prerequisite planning",
+    "upload controls and application UI",
+    "accounts, platform and deployment changes",
+    "unrelated clock and tool changes"
+  ],
+  "candidateBuild": "passed",
+  "candidateTypecheck": "passed",
+  "candidateFocusedTests": {
+    "suites": 18,
+    "tests": 244,
+    "pass": 244,
+    "fail": 0
+  },
+  "integrationEvidenceBoundary": "Previously recorded live-model and consumer checks were run in the integrated working tree. They are supporting evidence, not independent downstream acceptance of this selected commit snapshot.",
+  "deployment": "not_performed"
+}

@@ -8,6 +8,7 @@ import { OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts"
 import { renderPromptBlocks } from "../src/runtime/prompt-sections.ts";
 import { estimateModelInputTokens } from "../src/runtime/model-input-budget.ts";
 import { contextSourceKey, contextSourcesForSections } from "../src/runtime/context-presentation.ts";
+import { canonicalContextSource } from "../src/runtime/current-canonical-context.ts";
 import type { ModelAdapter, ModelMessage, RuntimeEvent } from "../src/runtime/contracts.ts";
 import type { ExecutionHistoryBasis } from "../src/runtime/execution-history-projection.ts";
 
@@ -118,6 +119,24 @@ test("cached evidence encoding matches cold assembly after Runtime updates and n
   const cold = setup(restored, "current"); cold.assembler.setRuntimeDirective("revision 3: no publication");
   assert.equal(nextAssembly.runtimeContext.content, (await cold.assembler.assemble(restored.messages, tools)).runtimeContext.content);
   assert.match(nextAssembly.runtimeContext.content, /source=3/);
+});
+
+test("execution frame updates keep canonical provenance paired with the current dynamic content", async () => {
+  const restored = fixture(), { assembler } = setup(restored, "current");
+  const source = canonicalContextSource({ stateId: "state", runId, intentId: "intent", revision: 3 }, "step_open_gaps:leaf");
+  const frame = JSON.stringify({ currentDecisionView: { currentGap: { assessmentGaps: [{ id: "open", status: "open" }] } } });
+  assembler.setRuntimeStepFrame(frame, [source]);
+  const first = await assembler.assemble(restored.messages, tools);
+  assert.ok(contextSourcesForSections(first.runtimeContext.promptSections?.sections).some(item => item.sourceId === "state" && item.version === "3"));
+  assembler.setRuntimeStepFrame(frame, [{ ...source, version: "4" }]);
+  const next = await assembler.assemble(restored.messages, tools);
+  const sources = contextSourcesForSections(next.runtimeContext.promptSections?.sections);
+  assert.ok(sources.some(item => item.sourceId === "state" && item.version === "4"));
+  assert.ok(!sources.some(item => item.sourceId === "state" && item.version === "3"));
+  assembler.setRuntimeStepFrame(undefined);
+  const cleared = await assembler.assemble(restored.messages, tools);
+  assert.ok(!contextSourcesForSections(cleared.runtimeContext.promptSections?.sections).some(item => item.sourceId === "state"));
+  assert.ok(!cleared.runtimeContext.content.includes(frame));
 });
 
 for (const Model of [OpenAICompatibleModel, ResponsesModel]) for (const layout of ["legacy", "stable-prefix-v1", "history-prefix-v1"] as const) {

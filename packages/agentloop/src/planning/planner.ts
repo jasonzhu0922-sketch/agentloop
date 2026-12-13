@@ -1,3 +1,9 @@
+import { canonicalRunStateRef } from "../runtime/canonical-run-state.ts";
+import { canonicalContextSource } from "../runtime/current-canonical-context.ts";
+import { encodeSelectedContext } from "../runtime/selected-context-encoding.ts";
+import { assembleStageContext } from "../runtime/stage-context-assembly.ts";
+import { USER_AUTHORITY_COPIES } from "../runtime/stage-context-sharing.ts";
+import { projectUserAuthorityForPrompt } from "../runtime/user-authority.ts";
 import { contextValueSource } from "../runtime/context-presentation.ts";
 import { planningBasisDigest, planCandidateProgressKey } from "./planning-checkpoint.ts";
 import { InitialPlanCompilationError, type InitialPlanningFailure } from "./initial-planning.ts";
@@ -1340,20 +1346,25 @@ function planningFieldCorrectionContext(
   if (corrects("receipts", "evidenceKinds")) {
     options.producibleEvidenceKinds = [...new Set(planningCapabilitiesForTask(task).flatMap(capability => capability.produces))];
   }
-  const block = {
+  const correctionInputs = assembleStageContext({ scope: { ...canonicalRunStateRef(task.canonicalState), phase: "planning_correction" },
+    required: [
+      { key: "userAuthority", sourceId: "planning:user-authority", role: "goal", value: planningUserAuthority(task) },
+      { key: "candidate", sourceId: "planning:current-candidate", role: "candidate", value: rejectedDraft.candidate },
+      { key: "diagnostics", sourceId: "planning:current-diagnostics", role: "unresolved", value: rejectedDraft.diagnostics },
+    ], supporting: {
     schema: "agentloop.planDraftCorrection/v1",
     revision: rejectedDraft.revision,
-    candidate: rejectedDraft.candidate,
-    diagnostics: rejectedDraft.diagnostics,
     feedback: rejectedDraft.feedback,
-    userAuthority: planningUserAuthority(task),
     ...(Object.keys(options).length === 0 ? {} : { currentChoices: options }),
     ...(runtimeDirective === undefined ? {} : { runtimeDirective }),
     instruction: "Submit only allowed field edits for expectedRevision. All other decisions remain exact. This candidate has not executed.",
-  };
+  } });
+  const block = correctionInputs.view;
+  const encodedCorrection = encodeSelectedContext(block, correctionInputs.primaryKeys, USER_AUTHORITY_COPIES);
   const blocks = renderPromptBlocks([
     { key: "runtime.base", content: "Correct only the diagnosed fields of the unexecuted draft below. Runtime retains and revalidates all other decisions." },
-    { key: "runtime.correction", content: JSON.stringify(block), contextSources: [
+    { key: "runtime.correction", content: JSON.stringify(encodedCorrection.view), contextNeeds: correctionInputs.needs, contextSources: [
+      ...correctionInputs.sources,
       contextValueSource("planning:unexecuted-correction", block, { runId: task.runId }),
     ] },
   ]);
@@ -1379,16 +1390,18 @@ function planningRuntimeContext(
   }),
   selectedSkillRoles: readonly SelectedSkillRole[] = [],
 ): RuntimeContextSnapshot {
-  const availableCapabilities = planningCapabilitiesForTask(task);
-  const decisionView = {
+  const stageInputs = assembleStageContext({ scope: { ...canonicalRunStateRef(task.canonicalState), phase: "planning" },
+    required: [
+      { key: "userAuthority", sourceId: "planning:user-authority", role: "goal", value: planningUserAuthority(task) },
+      { key: "canonicalRunState", sourceId: "planning:current-canonical-facts", role: "facts", value: planningCanonicalView(task) },
+      { key: "sources", sourceId: "planning:source-catalog", role: "input", value: task.sources ?? [] },
+      { key: "visibleDirectories", sourceId: "planning:directory-catalog", role: "input", value: task.visibleDirectories ?? [] },
+      { key: "availableCapabilities", sourceId: "planning:available-capabilities", role: "capabilities", value: planningCapabilitiesForTask(task) },
+    ], advisoryKeys: ["memoryProjection"], supporting: {
     schema: "agentloop.planningDecisionView/v1",
-    canonicalRunState: planningCanonicalView(task),
-    userAuthority: planningUserAuthority(task),
     ...(task.executionContexts?.length ? { executionContexts: parseHostExecutionContexts(task.executionContexts) } : {}),
-    availableCapabilities,
     ...(canonicalRequiredToolSourceIds(task).length ? { requiredToolSourceIds: canonicalRequiredToolSourceIds(task) } : {}),
     ...(task.workspaceFacts === undefined ? {} : { workspaceFacts: task.workspaceFacts }),
-    visibleDirectories: task.visibleDirectories ?? [], sources: task.sources ?? [],
     sourceBindingIdentityPolicy: sourceBindingIdentityPolicy(task),
     uploadedSourceContext: uploadedSourcePlanningContext(task.sources ?? []),
     taskProfile: planningProfileView(taskProfile),
@@ -1403,14 +1416,16 @@ function planningRuntimeContext(
     ...(task.planningExtensionContexts?.length ? { planningExtensionContexts: task.planningExtensionContexts } : {}),
     ...artifactFollowupContextField(task),
     evidenceContractPolicy: evidenceContractPolicyForTask(task, taskProfile, selectedSkillRoles),
-  };
+  } });
+  const decisionView = stageInputs.view;
+  const encodedView = encodeSelectedContext(decisionView, stageInputs.primaryKeys, USER_AUTHORITY_COPIES);
   const context = {
     id: `${task.runId}:planning:${turn}`,
     phase: "planning",
     ...(turn === 1 ? {} : { supersedesId: `${task.runId}:planning:${turn - 1}` }),
     content: [
       "<planning_context source=\"server\">",
-      JSON.stringify(decisionView),
+      JSON.stringify(encodedView.view),
       "</planning_context>",
       formatAvailableSkills(task.availableSkills, { phase: "planning" }),
       ...(runtimeDirective === undefined ? [] : [
@@ -1420,8 +1435,9 @@ function planningRuntimeContext(
       ]),
     ].filter(Boolean).join("\n"),
   };
-  const blocks = renderPromptBlocks([{ key: "runtime.base", content: context.content,
-    contextSources: [contextValueSource("planning:selected-view", decisionView, { runId: task.runId })] }]);
+  const blocks = renderPromptBlocks([{ key: "runtime.base", content: context.content, contextNeeds: stageInputs.needs,
+    contextSources: [...stageInputs.sources, contextValueSource("planning:selected-view", decisionView, { runId: task.runId }),
+      canonicalContextSource(canonicalRunStateRef(task.canonicalState), "planning_current_facts")] }]);
   return { ...context, phase: "planning", content: blocks.content, promptSections: blocks.promptSections };
 }
 

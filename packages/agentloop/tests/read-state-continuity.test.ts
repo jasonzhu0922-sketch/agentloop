@@ -1,3 +1,4 @@
+import { readDecisionWorkingSet } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { promises as fs } from "node:fs";
@@ -20,7 +21,7 @@ import { understandTask } from "../src/runtime/task-intent.ts";
 import { TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 
 const parseReceipt = (content: string) => JSON.parse(content.split("\n\n")[0]!);
-const stateFrom = (request: any) => JSON.parse(request.runtimeContext.content.split('<decision_working_set source="server" encoding="json">\n')[1].split("\n</decision_working_set>")[0]).jsonReadState;
+const stateFrom = (request: any) => readDecisionWorkingSet(request.runtimeContext?.content)?.jsonReadState;
 
 for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) test(`real reads preserve omission, negative facts and property continuation in next inputs/recovery: ${layout}`, async () => {
   const root = await fs.mkdtemp(join(tmpdir(), "read-frontier-"));

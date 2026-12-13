@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { RuntimePromptSections } from "./contracts.ts";
 import { assertPromptLayout } from "./prompt-configuration.ts";
-import { bindContextSources } from "./context-presentation.ts";
+import { bindContextNeeds, bindContextSources } from "./context-presentation.ts";
 import type { ContextProjectionNeed } from "./context-projection.ts";
 
 export interface PromptBlock {
@@ -14,6 +14,8 @@ export interface PromptBlock {
   readonly dynamicContent?: string;
   /** Renderer-owned exact sources; transient, never serialized to a provider. */
   readonly contextSources?: readonly ContextProjectionNeed[];
+  /** Phase-owned required input; never inferred from this block's content. */
+  readonly contextNeeds?: readonly ContextProjectionNeed[];
 }
 
 export const promptContentDigest = (content: string): string => createHash("sha256").update(content).digest("hex");
@@ -32,6 +34,10 @@ export function renderPromptBlocks(blocks: readonly PromptBlock[], separator = "
     if (block.contextSources && block.sections === undefined && block.stableContent === undefined && block.dynamicContent === undefined) {
       const section = sections.find(section => section.key === block.key);
       if (section) bindContextSources(section, block.contextSources);
+    }
+    if (block.contextNeeds && block.sections === undefined && block.stableContent === undefined && block.dynamicContent === undefined) {
+      const section = sections.find(section => section.key === block.key);
+      if (section) bindContextNeeds(section, block.contextNeeds);
     }
   }
   return { content, promptSections: { schema: "agentloop.runtimePromptSections/v1" as const,

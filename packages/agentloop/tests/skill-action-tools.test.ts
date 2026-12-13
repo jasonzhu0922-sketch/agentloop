@@ -1,3 +1,4 @@
+import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import { artifactProgressPolicyForTest } from "./runtime-test-helpers.ts";
 import { deriveRuntimeStepEvidenceState, runtimeStepToolProgressPolicy } from "../src/runtime/tool-progress-policy.ts";
 import assert from "node:assert/strict";
@@ -526,8 +527,7 @@ test("one formal Skill execution is bound and independently verified before the 
       if (calls === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "load", name: "load_skill", arguments: { name: f.skills[0]!.name } }] };
       if (calls === 2) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "publish", name: f.actions[0]!.name, arguments: { ...parameters(), text: "generated.txt", deliveryBindings: [{ targetId: "report", outputId: "report" }] } }] };
       assert.ok(events.some(event => event.type === "runtime.artifact_acceptance.completed"), JSON.stringify(events.filter(event => /tool\.(completed|rejected|failed)/.test(event.type))));
-      const match = request.runtimeContext!.content.match(/<loop_step_frame source="server">\n([\s\S]*?)\n<\/loop_step_frame>/)!;
-      const view = JSON.parse(match[1]).currentDecisionView;
+      const view = readLoopStepFrame(request.runtimeContext?.content)!.currentDecisionView;
       assert.deepEqual(view.currentGap.unboundDeliveryTargetIds, []);
       assert.equal(view.workProducts.deliveryTargets[0].path, "generated.txt");
       return { content: "The report is ready.", finishReason: "stop", toolCalls: [] };

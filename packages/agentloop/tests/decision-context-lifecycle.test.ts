@@ -1,3 +1,4 @@
+import { readDecisionWorkingSet } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { committedDecisionRecords } from "../src/runtime/committed-decision-records.ts";
@@ -221,7 +222,7 @@ test("RunService binds only cited visible references before execution; normal bu
       plannerFactory: singleStepTestPlanner, assessorFactory: approvingTestAssessor,
       modelFactory: () => ({ completedExchangePolicy: "releasable", limits: { contextWindowTokens: 100000, maxOutputTokens: 4096 }, complete: async request => {
         calls++;
-        const working = JSON.parse(request.runtimeContext!.content.match(/<decision_working_set[^>]*>([\s\S]*?)<\/decision_working_set>/)![1]);
+        const working = readDecisionWorkingSet(request.runtimeContext?.content) ?? {};
         if (calls === 4) {
           assert.deepEqual(working.items.map((item: any) => item.id), ["finding"]);
           assert.equal(working.rejectionCount, 0);

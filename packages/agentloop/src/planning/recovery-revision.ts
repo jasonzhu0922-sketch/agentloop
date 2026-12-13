@@ -8,6 +8,9 @@ import type { RuntimeResultRecord } from "../runtime/runtime-result.ts";
 
 /** Expand explicitly declared structural changes; never rename an invalid model definition. */
 export function buildRecoveryRevision(proposal: PlanProposal, current: ExecutionPlan, availableResults: readonly RuntimeResultRecord[] = []): PlanProposal {
+  if (proposal.basePlanVersion !== undefined && proposal.basePlanVersion !== current.version) {
+    throw new AppError("PLAN_NOT_ADMITTED", "Recovery basePlanVersion is stale", 422);
+  }
   if (proposal.replan === true) proposal = { ...proposal, basePlanVersion: current.version,
     retainedStepIds: current.steps.filter(step => step.retiredAt === undefined && step.status === "completed").map(step => step.id) };
   else proposal = resolveRecoveryCriteria(inheritRecoveryContracts(proposal, current), current);
@@ -136,7 +139,7 @@ export function inheritRecoveryContracts(proposal: any, current: ExecutionPlan):
         }
       }
     }
-    const legacyMatches = replacement === undefined && Array.isArray(step.targetIds) && step.targetIds.length > 0
+    const legacyMatches = proposal.replan !== true && replacement === undefined && Array.isArray(step.targetIds) && step.targetIds.length > 0
       ? current.steps.filter(old => old.retiredAt === undefined && !proposal.retainedStepIds?.includes(old.id)
         && observationHash([...old.executionBinding.targetIds].sort()) === observationHash([...(step.targetIds as string[])].sort())) : [];
     if (replacement === undefined && legacyMatches.length !== 1) return step;
@@ -224,7 +227,7 @@ export function resolveRecoveryCriteria(proposal: PlanProposal, current: Executi
       if (step.retainedCriterionRefs?.some(ref => ref.stepId === change.stepId && ref.criterionId === change.criterionId)) reject(`Criterion ${change.criterionId} cannot be both retained and changed`);
     }
     const replacementSource = proposal.stepReplacements?.find(ref => ref.replacementStepId === step.id)?.stepId;
-    const originalsForStep = current.steps.filter(old => old.retiredAt === undefined && !(proposal.retainedStepIds ?? []).includes(old.id)
+    const originalsForStep = proposal.replan === true ? [] : current.steps.filter(old => old.retiredAt === undefined && !(proposal.retainedStepIds ?? []).includes(old.id)
       && (replacementSource !== undefined ? old.id === replacementSource : (step.targetIds?.length ?? 0) > 0
         && observationHash([...old.executionBinding.targetIds].sort()) === observationHash([...(step.targetIds ?? [])].sort())));
     for (const original of originalsForStep) for (const criterion of original.successCriteria) {
@@ -239,7 +242,7 @@ export function resolveRecoveryCriteria(proposal: PlanProposal, current: Executi
     // is visible to the independent assessor, never treated as retained.
     for (const [index, criterion] of criteria.entries()) {
       const replacementSource = proposal.stepReplacements?.find(ref => ref.replacementStepId === step.id)?.stepId;
-      const originals = current.steps.filter(old => old.retiredAt === undefined && !(proposal.retainedStepIds ?? []).includes(old.id)
+      const originals = proposal.replan === true ? [] : current.steps.filter(old => old.retiredAt === undefined && !(proposal.retainedStepIds ?? []).includes(old.id)
         && (replacementSource !== undefined ? old.id === replacementSource : observationHash([...old.executionBinding.targetIds].sort()) === observationHash([...(step.targetIds ?? [])].sort())))
         .flatMap(old => old.successCriteria.filter(c => c.id === criterion.id).map(c => ({ stepId: old.id, criterion: c })));
       for (const original of originals) {

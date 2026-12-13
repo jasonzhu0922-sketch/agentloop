@@ -1,3 +1,4 @@
+import { readDecisionWorkingSet } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
@@ -53,7 +54,7 @@ function expand(value: any, root = value): any {
   return value;
 }
 function exactState(content: string) {
-  const state = JSON.parse(content.match(/<decision_working_set[^>]*>([\s\S]*?)<\/decision_working_set>/)![1]);
+  const state = readDecisionWorkingSet(content) ?? {};
   const block = state.currentEvidence;
   return { state, entries: block ? expand(block).evidence.toolCalls : [] };
 }

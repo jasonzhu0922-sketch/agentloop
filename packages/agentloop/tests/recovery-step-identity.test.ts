@@ -1,3 +1,4 @@
+import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { admitPlan } from "../src/planning/admission.ts";
@@ -128,7 +129,7 @@ for (const recoveryMode of ["corrected", "exhausted"] as const) {
             return response as any;
           }
           const context = request.runtimeContext!.content;
-          const frame = JSON.parse(context.match(/<loop_step_frame source="server">\n([^\n]+)\n/)![1]);
+          const frame = readLoopStepFrame(context)!;
           const stepId = frame.currentDecisionView.identity.stepId;
           if (queries === 0) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "original-query", name: "observe_total", arguments: {} }] };
           resultId ||= context.match(/"resultId":"(rr_[0-9a-f-]{36})"/)?.[1]

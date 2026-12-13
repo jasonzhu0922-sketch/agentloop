@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { currentCanonicalGapsForStep } from "./current-canonical-context.ts";
 import { projectEvidenceDecisionForPrompt } from "./evidence-decision-projection.ts";
 import { observationFact } from "./observation-identity.ts";
 import { canonicalGapRepairAttempts, canonicalRunStateRef, type CanonicalRunState, type CanonicalRunStateRef, type CanonicalGoalGap } from "./canonical-run-state.ts";
@@ -107,6 +108,7 @@ export interface CurrentDecisionView {
       readonly bytes: number;
       readonly sha256: string;
       readonly observedByToolCallId: string;
+      readonly registeredArtifactRef?: string;
     }[];
     readonly rejectedDeclarationCount: number;
     readonly fullStateRef?: ContentReference;
@@ -258,8 +260,7 @@ export function deriveCurrentDecisionView(input: {
     viewId: digest({ decisionBasisDigest, eventWatermark, canonicalState: stateRef }),
   };
   const evidence = input.evidence;
-  const assessmentGaps = state?.gaps.filter((gap) => gap.status === "open" && gap.stepId !== undefined
-    && (gap.stepId === input.context!.stepId || gap.repairScopeStepIds?.includes(input.context!.stepId))) ?? [];
+  const assessmentGaps = state === undefined ? [] : currentCanonicalGapsForStep(state, input.context!.stepId);
   const stepStatus = state?.steps[basis.stepId]?.status;
   const repairInProgressGapIds = assessmentGaps.filter((gap) => canonicalGapRepairAttempts(gap) > 0
     && gap.repairScopeStepIds?.includes(basis.stepId)
@@ -425,13 +426,22 @@ function deliveryTargetView(
     }));
   return admitted.flatMap((target) => {
     const members = bindings.filter((binding) => binding.targetId === target.targetId);
-    return (members.length > 0 ? members : [undefined]).map((binding) => ({
-      targetId: target.targetId, deliveryTargetId: target.deliveryTargetId ?? target.targetId,
-      purpose: target.purpose, kind: target.kind,
-      ...(target.format === undefined ? {} : { format: target.format }),
-      path: binding?.path ?? "", versionId: binding?.versionId ?? "", bytes: binding?.bytes ?? 0,
-      sha256: binding?.sha256 ?? "", observedByToolCallId: binding?.observedByToolCallId ?? "",
-    }));
+    return (members.length > 0 ? members : [undefined]).map((binding) => {
+      const object = binding && facts.observations.objects.find(item => item.path === binding.path);
+      const version = object?.presence === "present" && object.currentVersionId === binding?.versionId
+        ? object.versions.find(item => item.id === binding?.versionId) : undefined;
+      const registration = version && facts.observations.observations.findLast(item => version.observationIds.includes(item.id)
+        && item.source.toolName === "register_artifacts" && item.operationStatus === "succeeded"
+        && item.artifactRef && item.sha256 === binding?.sha256 && item.bytes === binding?.bytes);
+      return {
+        targetId: target.targetId, deliveryTargetId: target.deliveryTargetId ?? target.targetId,
+        purpose: target.purpose, kind: target.kind,
+        ...(target.format === undefined ? {} : { format: target.format }),
+        path: binding?.path ?? "", versionId: binding?.versionId ?? "", bytes: binding?.bytes ?? 0,
+        sha256: binding?.sha256 ?? "", observedByToolCallId: binding?.observedByToolCallId ?? "",
+        ...(registration?.artifactRef ? { registeredArtifactRef: registration.artifactRef } : {}),
+      };
+    });
   });
 }
 

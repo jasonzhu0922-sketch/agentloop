@@ -1,3 +1,8 @@
+import { observeDecisionInputs } from "./decision-input-observation.ts";
+import { acceptedHumanLoopUserTexts } from "./user-authority.ts";
+import { assembleStageContext } from "./stage-context-assembly.ts";
+import { bindNativeContextSources } from "./context-presentation.ts";
+import { encodeSelectedContext } from "./selected-context-encoding.ts";
 import { committedDecisionRecords } from "./committed-decision-records.ts";
 import { deriveJsonReadSelections } from "./json-read-state.ts";
 import { deliveryTargetSelectionIds } from "./delivery-target-selection.ts";
@@ -579,11 +584,14 @@ export class RunService {
   private readonly practiceProfileCatalog?: PracticeProfileCatalog;
   private readonly memory?: AgentLoopMemoryPlugin;
   private readonly assessmentMode: AssessmentMode;
+  private readonly executionContractEncoding: "inline" | "references";
 
   constructor(options: {
     /** Controlled rollout for newly created Runs; persisted Runs retain their version. */
     /** New Runs default to auto approval; set model to retain model adjudication. */
     assessmentMode?: AssessmentMode;
+    /** Opt-in same-request encoding only; formal contracts and old defaults remain intact. */
+    executionContractEncoding?: "inline" | "references";
     database: RuntimePersistenceInput;
     /** Stable deployment partition. Control commands must reach the persisted executor; no automatic takeover. */
     executionRuntimeId?: string;
@@ -660,6 +668,8 @@ export class RunService {
     }));
     if (new Set(this.skillInvocationBindings.map(binding => binding.skillId)).size !== this.skillInvocationBindings.length) throw new TypeError("Duplicate Skill invocation binding");
     this.allowDirectWorkspaceCommands = options.allowDirectWorkspaceCommands === true;
+    this.executionContractEncoding = options.executionContractEncoding ?? "inline";
+    if (!["inline", "references"].includes(this.executionContractEncoding)) throw new TypeError("Invalid execution contract encoding");
     const promptLayout = options.promptLayout;
     const modelFactory = options.modelFactory;
     if (promptLayout !== undefined) assertPromptLayout(promptLayout);
@@ -2600,6 +2610,34 @@ export class RunService {
       // actionless, abandoned Run to a Runtime Host's reconciliation pass.
       const actionScope: { planId?: string; stepId?: string } = {};
       const model = new ActionTrackedModel(rawModel, this.actions, runId, () => actionScope, runtimeClock);
+      model.observePreparedRequests(async (invocation, actionId, requestPurpose) => {
+        if (invocation.phase !== "planning") return;
+        const purpose = invocation.plannerRequest === true ? "planning"
+          : requestPurpose === "conversation_turn_resolver" ? "intent"
+          : requestPurpose === "conversation_history_reconstruction" ? "intent_reconstruction" : undefined;
+        if (purpose === undefined) return;
+        const started = performance.now();
+        try {
+          const [requests, answers, rows] = await Promise.all([
+            this.humanLoops.list(runId), this.humanLoops.answers(runId), this.sources.listByRun(runId),
+          ]);
+          const observation = observeDecisionInputs({ runId, requests, answers,
+            stageSources: availableSources,
+            currentSources: rows.map(row => ({ id: row.id, sha256: row.sha256, status: row.status })),
+          });
+          await emit({ type: "context.decision_inputs.observed", data: { ...observation,
+            requestId: invocation.runId, actionId, phase: invocation.phase,
+            purpose,
+            durationMs: performance.now() - started,
+          } });
+        } catch {
+          // Observation must not make an otherwise valid model operation fail.
+          // An unavailable observation is not a zero or a complete snapshot.
+          await emit({ type: "context.decision_inputs.unavailable", data: {
+            mode: "shadow", boundary: "prepared", requestId: invocation.runId, actionId, phase: invocation.phase, purpose,
+          } }).catch(() => {});
+        }
+      });
       if (this.skills.skillDirectories.length > 0) {
         await this.skills.refreshSkillDirectory();
       }
@@ -2720,6 +2758,8 @@ export class RunService {
             input,
             conversationHistory,
             {
+              runId,
+              humanLoopAnswers: await this.humanLoops.answers(runId),
               visibleDirectories,
               sources: availableSources,
               conversationWorkingSet,
@@ -4574,6 +4614,7 @@ export class RunService {
             input.runtimeCapabilitySnapshot,
             input.runtimeCapabilityInventory,
             userAuthority,
+            this.executionContractEncoding,
           )
           : buildRecoveredStepRuntimeContext(
             activeStep,
@@ -4591,6 +4632,7 @@ export class RunService {
             input.runtimeCapabilitySnapshot,
             input.runtimeCapabilityInventory,
             userAuthority,
+            this.executionContractEncoding,
           ), boundResultInputs),
         input: canonicalState.intent.userInput,
         ...(input.conversationHistory === undefined ? {} : { conversationHistory: input.conversationHistory }),
@@ -5373,7 +5415,7 @@ export class RunService {
     if (repairGap !== undefined && canonicalGapRepairAttempts(repairGap) >= MAX_AUTOMATIC_REPAIRS_PER_GAP) {
       throw new AppError("STEP_NOT_COMPLETED", "The canonical GoalGap exhausted its automatic revision budget", 422);
     }
-    if (repairGap !== undefined) {
+    if (repairGap !== undefined && !isReplan) {
       const sourceStepIds = new Set([repairGap.stepId, ...(repairGap.repairStepIds ?? [])]);
       planRevision = { ...planRevision, steps: planRevision.steps.map(step => {
         const targetIds = new Set(step.targetIds ?? []);
@@ -5933,31 +5975,34 @@ export class RunService {
     const failureTypes = new Set(["candidate.rejected", "recovery.proposal_rejected", "recovery.decision_rejected", "recovery.continuation_failed", "tool.failed", "model.request.failed"]);
     const lastRejection = events.findLast(event => failureTypes.has(event.type));
     const gaps = state.gaps.filter((gap) => gap.status === "open");
-    return {
-      runtimeContext: {
-        phase: "execution" as const,
-        content: JSON.stringify({
-          schema: "agentloop.failureReportContext/v1",
-          throughSeq: events.at(-1)?.seq ?? 0,
-          lastFailureBoundary: lastRejection === undefined ? undefined : { seq: lastRejection.seq, type: lastRejection.type,
-            code: lastRejection.data.code, actionId: lastRejection.data.actionId, message: lastRejection.data.message ?? lastRejection.data.feedback },
-          observedFailures: events.filter(event => event.type === "recovery.proposal_rejected" || event.type === "recovery.decision_rejected"
-            || event.type === "recovery.continuation_failed"
-            || event.type === "tool.failed" || event.type === "model.request.failed")
-            .map(event => ({ seq: event.seq, type: event.type, code: event.data.code, message: event.data.message })),
-          canonicalState: state,
-          plan: { id: plan.id, version: plan.version, steps: plan.steps.map((step) => ({
+    const currentUserMessage: ModelMessage = { role: "user", content: state.intent.userInput };
+    const stage = assembleStageContext({ scope: { runId, phase: "failure_report", canonicalRevision: state.revision,
+      planId: plan.id, planVersion: plan.version, throughSeq: events.at(-1)?.seq ?? 0 }, required: [
+      { key: "userText", sourceId: "failure-report:user-input", role: "goal", carrier: "native", value: state.intent.userInput },
+      { key: "canonicalState", sourceId: "failure-report:formal-state", role: "facts", value: state },
+      { key: "plan", sourceId: "failure-report:accepted-step-outcomes", role: "evidence", value: { id: plan.id, version: plan.version, steps: plan.steps.map((step) => ({
             id: step.id, objective: step.objective, status: step.status,
             ...(step.retiredAt === undefined ? {} : { retiredAt: step.retiredAt }),
             ...(step.status !== "completed" ? {} : { acceptedOutput: step.output, result: step.evidence?.publishedResult?.ref }),
-          })) },
-          instruction: "This is the latest durable Run evidence across all execution and recovery steps. Report current observed results and accepted checks even when later delivery or recovery failed. A prior failed draft or missing receipt is not proof that a later operation did not occur.",
-        }),
+          })) } },
+      { key: "lastFailureBoundary", sourceId: "failure-report:latest-failure", role: "unresolved", value: lastRejection === undefined ? undefined : { seq: lastRejection.seq, type: lastRejection.type,
+            code: lastRejection.data.code, actionId: lastRejection.data.actionId, message: lastRejection.data.message ?? lastRejection.data.feedback }, optional: true },
+    ], historicalKeys: ["observedFailures"], supporting: {
+      schema: "agentloop.failureReportContext/v1", throughSeq: events.at(-1)?.seq ?? 0,
+      observedFailures: events.filter(event => event.type === "recovery.proposal_rejected" || event.type === "recovery.decision_rejected"
+            || event.type === "recovery.continuation_failed"
+            || event.type === "tool.failed" || event.type === "model.request.failed")
+            .map(event => ({ seq: event.seq, type: event.type, code: event.data.code, message: event.data.message })),
+      instruction: "This is the latest durable Run evidence across all execution and recovery steps. Report current observed results and accepted checks even when later delivery or recovery failed. A prior failed draft or missing receipt is not proof that a later operation did not occur.",
+    } });
+    bindNativeContextSources(currentUserMessage, stage.nativeSources);
+    return {
+      runtimeContext: {
+        phase: "execution" as const,
+        ...renderPromptBlocks([{ key: "runtime.base", content: JSON.stringify(encodeSelectedContext(stage.view, stage.primaryKeys).view),
+          contextNeeds: stage.needs, contextSources: stage.sources }]),
       },
-      messages: [
-        { role: "user" as const, content: state.intent.userInput },
-        ...transcripts.flatMap((transcript) => transcript.messages.slice(1)),
-      ],
+      messages: [currentUserMessage, ...transcripts.flatMap((transcript) => transcript.messages.slice(1))],
       feedback: typeof lastRejection?.data.feedback === "string" ? lastRejection.data.feedback : typeof lastRejection?.data.message === "string" ? lastRejection.data.message : "Execution stopped before final delivery.",
       missingEvidenceKinds: [...new Set(gaps.flatMap((gap) => gap.missingEvidenceKinds))],
     };
@@ -8440,6 +8485,12 @@ class ActionTrackedModel implements ModelAdapter {
   private readonly runtimeClock: RuntimeClock;
   private temporalScope?: ResolvedTemporalScope;
   private recurringTime?: RecurringTimeCondition;
+  private preparedRequestObserver?: (invocation: ModelInvocation, actionId: string, purpose?: unknown) => Promise<void>;
+
+  observePreparedRequests(observer: (invocation: ModelInvocation, actionId: string, purpose?: unknown) => Promise<void>): void {
+    this.preparedRequestObserver = observer;
+  }
+
 
   constructor(
     model: ModelAdapter,
@@ -8479,6 +8530,7 @@ class ActionTrackedModel implements ModelAdapter {
     invocation = withRuntimeClock(invocation, this.runtimeClock, this.temporalScope, this.recurringTime);
     const scope = this.scope();
     const requestId = invocation.runId;
+    let actionId: string | undefined;
     return this.actions.execute({
       runId: this.runId,
       planId: scope.planId,
@@ -8487,7 +8539,9 @@ class ActionTrackedModel implements ModelAdapter {
       replayPolicy: "safe",
       deadlineMs: this.completeTimeoutMs + 15_000,
       metadata: { phase: invocation.phase, requestId },
+      onDispatched: action => { actionId = action.id; },
     }, async () => {
+      if (actionId !== undefined) await this.preparedRequestObserver?.(invocation, actionId);
       const response = await this.model.complete(invocation, signal);
       throwIfAbortSignal(signal);
       return response;
@@ -8516,6 +8570,7 @@ class ActionTrackedModel implements ModelAdapter {
     }, async () => {
       if (action === undefined) throw new Error("Model Action was not dispatched");
       const dispatchedAction = action;
+      await this.preparedRequestObserver?.(invocation, dispatchedAction.id, base.purpose);
       return await withRuntimePerformanceContext({ requestId: dispatchedAction.id }, async () =>
         await completeWithRequestTelemetry({
           model: this.model,
@@ -8541,6 +8596,7 @@ class ActionTrackedModel implements ModelAdapter {
     const scope = this.scope();
     const stream = this.model.streamComplete;
     const requestId = invocation.runId;
+    let actionId: string | undefined;
     return this.actions.execute({
       runId: this.runId,
       planId: scope.planId,
@@ -8549,7 +8605,9 @@ class ActionTrackedModel implements ModelAdapter {
       replayPolicy: "safe",
       deadlineMs: (stream === undefined ? this.completeTimeoutMs : this.operationTimeoutMs) + 15_000,
       metadata: { phase: invocation.phase, requestId },
+      onDispatched: action => { actionId = action.id; },
     }, async () => {
+      if (actionId !== undefined) await this.preparedRequestObserver?.(invocation, actionId);
       const response = await withRuntimePerformanceContext({ requestId: currentRuntimePerformanceContext()?.actionId }, async () =>
         stream === undefined
           ? await this.model.complete(invocation, signal)
@@ -9909,6 +9967,7 @@ function buildStepRuntimeContext(
     readonly availability: "available" | "not_provided";
   },
   userAuthority?: RuntimeUserAuthorityContext,
+  contractEncoding?: "inline" | "references",
 ): Omit<RuntimeContextSnapshot, "id" | "supersedesId"> {
   const operationProfile = taskProfile.operations[0] ?? executionOperationProfile({
     objective: step.objective,
@@ -9930,7 +9989,9 @@ function buildStepRuntimeContext(
     conversationWorkingSet,
     decisionLedger,
     userAuthority,
+    providedAuthorityInstruction: USER_AUTHORITY_INSTRUCTION,
     resolvedOperationBindings,
+    contractEncoding,
   }), runtimeCapabilitySnapshot, runtimeCapabilityInventory);
 }
 
@@ -9953,6 +10014,7 @@ function buildRecoveredStepRuntimeContext(
     readonly availability: "available" | "not_provided";
   },
   userAuthority?: RuntimeUserAuthorityContext,
+  contractEncoding?: "inline" | "references",
 ): Omit<RuntimeContextSnapshot, "id" | "supersedesId"> {
   // Draft bodies are persisted for Runtime identity/rejection decisions,
   // not evidence for the resumed model. Keep only their neutral identities
@@ -9990,6 +10052,7 @@ function buildRecoveredStepRuntimeContext(
     runtimeCapabilitySnapshot,
     runtimeCapabilityInventory,
     userAuthority,
+    contractEncoding,
   );
   return { ...base, ...appendDynamicPromptSection(base.content, base.promptSections, "runtime.recovery", [
       "<recovery_context source=\"server\">",
@@ -10012,8 +10075,7 @@ function appendRuntimeCapabilitySnapshot(
   if (runtimeCapabilitySnapshot === undefined && runtimeCapabilityInventory === undefined) return context;
   return {
     ...context,
-    content: [
-      context.content,
+    ...appendDynamicPromptSection(context.content, context.promptSections, "runtime.capabilityInventory", [
       '<runtime_capability_inventory source="server">',
       JSON.stringify({
         ...(runtimeCapabilitySnapshot === undefined ? {} : { runtimeCapabilitySnapshot }),
@@ -10021,7 +10083,7 @@ function appendRuntimeCapabilitySnapshot(
         instruction: "This frozen inventory describes only its explicit scope and source states. run_authorized means selected and authorized for this Run; runtime_configured means Local Runtime configuration and, where stated, load state; platform_catalog means product availability only. It is not user business data, a credential record, a Tool input schema, service-health proof, or execution authority. Do not infer that any listed operation was invoked. Do not infer a service is unconfigured or unavailable merely because it is absent from a run_authorized inventory. If runtimeCapabilityInventory.availability is not_provided, state only that this Runtime did not provide the requested catalog metadata; it is not evidence of absence.",
       }),
       "</runtime_capability_inventory>",
-    ].join("\n"),
+    ].join("\n")),
   };
 }
 
@@ -10540,9 +10602,12 @@ async function resolveConversationTurn(
       ...(repairFeedback === undefined ? [] : [{ key: "resolver.feedback", content: `The previous turn-resolution response was invalid.\n${repairFeedback}` }]),
       ...(reconstructing ? [{ key: "resolver.reconstruction", content: CONVERSATION_RECONSTRUCTION_PROMPT }] : []),
     ]);
-    const resolverContext = formatConversationTurnContext(context, input, reconstructing);
+    let resolverInputs: ReturnType<typeof assembleStageContext>;
+    const resolverContext = formatConversationTurnContext(context, input, reconstructing,
+      { runId: context.runId, phase: "intent", resolverBasis, runtimeContextId }, assembled => { resolverInputs = assembled; });
     const runtime = renderPromptBlocks([
-      { key: "runtime.base", content: resolverContext, contextSources: [
+      { key: "runtime.base", content: resolverContext, contextNeeds: resolverInputs!.needs, contextSources: [
+        ...resolverInputs!.sources,
         contextValueSource("resolver:selected-context", resolverContext, { runtimeContextId }),
       ] },
       ...(draft === undefined ? [] : [{ key: "resolver.correction", content: JSON.stringify({
@@ -10550,6 +10615,8 @@ async function resolveConversationTurn(
         diagnostics: draft.diagnostics, instruction: "Submit only diagnosed field edits. The candidate is unexecuted diagnostic data. All other fields remain exactly as submitted; Runtime revalidates the merged intent against the original user input.",
       }) }]),
     ]);
+    const currentUserMessage: ModelMessage = { role: "user", content: input };
+    bindNativeContextSources(currentUserMessage, resolverInputs!.nativeSources);
     const response = await model.completeWithRequestTelemetry({
       runId: `conversation-turn:${randomUUID()}`,
       systemPrompt: system.content,
@@ -10563,7 +10630,7 @@ async function resolveConversationTurn(
       },
       messages: [
         ...(conversationHistory ?? []),
-        { role: "user", content: input },
+        currentUserMessage,
         ...repairMessages,
       ],
       tools: [selectedTool],
@@ -11326,7 +11393,8 @@ function parseConversationTurnResolution(
   } else if (targetRunId === undefined || !priorRunIds.has(targetRunId)) {
     return rejectBinding(`relation=${normalizedRelation} requires targetGoalCandidateId selected from priorGoalCandidates; use relation=new_goal when no prior candidate applies.`);
   }
-  const scopeChanges = argumentsRecord.scopeChanges === undefined ? undefined : parseConversationScopeChanges(argumentsRecord.scopeChanges, input);
+  const currentUserInputs = [input, ...acceptedHumanLoopUserTexts(context.humanLoopAnswers ?? [])];
+  const scopeChanges = argumentsRecord.scopeChanges === undefined ? undefined : parseConversationScopeChanges(argumentsRecord.scopeChanges, currentUserInputs);
   if (argumentsRecord.scopeChanges !== undefined && scopeChanges === undefined) return reject("scopeChanges must contain at most four unique dimensions and a verbatim sourceQuote from the latest user input");
   if (scopeChanges?.length && (normalizedInputMode === "prior_result" || normalizedRelation === "continue_prior")) return reject("Changed scope requires refine_prior/correct_prior and none or refresh_sources; an old Result cannot supply the changed scope");
   // Validate identity first. Only the selected goal's formal input may supply lineage.
@@ -11571,13 +11639,13 @@ function conversationTurnResolutionFromEvents(
   return undefined;
 }
 
-function parseConversationScopeChanges(value: unknown, input?: string): ConversationTurnResolution["scopeChanges"] {
+function parseConversationScopeChanges(value: unknown, input?: string | readonly string[]): ConversationTurnResolution["scopeChanges"] {
   if (!Array.isArray(value) || value.length > 4) return undefined;
   const result: NonNullable<ConversationTurnResolution["scopeChanges"]>[number][] = [];
   for (const item of value) {
     const change = optionalRecord(item);
     if (!["temporal", "subject", "definition", "refresh"].includes(String(change.dimension)) || typeof change.sourceQuote !== "string"
-      || !change.sourceQuote.trim() || change.sourceQuote.length > 500 || input !== undefined && !input.includes(change.sourceQuote)
+      || !change.sourceQuote.trim() || change.sourceQuote.length > 500 || input !== undefined && !(typeof input === "string" ? [input] : input).some(text => text.includes(change.sourceQuote as string))
       || Object.keys(change).some(key => key !== "dimension" && key !== "sourceQuote") || result.some(item => item.dimension === change.dimension)) return undefined;
     result.push(change as unknown as typeof result[number]);
   }
@@ -11737,6 +11805,8 @@ function optionalRecord(value: unknown): Record<string, unknown> {
 }
 
 interface ConversationIntentExternalContext {
+  readonly runId?: string;
+  readonly humanLoopAnswers?: RuntimeUserAuthorityContext["humanLoopAnswers"];
   readonly runtimeClock?: RuntimeClock;
   readonly visibleDirectories: readonly VisibleDirectoryGrant[];
   readonly sources: readonly UploadedSourceSummary[];
@@ -11748,11 +11818,38 @@ interface ConversationIntentExternalContext {
   readonly priorPreferences?: InteractionMemoryProjection["preferences"];
 }
 
-function formatConversationTurnContext(context: ConversationIntentExternalContext, input: string, reconstructing = false): string {
+function formatConversationTurnContext(context: ConversationIntentExternalContext, input: string, reconstructing = false,
+  scope: unknown, collectInput: (input: ReturnType<typeof assembleStageContext>) => void): string {
   const workset = context.conversationWorkingSet;
   const goalRunIds = [...conversationTurnTargetRunIds(workset)];
   const goalCandidateIdByRunId = new Map(goalRunIds.map((runId, index) => [runId, `goal_candidate_${index + 1}`]));
-  const payload = {
+  const assembled = assembleStageContext({ scope, required: [
+    { key: "userText", sourceId: "resolver:current-user-input", role: "input", carrier: "native", value: input },
+    { key: "humanLoopAnswers", sourceId: "resolver:accepted-input", role: "constraints", value: context.humanLoopAnswers?.length ? context.humanLoopAnswers : undefined, optional: true },
+    { key: "visibleDirectories", sourceId: "resolver:visibleDirectories", role: "input", value: context.visibleDirectories.map((directory) => ({
+      id: directory.id,
+      name: directory.name,
+    })) },
+    { key: "sources", sourceId: "resolver:sources", role: "input", value: resolverSourceCatalog(context.sources) },
+    { key: "availableSkills", sourceId: "resolver:availableSkills", role: "capabilities", value: (context.availableSkills ?? [])
+      .map((skill) => ({
+      id: skill.id,
+      name: skill.name,
+      description: skill.description,
+    })) },
+    { key: "availableTools", sourceId: "resolver:availableTools", role: "capabilities", value: (context.availableTools ?? []).map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      ...(tool.effect === undefined ? {} : { effect: tool.effect }),
+      ...(tool.dangerous === undefined ? {} : { dangerous: tool.dangerous }),
+      ...(tool.source === undefined ? {} : { source: tool.source }),
+    })) },
+    { key: "runtimeCapabilityInventories", sourceId: "resolver:runtimeCapabilityInventories", role: "capabilities", value: (context.runtimeCapabilitySnapshots ?? []).map((snapshot) => ({
+      scope: snapshot.scope,
+      capturedAt: snapshot.capturedAt,
+      sources: snapshot.sources,
+    })) },
+  ], advisoryKeys: ["priorPreferences"], historicalKeys: ["historyReconstruction"], supporting: {
     schema: "agentloop.conversationTurnContext/v1",
     ...(reconstructing ? { historyReconstruction: conversationReconstructionContext(workset, goalCandidateIdByRunId) } : {}),
     ...(context.priorPreferences === undefined ? {} : { priorPreferences: context.priorPreferences }),
@@ -11763,40 +11860,8 @@ function formatConversationTurnContext(context: ConversationIntentExternalContex
       replyBoundary: "Reply may use transcript, supplied metadata and Run-authorized Tools. Preserve relevant Result/artifact bindings and evidence strategy. Mode selects task orchestration and delivery, not Tool authority. State-changing work, command/Skill workflows and artifact production should be planned as execute.",
       sideEffectBoundary: "This resolution expresses semantic need only and cannot authorize destructive or external side effects.",
       capabilityBoundary: "Capability inventories describe only their explicit scope and source state. They are metadata, not user intent, source content, or execution permission. Reply retains the Run-authorized Tool catalog regardless of effect declarations; clarify remains tool-free. Mode neither grants nor revokes operation or resource authority.",
+      sourceBoundary: "sources is the current uploaded-file catalog. A ready source is an available file, even though this intent stage presents only metadata. Plan its authorized read for exact content; metadata_only does not mean the file is absent. Summaries do not replace that read. Answered HIL question premises describe the earlier blocking state, not current source availability; use the accepted answer and current catalog together before requesting additional inputs.",
     },
-    visibleDirectories: context.visibleDirectories.map((directory) => ({
-      id: directory.id,
-      name: directory.name,
-    })),
-    sources: context.sources.map((source) => ({
-      id: source.id,
-      name: source.originalName,
-      extension: source.extension,
-      status: source.status,
-      summary: source.summary,
-      chunkCount: source.chunkCount,
-      truncated: source.truncated,
-    })),
-    // Metadata informs whether evidence can be acquired; it does not select
-    // a Skill, grant execution, or redefine the user's goal.
-    availableSkills: (context.availableSkills ?? [])
-      .map((skill) => ({
-      id: skill.id,
-      name: skill.name,
-      description: skill.description,
-    })),
-    availableTools: (context.availableTools ?? []).map((tool) => ({
-      name: tool.name,
-      description: tool.description,
-      ...(tool.effect === undefined ? {} : { effect: tool.effect }),
-      ...(tool.dangerous === undefined ? {} : { dangerous: tool.dangerous }),
-      ...(tool.source === undefined ? {} : { source: tool.source }),
-    })),
-    runtimeCapabilityInventories: (context.runtimeCapabilitySnapshots ?? []).map((snapshot) => ({
-      scope: snapshot.scope,
-      capturedAt: snapshot.capturedAt,
-      sources: snapshot.sources,
-    })),
     conversationWorkingSet: {
       priorGoalCandidates: goalRunIds.map((runId, index) => {
         const priorRun = workset?.priorRuns?.find((item) => item.runId === runId);
@@ -11861,10 +11926,11 @@ function formatConversationTurnContext(context: ConversationIntentExternalContex
       failedBoundaryCount: workset?.failedBoundaries.length ?? 0,
       ...(workset === undefined ? {} : { recommendedCapabilities: workset.recommendedCapabilities }),
     },
-  };
+  } });
+  collectInput(assembled);
   return [
     "<conversation_turn_context source=\"server\">",
-    JSON.stringify(payload),
+    JSON.stringify(encodeSelectedContext(assembled.view, assembled.primaryKeys).view),
     "</conversation_turn_context>",
   ].join("\n");
 }
@@ -11934,4 +12000,9 @@ function toRunRecord(row: RunRow, sources: readonly UploadedSourceSummary[] = []
     ...(row.finished_at === null ? {} : { finishedAt: row.finished_at }),
     ...(sources.length === 0 ? {} : { sources }),
   };
+}
+
+function resolverSourceCatalog(sources: readonly UploadedSourceSummary[]) {
+  return sources.map(source => ({ id: source.id, name: source.originalName, extension: source.extension,
+    status: source.status, summary: source.summary, chunkCount: source.chunkCount, truncated: source.truncated }));
 }

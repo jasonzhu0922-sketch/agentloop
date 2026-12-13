@@ -1,3 +1,4 @@
+import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DefaultStepExecutionStrategy, projectLoopStepFrameForPrompt, type StepExecutionDecision, type StepExecutionInput } from "../src/runtime/step-execution-strategy.ts";
@@ -92,7 +93,7 @@ for (const withContext of [false, true]) {
       model: { limits: { contextWindowTokens: 128_000, maxOutputTokens: 4096 }, async complete(request) {
         calls++;
         const content = request.runtimeContext!.content;
-        const frame = JSON.parse(content.match(/<loop_step_frame source="server">\n([^\n]+)\n/)![1]!);
+        const frame = readLoopStepFrame(content)!;
         const policy = JSON.parse(content.match(/<prompt_projection_policy source="server">\n([^\n]+)\n/)![1]!);
         assert.deepEqual(frame, JSON.parse(JSON.stringify(projectLoopStepFrameForPrompt(captured!))));
         assert.deepEqual(policy, captured!.promptProjection);
@@ -118,7 +119,7 @@ for (const streaming of [false, true]) {
     let effects = 0;
     const reply = async (request: import("../src/runtime/contracts.ts").ModelInvocation) => {
       calls++;
-      const frame = JSON.parse(request.runtimeContext!.content.match(/<loop_step_frame source="server">\n([^\n]+)\n/)![1]!);
+      const frame = readLoopStepFrame(request.runtimeContext?.content)!;
       assert.equal(Object.hasOwn(frame, "projectionIntent"), false);
       assert.deepEqual(request.tools.map(tool => tool.name), ["inspect"]);
       if (calls === 1) {

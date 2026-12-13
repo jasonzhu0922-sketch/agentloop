@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto";
-import type { ModelInvocation, RuntimePromptSections } from "./contracts.ts";
+import type { ModelInvocation, ModelMessage, RuntimePromptSections } from "./contracts.ts";
 import { decideContextProjection, type ContextProjectionNeed, type ContextProjectionProvision } from "./context-projection.ts";
 
 /** Ephemeral renderer-owned provenance. It is deliberately not a vendor or
  * proxy field. A serialized/old host loses this proof, never gains authority.
  * The owner must only register sources preserved losslessly in this section. */
 const sectionSources = new WeakMap<object, { digest: string; sources: readonly ContextProjectionNeed[] }>();
+const sectionNeeds = new WeakMap<object, readonly ContextProjectionNeed[]>();
+const nativeSources = new WeakMap<object, { role: string; content: string; sources: readonly ContextProjectionNeed[] }>();
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 type Section = RuntimePromptSections["sections"][number];
 
@@ -15,6 +17,22 @@ export function contextSourceKey(source: ContextProjectionNeed): string {
 
 export function bindContextSources(section: Section, sources: readonly ContextProjectionNeed[]): void {
   sectionSources.set(section, { digest: hash(section.content), sources: sources.map(source => Object.freeze({ ...source })) });
+}
+
+/** Required input is independent of the content carrier. A changed carrier
+ * invalidates its provisions, not the phase's still-outstanding requirements. */
+export function bindContextNeeds(section: Section, needs: readonly ContextProjectionNeed[]): void {
+  sectionNeeds.set(section, needs.map(need => Object.freeze({ ...need })));
+}
+
+/** Source ownership comes from the phase, never inferred from message text.
+ * Only exact text carried in the encoded native role is eligible for proof. */
+export function bindNativeContextSources(message: ModelMessage, sources: readonly ContextProjectionNeed[]): void {
+  nativeSources.set(message, { role: message.role, content: message.content, sources: sources.map(source => Object.freeze({ ...source })) });
+}
+
+export function contextNeedsForSections(sections: RuntimePromptSections["sections"] | undefined): readonly ContextProjectionNeed[] {
+  return sections?.flatMap(section => sectionNeeds.get(section) ?? []) ?? [];
 }
 
 export function contextSourcesForSections(sections: RuntimePromptSections["sections"] | undefined): readonly ContextProjectionNeed[] {
@@ -66,6 +84,11 @@ export function prepareContextPresentation(invocation: ModelInvocation, encoded:
   const started = performance.now();
   const needs: ContextProjectionNeed[] = [];
   const provisions: ContextProjectionProvision[] = [];
+  const declaredSources: ContextProjectionNeed[] = [];
+  const stageNeeds = [
+    ...contextNeedsForSections(invocation.systemPromptSections?.sections),
+    ...contextNeedsForSections(invocation.runtimeContext?.promptSections?.sections),
+  ];
   const scope = JSON.stringify([invocation.runId, invocation.phase]);
   const add = (source: ContextProjectionNeed, target: string, carrier: "inline" | "native" = "inline") => {
     needs.push(source); provisions.push({ ...source, target, carrier });
@@ -78,7 +101,32 @@ export function prepareContextPresentation(invocation: ModelInvocation, encoded:
     JSON.stringify(messageAtoms(message, protocol).filter(atom => atom[0] !== "reasoning")), "native");
   for (const tool of invocation.tools) block(`tool:${tool.name}`, JSON.stringify(tool), "inline", "tool_schema");
   for (const [owner, sections] of [["system", invocation.systemPromptSections], ["runtime", invocation.runtimeContext?.promptSections]] as const) {
-    for (const source of contextSourcesForSections(sections?.sections)) add(source, owner);
+    for (const source of contextSourcesForSections(sections?.sections)) { declaredSources.push(source); add(source, owner); }
+  }
+  const encodedAtoms = encoded.messages.flatMap(message => messageAtoms(message, protocol));
+  for (const [index, message] of invocation.messages.entries()) {
+    const registration = nativeSources.get(message);
+    if (!registration || message.role !== registration.role || message.content !== registration.content
+      || !encodedAtoms.some(atom => atom[0] === "text" && atom[1] === registration.role && atom[2] === registration.content)) continue;
+    for (const source of registration.sources) { declaredSources.push(source); add(source, `native-source:${index}`, "native"); }
+  }
+  const declaredIdentities = new Set(declaredSources.map(contextSourceKey));
+  const versionsByScope = new Map<string, Set<string>>();
+  for (const source of declaredSources) {
+    const key = JSON.stringify([source.sourceId, source.scope, source.selection]);
+    const versions = versionsByScope.get(key) ?? new Set<string>();
+    versions.add(source.version); versionsByScope.set(key, versions);
+  }
+  // Exact encoding atoms only. Do not parse Prompt text or infer semantic
+  // duplication. Native call/result pairs stay intact even when bytes repeat.
+  const atomBytes = new Map<string, number>();
+  let encodedAtomBytes = 0, repeatedAtomBytes = 0;
+  for (const message of encoded.messages) for (const atom of messageAtoms(message, protocol)) {
+    if (atom[0] === "reasoning") continue;
+    const serialized = JSON.stringify(atom), bytes = Buffer.byteLength(serialized);
+    encodedAtomBytes += bytes;
+    if (atomBytes.has(serialized)) repeatedAtomBytes += bytes;
+    else atomBytes.set(serialized, bytes);
   }
   const expected = JSON.stringify(encoded.messages.flatMap(message => messageAtoms(message, protocol)));
   const expectedTools = invocation.tools.map(tool => ({ name: tool.name, description: tool.description,
@@ -89,11 +137,28 @@ export function prepareContextPresentation(invocation: ModelInvocation, encoded:
       presentedTargets: verified ? new Set(provisions.map(provision => provision.target!)) : new Set() });
     const counts = { satisfied: 0, read_required: 0, unsatisfied: 0 };
     for (const decision of decisions) counts[decision.satisfaction]++;
+    const stageDecisions = decideContextProjection({ needs: stageNeeds, provisions,
+      presentedTargets: verified ? new Set(provisions.map(provision => provision.target!)) : new Set() });
+    const stageCounts = { satisfied: 0, read_required: 0, unsatisfied: 0 };
+    for (const decision of stageDecisions) stageCounts[decision.satisfaction]++;
     return { schema: "agentloop.contextPresentation/v1", phase: invocation.phase,
       basis: "renderer_sources_and_encoded_protocol", sourceCount: needs.length,
-      declaredSourceCount: needs.length - encoded.messages.length - invocation.tools.length,
+      declaredSourceCount: declaredSources.length,
       semanticCoverage: "local_renderer_declarations_only",
       continuationCoverage: "adapter_owned_not_a_release_receipt",
+      stageRequirements: { coverage: stageNeeds.length === 0 ? "unknown" : "declared_phase_inputs_only",
+        count: stageNeeds.length, counts: stageCounts, completeBusinessNeedCoverage: false,
+        samples: stageDecisions.slice(0, 16).map((decision, index) => ({ sourceKey: contextSourceKey(stageNeeds[index]),
+          satisfaction: decision.satisfaction, reason: decision.reason })), omitted: Math.max(0, stageNeeds.length - 16) },
+      accounting: {
+        basis: "selected_renderer_declarations_and_encoded_atoms",
+        declaredIdentities: declaredIdentities.size,
+        repeatedDeclarations: declaredSources.length - declaredIdentities.size,
+        multipleVersionSelections: [...versionsByScope.values()].filter(versions => versions.size > 1).length,
+        // Multiple versions may be intentional comparison evidence, not an error.
+        encodedAtomBytes, repeatedAtomBytes,
+        usage: "not_provider_tokens_or_billing", semanticDuplicateCoverage: "unknown",
+      },
       wireVerified: verified, counts, recovery: "unknown", releaseAuthorized: false, durableReleaseReceipt: false,
       preparationMs, verificationMs: performance.now() - verificationStarted,
       samples: decisions.slice(0, 32).map((decision, index) => ({

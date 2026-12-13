@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { contextSourcesForSections, contextValueSource, prepareContextPresentation, scopeContextSources } from "../src/runtime/context-presentation.ts";
+import { bindNativeContextSources, contextSourcesForSections, contextValueSource, prepareContextPresentation, scopeContextSources } from "../src/runtime/context-presentation.ts";
 import { appendDynamicPromptSection, legacyModelInvocation, renderPromptBlocks } from "../src/runtime/prompt-sections.ts";
 import { encodeOpenAICompatiblePrompt } from "../src/runtime/prompt-protocol.ts";
 import { OpenAICompatibleModel, ResponsesModel } from "../src/runtime/models.ts";
@@ -9,6 +9,7 @@ import { projectAssessmentContext } from "../src/planning/assessment-context-pro
 import { withBoundResultContext } from "../src/runtime/bound-result-preparation.ts";
 import type { ModelInvocation } from "../src/runtime/contracts.ts";
 import { promptDiagnosticsFromError } from "../src/runtime/prompt-cache-diagnostics.ts";
+import { canonicalContextSource } from "../src/runtime/current-canonical-context.ts";
 
 const ref = { schema: "agentloop.resultRef/v1", resultId: "rr_00000000-0000-4000-8000-000000000001" } as const;
 const result = JSON.stringify({ values: [0, false, null, "", "精确值"], detail: "EVIDENCE SECRET ".repeat(100) });
@@ -32,6 +33,44 @@ test("source registrations survive typed append, but not serialization, stale se
   const mutable = original.promptSections.sections[0] as { content: string };
   mutable.content = "Different authority";
   assert.equal(contextSourcesForSections(original.promptSections.sections).length, 0);
+});
+
+for (const Model of [OpenAICompatibleModel, ResponsesModel]) for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const)
+test(`canonical owner scope survives stage handoff and final ${Model.name}/${layout} encoding`, async t => {
+  const bodies: any[] = [], events: any[] = [];
+  const canonical = { stateId: "private-state", runId: "run", intentId: "private-intent", revision: 7 };
+  const declared = canonicalContextSource(canonical, "canonical_decision_basis");
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    bodies.push(JSON.parse(String(init.body)));
+    return Response.json(Model === ResponsesModel ? { status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "done" }] }] }
+      : { choices: [{ finish_reason: "stop", message: { role: "assistant", content: "done" } }] });
+  });
+  const model = new Model({ ...settings, promptLayout: layout });
+  for (const stage of ["assessment", "planning"] as const) {
+    const user = { role: "user" as const, content: "Use exact current inputs." };
+    const userSource = contextValueSource("current-user", user.content, { runId: "run" });
+    bindNativeContextSources(user, [userSource]);
+    const selected = { canonicalState: { ...canonical, userInput: "Current exact scope; zero=0; unknown=null", openGap: "still unresolved" } };
+    const context = stage === "planning" ? new RecoveryContext("recovery", stage, selected, [declared], { needs: [declared, userSource], sources: [] }).snapshot()
+      : { id: "assessment", phase: stage, ...renderPromptBlocks([{ key: "runtime.base", content: JSON.stringify(selected), contextNeeds: [declared, userSource], contextSources: [declared] }]) };
+    const sources = contextSourcesForSections(context.promptSections?.sections);
+    assert.ok(sources.some(item => item.sourceId === canonical.stateId && item.scope === declared.scope && item.version === "7"));
+    const response = await model.complete({ ...base, messages: [user], phase: stage, runtimeContext: context });
+    events.push(response.promptDiagnostics);
+    assert.equal(response.promptDiagnostics!.attempts[0]!.contextPresentation !== undefined, true);
+    const diagnostic = response.promptDiagnostics!.attempts[0]!.contextPresentation as any;
+    assert.equal(diagnostic.wireVerified, true);
+    assert.equal(diagnostic.stageRequirements.count, 2);
+    assert.equal(diagnostic.stageRequirements.counts.satisfied, 2);
+    assert.equal(diagnostic.releaseAuthorized, false);
+    assert.ok(diagnostic.declaredSourceCount >= 1);
+    assert.doesNotMatch(JSON.stringify(diagnostic), /private-state|private-intent|Current exact scope/);
+  }
+  assert.match(JSON.stringify(bodies), /Current exact scope/);
+  assert.equal(bodies.length, 2);
+  assert.equal(bodies[0].promptLayout, undefined);
+  if (Model === ResponsesModel) assert.equal(bodies[0].instructions.split("<runtime_context")[0], bodies[1].instructions.split("<runtime_context")[0]);
+  else assert.equal(bodies[0].messages[0].content.split("<runtime_context")[0], bodies[1].messages[0].content.split("<runtime_context")[0]);
 });
 
 test("assessment lossless identities and paged recovery do not turn previews into exact original bodies", () => {
@@ -61,6 +100,27 @@ test("final wire mismatch does not produce presentation proof", () => {
     assert.equal(receipt.wireVerified, false);
     assert.equal(receipt.counts.satisfied, 0);
     assert.equal(receipt.releaseAuthorized, false);
+  }
+});
+
+test("all-stage accounting counts exact duplication without merging owners or claiming semantic savings", () => {
+  const owner = canonicalContextSource({ stateId: "private-owner", runId: "run", intentId: "intent", revision: 7 }, "selection");
+  const sameBytes = { content: "A private exact value" };
+  const blocks = renderPromptBlocks([{ key: "runtime.base", content: JSON.stringify(sameBytes),
+    contextSources: [owner, owner, { ...owner, version: "8" }, { ...owner, sourceId: "another-owner" }] }]);
+  for (const phase of ["planning", "execution", "assessment", "compaction"] as const) {
+    const invocation = { ...base, phase, runtimeContext: { id: "context", phase, ...blocks },
+      messages: [{ role: "user" as const, content: "SAME_PRIVATE_TEXT" }, { role: "user" as const, content: "SAME_PRIVATE_TEXT" }] };
+    const encoded = encodeOpenAICompatiblePrompt(invocation, "system", "history-prefix-v1");
+    const diagnostic = prepareContextPresentation(invocation, encoded).verify({ messages: encoded.messages, tools: [] }, "chat-completions");
+    assert.equal(diagnostic.accounting.declaredIdentities, 3);
+    assert.equal(diagnostic.accounting.repeatedDeclarations, 1);
+    assert.equal(diagnostic.accounting.multipleVersionSelections, 1);
+    assert.ok(diagnostic.accounting.encodedAtomBytes > diagnostic.accounting.repeatedAtomBytes);
+    assert.ok(diagnostic.accounting.repeatedAtomBytes > 0);
+    assert.equal(diagnostic.accounting.semanticDuplicateCoverage, "unknown");
+    assert.equal(diagnostic.releaseAuthorized, false);
+    assert.doesNotMatch(JSON.stringify(diagnostic), /SAME_PRIVATE_TEXT|private-owner|A private exact value/);
   }
 });
 

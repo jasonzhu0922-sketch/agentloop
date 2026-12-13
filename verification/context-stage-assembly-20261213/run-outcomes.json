@@ -1,0 +1,151 @@
+{
+  "schema": "agentloop.syntheticRunOutcomes/v1",
+  "boundary": "Bounded outcome projection from integrated working-tree verification; detailed per-call diagnostics and SQLite remain local, not committed.",
+  "samples": [
+    {
+      "sample": "progressive-model",
+      "runId": "7316804a-4bab-483d-8295-35e5807ae1a8",
+      "status": "completed",
+      "qualityPassed": true,
+      "output": "## 试算与比较（仅使用 A=17、B=29、C=5）\n\n| 组合 | 算式 | 结果 |\n|---|---|---|\n| S1 = A+B | 17 + 29 | **46** |\n| S2 = B+C | 29 + 5 | **34** |\n\n**比较结果：** S2（34）小于 S1（46）。\n\n## 选择结果与理由\n\n选择 **S2 = B+C = 34**。\n\n理由：根据试算，S2 的结果比 S1 小 12，而用户要求选较小的组合；在只使用给定数值、两个候选公式固定的前提下，S2 是两者中较小者。\n\n## 差值\n\n**46 − 34 = 12**（即 S1 比 S2 多 12）。",
+      "rounds": [
+        {
+          "roundNumber": 1,
+          "status": "completed",
+          "mode": "provisional",
+          "decision": "next_round",
+          "obligations": [
+            {
+              "id": "po_9b4ad5e9-9042-4eb4-a477-8948a3f5a290",
+              "status": "open"
+            }
+          ]
+        },
+        {
+          "roundNumber": 2,
+          "status": "completed",
+          "mode": "final",
+          "decision": "complete_goal",
+          "obligations": [
+            {
+              "id": "po_9b4ad5e9-9042-4eb4-a477-8948a3f5a290",
+              "status": "resolved"
+            }
+          ]
+        }
+      ],
+      "recoveryInjected": false,
+      "recoveryApplied": false,
+      "contextRequirements": {
+        "requests": 9,
+        "wireVerified": 9,
+        "declaredRequests": 9,
+        "declaredNeeds": 50,
+        "unsatisfied": 0,
+        "coverage": "declared_phase_inputs_only"
+      },
+      "durationMs": 27098.326624999998,
+      "calls": 9
+    },
+    {
+      "sample": "standard-auto",
+      "runId": "b2fdc501-f848-45d6-b6cc-cc6e329535e9",
+      "status": "completed",
+      "qualityPassed": true,
+      "output": "## 试算结果\n\n仅使用给定数值 A=17、B=29、C=5：\n\n| 候选组合 | 算式 | 结果 |\n| --- | --- | --- |\n| S1 | A+B = 17+29 | **46** |\n| S2 | B+C = 29+5 | **34** |\n\n## 比较与选择\n\n比较结果：S2（34）< S1（46），因此选择较小的组合 **S2 = B+C = 34**。\n\n选择理由：两个候选组合都由给定数值按规则相加得到，试算结果分别为 46 和 34；题目要求选取较小的组合，而 34 小于 46，所以确定选择 S2。\n\n## 差值\n\nS1 − S2 = 46 − 34 = **12**，即较小组合 S2 比 S1 少 12。\n\n全程只使用给定数值，未查询外部来源，也未创建任何文件。",
+      "rounds": [
+        {
+          "roundNumber": 1,
+          "status": "completed",
+          "decision": "complete_goal"
+        }
+      ],
+      "recoveryInjected": false,
+      "recoveryApplied": false,
+      "contextRequirements": {
+        "requests": 4,
+        "wireVerified": 4,
+        "declaredRequests": 4,
+        "declaredNeeds": 21,
+        "unsatisfied": 0,
+        "coverage": "declared_phase_inputs_only"
+      },
+      "durationMs": 11144.965416000001,
+      "calls": 4
+    },
+    {
+      "sample": "progressive-recovery",
+      "runId": "8bfa4391-1df1-476b-a0ec-556c0a6bffa5",
+      "status": "failed",
+      "qualityPassed": false,
+      "output": "试算与比较结果（仅使用 A=17、B=29、C=5）：\n\n| 组合 | 算式 | 试算值 |\n|---|---|---|\n| S1 | A+B = 17+29 | 46 |\n| S2 | B+C = 29+5 | 34 |\n\n比较：34 < 46，即 S2 小于 S1（S2 比 S1 少 12）。\n\n选择：选 **S2 = B+C = 34**。\n\n理由：两个候选组合都在同一组给定数值下试算，S2 的试算值 34 明显低于 S1 的 46；在“取较小值”的目标下，S2 是更优（数值更小）的组合，因此据试算结果选定 S2。\n\n差值：|S1 − S2| = 46 − 34 = **12**。\n\n全程未查询任何外部来源，也未创建文件。",
+      "rounds": [
+        {
+          "roundNumber": 1,
+          "status": "completed",
+          "mode": "provisional",
+          "decision": "next_round",
+          "obligations": [
+            {
+              "id": "po_fcc32cf7-0c15-44a4-ba26-aa4ffe2d313f",
+              "status": "open"
+            }
+          ]
+        },
+        {
+          "roundNumber": 2,
+          "status": "failed"
+        }
+      ],
+      "recoveryInjected": true,
+      "recoveryApplied": false,
+      "contextRequirements": {
+        "requests": 14,
+        "wireVerified": 14,
+        "declaredRequests": 13,
+        "declaredNeeds": 69,
+        "unsatisfied": 0,
+        "coverage": "declared_phase_inputs_only"
+      },
+      "durationMs": 57604.1405,
+      "calls": 14
+    },
+    {
+      "sample": "progressive-recovery-current-contract",
+      "runId": "84d1ae9e-a0cf-4669-b62c-5b403a499db5",
+      "status": "failed",
+      "qualityPassed": false,
+      "output": "试算与比较结果如下（仅使用给定数值 A=17、B=29、C=5）：\n\n| 候选组合 | 计算式 | 结果 |\n|---|---|---|\n| S1 = A + B | 17 + 29 | **46** |\n| S2 = B + C | 29 + 5 | **34** |\n\n**比较与选择**：S2（34）小于 S1（46），因此选择较小的组合 **S2 = B + C**。\n\n**选择理由**：在完全相同的试算条件下（只使用给定数值、不做任何外部查询），S2 的试算值 34 低于 S1 的 46，差距为 12，数值上更小，故按\"选较小组合\"的规则选 S2。\n\n**差值**：46 − 34 = **12**，即 S2 比 S1 小 12。\n\n以上为本次对话交付的完整结论，未查询外部来源，未创建任何文件。",
+      "rounds": [
+        {
+          "roundNumber": 1,
+          "status": "completed",
+          "mode": "provisional",
+          "decision": "next_round",
+          "obligations": [
+            {
+              "id": "po_e0e2f052-f164-4e3a-883b-ab18a681b3e1",
+              "status": "open"
+            }
+          ]
+        },
+        {
+          "roundNumber": 2,
+          "status": "failed"
+        }
+      ],
+      "recoveryInjected": true,
+      "recoveryApplied": false,
+      "contextRequirements": {
+        "requests": 13,
+        "wireVerified": 13,
+        "declaredRequests": 12,
+        "declaredNeeds": 74,
+        "unsatisfied": 0,
+        "coverage": "declared_phase_inputs_only"
+      },
+      "durationMs": 52912.278042,
+      "calls": 13
+    }
+  ]
+}

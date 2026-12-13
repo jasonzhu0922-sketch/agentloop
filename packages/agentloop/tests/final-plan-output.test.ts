@@ -1,3 +1,4 @@
+import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -94,7 +95,7 @@ for (const outputs of [["结果 A", "结果 B"], ["相同结果", "相同结果"
               taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true, deliverables },
             },
           }] };
-          const frame = JSON.parse(request.runtimeContext!.content.match(/<loop_step_frame source="server">\n([^\n]+)\n/)![1]);
+          const frame = readLoopStepFrame(request.runtimeContext?.content)!;
           const stepId = frame.currentDecisionView.identity.stepId;
           assert.ok(stepIds.includes(stepId), "no new summary step is permitted");
           executionCalls.push(stepId);
@@ -173,7 +174,7 @@ for (const recovery of [false, true]) {
               taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true, deliverables },
             },
           }] };
-          const frame = JSON.parse(request.runtimeContext!.content.match(/<loop_step_frame source="server">\n([^\n]+)\n/)![1]);
+          const frame = readLoopStepFrame(request.runtimeContext?.content)!;
           const stepId = frame.currentDecisionView.identity.stepId;
           const fileIds = stepId === "mixed" ? ["first", "second"] : stepId.endsWith("-repair") ? [] : [stepId];
           const fileId = fileIds.find(id => !written.has(id));

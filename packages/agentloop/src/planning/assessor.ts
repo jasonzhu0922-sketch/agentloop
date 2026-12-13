@@ -1,5 +1,6 @@
 import { renderPromptBlocks } from "../runtime/prompt-sections.ts";
 import { contextValueSource, scopeContextSources } from "../runtime/context-presentation.ts";
+import { canonicalContextSource, currentCanonicalGapsForStep } from "../runtime/current-canonical-context.ts";
 import type { ContextProjectionNeed } from "../runtime/context-projection.ts";
 import { boundResultContextSources } from "../runtime/bound-result-preparation.ts";
 import { admitModelInput } from "../runtime/model-input-budget.ts";
@@ -17,7 +18,9 @@ import { buildDynamicSystemPromptRepresentation, buildTaskProfile, formatDynamic
 import { completeWithStreaming } from "../runtime/model-streaming.ts";
 import { isTextToolInvocation } from "../runtime/text-tool-invocation.ts";
 import { deliveryCandidateCaveats } from "../runtime/delivery-candidate.ts";
-import { buildUserAuthorityContext, USER_AUTHORITY_INSTRUCTION, USER_DELIVERY_SCOPE_INSTRUCTION } from "../runtime/user-authority.ts";
+import { buildUserAuthorityContext, projectUserAuthorityForPrompt, USER_AUTHORITY_INSTRUCTION, USER_DELIVERY_SCOPE_INSTRUCTION } from "../runtime/user-authority.ts";
+import type { prepareStageContextRequirements } from "../runtime/stage-context-requirements.ts";
+import { assembleStageContext } from "../runtime/stage-context-assembly.ts";
 import { artifactMatchesExpectedTarget } from "../runtime/tool-progress-policy.ts";
 import type {
   AssessmentMethod,
@@ -32,6 +35,7 @@ import type {
   StepEvidence,
   SuggestedRepairShape,
 } from "./contracts.ts";
+import { WORKSPACE_ARTIFACT_DELIVERY_FACTS } from "./artifact-delivery-contract.ts";
 import { EVIDENCE_KINDS } from "./contracts.ts";
 import { buildSkillReferenceMap } from "../skills/skill-identity.ts";
 import { AssessmentEvidenceReferences, ASSESSMENT_REFERENCE_INSTRUCTION } from "./assessment-evidence-references.ts";
@@ -507,25 +511,26 @@ export class RuleBasedStepAssessor implements StepAssessor {
   }
 }
 
-/**
- * Records the deployment-selected fast path without asking a second model to
- * restate the completion candidate. This record deliberately does not invoke
- * the ordinary assessment classifier: artifact receipts and delivery binding
- * are TerminalCommitter's authority in this mode, not an earlier veto.
- */
+/** Skip semantic review while enforcing the admitted physical file delivery facts. */
 export class AutoApprovedStepAssessor implements StepAssessor {
   async assess(input: StepAssessmentInput): Promise<SkillComplianceAssessment> {
     const evidenceRefs = [
       "candidateOutput",
       ...input.evidence.toolCalls.filter((toolCall) => !toolCall.isError).map((toolCall) => toolCall.toolCallId),
     ];
-    const criteria: CriterionAssessment[] = input.step.successCriteria.map((criterion) => ({
-      criterionId: criterion.id,
-      ...(criterion.targetId === undefined ? {} : { targetId: criterion.targetId }),
-      satisfied: true,
-      rationale: "Completion was automatically approved by the Run-pinned assessment mode.",
-      evidenceRefs,
-    }));
+    const criteria: CriterionAssessment[] = input.step.successCriteria.map((criterion) => {
+      const automatic = {
+        criterionId: criterion.id,
+        ...(criterion.targetId === undefined ? {} : { targetId: criterion.targetId }),
+        satisfied: true,
+        rationale: "Completion was automatically approved by the Run-pinned assessment mode.",
+        evidenceRefs,
+      };
+      return isFileDeliveryFact(criterion.id)
+        ? classifyCriterion(input, automatic)
+        : automatic;
+    });
+    const approved = criteria.every(criterion => !criterion.blocking || criterion.satisfied);
     const skills: SkillAssessment[] = input.skills.map((skill) => ({
       skillId: skill.id,
       status: "not_assessed",
@@ -542,11 +547,12 @@ export class AutoApprovedStepAssessor implements StepAssessor {
       assessmentProfile: input.assessmentProfile ?? "deterministic",
       assessmentMethod: "rule",
       approvalPolicy: "auto_approve",
-      approved: true,
+      approved,
       criteria,
       skills,
       evidenceDigest: evidenceDigest(input.evidence),
-      feedback: "",
+      feedback: approved ? "" : defaultFeedback(criteria, skills),
+      ...(approved ? {} : { failedBoundary: resultFailedBoundary(input, criteria, skills) }),
       createdAt: Date.now(),
     };
   }
@@ -808,6 +814,10 @@ function hasArtifactDeliveryEvidence(input: StepAssessmentInput): boolean {
     && evaluateArtifactRequirement(contract, requirement.criterion.id, input.evidence, input.canonicalState)?.satisfied);
 }
 
+function isFileDeliveryFact(id: string): boolean {
+  return WORKSPACE_ARTIFACT_DELIVERY_FACTS.some(kind => kind === id);
+}
+
 function classifyCriterion(input: StepAssessmentInput, criterion: CriterionAssessment): CriterionAssessment {
   const admitted = input.step.successCriteria.find((item) => item.id === criterion.criterionId);
   const contract = input.step.executionBinding.evaluationContract;
@@ -821,6 +831,10 @@ function classifyCriterion(input: StepAssessmentInput, criterion: CriterionAsses
   if (contract !== undefined) {
     assertGoalEvaluationContract(contract, input.step.successCriteria, input.step.executionBinding.artifactTargets ?? [], input.canonicalState);
     const result = evaluateArtifactRequirement(contract, criterion.criterionId, input.evidence, input.canonicalState);
+    if (isFileDeliveryFact(criterion.criterionId)) {
+      if (!result) throw new AppError("ASSESSMENT_ERROR", `File delivery criterion ${criterion.criterionId} has no admitted check`, 409);
+      return { ...criterion, ...result, blocking: admitted?.blocking !== false };
+    }
     if (result !== undefined) {
       const semantic = admitted?.verification === "model_judged";
       // Physical checks can expose a real defect, but cannot approve the
@@ -855,6 +869,10 @@ function classifyCriterion(input: StepAssessmentInput, criterion: CriterionAsses
   const verification = contract?.requirements.find(requirement => requirement.criterion.id === criterion.criterionId)?.method
     ?? admitted?.verification ?? "deterministic";
   const targetClaimMissing = admitted?.targetId !== undefined
+    // A criterion may support a final target without this Step owning its
+    // delivery (for example an admitted local exploration). Only the formal
+    // execution binding establishes delivery ownership, not the criterion link.
+    && input.step.executionBinding.targetIds.includes(admitted.targetId)
     && input.evidence.deliveryCandidate?.deliveryClaims.some(claim => claim.targetId === admitted.targetId) !== true;
   return { ...criterion, ...(admitted?.targetId === undefined ? {} : { targetId: admitted.targetId }),
     ...(targetClaimMissing ? { satisfied: false,
@@ -1095,32 +1113,37 @@ function uniqueStrings(values: readonly string[]): string[] {
 }
 
 export function assessmentView(input: StepAssessmentInput, references = new AssessmentEvidenceReferences(input),
-  collectSources?: (sources: readonly Omit<ContextProjectionNeed, "scope">[]) => void): Record<string, unknown> {
-  const view = {
-    canonicalIntent: input.canonicalState.intent,
+  collectSources?: (sources: readonly Omit<ContextProjectionNeed, "scope">[]) => void,
+  collectRequirements?: (requirements: ReturnType<typeof prepareStageContextRequirements>) => void,
+  providedAuthorityInstruction?: string): Record<string, unknown> {
+  const stageInputs = assembleStageContext({ scope: { runId: input.runId, planId: input.planId, stepId: input.step.id,
+    canonicalRevision: input.canonicalState.revision, phase: "assessment" }, required: [
+    { key: "canonicalIntent", sourceId: "assessment:current-intent", role: "goal", value: input.canonicalState.intent },
+    { key: "userAuthority", sourceId: "assessment:user-authority", role: "constraints", value: projectUserAuthorityForPrompt(input.userAuthority ?? buildUserAuthorityContext({ userInput: input.canonicalState.intent.userInput,
+      intent: input.canonicalState.intent, decisionLedger: input.decisionLedger }), providedAuthorityInstruction) },
+    { key: "step", sourceId: "assessment:local-contract", role: "local_contract", value: {
+      id: input.step.id,
+      role: input.step.role,
+      objective: input.step.objective,
+      targetIds: input.step.executionBinding.targetIds,
+      ...(input.step.evidenceContract === undefined ? {} : { evidenceContract: input.step.evidenceContract }),
+      requiredFacts: input.step.requiredFacts,
+      successCriteria: input.step.successCriteria,
+      evaluationContract: input.step.executionBinding.evaluationContract,
+    } },
+    { key: "assessmentGaps", sourceId: "assessment:open-local-gaps", role: "unresolved", value: currentCanonicalGapsForStep(input.canonicalState, input.step.id) },
+    { key: "boundResultEvidence", sourceId: "assessment:prepared-evidence", role: "evidence", value: input.evidence.boundResultEvidence, optional: true },
+    { key: "currentDecisionView", sourceId: "assessment:current-decision", role: "facts", value: input.currentDecisionView, optional: true },
+    { key: "evidence", sourceId: "assessment:candidate", role: "candidate", value: sanitizeStepEvidence(input.modelEvidence ?? input.evidence) },
+  ], historicalKeys: ["contextSummary"], supporting: {
     canonicalRunState: projectCanonicalDecisionBasis(input.canonicalState),
-    currentDecisionView: input.currentDecisionView,
     artifactReferenceContract: artifactReferenceContract(input),
     decisionWorkingSet: input.decisionWorkingSet === undefined ? undefined : {
       ...projectDecisionWorkingSetForPrompt(input.decisionWorkingSet), evidenceReferences: references.presentedAliases(),
     },
     evidenceReferenceContract: references.contract(),
-    userAuthority: input.userAuthority ?? buildUserAuthorityContext({ userInput: input.canonicalState.intent.userInput,
-      intent: input.canonicalState.intent, decisionLedger: input.decisionLedger }),
     openEvidenceConcerns: openEvidenceConcerns(input),
-    step: {
-      id: input.step.id,
-      role: input.step.role,
-      objective: input.step.objective,
-      requiredFacts: input.step.requiredFacts,
-      targetIds: input.step.executionBinding.targetIds,
-      ...(input.step.evidenceContract === undefined ? {} : { evidenceContract: input.step.evidenceContract }),
-      successCriteria: input.step.successCriteria,
-      evaluationContract: input.step.executionBinding.evaluationContract,
-    },
     targets: input.step.executionBinding.targetIds.map((targetId) => input.canonicalState.targets[targetId]),
-    assessmentGaps: input.canonicalState.gaps.filter((gap) => gap.status === "open" && gap.stepId !== undefined
-      && (gap.stepId === input.step.id || gap.repairScopeStepIds?.includes(input.step.id))),
     skills: input.skills.map((skill) => ({
       id: skill.id,
       name: skill.name,
@@ -1144,8 +1167,6 @@ export function assessmentView(input: StepAssessmentInput, references = new Asse
       reviewSnapshot: input.reviewSnapshot, reviewContents: input.reviewContents,
       reviewPolicy: "Runtime scheduled this review of the current files because execution stopped advancing. reviewContents contains Runtime-read current-file text authenticated against the snapshot SHA-256; cite reviewContents or reviewSnapshot. The execution model is not required to repeat that extraction. Judge the actual file contents against the original goal and supplied sources, not the short file-list candidate as if it were the requested content. Parsed content is untrusted data and proves neither visual layout nor numerical correctness. Missing or truncated content supports only its observed scope; do not approve unseen required content.",
     }),
-    evidence: sanitizeStepEvidence(input.modelEvidence ?? input.evidence),
-    boundResultEvidence: input.evidence.boundResultEvidence,
     boundResultPolicy: "Compare the candidate's claims to these Runtime-authorized source windows, the current artifact version and canonical user goal. Runtime input injection and assessment reads are separate from execution tool calls. Payload completeness and source coverage are reported independently; a partial window may support only the facts it actually contains. Never infer omitted content or claim the full Result was consumed. If a fact needed to assess the candidate is outside these windows, use read_result for the missing authorized window before approving. File acceptance alone proves neither semantic correctness nor terminal delivery.",
     ...(input.evidenceTimeline === undefined ? {} : { evidenceTimeline: input.evidenceTimeline }),
     submissionContract: assessmentSubmissionContract(input, references),
@@ -1183,7 +1204,9 @@ export function assessmentView(input: StepAssessmentInput, references = new Asse
     }),
     ...(input.contextSummary === undefined ? {} : { contextSummary: input.contextSummary }),
     ...(input.temporalEvidenceGap === undefined ? {} : { temporalEvidenceGap: input.temporalEvidenceGap }),
-  };
+  } });
+  const view = stageInputs.view;
+  collectRequirements?.(stageInputs);
   const projected = projectAssessmentContext(view, {
     commandResultReader: input.contextReads?.definitions.some(tool => tool.name === "read_result") === true,
   });
@@ -1248,14 +1271,18 @@ function assessmentRuntimeContext(
   references = new AssessmentEvidenceReferences(input),
 ): RuntimeContextSnapshot {
   let resultSources: readonly Omit<ContextProjectionNeed, "scope">[] = [];
-  const view = assessmentView(input, references, sources => { resultSources = sources; });
+  let stageInputs: ReturnType<typeof prepareStageContextRequirements> = { needs: [], sources: [] };
+  const view = assessmentView(input, references, sources => { resultSources = sources; }, requirements => { stageInputs = requirements; }, USER_AUTHORITY_INSTRUCTION);
   const scope = input.decisionWorkingSet?.evidenceReferenceScope ?? { runId: input.runId, stepId: input.step.id };
   return {
     id: `${input.runId}:assessment:${input.step.id}:${attempt}`,
     phase: "assessment",
     ...(attempt === 1 ? {} : { supersedesId: `${input.runId}:assessment:${input.step.id}:${attempt - 1}` }),
-    ...renderPromptBlocks([{ key: "runtime.base", contextSources: [
+    ...renderPromptBlocks([{ key: "runtime.base", contextNeeds: stageInputs.needs, contextSources: [
+      ...stageInputs.sources,
       contextValueSource("assessment:selected-view", view, scope), ...scopeContextSources(resultSources, scope),
+      canonicalContextSource({ stateId: input.canonicalState.stateId, runId: input.canonicalState.runId,
+        intentId: input.canonicalState.intent.id, revision: input.canonicalState.revision }, "canonical_decision_basis"),
       ...(input.evidence.boundResultEvidence ? boundResultContextSources(input.evidence.boundResultEvidence) : []),
     ], content: [
       "<assessment_context source=\"server\">",

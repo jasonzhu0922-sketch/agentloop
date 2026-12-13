@@ -1,3 +1,4 @@
+import { readDecisionWorkingSet } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
@@ -52,7 +53,7 @@ function assembler(policy: "current" | "canonical" = "current", adapter: ModelAd
 const calls = (messages: readonly ModelMessage[]) => messages.flatMap(message => message.role === "assistant" ? message.toolCalls?.map(call => call.id) ?? [] : []);
 // A completed exchange can now be transported as exact current evidence.
 const visibleCalls = (invocation: { messages: readonly ModelMessage[]; runtimeContext?: { content: string } }) => {
-  const state = JSON.parse(invocation.runtimeContext?.content.match(/<decision_working_set[^>]*>([\s\S]*?)<\/decision_working_set>/)?.[1] ?? "{}");
+  const state = readDecisionWorkingSet(invocation.runtimeContext?.content) ?? {};
   return [...calls(invocation.messages), ...(state.currentEvidence?.evidence?.toolCalls ?? []).map((entry: any) => entry.toolCallId)];
 };
 
@@ -370,7 +371,7 @@ test("RunService pins the presented native item revision and reconstructs a same
           return { content: "A 为 42；B 未知。", finishReason: "stop", toolCalls: [] };
         }
         if (turns === 3) {
-          const view = JSON.parse(request.runtimeContext!.content.match(/<decision_working_set[^>]*>([\s\S]*?)<\/decision_working_set>/)![1]);
+          const view = readDecisionWorkingSet(request.runtimeContext?.content) ?? {};
           presentedRevision = view.items[0].revision;
           assert.ok(presentedRevision);
         }

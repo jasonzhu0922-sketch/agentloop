@@ -34,6 +34,7 @@ import { isRuntimeResultId, type RuntimeResultContextEntry, type RuntimeResultRe
 import { decideContextProjection, type ContextProjectionNeed, type ContextProjectionProvision } from "./context-projection.ts";
 import { bindContextSources, contextSourceKey, contextValueSource, scopeContextSources } from "./context-presentation.ts";
 import { evidenceContextSources } from "./evidence-context-projection.ts";
+import { stageContextForSection } from "./stage-context-assembly.ts";
 
 export interface ContextPolicy {
   /** Disable the bounded JSON navigation frontier for controlled comparisons. */
@@ -229,6 +230,8 @@ export class ContextAssembler {
   private authoringContext?: string;
   private readonly runtimePromptAugmentations = new Map<string, RuntimePromptAugmentation>();
   private runtimeStepFrame?: string;
+  private typedRuntimeStepFrame?: Readonly<Record<string, unknown>>;
+  private runtimeStepFrameSources: readonly ContextProjectionNeed[] = [];
   private decisionContextProtocol?: string;
   private promptProjectionPolicy?: PromptProjectionDecision;
   private snapshot?: RuntimeContextSnapshot;
@@ -433,10 +436,15 @@ export class ContextAssembler {
     this.invalidateSnapshot();
   }
 
-  setRuntimeStepFrame(value: string | undefined): void {
+  setRuntimeStepFrame(value: string | undefined, sources: readonly ContextProjectionNeed[] = [], typedValue?: Readonly<Record<string, unknown>>): void {
     const normalized = value?.trim() || undefined;
-    if (this.runtimeStepFrame === normalized) return;
+    if (typedValue !== undefined && JSON.stringify(typedValue) !== normalized) throw new TypeError("Stale typed Runtime step frame");
+    const nextSources = normalized === undefined ? [] : sources;
+    if (this.runtimeStepFrame === normalized && JSON.stringify(this.runtimeStepFrameSources) === JSON.stringify(nextSources)
+      && (this.typedRuntimeStepFrame !== undefined) === (typedValue !== undefined)) return;
     this.runtimeStepFrame = normalized;
+    this.typedRuntimeStepFrame = typedValue === undefined ? undefined : structuredClone(typedValue);
+    this.runtimeStepFrameSources = nextSources.map(source => Object.freeze({ ...source }));
     this.contextRevision += 1;
     this.invalidateSnapshot();
   }
@@ -1678,13 +1686,30 @@ export class ContextAssembler {
     if (proposal === undefined && this.snapshot !== undefined) return this.snapshot;
     const summary = proposal?.summary ?? this.summary;
     const id = `${this.runId}:${this.runtimeContextBase.phase}:context:${proposal?.epoch ?? this.contextEpoch}:${this.contextRevision}`;
+    const typedSection = this.runtimeContextBase.promptSections?.sections.find(section => stageContextForSection(section) !== undefined);
+    const typedBase = typedSection && stageContextForSection(typedSection);
+    // Only a trusted producer handoff enables a shared encoding root. Old,
+    // serialized or opaque host input keeps every existing carrier intact.
+    const combine = typedBase !== undefined && ["decisionWorkingSet", "loopStepFrame", "runtimeResultContext"]
+      .every(key => !Object.hasOwn(typedBase.assembly.view, key));
+    const combineFrame = combine && this.typedRuntimeStepFrame !== undefined;
+    const workingSetSources = this.policy.executionHistoryProjection !== "current" ? [] : scopeContextSources(
+        evidenceContextSources({ evidence: { toolCalls: this.workingSet?.currentEvidence } }),
+        this.workingSet?.evidenceReferenceScope ?? { runId: this.runId });
+    const runtimeSources = [...this.runtimeStepFrameSources, ...workingSetSources];
+    const resultContext = {
+      schema: "agentloop.resultContext/v1",
+      results: this.resultContextEntries,
+      ...(this.contentReferenceCoverage.length === 0 ? {} : { contentReferenceCoverage: this.contentReferenceCoverage }),
+      readProtocol: "Use read_result(resultId) for committed output; use computer_read_file(path, select) for raw files. Copy nextRead to continue. contentReferenceCoverage tracks acquired raw ranges. JSON receipts expose resultPointer for stored values and sourcePointer for the file. Preserve the original Result identity.",
+    };
     const dynamicSegments = [
       ...(this.skillReloads.length === 0 ? [] : [
         '<skill_reload_required source="server" encoding="json">',
         JSON.stringify(this.skillReloads).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e").replaceAll("&", "\\u0026"),
         '</skill_reload_required>',
       ]),
-      ...(this.policy.executionHistoryProjection !== "current" ? [] : [
+      ...(combine || this.policy.executionHistoryProjection !== "current" ? [] : [
         '<decision_working_set source="server" encoding="json">',
         this.serializedWorkingSetWithExactEvidence(),
         '</decision_working_set>',
@@ -1701,7 +1726,7 @@ export class ContextAssembler {
       ...(this.decisionContextProtocol === undefined ? [] : [
         '<runtime_decision_context_protocol source="server">', this.decisionContextProtocol, '</runtime_decision_context_protocol>',
       ]),
-      ...(this.runtimeStepFrame === undefined ? [] : [
+      ...(combineFrame || this.runtimeStepFrame === undefined ? [] : [
         "<loop_step_frame source=\"server\">",
         this.runtimeStepFrame,
         "</loop_step_frame>",
@@ -1711,14 +1736,9 @@ export class ContextAssembler {
         JSON.stringify(this.promptProjectionPolicy),
         "</prompt_projection_policy>",
       ]),
-      ...(this.resultContextEntries.length === 0 && this.contentReferenceCoverage.length === 0 ? [] : [
+      ...(combine || this.resultContextEntries.length === 0 && this.contentReferenceCoverage.length === 0 ? [] : [
         "<runtime_result_context source=\"server\">",
-        JSON.stringify({
-          schema: "agentloop.resultContext/v1",
-          results: this.resultContextEntries,
-          ...(this.contentReferenceCoverage.length === 0 ? {} : { contentReferenceCoverage: this.contentReferenceCoverage }),
-          readProtocol: "Use read_result(resultId) for committed output; use computer_read_file(path, select) for raw files. Copy nextRead to continue. contentReferenceCoverage tracks acquired raw ranges. JSON receipts expose resultPointer for stored values and sourcePointer for the file. Preserve the original Result identity.",
-        }),
+        JSON.stringify(resultContext),
         "</runtime_result_context>",
       ]),
       ...(this.runtimeDirective === undefined ? [] : [
@@ -1742,6 +1762,38 @@ export class ContextAssembler {
       assertPromptSections(this.runtimeContextBase.promptSections, this.runtimeContextBase.content);
       blocks[0] = { ...blocks[0], sections: this.runtimeContextBase.promptSections.sections };
     }
+    if (combine && typedBase && typedSection) {
+      const projected: Record<string, unknown> = this.workingSet === undefined ? {} : projectDecisionWorkingSetForPrompt(this.workingSet);
+      const { jsonReadState, ...workingSet } = projected;
+      const view = { ...typedBase.assembly.view,
+        contextOrganization: { ...typedBase.assembly.view.contextOrganization,
+          current: { ...typedBase.assembly.view.contextOrganization.current,
+            ...(combineFrame ? { facts: [...(typedBase.assembly.view.contextOrganization.current.facts ?? []), "loopStepFrame"] } : {}),
+            ...(this.resultContextEntries.length || this.contentReferenceCoverage.length
+              ? { input: [...(typedBase.assembly.view.contextOrganization.current.input ?? []), "runtimeResultContext"] } : {}),
+          },
+        },
+        ...(this.policy.executionHistoryProjection !== "current" ? {} : { decisionWorkingSet: {
+          instruction: [DECISION_WORKING_SET_INSTRUCTION,
+            ...(this.actionDecisionOffered || this.workingSet?.currentDecision ? [ACTION_DECISION_INSTRUCTION] : [])].join("\n"),
+          ...workingSet, ...(this.policy.jsonReadState && jsonReadState ? { jsonReadState } : {}),
+          ...(this.workingSet?.currentEvidence?.length ? { evidenceEncodingInstruction: EVIDENCE_CONTEXT_ENCODING_INSTRUCTION } : {}),
+        } }),
+        ...(combineFrame ? { loopStepFrame: this.typedRuntimeStepFrame } : {}),
+        ...(this.resultContextEntries.length === 0 && this.contentReferenceCoverage.length === 0 ? {} : { runtimeResultContext: resultContext }),
+      };
+      const content = typedBase.render(view, [...typedBase.assembly.primaryKeys, ...(combineFrame ? ["loopStepFrame"] : [])], [
+        { primary: ["resultBindings"], duplicate: ["loopStepFrame", "currentDecisionView", "contract", "resultBindings"] },
+      ]);
+      // Keep appended host sections and their individual provenance; rebuild
+      // only the typed section from the same selected values as its mappings.
+      const replacement = renderPromptBlocks([{ key: typedSection.key, content,
+        contextNeeds: typedBase.assembly.needs, contextSources: [...typedBase.assembly.sources, ...workingSetSources,
+          ...(combineFrame ? this.runtimeStepFrameSources : [])] }]);
+      const sections = this.runtimeContextBase.promptSections!.sections.map(section => section === typedSection
+        ? replacement.promptSections.sections[0]! : section);
+      blocks[0] = { key: "runtime.base", content: sections.map(section => section.content).join("\n"), sections };
+    }
     if (this.skillInstructions.length > 0) blocks.push({
       key: "runtime.skills",
       content: ['<active_skill_instructions source="server" encoding="json">',
@@ -1754,10 +1806,7 @@ export class ContextAssembler {
         '</active_skill_identities>'].join("\n"),
     });
     if (dynamicSegments.length > 0) blocks.push({ key: "runtime.state", content: dynamicSegments.join("\n"),
-      ...(this.policy.executionHistoryProjection !== "current" ? {} : { contextSources: scopeContextSources(
-        evidenceContextSources({ evidence: { toolCalls: this.workingSet?.currentEvidence } }),
-        this.workingSet?.evidenceReferenceScope ?? { runId: this.runId }),
-      }) });
+      contextSources: combine ? combineFrame ? [] : this.runtimeStepFrameSources : runtimeSources });
     const { content, promptSections } = renderPromptBlocks(blocks);
     const skillBodySection = promptSections.sections.find(section => section.key === "runtime.skills.body");
     if (skillBodySection) bindContextSources(skillBodySection, this.skillInstructions.map(skill => ({

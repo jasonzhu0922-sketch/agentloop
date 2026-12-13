@@ -95,6 +95,26 @@ function input(revision = 1): any {
   };
 }
 
+test("only the current bound version exposes its registration for completion", () => {
+  const data = input();
+  const facts = data.workProducts;
+  const object = facts.observations.objects[0];
+  const current = object.versions[1];
+  const target = { targetId: "spec", purpose: "Deliver spec", kind: "code", format: "json" };
+  facts.admittedDeliveryTargets = [target];
+  facts.semantics.deliveryTargets = [{ ...target, path: object.path, versionId: current.id, bytes: 50,
+    sha256: current.sha256, observedByToolCallId: "write-v2" }];
+  const receipt = { ...facts.observations.observations[1], id: "registration", bytes: 50, sha256: current.sha256,
+    source: { ...facts.observations.observations[1].source, toolName: "register_artifacts" }, artifactRef: "ar_registered" };
+  facts.observations.observations.push(receipt);
+  const ref = () => deriveCurrentDecisionView(data).workProducts.deliveryTargets[0]?.registeredArtifactRef;
+  assert.equal(ref(), undefined);
+  current.observationIds.push(receipt.id);
+  assert.equal(ref(), receipt.artifactRef);
+  object.currentVersionId = "superseding-version";
+  assert.equal(ref(), undefined);
+});
+
 test("a diagnostic bound to a superseded version is historical and cannot replace current nextAction", () => {
   const view = deriveCurrentDecisionView(input());
   assert.equal(view.nextAction, "produce_artifact");

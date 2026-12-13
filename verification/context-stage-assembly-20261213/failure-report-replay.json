@@ -1,0 +1,83 @@
+{
+  "schema": "agentloop.failureContextReplay/v1",
+  "runId": "84d1ae9e-a0cf-4669-b62c-5b403a499db5",
+  "originalStatus": "failed",
+  "finalStatus": "failed",
+  "boundary": "Offline retained synthetic Run; no model call, business action or recovery.",
+  "checks": [
+    {
+      "layout": "stable-prefix-v1",
+      "wireVerified": true,
+      "stageRequirements": {
+        "coverage": "declared_phase_inputs_only",
+        "count": 4,
+        "counts": {
+          "satisfied": 4,
+          "read_required": 0,
+          "unsatisfied": 0
+        },
+        "completeBusinessNeedCoverage": false,
+        "samples": [
+          {
+            "sourceKey": "5e6baa580a1d6cf4b2ea5c9155d3e35ef9085fc07e529eef8d7a17f1043e9b49",
+            "satisfaction": "satisfied",
+            "reason": "current_projection_covers_need"
+          },
+          {
+            "sourceKey": "875bb6d44af1a348e5131a2bc79e19e9924d6486cfcb839292d20fc3ec44771e",
+            "satisfaction": "satisfied",
+            "reason": "current_projection_covers_need"
+          },
+          {
+            "sourceKey": "301901339757c8ed6ffccaafe6b16cc754bd746e9578b8e1edcb5c4c9105e02b",
+            "satisfaction": "satisfied",
+            "reason": "current_projection_covers_need"
+          },
+          {
+            "sourceKey": "d9836fdfc9d4e91a6fd8bd2c6195ad5c9ba12cf07bd043da4ea42e802c1dd2ac",
+            "satisfaction": "satisfied",
+            "reason": "current_projection_covers_need"
+          }
+        ],
+        "omitted": 0
+      }
+    },
+    {
+      "layout": "history-prefix-v1",
+      "wireVerified": true,
+      "stageRequirements": {
+        "coverage": "declared_phase_inputs_only",
+        "count": 4,
+        "counts": {
+          "satisfied": 4,
+          "read_required": 0,
+          "unsatisfied": 0
+        },
+        "completeBusinessNeedCoverage": false,
+        "samples": [
+          {
+            "sourceKey": "5e6baa580a1d6cf4b2ea5c9155d3e35ef9085fc07e529eef8d7a17f1043e9b49",
+            "satisfaction": "satisfied",
+            "reason": "current_projection_covers_need"
+          },
+          {
+            "sourceKey": "875bb6d44af1a348e5131a2bc79e19e9924d6486cfcb839292d20fc3ec44771e",
+            "satisfaction": "satisfied",
+            "reason": "current_projection_covers_need"
+          },
+          {
+            "sourceKey": "301901339757c8ed6ffccaafe6b16cc754bd746e9578b8e1edcb5c4c9105e02b",
+            "satisfaction": "satisfied",
+            "reason": "current_projection_covers_need"
+          },
+          {
+            "sourceKey": "d9836fdfc9d4e91a6fd8bd2c6195ad5c9ba12cf07bd043da4ea42e802c1dd2ac",
+            "satisfaction": "satisfied",
+            "reason": "current_projection_covers_need"
+          }
+        ],
+        "omitted": 0
+      }
+    }
+  ]
+}

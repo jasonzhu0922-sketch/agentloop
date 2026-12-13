@@ -1,5 +1,6 @@
-import { canonicalRunStateRef, acceptedCanonicalDelivery } from "../runtime/canonical-run-state.ts";
-import { buildUserAuthorityContext } from "../runtime/user-authority.ts";
+import { canonicalRunStateRef } from "../runtime/canonical-run-state.ts";
+import { currentCanonicalContext } from "../runtime/current-canonical-context.ts";
+import { buildUserAuthorityContext, projectUserAuthorityForPrompt, USER_AUTHORITY_INSTRUCTION } from "../runtime/user-authority.ts";
 import { projectTaskProfileForPrompt, type TaskProfile } from "../runtime/dynamic-prompt.ts";
 import type { TaskSpec } from "./contracts.ts";
 
@@ -7,6 +8,7 @@ import type { TaskSpec } from "./contracts.ts";
  * Admission always use TaskSpec.canonicalState, not this model projection. */
 export function planningCanonicalView(task: TaskSpec) {
   const state = task.canonicalState, understanding = state.intent.understanding;
+  const current = currentCanonicalContext(state);
   return { ...canonicalRunStateRef(state), phase: state.phase, admissionPolicy: task.planAdmissionPolicy ?? "strict-v1", planningState: state.planningState,
     intent: { id: state.intent.id, revision: state.intent.revision,
       understanding: { operation: understanding.operation, analysisScope: understanding.analysisScope,
@@ -14,20 +16,17 @@ export function planningCanonicalView(task: TaskSpec) {
         format: understanding.format, workflow: understanding.workflow, constraints: understanding.constraints },
       turnResolution: state.intent.turnResolution, requiredToolSourceIds: state.intent.requiredToolSourceIds,
     },
-    targets: Object.fromEntries(Object.entries(state.targets).map(([id, target]) => {
-      const accepted = acceptedCanonicalDelivery(target);
-      return [id, { ...target, claims: accepted === undefined ? [] : [accepted] }];
-    })),
-    steps: Object.fromEntries(Object.entries(state.steps).filter(([, step]) => step.status !== "retired")),
-    gaps: state.gaps.filter(gap => gap.status === "open"),
+    targets: current.targets,
+    steps: current.steps,
+    gaps: current.gaps,
   };
 }
 
 export function planningUserAuthority(task: TaskSpec) {
-  const { instruction: _instruction, ...authority } = task.userAuthority ?? buildUserAuthorityContext({
+  const authority = task.userAuthority ?? buildUserAuthorityContext({
     userInput: task.canonicalState.intent.userInput, intent: task.canonicalState.intent,
   });
-  return authority;
+  return projectUserAuthorityForPrompt(authority, USER_AUTHORITY_INSTRUCTION);
 }
 
 /** Detailed operation rules live once in the decision view. The fixed system

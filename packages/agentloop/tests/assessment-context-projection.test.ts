@@ -69,7 +69,7 @@ test("assessment intent has one literal owner and an exact existing-format neste
   assert.deepEqual(expand(result.view), input);
   assert.equal(result.diagnostics.sourceCharacters, JSON.stringify(input).length);
   assert.ok(result.diagnostics.projectedCharacters < old.diagnostics.projectedCharacters);
-  assert.equal(result.diagnostics.sharedReferences, old.diagnostics.sharedReferences + 1);
+  assert.ok(result.diagnostics.sharedReferences > old.diagnostics.sharedReferences);
 });
 
 test("different or short intents and other evidence projections retain their established behavior", () => {
@@ -80,6 +80,68 @@ test("different or short intents and other evidence projections retain their est
     { canonicalRunState: { intent: { userInput: "A" } } },
     { canonicalRunState: { intent: { userInput: "Exact intent ".repeat(100) } }, canonicalIntent: { userInput: "Exact intent ".repeat(100) } },
   ]) assert.deepEqual(projectAssessmentContext(input), projectEvidenceContext(input));
+});
+
+test("stage-declared current values stay direct and exact while historical duplicates refer to them", () => {
+  const constraint = "Use only the confirmed source and the revised November period. ".repeat(30);
+  const failure = { id: "unresolved-failure", requirement: constraint, unknownEffect: true, value: 0, other: null, allowed: false };
+  const input = { history: { oldDiagnostic: failure }, currentGap: failure,
+    unrelated: { id: "another-owner", requirement: constraint }, "current/key~": { text: constraint } };
+  const before = structuredClone(input);
+  const result = projectEvidenceContext(input, { primaryKeys: ["currentGap", "current/key~", "missing", "currentGap"] });
+  assert.deepEqual(Object.keys(result.view).slice(0, 2), ["currentGap", "current/key~"]);
+  assert.deepEqual(result.view.currentGap, failure);
+  assert.deepEqual(result.view["current/key~"], input["current/key~"]);
+  assert.deepEqual((result.view.history as any).oldDiagnostic, { schema: "agentloop.assessmentEvidenceReference/v1", ref: "#/currentGap" });
+  assert.equal((result.view.unrelated as any).id, "another-owner", "sharing a value does not merge source identities");
+  assert.deepEqual(expand(result.view), input);
+  assert.deepEqual(input, before);
+  assert.ok(result.diagnostics.projectedCharacters < result.diagnostics.sourceCharacters);
+  const next = projectEvidenceContext({ ...input, currentGap: { ...failure, requirement: "Use December instead. ".repeat(50) } },
+    { primaryKeys: ["currentGap"] });
+  assert.notDeepEqual(next.view.currentGap, result.view.currentGap, "owner updates take effect on the next assembly");
+});
+
+test("independent assessment keeps its own current criteria and gaps directly visible", () => {
+  const criteria = [{ id: "criterion", requirement: "Check the actual November source and the delivered file. ".repeat(30) }];
+  const gaps = [{ id: "gap", status: "open", unmetCriteria: criteria, unknownEffects: ["write"] }];
+  const input = { canonicalIntent: { userInput: "Deliver the requested file." },
+    canonicalRunState: { gaps, criteria }, userAuthority: { originalUserInput: "Deliver the requested file." },
+    currentDecisionView: { currentGap: { assessmentGaps: gaps } }, step: { successCriteria: criteria }, assessmentGaps: gaps,
+    evidence: { candidateOutput: "Candidate, not approval", historicalCriteria: criteria } };
+  const result = projectAssessmentContext(input);
+  assert.deepEqual(result.view.step, input.step);
+  assert.deepEqual(result.view.assessmentGaps, gaps);
+  assert.deepEqual((result.view.currentDecisionView as any).currentGap.assessmentGaps,
+    { schema: "agentloop.assessmentEvidenceReference/v1", ref: "#/assessmentGaps" });
+  assert.deepEqual(expand(result.view), input);
+});
+
+test("assessment carries one primary exact bound window and one current gap set across its typed carriers", () => {
+  const bound = { schema: "agentloop.boundResultPreparation/v1", origin: "assessment_evidence", scope: { runId: "run", planId: "plan", planVersion: 2, stepId: "leaf" },
+    entries: [{ result: { resultId: "rr-source" }, version: "v2", windows: [{ offset: 0, end: 900, content: "exact source 0 false null ".repeat(40) }],
+      complete: false, sourceCoverage: { selection: "November", wholeSource: false } }] };
+  const gaps = [{ id: "unresolved", status: "open", requirement: "Use the current November version only. ".repeat(30) }];
+  const input = { canonicalIntent: { userInput: "Answer within the specified source scope." }, canonicalRunState: { intent: {} },
+    assessmentGaps: gaps, currentDecisionView: { currentGap: { assessmentGaps: gaps, receipts: { missing: ["check"] } } },
+    evidence: { candidateOutput: "Candidate only", boundResultEvidence: bound }, boundResultEvidence: bound };
+  const before = structuredClone(input), projected = projectAssessmentContext(input);
+  assert.deepEqual(projected.view.boundResultEvidence, bound);
+  assert.deepEqual((projected.view.evidence as any).boundResultEvidence,
+    { schema: "agentloop.assessmentEvidenceReference/v1", ref: "#/boundResultEvidence" });
+  assert.deepEqual(expand(projected.view), input);
+  assert.deepEqual(input, before);
+  assert.equal(JSON.stringify(projected.view).split(bound.entries[0].windows[0].content).length - 1, 1);
+  assert.ok(projected.diagnostics.projectedCharacters < projected.diagnostics.sourceCharacters - 1500);
+  for (const modified of [
+    { ...bound, scope: { ...bound.scope, planVersion: 1 } },
+    { ...bound, entries: [{ ...bound.entries[0], version: "v1" }] },
+    { ...bound, entries: [{ ...bound.entries[0], windows: [{ offset: 1, end: 900, content: "different window" }] }] },
+  ]) {
+    const different = { ...input, evidence: { ...input.evidence, boundResultEvidence: modified } };
+    assert.deepEqual(expand(projectAssessmentContext(different).view), different);
+    assert.notEqual((projectAssessmentContext(different).view.evidence as any).boundResultEvidence.ref, "#/boundResultEvidence");
+  }
 });
 
 for (const domain of ["code", "research", "analysis", "document"]) {

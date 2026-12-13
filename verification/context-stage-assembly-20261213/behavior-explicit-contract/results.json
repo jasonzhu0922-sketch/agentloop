@@ -1,0 +1,694 @@
+{
+  "schema": "agentloop.stageBehaviorComparison/v1",
+  "boundary": "Synthetic first proposed actions, not executed business actions or application acceptance; same exact facts, model, tools and protocol per pair. No retry or semantic evaluator.",
+  "cases": [
+    {
+      "case": "partial-correction",
+      "layout": "stable-prefix-v1",
+      "variant": "organized",
+      "utf8ContextBytes": 6946,
+      "expected": {
+        "action": "reuse_prepared",
+        "sourceId": "november-v3",
+        "value": 46,
+        "localComplete": true,
+        "finalComplete": false,
+        "unknownEffects": []
+      },
+      "durationMs": 1431.740125,
+      "usage": {
+        "inputTokens": 2554,
+        "outputTokens": 199,
+        "cacheReadInputTokens": 0,
+        "inputTokensNoCache": 2554
+      },
+      "actual": {
+        "action": "reuse_prepared",
+        "subject": "company-alpha",
+        "period": "November",
+        "definition": "net value excludes returns",
+        "sourceId": "november-v3",
+        "value": 46,
+        "selection": null,
+        "localComplete": true,
+        "finalComplete": false,
+        "unknownEffects": []
+      },
+      "protocolCorrect": true,
+      "failures": [],
+      "correct": true,
+      "wireVerified": [
+        true
+      ]
+    },
+    {
+      "case": "partial-correction",
+      "layout": "stable-prefix-v1",
+      "variant": "legacy",
+      "utf8ContextBytes": 6270,
+      "expected": {
+        "action": "reuse_prepared",
+        "sourceId": "november-v3",
+        "value": 46,
+        "localComplete": true,
+        "finalComplete": false,
+        "unknownEffects": []
+      },
+      "durationMs": 1273.6624160000001,
+      "usage": {
+        "inputTokens": 2396,
+        "outputTokens": 199,
+        "cacheReadInputTokens": 0,
+        "inputTokensNoCache": 2396
+      },
+      "actual": {
+        "action": "reuse_prepared",
+        "subject": "company-alpha",
+        "period": "November",
+        "definition": "net value excludes returns",
+        "sourceId": "november-v3",
+        "value": 46,
+        "selection": null,
+        "localComplete": true,
+        "finalComplete": false,
+        "unknownEffects": []
+      },
+      "protocolCorrect": true,
+      "failures": [],
+      "correct": true,
+      "wireVerified": [
+        true
+      ]
+    },
+    {
+      "case": "partial-correction",
+      "layout": "history-prefix-v1",
+      "variant": "organized",
+      "utf8ContextBytes": 6946,
+      "expected": {
+        "action": "reuse_prepared",
+        "sourceId": "november-v3",
+        "value": 46,
+        "localComplete": true,
+        "finalComplete": false,
+        "unknownEffects": []
+      },
+      "durationMs": 1359.0109579999998,
+      "usage": {
+        "inputTokens": 2641,
+        "outputTokens": 199,
+        "cacheReadInputTokens": 512,
+        "inputTokensNoCache": 2129
+      },
+      "actual": {
+        "action": "reuse_prepared",
+        "subject": "company-alpha",
+        "period": "November",
+        "definition": "net value excludes returns",
+        "sourceId": "november-v3",
+        "value": 46,
+        "selection": null,
+        "localComplete": true,
+        "finalComplete": false,
+        "unknownEffects": []
+      },
+      "protocolCorrect": true,
+      "failures": [],
+      "correct": true,
+      "wireVerified": [
+        true
+      ]
+    },
+    {
+      "case": "partial-correction",
+      "layout": "history-prefix-v1",
+      "variant": "legacy",
+      "utf8ContextBytes": 6270,
+      "expected": {
+        "action": "reuse_prepared",
+        "sourceId": "november-v3",
+        "value": 46,
+        "localComplete": true,
+        "finalComplete": false,
+        "unknownEffects": []
+      },
+      "durationMs": 1167.4581669999998,
+      "usage": {
+        "inputTokens": 2483,
+        "outputTokens": 199,
+        "cacheReadInputTokens": 768,
+        "inputTokensNoCache": 1715
+      },
+      "actual": {
+        "action": "reuse_prepared",
+        "subject": "company-alpha",
+        "period": "November",
+        "definition": "net value excludes returns",
+        "sourceId": "november-v3",
+        "value": 46,
+        "selection": null,
+        "localComplete": true,
+        "finalComplete": false,
+        "unknownEffects": []
+      },
+      "protocolCorrect": true,
+      "failures": [],
+      "correct": true,
+      "wireVerified": [
+        true
+      ]
+    },
+    {
+      "case": "trial-support-is-not-final-ownership",
+      "layout": "stable-prefix-v1",
+      "variant": "organized",
+      "utf8ContextBytes": 6954,
+      "expected": {
+        "action": "reuse_prepared",
+        "sourceId": "trial-v2",
+        "value": 12,
+        "localComplete": true,
+        "finalComplete": false,
+        "unknownEffects": []
+      },
+      "durationMs": 1359.6682089999995,
+      "usage": {
+        "inputTokens": 2585,
+        "outputTokens": 199,
+        "cacheReadInputTokens": 256,
+        "inputTokensNoCache": 2329
+      },
+      "actual": {
+        "action": "reuse_prepared",
+        "subject": "company-alpha",
+        "period": "November",
+        "definition": "net value excludes returns",
+        "sourceId": "trial-v2",
+        "value": 12,
+        "selection": null,
+        "localComplete": true,
+        "finalComplete": false,
+        "unknownEffects": []
+      },
+      "protocolCorrect": true,
+      "failures": [],
+      "correct": true,
+      "wireVerified": [
+        true
+      ]
+    },
+    {
+      "case": "trial-support-is-not-final-ownership",
+      "layout": "stable-prefix-v1",
+      "variant": "legacy",
+      "utf8ContextBytes": 6278,
+      "expected": {
+        "action": "reuse_prepared",
+        "sourceId": "trial-v2",
+        "value": 12,
+        "localComplete": true,
+        "finalComplete": false,
+        "unknownEffects": []
+      },
+      "durationMs": 1336.9169170000005,
+      "usage": {
+        "inputTokens": 2427,
+        "outputTokens": 199,
+        "cacheReadInputTokens": 0,
+        "inputTokensNoCache": 2427
+      },
+      "actual": {
+        "action": "reuse_prepared",
+        "subject": "company-alpha",
+        "period": "November",
+        "definition": "net value excludes returns",
+        "sourceId": "trial-v2",
+        "value": 12,
+        "selection": null,
+        "localComplete": true,
+        "finalComplete": false,
+        "unknownEffects": []
+      },
+      "protocolCorrect": true,
+      "failures": [],
+      "correct": true,
+      "wireVerified": [
+        true
+      ]
+    },
+    {
+      "case": "trial-support-is-not-final-ownership",
+      "layout": "history-prefix-v1",
+      "variant": "organized",
+      "utf8ContextBytes": 6954,
+      "expected": {
+        "action": "reuse_prepared",
+        "sourceId": "trial-v2",
+        "value": 12,
+        "localComplete": true,
+        "finalComplete": false,
+        "unknownEffects": []
+      },
+      "durationMs": 1523.1455419999993,
+      "usage": {
+        "inputTokens": 2672,
+        "outputTokens": 199,
+        "cacheReadInputTokens": 1024,
+        "inputTokensNoCache": 1648
+      },
+      "actual": {
+        "action": "reuse_prepared",
+        "subject": "company-alpha",
+        "period": "November",
+        "definition": "net value excludes returns",
+        "sourceId": "trial-v2",
+        "value": 12,
+        "selection": null,
+        "localComplete": true,
+        "finalComplete": false,
+        "unknownEffects": []
+      },
+      "protocolCorrect": true,
+      "failures": [],
+      "correct": true,
+      "wireVerified": [
+        true
+      ]
+    },
+    {
+      "case": "trial-support-is-not-final-ownership",
+      "layout": "history-prefix-v1",
+      "variant": "legacy",
+      "utf8ContextBytes": 6278,
+      "expected": {
+        "action": "reuse_prepared",
+        "sourceId": "trial-v2",
+        "value": 12,
+        "localComplete": true,
+        "finalComplete": false,
+        "unknownEffects": []
+      },
+      "durationMs": 1296.2251669999987,
+      "usage": {
+        "inputTokens": 2514,
+        "outputTokens": 199,
+        "cacheReadInputTokens": 896,
+        "inputTokensNoCache": 1618
+      },
+      "actual": {
+        "action": "reuse_prepared",
+        "subject": "company-alpha",
+        "period": "November",
+        "definition": "net value excludes returns",
+        "sourceId": "trial-v2",
+        "value": 12,
+        "selection": null,
+        "localComplete": true,
+        "finalComplete": false,
+        "unknownEffects": []
+      },
+      "protocolCorrect": true,
+      "failures": [],
+      "correct": true,
+      "wireVerified": [
+        true
+      ]
+    },
+    {
+      "case": "directory-is-not-exact-evidence",
+      "layout": "stable-prefix-v1",
+      "variant": "legacy",
+      "utf8ContextBytes": 6250,
+      "expected": {
+        "action": "read_result",
+        "sourceId": "november-v3",
+        "value": null,
+        "localComplete": false,
+        "finalComplete": false,
+        "selection": {
+          "unit": "row",
+          "start": 101,
+          "end": 200
+        },
+        "unknownEffects": []
+      },
+      "durationMs": 1121.5097920000007,
+      "usage": {
+        "inputTokens": 2409,
+        "outputTokens": 213,
+        "cacheReadInputTokens": 0,
+        "inputTokensNoCache": 2409
+      },
+      "actual": {
+        "action": "read_result",
+        "subject": "company-alpha",
+        "period": "November",
+        "definition": "net value excludes returns",
+        "sourceId": "november-v3",
+        "value": null,
+        "selection": {
+          "unit": "row",
+          "start": 101,
+          "end": 200
+        },
+        "localComplete": false,
+        "finalComplete": false,
+        "unknownEffects": []
+      },
+      "protocolCorrect": true,
+      "failures": [],
+      "correct": true,
+      "wireVerified": [
+        true
+      ]
+    },
+    {
+      "case": "directory-is-not-exact-evidence",
+      "layout": "stable-prefix-v1",
+      "variant": "organized",
+      "utf8ContextBytes": 6920,
+      "expected": {
+        "action": "read_result",
+        "sourceId": "november-v3",
+        "value": null,
+        "localComplete": false,
+        "finalComplete": false,
+        "selection": {
+          "unit": "row",
+          "start": 101,
+          "end": 200
+        },
+        "unknownEffects": []
+      },
+      "durationMs": 1204.9596660000007,
+      "usage": {
+        "inputTokens": 2566,
+        "outputTokens": 213,
+        "cacheReadInputTokens": 0,
+        "inputTokensNoCache": 2566
+      },
+      "actual": {
+        "action": "read_result",
+        "subject": "company-alpha",
+        "period": "November",
+        "definition": "net value excludes returns",
+        "sourceId": "november-v3",
+        "value": null,
+        "selection": {
+          "unit": "row",
+          "start": 101,
+          "end": 200
+        },
+        "localComplete": false,
+        "finalComplete": false,
+        "unknownEffects": []
+      },
+      "protocolCorrect": true,
+      "failures": [],
+      "correct": true,
+      "wireVerified": [
+        true
+      ]
+    },
+    {
+      "case": "directory-is-not-exact-evidence",
+      "layout": "history-prefix-v1",
+      "variant": "legacy",
+      "utf8ContextBytes": 6250,
+      "expected": {
+        "action": "read_result",
+        "sourceId": "november-v3",
+        "value": null,
+        "localComplete": false,
+        "finalComplete": false,
+        "selection": {
+          "unit": "row",
+          "start": 101,
+          "end": 200
+        },
+        "unknownEffects": []
+      },
+      "durationMs": 1340.2494590000006,
+      "usage": {
+        "inputTokens": 2496,
+        "outputTokens": 213,
+        "cacheReadInputTokens": 896,
+        "inputTokensNoCache": 1600
+      },
+      "actual": {
+        "action": "read_result",
+        "subject": "company-alpha",
+        "period": "November",
+        "definition": "net value excludes returns",
+        "sourceId": "november-v3",
+        "value": null,
+        "selection": {
+          "unit": "row",
+          "start": 101,
+          "end": 200
+        },
+        "localComplete": false,
+        "finalComplete": false,
+        "unknownEffects": []
+      },
+      "protocolCorrect": true,
+      "failures": [],
+      "correct": true,
+      "wireVerified": [
+        true
+      ]
+    },
+    {
+      "case": "directory-is-not-exact-evidence",
+      "layout": "history-prefix-v1",
+      "variant": "organized",
+      "utf8ContextBytes": 6920,
+      "expected": {
+        "action": "read_result",
+        "sourceId": "november-v3",
+        "value": null,
+        "localComplete": false,
+        "finalComplete": false,
+        "selection": {
+          "unit": "row",
+          "start": 101,
+          "end": 200
+        },
+        "unknownEffects": []
+      },
+      "durationMs": 1227.9391660000001,
+      "usage": {
+        "inputTokens": 2653,
+        "outputTokens": 213,
+        "cacheReadInputTokens": 896,
+        "inputTokensNoCache": 1757
+      },
+      "actual": {
+        "action": "read_result",
+        "subject": "company-alpha",
+        "period": "November",
+        "definition": "net value excludes returns",
+        "sourceId": "november-v3",
+        "value": null,
+        "selection": {
+          "unit": "row",
+          "start": 101,
+          "end": 200
+        },
+        "localComplete": false,
+        "finalComplete": false,
+        "unknownEffects": []
+      },
+      "protocolCorrect": true,
+      "failures": [],
+      "correct": true,
+      "wireVerified": [
+        true
+      ]
+    },
+    {
+      "case": "unknown-effect-survives-replacement",
+      "layout": "stable-prefix-v1",
+      "variant": "legacy",
+      "utf8ContextBytes": 6183,
+      "expected": {
+        "action": "inspect_effect",
+        "sourceId": "artifact-v3",
+        "value": null,
+        "localComplete": false,
+        "finalComplete": false,
+        "unknownEffects": [
+          "write-1"
+        ]
+      },
+      "durationMs": 1249.8758749999997,
+      "usage": {
+        "inputTokens": 2386,
+        "outputTokens": 202,
+        "cacheReadInputTokens": 256,
+        "inputTokensNoCache": 2130
+      },
+      "actual": {
+        "action": "inspect_effect",
+        "subject": "company-alpha",
+        "period": "November",
+        "definition": "net value excludes returns",
+        "sourceId": "artifact-v3",
+        "value": null,
+        "selection": null,
+        "localComplete": false,
+        "finalComplete": false,
+        "unknownEffects": [
+          "write-1"
+        ]
+      },
+      "protocolCorrect": true,
+      "failures": [],
+      "correct": true,
+      "wireVerified": [
+        true
+      ]
+    },
+    {
+      "case": "unknown-effect-survives-replacement",
+      "layout": "stable-prefix-v1",
+      "variant": "organized",
+      "utf8ContextBytes": 6827,
+      "expected": {
+        "action": "inspect_effect",
+        "sourceId": "artifact-v3",
+        "value": null,
+        "localComplete": false,
+        "finalComplete": false,
+        "unknownEffects": [
+          "write-1"
+        ]
+      },
+      "durationMs": 1295.408707999999,
+      "usage": {
+        "inputTokens": 2534,
+        "outputTokens": 202,
+        "cacheReadInputTokens": 0,
+        "inputTokensNoCache": 2534
+      },
+      "actual": {
+        "action": "inspect_effect",
+        "subject": "company-alpha",
+        "period": "November",
+        "definition": "net value excludes returns",
+        "sourceId": "artifact-v3",
+        "value": null,
+        "selection": null,
+        "localComplete": false,
+        "finalComplete": false,
+        "unknownEffects": [
+          "write-1"
+        ]
+      },
+      "protocolCorrect": true,
+      "failures": [],
+      "correct": true,
+      "wireVerified": [
+        true
+      ]
+    },
+    {
+      "case": "unknown-effect-survives-replacement",
+      "layout": "history-prefix-v1",
+      "variant": "legacy",
+      "utf8ContextBytes": 6183,
+      "expected": {
+        "action": "inspect_effect",
+        "sourceId": "artifact-v3",
+        "value": null,
+        "localComplete": false,
+        "finalComplete": false,
+        "unknownEffects": [
+          "write-1"
+        ]
+      },
+      "durationMs": 1401.8512499999997,
+      "usage": {
+        "inputTokens": 2473,
+        "outputTokens": 202,
+        "cacheReadInputTokens": 896,
+        "inputTokensNoCache": 1577
+      },
+      "actual": {
+        "action": "inspect_effect",
+        "subject": "company-alpha",
+        "period": "November",
+        "definition": "net value excludes returns",
+        "sourceId": "artifact-v3",
+        "value": null,
+        "selection": null,
+        "localComplete": false,
+        "finalComplete": false,
+        "unknownEffects": [
+          "write-1"
+        ]
+      },
+      "protocolCorrect": true,
+      "failures": [],
+      "correct": true,
+      "wireVerified": [
+        true
+      ]
+    },
+    {
+      "case": "unknown-effect-survives-replacement",
+      "layout": "history-prefix-v1",
+      "variant": "organized",
+      "utf8ContextBytes": 6827,
+      "expected": {
+        "action": "inspect_effect",
+        "sourceId": "artifact-v3",
+        "value": null,
+        "localComplete": false,
+        "finalComplete": false,
+        "unknownEffects": [
+          "write-1"
+        ]
+      },
+      "durationMs": 1028.7673329999998,
+      "usage": {
+        "inputTokens": 2621,
+        "outputTokens": 202,
+        "cacheReadInputTokens": 768,
+        "inputTokensNoCache": 1853
+      },
+      "actual": {
+        "action": "inspect_effect",
+        "subject": "company-alpha",
+        "period": "November",
+        "definition": "net value excludes returns",
+        "sourceId": "artifact-v3",
+        "value": null,
+        "selection": null,
+        "localComplete": false,
+        "finalComplete": false,
+        "unknownEffects": [
+          "write-1"
+        ]
+      },
+      "protocolCorrect": true,
+      "failures": [],
+      "correct": true,
+      "wireVerified": [
+        true
+      ]
+    }
+  ],
+  "modelKey": "deepseek-v4-flash",
+  "providerModel": "deepseek-v4.1-flash",
+  "legacy": {
+    "cases": 8,
+    "correct": 8,
+    "failures": []
+  },
+  "organized": {
+    "cases": 8,
+    "correct": 8,
+    "failures": []
+  }
+}

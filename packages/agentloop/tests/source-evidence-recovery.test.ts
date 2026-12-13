@@ -1,3 +1,4 @@
+import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AppDatabase } from "../src/storage/database.ts";
@@ -16,8 +17,7 @@ import { join } from "node:path";
 import type { ModelInvocation } from "../src/runtime/contracts.ts";
 
 function currentRepairView(request: ModelInvocation) {
-  const frame = request.runtimeContext?.content.match(/<loop_step_frame source="server">\n([^\n]+)\n/)?.[1];
-  const view = frame === undefined ? undefined : JSON.parse(frame).currentDecisionView;
+  const view = readLoopStepFrame(request.runtimeContext?.content)?.currentDecisionView;
   return view?.currentGap.repairInProgressGapIds.length > 0 ? view : undefined;
 }
 

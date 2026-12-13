@@ -1,3 +1,4 @@
+import { readDecisionWorkingSet } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -66,7 +67,7 @@ test("actual execution prompt separates pre-execution remaining from committed a
     stepEvidenceState:evidence,currentDecisionView:projectCurrentDecisionView(view),
   }))));
   const assembly = await assembler.assemble(transcript.messages, tools);
-  const ws = JSON.parse(assembly.runtimeContext.content.match(/<decision_working_set[^>]*>([\s\S]*?)<\/decision_working_set>/)![1]!);
+  const ws = readDecisionWorkingSet(assembly.runtimeContext.content) ?? {};
   assert.equal(ws.currentDecision, undefined, "pre-action text is not presented as current task state");
   assert.equal(ws.actionHistory[0].beforeExecution.remaining, "完成产物验收");
   assert.equal(ws.actionHistory[0].afterExecution.outcome.operationStatus, "succeeded");

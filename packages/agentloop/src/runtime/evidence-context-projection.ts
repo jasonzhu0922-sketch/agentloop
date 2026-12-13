@@ -20,7 +20,12 @@ export function evidenceContextSources(input: Readonly<Record<string, unknown>>)
  * set. No relevance heuristics, history store, new facts, or permission changes.
  * Repeated values refer to a complete value earlier in this same input.
  */
-export function projectEvidenceContext(input: Readonly<Record<string, unknown>>) {
+export function projectEvidenceContext(input: Readonly<Record<string, unknown>>, options: {
+  /** Ordered by the stage owner, never inferred from text, age or references.
+   * These current fields remain directly readable; exact duplicates elsewhere
+   * can refer to their same-block value without releasing any source record. */
+  readonly primaryKeys?: readonly string[];
+} = {}) {
   const evidence = input.evidence as { toolCalls?: readonly Record<string, unknown>[] } | undefined;
   let parsedResults = 0;
   let parsedStreams = 0;
@@ -61,16 +66,37 @@ export function projectEvidenceContext(input: Readonly<Record<string, unknown>>)
   const toolCalls = normalize(evidence?.toolCalls);
   const workingSet = input.decisionWorkingSet as Record<string, unknown> | undefined;
   const currentEvidence = Array.isArray(workingSet?.currentEvidence) ? normalize(workingSet.currentEvidence) : undefined;
-  const source = { ...input,
+  const normalized = { ...input,
     ...(toolCalls ? { evidence: { ...evidence, toolCalls } } : {}),
     ...(currentEvidence ? { decisionWorkingSet: { ...workingSet, currentEvidence } } : {}),
   };
+  const primaryKeys = [...new Set(options.primaryKeys ?? [])].filter(key => Object.hasOwn(normalized, key));
+  const source = primaryKeys.length === 0 ? normalized : Object.fromEntries([
+    ...primaryKeys.map(key => [key, normalized[key]]),
+    ...Object.entries(normalized).filter(([key]) => !primaryKeys.includes(key)),
+  ]);
   const seen = new Map<string, string>();
   let sharedReferences = 0;
+  const pointerFor = (pointer: string, key: string | number) => `${pointer}/${String(key).replace(/~/g, "~0").replace(/\//g, "~1")}`;
+  const registerPrimary = (value: unknown, pointer: string): void => {
+    if (value === undefined) return;
+    const serialized = JSON.stringify(value);
+    // Register only complete values, never an already encoded reference. A
+    // reference root keeps its local namespace and cannot become an anchor.
+    if (value !== null && typeof value === "object" && !Array.isArray(value)
+      && (value as Record<string, unknown>).schema === "agentloop.assessmentEvidenceReference/v1") return;
+    if (serialized.length >= 512 && !seen.has(serialized)) seen.set(serialized, pointer);
+    if (Array.isArray(value)) value.forEach((child, index) => registerPrimary(child, pointerFor(pointer, index)));
+    else if (value !== null && typeof value === "object") for (const [key, child] of Object.entries(value)) {
+      registerPrimary(child, pointerFor(pointer, key));
+    }
+  };
+  const primaryPointers = new Set(primaryKeys.map(key => pointerFor("#", key)));
   const visit = (value: unknown, pointer: string): unknown => {
     if (value === undefined) return value;
     const serialized = JSON.stringify(value);
     // Literal user authority and exact original requirements stay readable.
+    if (primaryPointers.has(pointer)) { registerPrimary(value, pointer); return value; }
     if (pointer === "#/userAuthority" || pointer === "#/canonicalIntent") return value;
     if (serialized.length >= 512) {
       const previous = seen.get(serialized);

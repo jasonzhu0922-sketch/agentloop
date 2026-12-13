@@ -1,3 +1,4 @@
+import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -153,9 +154,9 @@ test("RunService commits delivery after acceptance, explicit binding and a reuse
           path: "report.html", mode: "create", deliveryTargetId: "report", content: html,
         } }] };
         if (executionTurns === 3) {
-          const frame = request.runtimeContext?.content.match(/<loop_step_frame[^>]*>\s*([\s\S]*?)\s*<\/loop_step_frame>/)?.[1];
+          const frame = readLoopStepFrame(request.runtimeContext?.content);
           assert.ok(frame);
-          const object = JSON.parse(frame).currentDecisionView.workProducts.currentObjects.find((object: { path: string }) => object.path === "report.html");
+          const object = frame.currentDecisionView.workProducts.currentObjects.find((object: { path: string }) => object.path === "report.html");
           assert.ok(object?.currentVersionId);
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "bind-report", name: "bind_delivery_target", arguments: {
             targetId: "report", artifacts: [{ path: object.path, versionId: object.currentVersionId }],

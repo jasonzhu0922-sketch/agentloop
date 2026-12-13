@@ -1,3 +1,4 @@
+import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { compilePlanDraft, ModelPlanner } from "../src/planning/planner.ts";
@@ -549,7 +550,7 @@ test("corrected dependency plan executes once and delivers from the prerequisite
             deliverables: [{ targetId: "answer", purpose: question, expectedArtifactCount: 1, action: "none", kind: "none", surface: "conversation" }] },
         } }] };
         const content = request.runtimeContext!.content;
-        const frame = JSON.parse(content.match(/<loop_step_frame source="server">\n([^\n]+)\n/)![1]);
+        const frame = readLoopStepFrame(content)!;
         if (frame.currentDecisionView.identity.stepId === "outcome.1") {
           if (!observations) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "observe", name: "observe_source", arguments: {} }] };
           return { content: "Observed source value 42.", finishReason: "stop", toolCalls: [] };

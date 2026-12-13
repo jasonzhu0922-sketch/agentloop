@@ -1,3 +1,4 @@
+import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import { runtimePersistence } from "../src/storage/runtime-records.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -16,8 +17,9 @@ import { buildRecoveryRevision } from "../src/planning/recovery-revision.ts";
 import type { ModelAdapter } from "../src/runtime/contracts.ts";
 import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } from "./runtime-test-helpers.ts";
 
-for (const mode of ["parse", "admission", "assessment", "assessment-format", "exhaustion", "commit", "stale", "cancel", "replan"] as const) {
+for (const mode of ["parse", "admission", "assessment", "assessment-format", "exhaustion", "commit", "stale", "cancel", "replan", "replan-select-inputs"] as const) {
   test(`recovery revision ${mode}: preserves the goal, diagnoses candidates and commits consistently`, async () => {
+    const replanCase = mode === "replan" || mode === "replan-select-inputs";
     const database = new AppDatabase(":memory:");
     const root = await mkdtemp(join(tmpdir(), "recovery-workflow-"));
     let proposals = 0;
@@ -37,10 +39,12 @@ for (const mode of ["parse", "admission", "assessment", "assessment-format", "ex
     const runs = new RunService({
       assessmentMode: "model",
       database, skills: new SkillService(database), workspaceRoot: root, maxSteps: 5,
-      plannerFactory: mode === "replan" ? () => ({ plan: async task => ({ goal: task.canonicalState.intent.userInput, selectedSkillIds: [], steps: [
+      plannerFactory: replanCase ? () => ({ plan: async task => ({ goal: task.canonicalState.intent.userInput, selectedSkillIds: [], steps: [
         { id: "source", objective: "Establish one reusable fact.", dependencies: [], targetIds: [], skillIds: [], requiredCapabilities: ["conversation_delivery"],
           successCriteria: [{ id: "source-fact", description: "Record the established fact.", source: "planner" }] },
-        { id: "test-step", objective: "Deliver the requested explanation.", dependencies: ["source"], targetIds: Object.keys(task.canonicalState.targets), skillIds: [], requiredCapabilities: ["conversation_delivery"],
+        ...(mode === "replan-select-inputs" ? [{ id: "unused-source", objective: "Record an earlier observation that the new plan need not consume.", dependencies: [], targetIds: [], skillIds: [], requiredCapabilities: ["conversation_delivery"],
+          successCriteria: [{ id: "prior-observation", description: "Record the earlier observation.", source: "planner" as const }] }] : []),
+        { id: "test-step", objective: "Deliver the requested explanation.", dependencies: mode === "replan-select-inputs" ? ["source", "unused-source"] : ["source"], targetIds: Object.keys(task.canonicalState.targets), skillIds: [], requiredCapabilities: ["conversation_delivery"],
           successCriteria: [{ id: "test-output", description: "Deliver the requested explanation.", source: "task" }] },
       ] }) }) : singleStepTestPlanner,
       assessorFactory: () => ({ assess: async input => {
@@ -107,9 +111,9 @@ for (const mode of ["parse", "admission", "assessment", "assessment-format", "ex
                 requiredCapabilities: mode === "exhaustion" || mode === "admission" && proposals === 1
                   ? ["nonexistent-capability"] : ["conversation_delivery"],
                 targetIds: failed.executionBinding.targetIds,
-                ...(mode === "replan" ? (() => { const result = context.availableResults.find((item: any) => item.producer.stepId === "source")!;
+                ...(replanCase ? (() => { const result = context.availableResults.find((item: any) => item.producer.stepId === "source")!;
                   selectedResultId = result.result.resultId; return { inputResultRefs: [result.result] }; })() : {}),
-                successCriteria: [{ id: "explanation", description: "Deliver the requested concrete explanation.", source: "task" }] }] },
+                successCriteria: [{ id: mode === "replan-select-inputs" ? "test-output" : "explanation", description: "Deliver the requested concrete explanation from the selected progress.", source: "task" }] }] },
             } }] };
       } }),
     });
@@ -133,16 +137,20 @@ for (const mode of ["parse", "admission", "assessment", "assessment-format", "ex
       const plan = (await runs.plan("owner", run.id)).plan;
       const state = await new CanonicalRunStateRepository(database).get(run.id);
       const detail = await runs.recoveryForRun("owner", run.id);
-      if (["parse", "admission", "assessment", "assessment-format", "replan"].includes(mode)) {
+      if (["parse", "admission", "assessment", "assessment-format", "replan", "replan-select-inputs"].includes(mode)) {
         assert.equal(run.status, "completed", JSON.stringify(events.filter(e => /failed/.test(e.type))));
-        assert.equal(proposals, mode === "replan" ? 1 : 2);
-        assert.equal(corrections, mode === "replan" ? 0 : 1);
+        assert.equal(proposals, replanCase ? 1 : 2);
+        assert.equal(corrections, replanCase ? 0 : 1);
         assert.equal(plan.version, 2);
         assert.equal(detail.decisions.filter(d => d.state === "admitted").length, 1);
         assert.equal(events.filter(e => e.type === "recovery.plan_revision_applied").length, 1);
-        if (mode === "replan") assert.equal(detail.decisions.find(d => d.state === "admitted")?.planRevision?.replan, true);
-        if (mode === "replan") {
+        if (replanCase) assert.equal(detail.decisions.find(d => d.state === "admitted")?.planRevision?.replan, true);
+        if (replanCase) {
           assert.equal(plan.steps.find(step => step.id === "source")?.status, "completed");
+          if (mode === "replan-select-inputs") {
+            assert.equal(plan.steps.find(step => step.id === "unused-source")?.status, "completed", "historical progress stays recorded without becoming a compulsory new input");
+            assert.ok(plan.steps.find(step => step.id === "test-step")?.retiredAt !== undefined);
+          }
           assert.deepEqual(plan.steps.find(step => step.id === "explanation-repaired")?.dependencies, ["source"]);
           assert.deepEqual(plan.steps.find(step => step.id === "explanation-repaired")?.executionBinding.inputResultRefs?.map(ref => ref.resultId), [selectedResultId]);
         }
@@ -292,7 +300,7 @@ test("a second failed repair corrects illegal parent and rewritten Step drafts b
           } }] };
         }
         const context = request.runtimeContext?.content ?? "";
-        const frame = JSON.parse(context.match(/<loop_step_frame source="server">\n([^\n]+)\n/)![1]);
+        const frame = readLoopStepFrame(context)!;
         const stepId = frame.currentDecisionView.identity.stepId;
         const observed = request.messages.find(message => message.role === "tool" && message.name === "observe_source");
         if (observed !== undefined) resultId = String(observed.content).match(/"resultId":"(rr_[0-9a-f-]{36})"/)?.[1] ?? resultId;

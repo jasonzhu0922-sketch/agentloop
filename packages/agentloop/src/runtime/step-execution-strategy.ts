@@ -99,15 +99,30 @@ export interface LoopStepFrame {
   readonly projectionIntent?: PromptProjectionDecision;
 }
 
+const FILE_SUBMISSION_INSTRUCTIONS = {
+  text: "Reply directly with the user-facing completion answer naming the registered files. Reuse these versions unless a concrete requirement needs further work.",
+  control: "Submit the user-facing answer with submit_step_candidate alone. Reuse these registered versions unless a concrete requirement needs further work.",
+  deliveries: "Submit the user-facing answer with submit_step_candidate alone, mapping targetIds to these registered artifactRefs in deliveries. Reuse these versions unless a concrete requirement needs further work.",
+} as const;
+
 /** Model-only view; the strategy decision retains its full public shape. */
-export function projectLoopStepFrameForPrompt(decision: StepExecutionDecision) {
+export function projectLoopStepFrameForPrompt(decision: StepExecutionDecision, submission?: keyof typeof FILE_SUBMISSION_INSTRUCTIONS) {
   const { projectionIntent, currentStage, ...frame } = decision.loopStepFrame;
   const { toolUsePolicy, ...stage } = currentStage;
+  const view = frame.currentDecisionView;
+  const targets = view?.workProducts?.deliveryTargets ?? [];
+  const registered = submission && view?.candidateReadiness.readyForAssessment && view.nextAction === "submit_completion_candidate"
+    && targets.length > 0 && targets.every(target => target.registeredArtifactRef && target.bytes > 0);
+  const projectedStage = view !== undefined && toolUsePolicy === view.instruction ? stage : currentStage;
   return {
+    currentStage: {
+      ...(registered ? {
+        submission: FILE_SUBMISSION_INSTRUCTIONS[submission],
+        registeredFiles: targets.map(target => ({ targetId: target.targetId, path: target.path, artifactRef: target.registeredArtifactRef })),
+      } : {}),
+      ...projectedStage,
+    },
     ...frame,
-    currentStage: frame.currentDecisionView !== undefined && toolUsePolicy === frame.currentDecisionView.instruction
-      ? stage
-      : currentStage,
     // ContextAssembler presents decision.promptProjection in its own block.
     // Custom strategies can supply a distinct frame policy; preserve it.
     ...(projectionIntent === undefined || JSON.stringify(projectionIntent) === JSON.stringify(decision.promptProjection)

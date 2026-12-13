@@ -27,6 +27,21 @@ export interface RuntimeHumanLoopAnswer {
   readonly selectedOptions?: readonly RuntimeDecisionOption[];
 }
 
+/** Literal user text for validators, derived only from accepted HIL records.
+ * Files, unselected options and question premises are not user assertions. */
+export function acceptedHumanLoopUserTexts(answers: readonly RuntimeHumanLoopAnswer[]): string[] {
+  return answers.flatMap(answer => {
+    if (answer.question.responseType === "form" && answer.value && typeof answer.value === "object" && !Array.isArray(answer.value)) {
+      const values = answer.value as Record<string, unknown>;
+      return (answer.question.fields ?? []).filter(field => ["text", "textarea", "date", "number"].includes(field.valueType))
+        .flatMap(field => typeof values[field.id] === "string" ? [values[field.id] as string] : []);
+    }
+    if (answer.question.responseType === "select") return (answer.selectedOptions ?? []).map(option => option.label);
+    if (answer.question.responseType === "confirm" && answer.value === true && answer.question.acceptLabel) return [answer.question.acceptLabel];
+    return [];
+  });
+}
+
 export const USER_AUTHORITY_INSTRUCTION = [
   "The original user request, accepted amendments and answered Human-in-the-Loop questions are authoritative user input. Read answers with their original questions and plan/step scope; carry a subject or constraint clarification into continuations and repairs of that same work even when a Step id changes.",
   "An exact/required decision is the user's final choice for its scope. Do not substitute a related entity, broaden the selected scope, or reject a candidate merely for following that choice. A later explicit user correction can supersede it; silence cannot. Preserve unrelated requirements and source constraints.",
@@ -54,6 +69,15 @@ export interface RuntimeUserAuthorityContext {
   readonly amendments: NonNullable<CanonicalRunState["intent"]["amendments"]>;
   readonly humanLoopAnswers: readonly RuntimeHumanLoopAnswer[];
   readonly decisionLedger: readonly RuntimeDecisionCommit[];
+}
+
+/** Only the phase that actually supplies the exact fixed rule may omit its
+ * dynamic copy. Custom host instructions and legacy standalone callers retain
+ * their complete input; user text, answers and decisions are never removed. */
+export function projectUserAuthorityForPrompt(authority: RuntimeUserAuthorityContext, providedInstruction?: string) {
+  if (providedInstruction !== USER_AUTHORITY_INSTRUCTION || authority.instruction !== providedInstruction) return authority;
+  const { instruction: _instruction, ...facts } = authority;
+  return facts;
 }
 
 /** One model-facing projection; persistence stays with canonical intent and HIL. */

@@ -1,3 +1,4 @@
+import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -682,7 +683,7 @@ for (const humanPause of [false, true]) {
                 evidenceRefs: [], responseSchema: { type: "confirm", acceptLabel: "Continue", rejectLabel: "Stop" },
                 resume: { mode: "continue_step" } } }] };
           }
-          const frame = JSON.parse(request.runtimeContext!.content.match(/<loop_step_frame source="server">\n([^\n]+)\n/)![1]!);
+          const frame = readLoopStepFrame(request.runtimeContext?.content)!;
           const view = frame.currentDecisionView;
           const stored = await database.prepare("SELECT state_json FROM canonical_run_states WHERE run_id = ?")
             .get<{ state_json: string }>(request.runId);
@@ -815,7 +816,7 @@ test("a canonical synthesis gap allows a corrected answer from unchanged observa
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
         turns += 1;
         if (turns === 2) {
-          const frame = JSON.parse(request.runtimeContext!.content.match(/<loop_step_frame source="server">\n([^\n]+)\n/)![1]!);
+          const frame = readLoopStepFrame(request.runtimeContext?.content)!;
           assert.equal(frame.currentDecisionView.nextAction, "revise_completion_candidate");
           assert.deepEqual(frame.currentDecisionView.currentGap.assessmentGaps[0].missingEvidenceKinds, []);
         }

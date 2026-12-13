@@ -1,13 +1,36 @@
 import { projectEvidenceContext } from "../runtime/evidence-context-projection.ts";
 import { projectCommandResult } from "../runtime/command-result-projection.ts";
 import { parseRuntimeResultRef } from "../runtime/runtime-result.ts";
+import { shareStageContextValues } from "../runtime/stage-context-sharing.ts";
 export { EVIDENCE_CONTEXT_ENCODING_INSTRUCTION as ASSESSMENT_CONTEXT_ENCODING_INSTRUCTION } from "../runtime/evidence-context-projection.ts";
 
 /** Keep literal canonicalIntent as the registered citable source. Its exact
  * nested copy uses the existing same-block encoding, not a new intent model.
  * The full canonical state, evidence identities and assessment rules survive. */
 export function projectAssessmentContext(input: Readonly<Record<string, unknown>>, options: { readonly commandResultReader?: boolean } = {}) {
+  const primaryView = Object.keys(input).indexOf("canonicalIntent") >= 0
+    && Object.keys(input).indexOf("canonicalIntent") < Object.keys(input).indexOf("canonicalRunState");
+  const project = (view: Readonly<Record<string, unknown>>) => projectEvidenceContext(view, { primaryKeys: primaryView ? [
+    "contextOrganization", "canonicalIntent", "userAuthority", "step", "assessmentGaps", "boundResultEvidence", "currentDecisionView",
+  ] : undefined });
   const originalCharacters = JSON.stringify(input).length;
+  // These copies are declared by the assessment producer. Keep the current
+  // exact value direct, with one-hop references at its other typed carriers.
+  // Scope/version/coverage metadata participate in byte equality; partial or
+  // independently selected gaps/windows never inherit another selection.
+  const shared = shareStageContextValues(input, primaryView ? [
+    { primary: ["assessmentGaps"], duplicate: ["currentDecisionView", "currentGap", "assessmentGaps"] },
+    { primary: ["boundResultEvidence"], duplicate: ["evidence", "boundResultEvidence"] },
+    // The current canonical intent is this phase's primary user requirement.
+    // Preserve distinct original/corrected text; equality alone permits a copy.
+    { primary: ["canonicalIntent", "userInput"], duplicate: ["canonicalIntent", "originalUserInput"] },
+    { primary: ["canonicalIntent", "userInput"], duplicate: ["userAuthority", "currentUserInput"] },
+    { primary: ["canonicalIntent", "userInput"], duplicate: ["userAuthority", "originalUserInput"] },
+    { primary: ["canonicalIntent", "originalUserInput"], duplicate: ["userAuthority", "originalUserInput"] },
+    { primary: ["canonicalIntent", "amendments"], duplicate: ["userAuthority", "amendments"] },
+  ] : []);
+  input = shared.view;
+  const selectedCopyReferences = shared.references;
   let commandViews = 0;
   // The assessor has the same durable Result reader as execution. Carry
   // bounded command views rather than re-expanding every stdout in a fresh
@@ -33,10 +56,12 @@ export function projectAssessmentContext(input: Readonly<Record<string, unknown>
       ...(workingSet ? { decisionWorkingSet: { ...workingSet, currentEvidence: projectCalls(workingSet.currentEvidence) } } : {}),
     };
   }
-  const finish = (result: ReturnType<typeof projectEvidenceContext>) => commandViews === 0 ? result : {
+  const finish = (result: ReturnType<typeof projectEvidenceContext>) => ({
     ...result, diagnostics: { ...result.diagnostics, sourceCharacters: originalCharacters,
-      commandViews, commandViewPolicy: "durable_result_reader;partial_streams_remain_readable" },
-  };
+      sharedReferences: result.diagnostics.sharedReferences + selectedCopyReferences,
+      ...(commandViews === 0 ? {} : { commandViews, commandViewPolicy: "durable_result_reader;partial_streams_remain_readable" }),
+    },
+  });
   const state = input.canonicalRunState;
   const ref = { schema: "agentloop.assessmentEvidenceReference/v1", ref: "#/canonicalIntent" };
   const keys = Object.keys(input);
@@ -47,10 +72,10 @@ export function projectAssessmentContext(input: Readonly<Record<string, unknown>
     const record = state as Record<string, unknown>;
     const serialized = JSON.stringify(input.canonicalIntent);
     if (serialized === JSON.stringify(record.intent) && serialized.length > JSON.stringify(ref).length) {
-      const result = projectEvidenceContext({ ...input, canonicalRunState: { ...record, intent: ref } });
+      const result = project({ ...input, canonicalRunState: { ...record, intent: ref } });
       return finish({ ...result, diagnostics: { ...result.diagnostics,
         sourceCharacters: JSON.stringify(input).length, sharedReferences: result.diagnostics.sharedReferences + 1 } });
     }
   }
-  return finish(projectEvidenceContext(input));
+  return finish(project(input));
 }

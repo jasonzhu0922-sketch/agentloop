@@ -1,0 +1,164 @@
+{
+  "schema": "agentloop.stageAssemblyVerification/v1",
+  "date": "2026-12-13",
+  "sourceRegression": {
+    "tests": 774,
+    "pass": 723,
+    "fail": 51
+  },
+  "sourceFiles": [
+    "packages/agentloop/tests/artifact-assessment-references.test.ts",
+    "packages/agentloop/tests/assessment-context-projection.test.ts",
+    "packages/agentloop/tests/assessment-contract.test.ts",
+    "packages/agentloop/tests/assessment-evidence-references.test.ts",
+    "packages/agentloop/tests/candidate-recovery-chain.test.ts",
+    "packages/agentloop/tests/completion-assessment-mode.test.ts",
+    "packages/agentloop/tests/context-assembler.test.ts",
+    "packages/agentloop/tests/context-budget-strategy.test.ts",
+    "packages/agentloop/tests/context-compaction-persistence.test.ts",
+    "packages/agentloop/tests/context-headroom.test.ts",
+    "packages/agentloop/tests/context-observation-identity.test.ts",
+    "packages/agentloop/tests/context-presentation.test.ts",
+    "packages/agentloop/tests/context-projection.test.ts",
+    "packages/agentloop/tests/current-canonical-context.test.ts",
+    "packages/agentloop/tests/decision-context-lifecycle.test.ts",
+    "packages/agentloop/tests/execution-context-policy.test.ts",
+    "packages/agentloop/tests/history-prefix-contract.test.ts",
+    "packages/agentloop/tests/initial-planning-boundary.test.ts",
+    "packages/agentloop/tests/planner-capability-recovery.test.ts",
+    "packages/agentloop/tests/planning-prerequisites.test.ts",
+    "packages/agentloop/tests/pptx-recovery-contract.test.ts",
+    "packages/agentloop/tests/prefix-cache-contract.test.ts",
+    "packages/agentloop/tests/progressive-plan.test.ts",
+    "packages/agentloop/tests/recovery-context-budget.test.ts",
+    "packages/agentloop/tests/recovery-read-failure-boundary.test.ts",
+    "packages/agentloop/tests/recovery-read-navigation.test.ts",
+    "packages/agentloop/tests/recovery-result-handoff.test.ts",
+    "packages/agentloop/tests/recovery-retained-steps.test.ts",
+    "packages/agentloop/tests/recovery-revision-workflow.test.ts",
+    "packages/agentloop/tests/recovery-step-identity.test.ts",
+    "packages/agentloop/tests/recovery-transcript.test.ts",
+    "packages/agentloop/tests/resolver-field-continuity.test.ts",
+    "packages/agentloop/tests/result-read-recovery.test.ts",
+    "packages/agentloop/tests/run-input-decision-recovery.test.ts",
+    "packages/agentloop/tests/run-input.test.ts",
+    "packages/agentloop/tests/selected-context-encoding.test.ts",
+    "packages/agentloop/tests/source-evidence-recovery.test.ts",
+    "packages/agentloop/tests/stage-context-assembly.test.ts",
+    "packages/agentloop/tests/stage-context-requirements.test.ts",
+    "packages/agentloop/tests/work-product-context.test.ts",
+    "packages/agentloop/tests/delivery-target-lifecycle.test.ts",
+    "packages/agentloop/tests/goal-loop-contract.test.ts",
+    "packages/agentloop/tests/execution-frame-projection.test.ts",
+    "packages/agentloop/tests/final-plan-output.test.ts",
+    "packages/agentloop/tests/light-artifact-delivery.test.ts",
+    "packages/agentloop/tests/runtime-result-contract.test.ts",
+    "packages/agentloop/tests/plan-draft-continuity.test.ts",
+    "packages/agentloop/tests/skill-action-tools.test.ts",
+    "packages/agentloop/tests/decision-working-set.test.ts",
+    "packages/agentloop/tests/current-evidence.test.ts",
+    "packages/agentloop/tests/read-state-continuity.test.ts",
+    "packages/agentloop/tests/candidate-preparation.test.ts"
+  ],
+  "focusedFinal": {
+    "tests": 73,
+    "pass": 73,
+    "fail": 0
+  },
+  "consumers": {
+    "tests": 34,
+    "pass": 34,
+    "fail": 0
+  },
+  "desktopDelivery": {
+    "tests": 1,
+    "pass": 1,
+    "fail": 0
+  },
+  "historicalSourceComparison": {
+    "source": "/private/tmp/agentloop-context-baseline-isolated/src",
+    "boundary": "Pre-existing historical source snapshot, not an exact turn-start checkout. Same current test files and fixture decoding; all currently failing test names were reproduced.",
+    "failingTestFiles": 13,
+    "baselineFailures": 51,
+    "currentFailures": 51,
+    "additionalFailures": [],
+    "sourceSha256": {
+      "runtime/context-assembler.ts": "bb263e1844236433a5190e49b27f887d161b591feac1a75dc006e1e9c9084ef1",
+      "runtime/run-service.ts": "6c017a3d8d11a4d8e621f8837cd5b18460204c440a764b4619702a626bb5b185",
+      "planning/planner.ts": "004bf1d9dbfca98c83bf61e731e0192e84d3acfe896b27f0a3f843d37f70c3f7"
+    },
+    "failureSamples": [
+      {
+        "file": "candidate-preparation.test.ts",
+        "test": "assessment and recovery prompts use the same historical interpretation and committed outcome boundary"
+      },
+      {
+        "file": "candidate-recovery-chain.test.ts",
+        "test": "a blocked source follows the canonical Recovery chain with its failed Result: alternate"
+      },
+      {
+        "file": "context-assembler.test.ts",
+        "test": "large JSON projections retain complete small query values within one shared budget"
+      },
+      {
+        "file": "delivery-target-lifecycle.test.ts",
+        "test": "Run delivery persists every target and repairs only the unresolved surface (figure)"
+      },
+      {
+        "file": "delivery-target-lifecycle.test.ts",
+        "test": "Run delivery persists every target and repairs only the unresolved surface (findings)"
+      },
+      {
+        "file": "delivery-target-lifecycle.test.ts",
+        "test": "Run delivery persists every target and repairs only the unresolved surface (findings, direct recovery)"
+      },
+      {
+        "file": "delivery-target-lifecycle.test.ts",
+        "test": "Run delivery persists every target and repairs only the unresolved surface (figure, direct recovery)"
+      },
+      {
+        "file": "final-plan-output.test.ts",
+        "test": "independent accepted artifact targets and unique final links survive completion (recovery=true)"
+      },
+      {
+        "file": "goal-loop-contract.test.ts",
+        "test": "rejecting a planning retry cancels the original Run without granting more budget"
+      },
+      {
+        "file": "goal-loop-contract.test.ts",
+        "test": "a second planning failure terminates rather than asking or retrying indefinitely"
+      },
+      {
+        "file": "goal-loop-contract.test.ts",
+        "test": "initial planning failure retains its structured boundary in the durable Run events"
+      },
+      {
+        "file": "goal-loop-contract.test.ts",
+        "test": "canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=false)"
+      },
+      {
+        "file": "goal-loop-contract.test.ts",
+        "test": "canonical assessment gaps survive local exhaustion and drive one shared recovery path (humanPause=true)"
+      },
+      {
+        "file": "goal-loop-contract.test.ts",
+        "test": "a canonical synthesis gap allows a corrected answer from unchanged observations"
+      },
+      {
+        "file": "goal-loop-contract.test.ts",
+        "test": "an invalid Recovery response commits a stopped Outcome and retains the open Gap"
+      },
+      {
+        "file": "goal-loop-contract.test.ts",
+        "test": "tidb profile migration replaces only the profile constraint and is idempotent"
+      }
+    ],
+    "omittedSamples": 35
+  },
+  "installedOrRestarted": false,
+  "businessAcceptance": {
+    "dataAgent": "not_run",
+    "report": "not_run",
+    "hr": "not_run"
+  }
+}

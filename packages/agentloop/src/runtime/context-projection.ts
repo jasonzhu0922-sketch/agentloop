@@ -12,6 +12,9 @@ export interface ContextProjectionNeed {
   readonly precision: ProjectionPrecision;
   readonly kind: ContextProjectionRecovery["kind"] | "selected_context" | "skill_body" | "tool_schema";
   readonly selection?: string;
+  /** The owner requires an input whose exact value/version is not yet known.
+   * No carrier or reader may turn that declaration into proof of provision. */
+  readonly unresolved?: "required_input_unavailable";
 }
 
 export interface ContextProjectionProvision {
@@ -95,6 +98,8 @@ export function decideContextProjection(input: {
     if (group) group.push(item); else recovery.set(id, [item]);
   }
   return input.needs.map(need => {
+    if (need.unresolved) return { needId: need.id, satisfaction: "unsatisfied", carrier: "absent",
+      disposition: "retain", reason: need.unresolved };
     const candidates = provisions.get(key(need)) ?? [];
     const presented = (item: ContextProjectionProvision) => item.target !== undefined && input.presentedTargets?.has(item.target) === true;
     const match = candidates.find(item => covers(need, item) && presented(item));

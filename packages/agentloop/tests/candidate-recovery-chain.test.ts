@@ -1,3 +1,4 @@
+import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AppDatabase } from "../src/storage/database.ts";
@@ -250,7 +251,7 @@ for (const finish of ["complete", "stop"] as const) {
             assert.match(JSON.stringify(request.messages), /observe_total/);
             return { content: "已取得总额42，最终解释尚未完成。", finishReason: "stop", toolCalls: [] };
           }
-          const frame = JSON.parse(context.match(/<loop_step_frame source="server">\n([^\n]+)\n/)![1]!);
+          const frame = readLoopStepFrame(context)!;
           const stepId = frame.currentDecisionView?.identity.stepId ?? context.match(/"currentStepId":"([^"]+)"/)?.[1];
           if (stepId === "test-step") return { content: "Initial incomplete result", finishReason: "stop", toolCalls: [] };
           if (stepId === "repair-facts") {
@@ -331,7 +332,7 @@ test("a recovery exception reports later committed receipts rather than the orig
           assert.match(JSON.stringify(request.messages), /143656/);
           return { content: "图片已生成且检查通过，后续处理失败，尚未完成交付。", finishReason: "stop", toolCalls: [] };
         }
-        const frame = JSON.parse(context.match(/<loop_step_frame source="server">\n([^\n]+)\n/)![1]!);
+        const frame = readLoopStepFrame(context)!;
         const repairing = frame.currentDecisionView.currentGap.repairInProgressGapIds.length > 0;
         if (!repairing) return { content: "Old incomplete draft", finishReason: "stop", toolCalls: [] };
         if (observations === 0) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "latest", name: "observe_artifact", arguments: {} }] };

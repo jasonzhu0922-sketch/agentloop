@@ -1,3 +1,4 @@
+import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
@@ -478,7 +479,7 @@ test("an acknowledged assessment read is rehydrated from its durable Action with
         if (++turns === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "source", name: "fixture_read", arguments: {} }] };
         const message = invocation.messages.findLast(m => m.role === "tool" && m.name === "fixture_read")!;
         sourceId = JSON.parse(message.content).resultRef.resultId;
-        const frame = JSON.parse(invocation.runtimeContext!.content.split('<loop_step_frame source="server">\n')[1]!.split("\n</loop_step_frame>")[0]!);
+        const frame = readLoopStepFrame(invocation.runtimeContext?.content)!;
         const identity = frame.currentDecisionView.identity;
         const reader = createResultTool(new RuntimeResultRepository(database));
         const args = { resultId: sourceId, pointer: "/detail" };

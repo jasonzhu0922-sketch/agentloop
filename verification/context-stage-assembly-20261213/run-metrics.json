@@ -1,0 +1,129 @@
+{
+  "schema": "agentloop.stageRunMetrics/v1",
+  "samples": [
+    {
+      "sample": "progressive-model",
+      "status": "completed",
+      "qualityPassed": true,
+      "calls": 9,
+      "assessmentModelCalls": null,
+      "durationMs": 27098.326624999998,
+      "usage": {
+        "inputTokens": {
+          "reportedCalls": 9,
+          "knownTotal": 162935,
+          "completeCoverage": true
+        },
+        "outputTokens": {
+          "reportedCalls": 9,
+          "knownTotal": 4954,
+          "completeCoverage": true
+        }
+      },
+      "contextRequirements": {
+        "requests": 9,
+        "wireVerified": 9,
+        "declaredRequests": 9,
+        "declaredNeeds": 50,
+        "unsatisfied": 0,
+        "coverage": "declared_phase_inputs_only"
+      },
+      "presentationMatchingMs": 6.994626000000665,
+      "matchingBoundary": "Presentation matcher only; not whole assembly CPU or storage cost. Different Runs cannot establish token savings.",
+      "sqliteBytes": 1171456
+    },
+    {
+      "sample": "standard-auto",
+      "status": "completed",
+      "qualityPassed": true,
+      "calls": 4,
+      "assessmentModelCalls": 0,
+      "durationMs": 11144.965416000001,
+      "usage": {
+        "inputTokens": {
+          "reportedCalls": 4,
+          "knownTotal": 64102,
+          "completeCoverage": true
+        },
+        "outputTokens": {
+          "reportedCalls": 4,
+          "knownTotal": 1155,
+          "completeCoverage": true
+        }
+      },
+      "contextRequirements": {
+        "requests": 4,
+        "wireVerified": 4,
+        "declaredRequests": 4,
+        "declaredNeeds": 21,
+        "unsatisfied": 0,
+        "coverage": "declared_phase_inputs_only"
+      },
+      "presentationMatchingMs": 3.5155420000006643,
+      "matchingBoundary": "Presentation matcher only; not whole assembly CPU or storage cost. Different Runs cannot establish token savings.",
+      "sqliteBytes": 835584
+    },
+    {
+      "sample": "progressive-recovery",
+      "status": "failed",
+      "qualityPassed": false,
+      "calls": 14,
+      "assessmentModelCalls": 3,
+      "durationMs": 57604.1405,
+      "usage": {
+        "inputTokens": {
+          "reportedCalls": 14,
+          "knownTotal": 243295,
+          "completeCoverage": true
+        },
+        "outputTokens": {
+          "reportedCalls": 14,
+          "knownTotal": 11239,
+          "completeCoverage": true
+        }
+      },
+      "contextRequirements": {
+        "requests": 14,
+        "wireVerified": 14,
+        "declaredRequests": 13,
+        "declaredNeeds": 69,
+        "unsatisfied": 0,
+        "coverage": "declared_phase_inputs_only"
+      },
+      "presentationMatchingMs": 12.73321000000692,
+      "matchingBoundary": "Presentation matcher only; not whole assembly CPU or storage cost. Different Runs cannot establish token savings.",
+      "sqliteBytes": 1282048
+    },
+    {
+      "sample": "progressive-recovery-current-contract",
+      "status": "failed",
+      "qualityPassed": false,
+      "calls": 13,
+      "assessmentModelCalls": 2,
+      "durationMs": 52912.278042,
+      "usage": {
+        "inputTokens": {
+          "reportedCalls": 13,
+          "knownTotal": 217212,
+          "completeCoverage": true
+        },
+        "outputTokens": {
+          "reportedCalls": 13,
+          "knownTotal": 9446,
+          "completeCoverage": true
+        }
+      },
+      "contextRequirements": {
+        "requests": 13,
+        "wireVerified": 13,
+        "declaredRequests": 12,
+        "declaredNeeds": 74,
+        "unsatisfied": 0,
+        "coverage": "declared_phase_inputs_only"
+      },
+      "presentationMatchingMs": 12.628417000011154,
+      "matchingBoundary": "Presentation matcher only; not whole assembly CPU or storage cost. Different Runs cannot establish token savings.",
+      "sqliteBytes": 1249280
+    }
+  ]
+}

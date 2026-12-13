@@ -1,9 +1,13 @@
-import type { ModelAdapter } from "./contracts.ts";
+import type { ModelAdapter, ModelMessage } from "./contracts.ts";
 import type { CanonicalRunState } from "./canonical-run-state.ts";
 import type { RunInputMessage } from "./run-input-repository.ts";
 import { AppError } from "../shared/errors.ts";
 import { nullableJsonSchema } from "../shared/json-schema.ts";
 import { CONVERSATION_TASK_INTENT_SCHEMA, parseConversationTaskIntent } from "./conversation-task-intent.ts";
+import { assembleStageContext } from "./stage-context-assembly.ts";
+import { bindNativeContextSources } from "./context-presentation.ts";
+import { renderPromptBlocks } from "./prompt-sections.ts";
+import { encodeSelectedContext } from "./selected-context-encoding.ts";
 
 export interface RunInputDecision {
   readonly kind: "answer" | "amend" | "clarify" | "cancel";
@@ -22,6 +26,19 @@ export async function decideRunInput(input: {
   signal?: AbortSignal;
   feedback?: readonly { feedback: string; decision?: unknown }[];
 }): Promise<RunInputDecision> {
+  const { text: _text, ...messageIdentity } = input.message;
+  // Before interpreting a steering question, its historical relevance is
+  // unknown. Keep canonical history: an answer may ask about a closed gap.
+  const state = input.state;
+  const currentUserMessage: ModelMessage = { role: "user", content: input.message.text };
+  const declarations = assembleStageContext({ scope: { runId: input.message.runId, messageId: input.message.id,
+    messageSeq: input.message.seq, canonicalRevision: input.state?.revision, phase: "run_input" }, required: [
+    { key: "messageText", sourceId: "run-input:exact-user-message", role: "input", carrier: "native", value: input.message.text },
+    { key: "canonicalState", sourceId: "run-input:current-canonical-facts", role: "facts", value: state, optional: true },
+    { key: "validationFeedback", sourceId: "run-input:current-diagnostics", role: "unresolved", value: input.feedback ?? [] },
+  ], supporting: { persistedEvidence: input.evidence, message: messageIdentity } });
+  const selected = declarations.view;
+  bindNativeContextSources(currentUserMessage, declarations.nativeSources);
   const response = await input.model.complete({
     runId: input.message.runId,
     phase: "planning",
@@ -35,8 +52,9 @@ export async function decideRunInput(input: {
       "Use explanation as a concise user-visible answer/change explanation/question. Never claim an external action happened without its receipt.",
     ].join("\n"),
     runtimeContext: { id: `${input.message.runId}:input:${input.message.seq}`, phase: "planning",
-      content: JSON.stringify({ canonicalState: input.state, persistedEvidence: input.evidence, message: input.message, validationFeedback: input.feedback ?? [] }) },
-    messages: [{ role: "user", content: input.message.text }],
+      ...renderPromptBlocks([{ key: "runtime.base", content: JSON.stringify(encodeSelectedContext(selected, declarations.primaryKeys).view),
+        contextNeeds: declarations.needs, contextSources: declarations.sources }]) },
+    messages: [currentUserMessage],
     tools: [{ name: "submit_run_input_decision", description: "Submit a semantic input decision; no execution authority.", inputSchema: {
       type: "object", additionalProperties: false, required: ["kind", "explanation", "effectiveGoal", "userConstraints", "taskIntent"], properties: {
         kind: { type: "string", enum: ["answer", "amend", "clarify", "cancel"] }, explanation: { type: "string", minLength: 1, maxLength: 8000 },

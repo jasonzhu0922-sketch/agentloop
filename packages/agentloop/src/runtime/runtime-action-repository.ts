@@ -455,7 +455,9 @@ export class RuntimeActionRepository {
     readonly createdAt: number;
   }): Promise<string> {
     const id = randomUUID();
-    const metadata = { reason: input.reason, ...(input.metadata ?? {}) };
+    // The repository owns the control reason used by reconciliation. Caller
+    // diagnostics must not change a human-input boundary into an interruption.
+    const metadata = { ...(input.metadata ?? {}), reason: input.reason };
     await this.database.records.insert("runtime_actions", { id, run_id: input.runId, plan_id: input.planId ?? null, step_id: input.stepId ?? null,
       kind: "recovery_review", state: "recovery_required", attempt: 0, max_attempts: 0, replay_policy: input.replayPolicy, fence: 0, revision: 1,
       metadata_json: JSON.stringify(metadata), effect_state: "not_started", created_at: input.createdAt, updated_at: input.createdAt });

@@ -1,0 +1,43 @@
+{
+  "schema": "agentloop.goalReplanVerification/v1",
+  "status": "completed",
+  "qualityPassed": true,
+  "runId": "e475c0b4-f0d0-4e8f-baa8-e353a1908fef",
+  "recoveryApplied": true,
+  "rejectedRecoveryProposals": 0,
+  "completedTrialPlanId": "d7ed18b6-5d04-40f7-af47-c37a83f01853",
+  "trialStepExecutions": 1,
+  "calls": 17,
+  "contextRequirements": {
+    "requests": 17,
+    "wireVerified": 17,
+    "declaredRequests": 17,
+    "declaredNeeds": 105,
+    "unsatisfied": 0,
+    "coverage": "declared_phase_inputs_only"
+  },
+  "durationMs": 69485.470292,
+  "boundary": "One isolated synthetic Run with an explicit controlled model-assessment rejection. Not production installation or downstream business acceptance; not an A/B timing or token result.",
+  "regression": {
+    "tests": 162,
+    "pass": 162,
+    "fail": 0
+  },
+  "consumers": {
+    "tests": 34,
+    "pass": 34,
+    "fail": 0
+  },
+  "build": "passed",
+  "typechecks": {
+    "localRuntime": "passed",
+    "desktop": "passed",
+    "multiRuntime": "passed"
+  },
+  "compatibility": {
+    "legacyExplicitRevision": "retained_and_tested",
+    "pinnedV1RunInV2Host": "tested",
+    "installedOrRestarted": false,
+    "downstreamBusinessAcceptance": "not_run"
+  }
+}

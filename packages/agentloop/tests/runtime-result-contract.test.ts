@@ -1,3 +1,4 @@
+import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { promises as fs } from "node:fs";
@@ -1055,7 +1056,7 @@ test("an assessed Step result becomes the next Step's formal readable input", as
           dependencyResultId = inputs.entries[0].result.resultId;
           assert.equal(inputs.origin, "runtime_input");
           assert.equal(inputs.entries[0].windows[0].content, "first-step-value=42");
-          const frame = JSON.parse(/<loop_step_frame source="server">\n([\s\S]*?)\n<\/loop_step_frame>/u.exec(context)![1]!);
+          const frame = readLoopStepFrame(context)!;
           assert.deepEqual(frame.currentDecisionView.currentGap.unreadResultRefs, []);
           assert.notEqual(frame.currentDecisionView.nextAction, "read_bound_results");
           if (!fabricatedDependencyCandidateRejected) {

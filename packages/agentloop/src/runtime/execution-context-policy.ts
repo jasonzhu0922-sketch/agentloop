@@ -1,3 +1,9 @@
+import { projectExecutionContractBinding } from "./execution-contract-projection.ts";
+import { encodeSelectedContext } from "./selected-context-encoding.ts";
+import { assembleStageContext, bindStageContextSection } from "./stage-context-assembly.ts";
+import { USER_AUTHORITY_COPIES } from "./stage-context-sharing.ts";
+import { renderPromptBlocks } from "./prompt-sections.ts";
+import { projectUserAuthorityForPrompt } from "./user-authority.ts";
 import type { ConversationWorkingSet, ExecutionPlan, EvidenceKind, StepEvidence } from "../planning/contracts.ts";
 import { stepHasSourceKind, stepResolvedToolNames, stepUsesTool } from "../planning/step-execution-binding.ts";
 import { formatAvailableSkills } from "../skills/skill-context.ts";
@@ -32,6 +38,8 @@ export function buildStepRuntimeContextSnapshot(input: {
   readonly conversationWorkingSet?: ConversationWorkingSet;
   readonly decisionLedger?: readonly RuntimeDecisionCommit[];
   readonly userAuthority?: RuntimeUserAuthorityContext;
+  readonly providedAuthorityInstruction?: string;
+  readonly contractEncoding?: "inline" | "references";
   readonly resolvedOperationBindings?: readonly ResolvedOperationBinding[];
 }): Omit<RuntimeContextSnapshot, "id" | "supersedesId"> {
   const visibleDirectories = input.visibleDirectories ?? [];
@@ -65,16 +73,24 @@ export function buildStepRuntimeContextSnapshot(input: {
     usesVisibleDirectoryTools,
     usesSourceTools,
   });
-  return {
-    phase: "execution",
-    resultBindings,
-    ...(input.userAuthority === undefined ? {} : { userAuthority: input.userAuthority }),
-    ...(input.decisionLedger === undefined || input.decisionLedger.length === 0 ? {} : { decisionLedger: input.decisionLedger }),
-    ...(input.resolvedOperationBindings === undefined || input.resolvedOperationBindings.length === 0 ? {} : { resolvedOperationBindings: input.resolvedOperationBindings }),
-    content: [
-      "<execution_context source=\"server\">",
-      JSON.stringify({
-        ...(input.userAuthority === undefined ? {} : { userAuthority: input.userAuthority }),
+  const userAuthority = input.userAuthority === undefined ? undefined : projectUserAuthorityForPrompt(input.userAuthority, input.providedAuthorityInstruction);
+  const stageInputs = assembleStageContext({ scope: { runId: input.plan.runId, planId: input.plan.id,
+    planVersion: input.plan.version, stepId: input.step.id, phase: "execution" }, required: [
+    { key: "userAuthority", sourceId: "execution:user-authority", role: "goal", value: userAuthority, optional: true },
+    { key: "currentPlanStep", sourceId: "execution:local-contract", role: "local_contract", value: {
+          id: input.step.id,
+          objective: input.step.objective,
+          role: input.step.role,
+          requiredCapabilities: input.step.requiredCapabilities,
+          executionBinding: projectExecutionContractBinding(input.step.executionBinding, input.step.successCriteria, input.contractEncoding),
+          resolvedToolNames,
+          ...(input.step.evidenceContract === undefined ? {} : { evidenceContract: input.step.evidenceContract }),
+          successCriteria: input.step.successCriteria,
+        } },
+    { key: "resultBindings", sourceId: "execution:formal-result-bindings", role: "input", value: resultBindings },
+    { key: "decisionLedger", sourceId: "execution:accepted-decisions", role: "constraints", value: input.decisionLedger ?? [] },
+    { key: "resolvedOperationBindings", sourceId: "execution:operation-bindings", role: "constraints", value: input.resolvedOperationBindings ?? [] },
+  ], supporting: {
         toolSelectionPolicy: {
           executionBindingGuidesCurrentObjective: true,
           instruction: "Use the step execution binding to understand the current objective, evidence contract, and preferred tool families. Choose among currently exposed Run-authorized tools to satisfy that contract.",
@@ -85,17 +101,6 @@ export function buildStepRuntimeContextSnapshot(input: {
         },
         ...(input.plan.admission === undefined ? {} : { planAdmission: input.plan.admission, roundScope: input.plan.roundScope,
           ...(input.plan.admission.mode === "provisional" ? { admissionBoundary: "Complete only the admitted local work and publish it for assessment. This Plan supports final targets without owning them. Its Result is intermediate evidence; final delivery requires a new admitted Plan. Existing grants and effect controls remain authoritative." } : {}) }),
-        currentPlanStep: {
-          id: input.step.id,
-          objective: input.step.objective,
-          role: input.step.role,
-          requiredFacts: input.step.requiredFacts,
-          requiredCapabilities: input.step.requiredCapabilities,
-          executionBinding: input.step.executionBinding,
-          resolvedToolNames,
-          ...(input.step.evidenceContract === undefined ? {} : { evidenceContract: input.step.evidenceContract }),
-          successCriteria: input.step.successCriteria,
-        },
         evidenceProductionPolicy: {
           instruction: "Reuse authorized Results first. Source observations must match the required source identity, current version and observed coverage. A kernel upload read can contribute those neutral observations across a changed execution method. Explicit Skill/workflow obligations still require their admitted producer; a similar evidence-kind label cannot replace that action.",
           producers: input.step.executionBinding.evidenceProducers,
@@ -105,9 +110,6 @@ export function buildStepRuntimeContextSnapshot(input: {
           instruction: "Every exact/required decisionLedger entry is a Runtime-authoritative user choice. Preserve its selected option IDs and identity references in downstream work. A changed choice requires a new Human-in-the-Loop request; do not substitute a related entity, option, or interpretation.",
           conflicts: "If an exposed Tool declares identity or option binding fields, the Runtime rejects contradictory values before its effect and returns repair feedback. An explicit contradiction that survives in external evidence is retained as a delivery caveat, not treated as a missing HIL response.",
         },
-        decisionLedger: input.decisionLedger ?? [],
-        resolvedOperationBindings: input.resolvedOperationBindings ?? [],
-        resultBindings,
         stepSemanticFrame,
         planStepHandoffFrame,
         downstreamPlanSteps: input.plan.steps
@@ -197,11 +199,23 @@ export function buildStepRuntimeContextSnapshot(input: {
               + "the summary and chunks actually inspected.",
           }
           : {}),
-      }),
-      "</execution_context>",
-      formatDynamicPromptContext(input.taskProfile),
-      formatAvailableSkills(input.skills),
-    ].filter(Boolean).join("\n"),
+  } });
+  const selected = stageInputs.view;
+  const suffix = [formatDynamicPromptContext(input.taskProfile), formatAvailableSkills(input.skills)].filter(Boolean).join("\n");
+  const render: Parameters<typeof bindStageContextSection>[2] = (view, primaryKeys, copies) => [
+    '<execution_context source="server">',
+    JSON.stringify(encodeSelectedContext(view, primaryKeys, [...USER_AUTHORITY_COPIES, ...copies]).view),
+    '</execution_context>', suffix,
+  ].filter(Boolean).join("\n");
+  const blocks = renderPromptBlocks([{ key: "runtime.base", contextNeeds: stageInputs.needs,
+    contextSources: stageInputs.sources, content: render(selected, stageInputs.primaryKeys, []) }]);
+  bindStageContextSection(blocks.promptSections.sections[0]!, stageInputs, render);
+  return {
+    phase: "execution", resultBindings,
+    ...(input.userAuthority === undefined ? {} : { userAuthority: input.userAuthority }),
+    ...(input.decisionLedger === undefined || input.decisionLedger.length === 0 ? {} : { decisionLedger: input.decisionLedger }),
+    ...(input.resolvedOperationBindings === undefined || input.resolvedOperationBindings.length === 0 ? {} : { resolvedOperationBindings: input.resolvedOperationBindings }),
+    ...blocks,
   };
 }
 

@@ -15,6 +15,7 @@ import { freezeStepReview, executionStallBoundary, reviewDeliveryText, type Step
 import { isDecisionRecordEvent } from "./committed-decision-records.ts";
 import { decisionContextEvidenceReferences, decisionContextReferenceBindings } from "./decision-context-transport.ts";
 import { createHash } from "node:crypto";
+import { canonicalContextSource } from "./current-canonical-context.ts";
 import { posix } from "node:path";
 import { AppError } from "../shared/errors.ts";
 import { isArtifactAcceptanceKind } from "../acceptance/artifact-acceptance.ts";
@@ -1631,7 +1632,14 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     // Runtime owns one current-state projection; strategies may recommend tools
     // but cannot replace this view with an alternate fact interpretation.
     contextAssembler.setCurrentDecisionView(currentDecisionView);
-    contextAssembler.setRuntimeStepFrame(JSON.stringify(projectLoopStepFrameForPrompt(stepExecutionDecision)));
+    const projectedStepFrame = projectLoopStepFrameForPrompt(stepExecutionDecision,
+      candidateControlOffered ? candidateDeliveriesEnabled ? "deliveries" : "control" : "text");
+    const presentsCurrentGaps = projectedStepFrame.currentDecisionView !== undefined
+      && JSON.stringify(projectedStepFrame.currentDecisionView.currentGap?.assessmentGaps) === JSON.stringify(currentDecisionView.currentGap.assessmentGaps);
+    contextAssembler.setRuntimeStepFrame(JSON.stringify(projectedStepFrame),
+      !presentsCurrentGaps || currentDecisionView.identity.canonicalState === undefined ? [] : [
+        canonicalContextSource(currentDecisionView.identity.canonicalState, `step_open_gaps:${currentDecisionView.identity.stepId}`),
+      ], projectedStepFrame);
     contextAssembler.setPromptProjectionPolicy(stepExecutionDecision.promptProjection);
     await emit({
       type: "step_execution.policy_applied",

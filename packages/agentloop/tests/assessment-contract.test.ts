@@ -205,6 +205,23 @@ function submission(input: StepAssessmentInput,
   } }] };
 }
 
+test("a supported target is not delivery ownership when independently assessing local results", async () => {
+  const base = assessmentInput();
+  for (const ownsDelivery of [false, true]) {
+    const input: StepAssessmentInput = { ...base, step: { ...base.step,
+      executionBinding: { ...base.step.executionBinding, targetIds: ownsDelivery ? ["final-answer"] : [] },
+      successCriteria: [{ ...base.step.successCriteria[0]!, targetId: "final-answer" }],
+    } };
+    const assessed = await new ModelStepAssessor({ limits: TEST_MODEL_LIMITS, complete: async () => submission(input) }).assess(input);
+    assert.equal(assessed.approved, !ownsDelivery);
+    assert.equal(assessed.criteria[0]!.satisfied, !ownsDelivery);
+    const committed = enforceAdmittedAssessment(input, assessed);
+    assert.equal(committed.approved, !ownsDelivery, "injected assessors and model assessors use the same ownership check");
+    assert.deepEqual(input.step.executionBinding.targetIds, ownsDelivery ? ["final-answer"] : []);
+    assert.equal(input.canonicalState.targets["final-answer"]?.status, undefined, "local approval invents no canonical delivery");
+  }
+});
+
 function assertStrictObjects(schema: any): void {
   if (schema.anyOf) schema.anyOf.forEach(assertStrictObjects);
   const types = Array.isArray(schema.type) ? schema.type : [schema.type];
@@ -429,7 +446,8 @@ test("assessment preserves the authoritative HIL subject instead of reinterpreti
     assert.deepEqual(context.userAuthority.decisionLedger, [choice]);
     assert.equal(context.userAuthority.originalUserInput, userInput);
     assert.match(request.systemPrompt, /reject a candidate merely for following that choice/);
-    assert.match(context.userAuthority.instruction, /inferred example or optional field/);
+    assert.match(request.systemPrompt, /inferred example or optional field/);
+    assert.equal(context.userAuthority.instruction, undefined, "the exact fixed rule is supplied once in the system contract");
     received = true;
     return submission(input);
   } }).assess(input);

@@ -1,3 +1,4 @@
+import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildRecoveryRevision } from "../src/planning/recovery-revision.ts";
@@ -267,7 +268,7 @@ for (const recoveryMode of ["direct", "planned", "inherited-input", "inherited-r
             } }] };
           }
           const context = request.runtimeContext!.content;
-          const frame = JSON.parse(context.match(/<loop_step_frame source="server">\n([^\n]+)\n/)![1]);
+          const frame = readLoopStepFrame(context)!;
           const stepId = frame.currentDecisionView.identity.stepId;
           if (queries === 0) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "original-query", name: "observe_total", arguments: {} }] };
           resultId ||= context.match(/"resultId":"(rr_[0-9a-f-]{36})"/)?.[1]
@@ -455,7 +456,7 @@ test("revised production recovers to completion without rerunning its accepted p
           } }] };
         }
         const context = request.runtimeContext?.content ?? "";
-        const frame = JSON.parse(context.match(/<loop_step_frame source="server">\n([^\n]+)\n/)![1]);
+        const frame = readLoopStepFrame(context)!;
         const stepId = frame.currentDecisionView.identity.stepId;
         if (stepId === "facts") {
           if (reads === 0) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "observe", name: "observe_totals", arguments: {} }] };

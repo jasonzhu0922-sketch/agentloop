@@ -1,3 +1,4 @@
+import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -178,7 +179,7 @@ for (const { repair, sequential, direct } of [
                 schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true, deliverables,
               } },
           }] };
-          const frame = JSON.parse(request.runtimeContext!.content.match(/<loop_step_frame source="server">\n([^\n]+)\n/)![1]);
+          const frame = readLoopStepFrame(request.runtimeContext?.content)!;
           const stepId = frame.currentDecisionView.identity.stepId;
           if (stepId === "findings-producer" && !request.messages.some(message => message.role === "tool" && message.name === "read_result")) {
             const resultId = request.runtimeContext!.content.match(/"resultId":"(rr_[0-9a-f-]{36})"/)![1];
@@ -274,7 +275,7 @@ test("Plan with one logical report delivers its execution-selected main file and
           arguments: { path: files[writes++], content: html } }] };
         if (!selected) {
           selected = true;
-          const view = JSON.parse(request.runtimeContext!.content.match(/<loop_step_frame source="server">\n([^\n]+)\n/)![1]).currentDecisionView;
+          const view = readLoopStepFrame(request.runtimeContext?.content)!.currentDecisionView;
           const artifacts = files.map(path => ({ path, versionId: view.workProducts.currentObjects.find((object: any) => object.path === path).currentVersionId }));
           return { content: `<work_product_progress>${JSON.stringify({ updates: [{ kind: "delivery_target", targetId: "report", ...artifacts[0], artifacts }] })}</work_product_progress>`,
             finishReason: "tool_calls", toolCalls: [{ id: "verify-main", name: "verify_artifact_acceptance", arguments: { artifactPath: files[0] } }] };

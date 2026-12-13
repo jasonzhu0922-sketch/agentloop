@@ -11,6 +11,7 @@ import { LlmProviderRegistry } from '../src/runtime/provider-registry.ts';
 import { reconstructRecoveryTranscript } from '../src/runtime/recovery-transcript.ts';
 import { createResultTool } from '../src/tools/result-tool.ts';
 import { renderPromptBlocks } from '../src/runtime/prompt-sections.ts';
+import { withPromptLayout } from '../src/runtime/prompt-configuration.ts';
 
 const option = (name, fallback) => process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : fallback;
 const configPath = option('--config'), output = option('--output');
@@ -130,9 +131,9 @@ async function save() { await writeFile(resolve(output, 'results.json'), JSON.st
 const constructors = new Map();
 function make(layout, mode) {
   const next = structuredClone(config);
-  next.models[modelKey] = { ...next.models[modelKey], promptLayout: layout, runtimeContextPlacement: 'system', maxOutputTokens: 1200,
+  next.models[modelKey] = { ...next.models[modelKey], runtimeContextPlacement: 'system', maxOutputTokens: 1200,
     maxAttempts: 1, timeoutMs: 60000, enableThinking: false, stream_options: { include_usage: true } };
-  const model = LlmProviderRegistry.fromConfigObject(next).create(modelKey);
+  const model = withPromptLayout(LlmProviderRegistry.fromConfigObject(next).create(modelKey), layout);
   const events = [];
   const assembler = new ContextAssembler({ runId, systemPrompt: sys.content, systemPromptSections: sys.promptSections,
     runtimeContext: { phase: 'execution', ...renderPromptBlocks([{ key: 'runtime.base', content: 'Synthetic only. Current user authority controls scope; no publication.' }]) },

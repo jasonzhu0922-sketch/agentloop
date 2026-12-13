@@ -1,3 +1,4 @@
+import { readLoopStepFrame } from "./fixtures/prompt-context.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ModelPlanner } from "../src/planning/planner.ts";
@@ -7939,9 +7940,9 @@ function runtimeStepSemanticState(content: string): {
       readonly requiredWorkflowAction?: { readonly actionId: string };
     };
   }
-  const frameMatch = content.match(/<loop_step_frame source="server">\n(.*?)\n<\/loop_step_frame>/s);
-  assert.ok(frameMatch?.[1]);
-  const frame = JSON.parse(frameMatch[1]) as {
+  const decoded = readLoopStepFrame(content);
+  assert.ok(decoded);
+  const frame = decoded as {
     readonly currentDecisionView?: {
       readonly evidence?: {
         readonly missingRequiredEvidenceKinds: readonly string[];

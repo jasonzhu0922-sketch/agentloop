@@ -24,6 +24,36 @@ const recovery: any = { runId: state.runId, userInput, action, canonicalState: s
   failedBoundary: { stepId: "leaf", missingEvidenceKinds: [], violatedSkillRequirements: [], reusableEvidenceRefs: ["rr_old"] },
   events: [event], userResponses: [], unresolvedActionEffects: [{ actionId: "unknown-write", kind: "tool_call", effectState: "unknown" }] };
 
+test("replan presents recorded criteria and Result lineage as facts without turning the old strategy into current constraints", async () => {
+  const criteria = [{ id: "local-values", description: "Preserve the exact November trial values, selection, rationale and difference",
+    basis: { kind: "user_requirement", targetIds: [], rationale: "Confirmed local completion boundary" } }];
+  const refs = [{ resultId: "rr_existing_trial", relation: "dependency", purpose: "Reuse the committed local trial" }];
+  const plan: any = { id: "plan", runId: state.runId, version: 3, goal: userInput, selectedSkillIds: [], steps: [{
+    id: "leaf", status: "failed", objective: "Finish from the committed trial", dependencies: [], successCriteria: criteria,
+    sourceConstraint: { requiredUploadedSourceIds: ["confirmed-source"] },
+    executionBinding: { targetIds: [], inputResultRefs: refs },
+  }] };
+  let inspected = false;
+  await new ModelRecoveryPlanner({ limits: { contextWindowTokens: 1000000, maxOutputTokens: 4096 }, async complete(invocation) {
+    const replan = invocation.tools.find(tool => tool.name === "submit_recovery_replan")!;
+    const stepSchema = (replan.inputSchema as any).properties.plan.properties.steps.items;
+    assert.equal(stepSchema.properties.contractChanges, undefined);
+    assert.equal(stepSchema.properties.criterionChanges, undefined);
+    assert.equal(stepSchema.properties.additionalInputResultRefs, undefined);
+    assert.ok(stepSchema.required.includes("targetIds") && stepSchema.required.includes("successCriteria"));
+    const selected = JSON.parse(invocation.runtimeContext!.content);
+    assert.ok(selected.contextOrganization.current.facts.includes("currentPlan"));
+    assert.ok(!selected.contextOrganization.current.constraints?.includes("currentPlan"));
+    assert.deepEqual(selected.currentPlan.steps[0].successCriteria, criteria);
+    assert.deepEqual(selected.currentPlan.steps[0].executionBinding.inputResultRefs, refs);
+    assert.deepEqual(selected.currentPlan.steps[0].sourceConstraint, plan.steps[0].sourceConstraint);
+    assert.ok(invocation.runtimeContext!.content.indexOf('"currentPlan"') < invocation.runtimeContext!.content.indexOf('"revisionFeedback"'));
+    inspected = true;
+    return response();
+  } }).decide({ ...recovery, events: [], plan, revisionFeedback: [] });
+  assert.equal(inspected, true);
+});
+
 test("oversized recovery automatically rebuilds historical payloads while preserving current authority and unknown effects", async () => {
   let calls = 0; const events: any[] = [];
   const original = structuredClone(recovery);
@@ -196,8 +226,14 @@ test("a bad pointer in a read batch receives its own error without losing a vali
 for (const Model of [OpenAICompatibleModel, ResponsesModel]) for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) {
   test(`${Model.name}/${layout}: batched recovery reads reach final HTTP with complete pairs and current authority`, async t => {
     const bodies: any[] = [];
-    const context = new RecoveryContext("batch-wire", "planning", { userAuthority: { exact: "CURRENT_USER_AUTHORITY" }, events: [event] });
+    const gap = { id: "current-gap", requirement: "CURRENT_FAILURE_REQUIRES_NOVEMBER_SOURCE; ".repeat(30),
+      unknownEffect: true, allowedAction: "inspect_committed_result" };
+    const context = new RecoveryContext("batch-wire", "planning", { historicalGap: gap, canonicalGap: gap,
+      userAuthority: { exact: "CURRENT_USER_AUTHORITY" }, events: [event] });
     context.repair();
+    const selected = JSON.parse(context.snapshot().content);
+    assert.deepEqual(selected.canonicalGap, gap);
+    assert.deepEqual(selected.historicalGap, { schema: "agentloop.assessmentEvidenceReference/v1", ref: "#/canonicalGap" });
     const calls = [0, 1].map(index => ({ id: `read-${index}`, name: "read_recovery_evidence",
       arguments: { pointer: "#/events/0/data/result", offset: index * 12, maxCharacters: 12 } }));
     t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
@@ -226,6 +262,7 @@ for (const Model of [OpenAICompatibleModel, ResponsesModel]) for (const layout o
       assert.equal(bodies[0].messages[0].content.split("<runtime_context")[0], bodies[1].messages[0].content.split("<runtime_context")[0]);
     }
     assert.match(JSON.stringify(bodies[1]), /CURRENT_USER_AUTHORITY/);
+    assert.match(JSON.stringify(bodies[1]), /CURRENT_FAILURE_REQUIRES_NOVEMBER_SOURCE/);
     if (layout === "history-prefix-v1") assert.ok(["system", "developer"].includes(items.at(-1).role));
     assert.equal(bodies[1].promptLayout, undefined);
   });
