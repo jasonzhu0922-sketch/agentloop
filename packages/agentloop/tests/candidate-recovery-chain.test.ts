@@ -165,7 +165,7 @@ test("aa952fb7: successful repeated computations hand exact Results to Recovery 
       if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
         mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal, evidenceStrategy: "none",
         sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-        taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "result", purpose: "Computed result document", kind: "html" }] },
+        taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "result", purpose: "Computed result document", format: "html", kind: "html" }] },
       } }] };
       if (request.phase === "planning") {
         assert.deepEqual(request.tools.map(tool => tool.name), ["select_methods", "request_planning_input", "request_work_graph", "report_unavailable_method"]);
@@ -233,7 +233,7 @@ test("artifact repair stagnation creates one canonical Gap and Recovery complete
         id: "resolve", name: "resolve_conversation_turn", arguments: { mode: "execute", relation: "new_goal", inputMode: "none",
           effectiveGoal: goal, evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
           userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-          taskIntent: { deliverables: deliverables.map(({ targetId, purpose, kind }) => ({ targetId, purpose, kind })) } },
+          taskIntent: { deliverables: deliverables.map(({ targetId, purpose, kind }) => ({ targetId, purpose, kind, format: "html" })) } },
       }] };
       if ((request.runtimeContext?.content ?? "").includes("<runtime_failure_report>")) {
         failureReports += 1;

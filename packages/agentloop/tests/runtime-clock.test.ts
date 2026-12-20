@@ -101,26 +101,28 @@ for (const fixture of [
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async (request) => {
           if (!request.runId.startsWith("conversation-turn:")) return { content: "已有邮件内容。", finishReason: "stop", toolCalls: [] };
           attempts += 1;
-          const draftSection = request.runtimeContext?.promptSections?.sections.find(section => section.key === "resolver.correction");
-          if (draftSection) {
-            const draft = JSON.parse(draftSection.content);
+          const context = JSON.parse(request.runtimeContext!.content.split("\n")[1]);
+          const candidate = context.priorGoalCandidates.find((item: { input?: string; status?: string }) => item.input === priorInput && item.status === priorStatus);
+          assert.ok(candidate);
+          if (attempts > 1) {
+            const draftSection = request.runtimeContext?.promptSections?.sections.find(section => section.key === "resolver.correction");
+            const draft = JSON.parse(draftSection!.content);
+            if (attempts === 2) {
+              assert.equal(draft.candidate.inputMode, "refresh_sources");
+              assert.equal(draft.candidate.relation, relation);
+              assert.deepEqual(draft.diagnostics.map((d: any) => d.pointer), ["/targetGoalCandidateId"]);
+              assert.doesNotMatch(request.systemPrompt, /Rejected expression/);
+              return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "repair-goal", name: "submit_conversation_turn_correction",
+                arguments: { edits: [{ pointer: "/targetGoalCandidateId", value: candidate.candidateId }] } }] };
+            }
             assert.ok(invalidQuote);
+            assert.equal(draft.candidate.targetGoalCandidateId, candidate.candidateId);
             assert.equal(draft.diagnostics[0].pointer, "/timeRequirements/0");
             return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "repair-time", name: "submit_conversation_turn_correction",
               arguments: { edits: [{ pointer: "/timeRequirements/0", value: { kind: "interval", expression: "昨天", window: { kind: "calendar", unit: "day", count: 1, offset: -1, end: "period_end" } } }] } }] };
           }
-          const context = JSON.parse(request.runtimeContext!.content.split("\n")[1]);
-          const candidate = context.priorGoalCandidates.find((item: { input?: string; status?: string }) => item.input === priorInput && item.status === priorStatus);
-          assert.ok(candidate);
-          const repaired = attempts > 2 || request.systemPrompt.includes(`relation=${relation} requires targetGoalCandidateId`)
-            || request.messages.some((message) => message.role === "tool" && message.content.includes(`relation=${relation} requires targetGoalCandidateId`));
-          if (attempts > 1) {
-            assert.ok(repaired, "repair must identify the missing lineage, not reject a valid prior time quote");
-            if (attempts === 2) assert.doesNotMatch(request.systemPrompt, /Rejected expression/);
-          }
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `intent-${attempts}`, name: "resolve_conversation_turn", arguments: {
             mode: "execute", relation, inputMode: "refresh_sources", effectiveGoal: followup,
-            ...(repaired ? { targetGoalCandidateId: candidate.candidateId } : {}),
             taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "mail-summary", purpose: followup, kind: "html", format: "html" }] },
             evidenceStrategy: "source_grounded", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
             memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
@@ -293,7 +295,7 @@ test("all model phases use one persisted clock across midnight; derived bounds r
           now = anchor + 120_000; // cross midnight before planning/execution
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
             mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-            taskIntent: { operation: "answer" },
+            taskIntent: { deliverables: [], operation: "answer" },
             evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: ["昨天"],
             memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
             timeRequirements: [{ kind: 'interval', expression: "昨天", window: { kind: "calendar", unit: "day", count: 1, offset: -1, end: "period_end" } }],
@@ -362,7 +364,7 @@ for (const withDateRange of [false, true]) test(`recurring condition survives re
         }
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: `intent-${attempts}`, name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-          taskIntent: { operation: "lookup" },
+          taskIntent: { deliverables: [], operation: "lookup" },
           evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           timeRequirements: [{ kind: "none", expression: "半夜" },
@@ -400,7 +402,7 @@ for (const simultaneous of [false, true]) test(`bounded resolver repair preserve
   const goal = "解释昨天这个时间范围";
   const value = (validCapabilities: boolean, validTime: boolean, validConstraints = true) => ({
     mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-    taskIntent: { operation: "answer" },
+    taskIntent: { deliverables: [], operation: "answer" },
     evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
     userConstraints: [validConstraints ? "昨天" : "昨天是2026-11-09"], memoryAction: "none", memoryIntents: [],
     requiredCapabilityReferences: validCapabilities ? [] : [{ kind: "tool", reference: "invented-tool" }],

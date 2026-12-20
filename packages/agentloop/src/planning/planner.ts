@@ -46,7 +46,7 @@ import { admitPlan, bindRequiredSkillCompanions, reusableSourceEvidenceKindsForT
 import { WORKSPACE_ARTIFACT_DELIVERY_FACTS, withWorkspaceArtifactDeliveryFacts } from "./artifact-delivery-contract.ts";
 import { resolveCapabilityGaps, resolveSourceGroundingGap } from "./capability-resolution.ts";
 import { supportsDirectFileCreation, planningCapabilitiesForSelectedSkills, planningCapabilitiesFromTools, skillSourceProviderCapabilityId } from "./step-execution-binding.ts";
-import { parseRuntimeResultRef, mergeRuntimeResultBindings, runtimeResultBindingsForConversationTurn, type RuntimeResultBinding } from "../runtime/runtime-result.ts";
+import { selectedTurnResults, parseRuntimeResultRef, mergeRuntimeResultBindings, runtimeResultBindingsForConversationTurn, type RuntimeResultBinding } from "../runtime/runtime-result.ts";
 import { assertCanonicalDeliveryTargetInventory } from "../runtime/canonical-run-state.ts";
 import { goalCriterionBasis, parseModelCriterionBasis } from "./criterion-basis.ts";
 import { EVIDENCE_KINDS } from "./contracts.ts";
@@ -650,9 +650,9 @@ function priorResultMaterializationRepair(
   planningError: AppError,
   task: TaskSpec,
 ): PlannerContractRetry | undefined {
-  const result = conversationResultInput(task);
+  const results = conversationResultInputs(task);
   if (
-    result === undefined
+    !results.length
     || !/bound prior Runtime Result must materialize that formal input/i.test(planningError.message)
   ) return undefined;
   return {
@@ -660,7 +660,7 @@ function priorResultMaterializationRepair(
     directive: [
       "Your previous OutcomePlan attempted to reacquire facts even though Runtime has bound a prior Runtime Result as the formal input for this artifact continuation.",
       `Validation error: ${summarizePlanningError(planningError.message)}.`,
-      `Bound Result ID: ${result.result.resultId}.`,
+      `Bound Result IDs: ${results.map(item => item.result.resultId).join(", ")}.`,
       "Submit exactly one corrected OutcomePlan for the same goal.",
       "Use no fact_acquisition leaf and do not bind a ToolSource for this continuation. Put reading/using the bound Result, any needed workspace artifact read, required Skill work, artifact generation, and acceptance in a producer leaf.",
       "The execution Runtime exposes read_result for the bound Result. Do not claim that source facts were freshly acquired in this Run; preserve caveats from the formal input.",
@@ -1633,10 +1633,7 @@ function buildArtifactFollowupContext(task: TaskSpec): {
     .filter((artifact): artifact is NonNullable<typeof artifact> => artifact !== undefined)
     .slice(0, 5);
 
-  const boundResult = conversationResultInput(task);
-  const candidateSourceResults = boundResult === undefined
-    ? []
-    : [boundResult];
+  const candidateSourceResults = conversationResultInputs(task);
   if (candidates.length === 0 && candidateSourceResults.length === 0) return undefined;
   return {
     schema: "agentloop.artifactFollowup/v1",
@@ -1661,13 +1658,11 @@ function buildArtifactFollowupContext(task: TaskSpec): {
   };
 }
 
-function conversationResultInput(task: TaskSpec): NonNullable<NonNullable<TaskSpec["conversationWorkingSet"]>["resultCards"]>[number] | undefined {
-  const turnResolution = canonicalTurnResolution(task);
-  const target = turnResolution?.targetResult;
-  if (target === undefined || turnResolution?.evidenceDemand !== "none") return undefined;
-  return task.conversationWorkingSet?.resultCards?.find((item) =>
-    item.result.resultId === target.resultId,
-  );
+function conversationResultInputs(task: TaskSpec) {
+  const turn = canonicalTurnResolution(task);
+  if (turn?.evidenceDemand !== "none") return [];
+  return selectedTurnResults(turn).flatMap(ref =>
+    task.conversationWorkingSet?.resultCards?.filter(item => item.result.resultId === ref.resultId) ?? []);
 }
 
 function runtimeResultBindingsForPlanningTask(task: TaskSpec): readonly RuntimeResultBinding[] {
@@ -1757,14 +1752,14 @@ function assertInitialOutcomePlanShape(proposal: PlanProposal, task: TaskSpec): 
     return;
   }
   if (scope?.kind === "prerequisite") {
-    if (task.responseOnly === true || conversationResultInput(task) !== undefined
+    if (task.responseOnly === true || conversationResultInputs(task).length > 0
       || isUploadedArtifactTransformationTask(task, taskIntent) || conversationArtifactTransformationTarget(task) !== undefined) {
       throw new AppError("PLANNING_ERROR", "This task consumes a bound result or edits an existing artifact; a research-only Round cannot replace that work", 422);
     }
     return;
   }
   if (scope === undefined) assertRequiredPlanTopology(proposal, planningTaskProfile(task).planTopology);
-  const priorResultMaterialization = conversationResultInput(task) !== undefined
+  const priorResultMaterialization = conversationResultInputs(task).length > 0
     && taskIntent.deliverySurface === "workspace_artifact";
   if (priorResultMaterialization && proposal.steps.some((step) => step.role === "fact_acquisition")) {
     throw new AppError(
@@ -2059,7 +2054,7 @@ function normalizeBoundResultToolSourceConstraints(
   task: TaskSpec,
 ): PlanStepProposal {
   const constrained = step.sourceConstraint?.requiredToolSourceIds ?? [];
-  if (constrained.length === 0 || step.role !== "produce" || conversationResultInput(task) === undefined) return step;
+  if (constrained.length === 0 || step.role !== "produce" || !conversationResultInputs(task).length) return step;
   if (stepRequiresSourceEvidence(step)) return step;
   const explicitlyRequired = new Set(canonicalRequiredToolSourceIds(task));
   const remaining = constrained.filter((sourceId) =>

@@ -12,7 +12,7 @@ import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } from 
 const intent = (goal: string) => ({ mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal,
   evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [],
   memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
-  taskIntent: { operation: 'analysis' } });
+  taskIntent: { deliverables: [], operation: 'analysis' } });
 const call = (name: string, args: any) => ({ content: '', reasoningContent: 'trusted-test-reasoning', finishReason: 'tool_calls',
   toolCalls: [{ id: `call-${name}-${JSON.stringify(args)}`, name, arguments: args }] });
 
@@ -45,14 +45,14 @@ test(`old source discovery reaches actual Result binding and downstream consumpt
           if (missing.length) return { ...call('read_conversation_history', {}), toolCalls: missing.map((old: any) => call('read_conversation_history', { view: 'results', goalCandidateId: old.candidateId }).toolCalls[0]) };
           const candidates = metadata.reusableResultCandidates.filter((c: any) => older.some((g: any) => g.candidateId === c.goalCandidateId));
           for (const c of candidates) {
-            const inspected = historyMessages.map(m => JSON.parse(m.content)).find(r => r.view === 'result' && r.resultCandidateId === c.candidateId);
+            const inspected = historyMessages.map(m => JSON.parse(m.content)).find(r => r.view === 'result' && r.resultCandidateId === c.inputMode.resultCandidateId);
             assert.equal(c.summaryTruncated, true);
-            if (!inspected) return call('read_conversation_history', { view: 'result', resultCandidateId: c.candidateId, characterOffset: 1200, characterLimit: 3000 });
+            if (!inspected) return call('read_conversation_history', { view: 'result', resultCandidateId: c.inputMode.resultCandidateId, characterOffset: 1200, characterLimit: 3000 });
             assert.equal(inspected.coverage.sourceComplete, false);
-            if (inspected.content.includes('华东 十一月 amount=0 flag=false empty=null')) selected = c.candidateId;
+            if (inspected.content.includes('华东 十一月 amount=0 flag=false empty=null')) selected = c.inputMode.resultCandidateId;
           }
           assert.ok(selected, 'must inspect exact bodies to distinguish equal summaries');
-          return call('resolve_conversation_turn', { ...intent(goal), relation: 'refine_prior', inputMode: 'prior_result', resultCandidateId: selected });
+          return call('resolve_conversation_turn', { ...intent(goal), relation: 'refine_prior', inputMode: { resultCandidateId: selected } });
         }
         const read = request.messages.findLast(m => m.role === 'tool' && m.name === 'read_result');
         if (!read) return call('read_result', { resultId: selectedId });
@@ -124,7 +124,7 @@ test(`history read schema and native pairs survive the actual ${protocol}/${layo
     bodies.push(JSON.parse(String(init.body)));
     const name = bodies.length < 3 ? 'read_conversation_history' : 'resolve_conversation_turn';
     const args = bodies.length === 1 ? 'scalar root' : bodies.length === 2 ? { view: 'result', resultCandidateId: 'result_candidate_1' }
-      : { ...intent('总结历史快照'), relation: 'refine_prior', inputMode: 'prior_result', resultCandidateId: 'result_candidate_1' };
+      : { ...intent('总结历史快照'), relation: 'refine_prior', inputMode: { resultCandidateId: 'result_candidate_1' } };
     const calls = bodies.length === 2
       ? [0, 20].map(offset => ({ id: `read-${bodies.length}-${offset}`, name, arguments: { ...args as any, characterOffset: offset, ...(offset === 0 ? { characterLimit: 20 } : {}) } }))
       : [{ id: `read-${bodies.length}`, name, arguments: args }];
@@ -179,7 +179,7 @@ test('invalid history selectors remain a technical failure even when all Run goa
     const service = new RunService({ database, skills: new SkillService(database), workspaceRoot: root,
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async () => seed
         ? { content: 'source', finishReason: 'stop', toolCalls: [] }
-        : call('resolve_conversation_turn', { ...intent('Use the historical result'), relation: 'refine_prior', inputMode: 'prior_result', resultCandidateId: 'invented' }) }),
+        : call('resolve_conversation_turn', { ...intent('Use the historical result'), relation: 'refine_prior', inputMode: { resultCandidateId: 'invented' } }) }),
       plannerFactory: singleStepTestPlanner, assessorFactory: approvingTestAssessor });
     const prior = await service.execute('owner', 'Archive'); seed = false;
     await assert.rejects(() => service.executeConversation('owner', 'Use the historical result', { conversationId: prior.conversationId }),

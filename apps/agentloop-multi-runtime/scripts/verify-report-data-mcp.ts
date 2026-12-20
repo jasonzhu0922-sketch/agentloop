@@ -300,7 +300,7 @@ try {
             return call("submit_step_candidate", { output: settlement ? "DEMO001 账套 2026 年 9 月两项供应商结算查询均为 0 条，未生成报告和附件。" : "DEMO001 账套 2026 年 9 月预付账款超期记录为 0 条，未生成报告。" });
           }
           if (profile === "action-aware") {
-            assert.ok(view.tools.some(tool => tool.name === "request_work_transition" && JSON.stringify(tool.inputSchema).includes("select_skills")));
+            assert.ok(view.tools.some(tool => tool.name === "request_work_transition" && JSON.stringify(tool.inputSchema).includes("select_methods")));
             assert.ok(view.runtimeContext?.content.includes("active_skill_instructions"));
             if (turns === 3) {
               const visible = view.tools.map(t => t.name);

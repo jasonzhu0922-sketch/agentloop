@@ -917,7 +917,7 @@ export function assessmentView(input: StepAssessmentInput, references = new Asse
   const canonicalIntent = { id, revision, runtimeClock, requiredToolSourceIds,
     ...(turn && { turnResolution: {
       mode: turn.mode, relation: turn.relation, inputMode: turn.inputMode, targetRunId: turn.targetRunId,
-      targetArtifact: turn.targetArtifact, targetResult: turn.targetResult, requirements: turn.requirements,
+      targetArtifact: turn.targetArtifact, targetResult: turn.targetResult, comparisonResults: turn.comparisonResults, requirements: turn.requirements,
       sourceBinding: turn.sourceBinding, requiredUploadedSourceIds: turn.requiredUploadedSourceIds, priorInputQuote: turn.priorInputQuote,
       temporalRoles: turn.temporalRoles, temporalScope: turn.temporalScope, recurringTime: turn.recurringTime,
       temporalScopeInheritance: turn.temporalScopeInheritance, pendingTemporalRequirements: turn.pendingTemporalRequirements,

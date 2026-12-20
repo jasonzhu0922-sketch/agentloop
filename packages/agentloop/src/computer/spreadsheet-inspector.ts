@@ -36,6 +36,8 @@ export interface SpreadsheetFileEntry {
    * `.xlsx` / `.csv` source without exposing that location to a model.
    */
   readonly readPath?: string;
+  /** Verify the same original bytes the parser consumes for a bound upload. */
+  readonly expectedSha256?: string;
 }
 
 export interface SpreadsheetProfileOptions {
@@ -378,7 +380,12 @@ async function extractSpreadsheetFile(
   const workbookType = spreadsheetWorkbookType(extension);
   const caveats: string[] = [];
   try {
-    const inputPath = spreadsheetReadPath(rootPath, file);
+    const path = spreadsheetReadPath(rootPath, file);
+    const inputPath = file.expectedSha256 ? await fs.readFile(path) : path;
+    if (Buffer.isBuffer(inputPath) && (inputPath.length !== file.bytes
+      || createHash("sha256").update(inputPath).digest("hex") !== file.expectedSha256)) {
+      throw new Error("Uploaded spreadsheet version changed before extraction");
+    }
     const parsed = workbookType === "csv"
       ? await parseCsvWorkbook(inputPath, { maxRows: options.maxRowsPerSheet })
       : await parseXlsxWorkbook(inputPath, { maxRows: options.maxRowsPerSheet });
@@ -450,8 +457,8 @@ function spreadsheetReadPath(rootPath: string, file: SpreadsheetFileEntry): stri
   return file.readPath ?? resolve(rootPath, file.path);
 }
 
-async function parseXlsxWorkbook(path: string, options: { readonly maxRows: number }): Promise<ParsedWorksheet[]> {
-  const zip = await JSZip.loadAsync(await fs.readFile(path));
+async function parseXlsxWorkbook(path: string | Buffer, options: { readonly maxRows: number }): Promise<ParsedWorksheet[]> {
+  const zip = await JSZip.loadAsync(typeof path === "string" ? await fs.readFile(path) : path);
   const workbookXml = await zipText(zip, "xl/workbook.xml");
   const relsXml = await zipText(zip, "xl/_rels/workbook.xml.rels").catch(() => "");
   const rels = parseWorkbookRelationships(relsXml);
@@ -463,8 +470,8 @@ async function parseXlsxWorkbook(path: string, options: { readonly maxRows: numb
   });
 }
 
-async function parseCsvWorkbook(path: string, options: { readonly maxRows: number }): Promise<ParsedWorksheet[]> {
-  const content = await fs.readFile(path, "utf8");
+async function parseCsvWorkbook(path: string | Buffer, options: { readonly maxRows: number }): Promise<ParsedWorksheet[]> {
+  const content = typeof path === "string" ? await fs.readFile(path, "utf8") : path.toString("utf8");
   const rows = parseCsvRows(content, options.maxRows + 1);
   const truncated = rows.length > options.maxRows;
   const selectedRows = truncated ? rows.slice(0, options.maxRows) : rows;

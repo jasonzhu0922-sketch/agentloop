@@ -17,7 +17,7 @@ export function humanLoopModel(requirement = selectionRequirement, onResume: (co
       const response = await base.complete(input, signal);
       return { ...response, toolCalls: response.toolCalls.map(tool => ({ ...tool, arguments: {
         ...(tool.arguments as Record<string, unknown>), mode: 'execute', effectiveGoal: '请根据用户选择回答',
-        taskIntent: { operation: 'answer' },
+        taskIntent: { deliverables: [], operation: 'answer' },
       } })) };
     }
     if (input.tools.some(tool => tool.name === 'submit_outcome_plan')) return call('submit_outcome_plan', {

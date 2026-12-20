@@ -173,29 +173,27 @@ export interface RuntimeResultCard {
   readonly evidenceRefs: readonly string[];
 }
 
-/**
- * A failed Run can still publish several accepted Step Results before its
- * terminal boundary. A pure continuation binds those Results as formal Plan
- * inputs instead of forcing the resolver to choose one arbitrary work product.
- */
+/** Preserve peer inputs without giving the first entry special authority. */
+export function selectedTurnResults(turn?: { readonly targetResult?: RuntimeResultRef; readonly comparisonResults?: readonly RuntimeResultRef[] }): readonly RuntimeResultRef[] {
+  return turn?.comparisonResults ?? (turn?.targetResult ? [turn.targetResult] : []);
+}
+
+/** A failed Run may still supply several published Step Results for a pure continuation. */
 export function runtimeResultBindingsForConversationTurn(input: {
   readonly resolution?: {
     readonly relation: RuntimeResultBindingRelation | "new_goal";
     readonly inputMode: string;
     readonly targetRunId?: string;
     readonly targetResult?: RuntimeResultRef;
+    readonly comparisonResults?: readonly RuntimeResultRef[];
   };
   readonly resultCards?: readonly RuntimeResultCard[];
 }): readonly RuntimeResultBinding[] {
   const resolution = input.resolution;
   if (resolution === undefined || resolution.relation === "new_goal") return [];
-  if (resolution.targetResult !== undefined) {
-    return [{
-      schema: "agentloop.resultBinding/v1",
-      result: resolution.targetResult,
-      relation: resolution.relation,
-    }];
-  }
+  const selected = selectedTurnResults(resolution);
+  const relation = resolution.relation;
+  if (selected.length) return selected.map(result => ({ schema: "agentloop.resultBinding/v1", result, relation }));
   if (
     resolution.relation !== "continue_prior"
     || resolution.inputMode === "refresh_sources"

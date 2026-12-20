@@ -18,7 +18,7 @@ const goal = 'Explain observations for the operational reporting cycle.';
 const expression = 'operational reporting cycle';
 const scope = { expression, basis: 'user_explicit', startInclusive: '2026-11-01T00:00:00.000Z', endExclusive: '2026-12-01T00:00:00.000Z' };
 const resolution = (extra = {}) => ({ mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal,
-  taskIntent: { operation: 'lookup' },
+  taskIntent: { deliverables: [], operation: 'lookup' },
   evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [], memoryAction: 'none', memoryIntents: [],
   requiredCapabilityReferences: [], timeRequirements: [{ kind: 'pending', expression }], ...extra });
 const call = (id: string, name: string, args: unknown) => ({ content: '', finishReason: 'tool_calls' as const, toolCalls: [{ id, name, arguments: args }] });
@@ -325,7 +325,7 @@ test('required-method routing view stays unknown when continuing a legacy intent
         if (!request.runId.startsWith('conversation-turn:')) return { content: 'A neutral definition.', finishReason: 'stop', toolCalls: [] };
         turns++;
         return call(`intent-${turns}`, 'resolve_conversation_turn', resolution({ effectiveGoal: plainGoal, timeRequirements: [],
-          taskIntent: { operation: 'answer' },
+          taskIntent: { deliverables: [], operation: 'answer' },
           ...(turns > 1 ? { relation: 'continue_prior', targetGoalCandidateId: 'goal_candidate_1' } : {}),
         }));
       } }),
@@ -355,7 +355,7 @@ for (const legacy of [false, true]) test(`historical Result keeps its production
         if (!request.runId.startsWith('conversation-turn:')) return { content: 'The documented reporting cycle.', finishReason: 'stop', toolCalls: [] };
         turns++;
         return call(`intent-${turns}`, 'resolve_conversation_turn', resolution({ timeRequirements: [],
-          ...(turns === 1 ? { timeRequirements: [{ kind: 'interval', expression: '2026年11月', period: '2026-11' }] } : { relation: 'continue_prior', inputMode: 'prior_result', targetGoalCandidateId: 'goal_candidate_1', resultCandidateId: 'result_candidate_1' }),
+          ...(turns === 1 ? { timeRequirements: [{ kind: 'interval', expression: '2026年11月', period: '2026-11' }] } : { relation: 'continue_prior', targetGoalCandidateId: 'goal_candidate_1', inputMode: { resultCandidateId: 'result_candidate_1' } }),
         }));
       } }),
     });

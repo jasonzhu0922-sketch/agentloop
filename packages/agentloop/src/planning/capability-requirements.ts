@@ -1,10 +1,10 @@
 import type { PlanningToolSummary, RequiredCapabilityReference } from "./contracts.ts";
 import { buildSkillReferenceMap, type SkillIdentity } from "../skills/skill-identity.ts";
 
-/** Supply userInput for model responses; persisted requirements have already passed that grounding check. */
-export function parseRequiredCapabilityReferences(value: unknown, userInput?: string): RequiredCapabilityReference[] | undefined {
+/** Keep proposal indices intact until the resolver has checked each claim. */
+export function parseCapabilityReferenceEntries(value: unknown, userInput?: string): RequiredCapabilityReference[] | undefined {
   if (!Array.isArray(value) || value.length > 32) return undefined;
-  const references = new Map<string, RequiredCapabilityReference>();
+  const references: RequiredCapabilityReference[] = [];
   for (const item of value) {
     if (item === null || typeof item !== "object" || Array.isArray(item)) return undefined;
     const { kind, reference } = item as Record<string, unknown>;
@@ -14,9 +14,18 @@ export function parseRequiredCapabilityReferences(value: unknown, userInput?: st
     // mandatory resource that the user never named.
     const normalized = reference.trim();
     if (userInput !== undefined && !userInput.includes(normalized)) return undefined;
-    references.set(`${kind}:${normalized}`, { kind, reference: normalized });
+    references.push({ kind, reference: normalized });
   }
-  return [...references.values()];
+  return references;
+}
+
+export function uniqueCapabilityReferences(entries: readonly RequiredCapabilityReference[]): RequiredCapabilityReference[] {
+  return [...new Map(entries.map(entry => [`${entry.kind}:${entry.reference}`, entry])).values()];
+}
+
+export function parseRequiredCapabilityReferences(value: unknown, userInput?: string): RequiredCapabilityReference[] | undefined {
+  const entries = parseCapabilityReferenceEntries(value, userInput);
+  return entries && uniqueCapabilityReferences(entries);
 }
 
 /** Resolve explicit requirements only against this Run's authorized catalog. */

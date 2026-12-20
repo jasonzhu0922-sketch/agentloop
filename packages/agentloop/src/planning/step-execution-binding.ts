@@ -14,6 +14,7 @@ import type {
   RuntimeStepExecutionBinding,
 } from "./contracts.ts";
 import { CAPABILITY_DEFINITIONS, isMethodCapability } from "./capability-catalog.ts";
+import { selectedTurnResults } from "../runtime/runtime-result.ts";
 import type { UploadedSourceSummary } from "../runtime/contracts.ts";
 import type { PrivateSkill } from "../skills/skill-service.ts";
 import { hasSkillSourceContract } from "../skills/agentloop-metadata.ts";
@@ -365,8 +366,8 @@ export function requiredToolSourceIdsForConversationTurn(input: {
   readonly resolution: ConversationTurnResolution | undefined;
   readonly workset: ConversationWorkingSet | undefined;
 }): string[] {
-  const reusesBoundPriorResult = input.resolution?.targetResult !== undefined
-    && input.resolution.inputMode === "prior_result"
+  const reusesBoundPriorResult = input.resolution?.inputMode === "prior_result"
+    && selectedTurnResults(input.resolution).length > 0
     && input.resolution.evidenceDemand === "none";
   if (reusesBoundPriorResult) return [];
   // The resolver distinguishes an explicitly requested resource from a subject

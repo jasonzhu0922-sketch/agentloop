@@ -46,7 +46,7 @@ const service = new api.RunService({ database: db, skills, assessmentMode: "mode
       mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal, evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] },
       userConstraints: ['instrument A', 'source S'], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
       timeRequirements: [{ kind: 'interval', expression: '2026年11月', period: '2026-11' }],
-      taskIntent: {},
+      taskIntent: { deliverables: [] },
     } }] };
     assert.ok(!request.tools.some(t => t.name.startsWith('submit_recovery')), 'pre-admission failures never enter Plan revision');
     executed++;

@@ -28,7 +28,7 @@ for (const scenario of ["preserve", "repair", "exhausted"] as const) test(`Steer
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.tools.some(tool => tool.name === "resolve_conversation_turn")) return {
           content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
-            mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: "分析提供的观察值：金额 42。", taskIntent: { operation: "analysis" },
+            mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: "分析提供的观察值：金额 42。", taskIntent: { deliverables: [], operation: "analysis" },
             evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           } }],
         };
@@ -42,7 +42,7 @@ for (const scenario of ["preserve", "repair", "exhausted"] as const) test(`Steer
           }
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "decision", name: "submit_run_input_decision", arguments: {
             kind: "amend", explanation: "保留分析目标，使用已提供的观察值", effectiveGoal: "使用已提供金额 42 完成分析", userConstraints: ["不再获取外部数据"],
-            taskIntent: malformed ? { deliverables: [{ purpose: "报告", kind: "document", targetId: "中文标识" }] } : null,
+            taskIntent: malformed ? { deliverables: [{ purpose: "报告", format: null, kind: "document", targetId: "中文标识" }] } : null,
           } }] };
         }
         if (!injected) {

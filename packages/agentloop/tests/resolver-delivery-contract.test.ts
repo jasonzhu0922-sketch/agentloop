@@ -22,7 +22,7 @@ const file = { operation: "create_artifact", deliverables: [spreadsheet] };
 const schema = z.fromJSONSchema(RESOLVER_TASK_INTENT_SCHEMA as any);
 
 for (const operation of ["answer", "lookup", "analysis"]) test(operation + " derives conversational delivery without file metadata", () => {
-  const proposal = { operation };
+  const proposal = { operation, deliverables: [] };
   assert.ok(schema.safeParse(proposal).success);
   for (const mode of ["reply", "execute"]) {
     const { intent, diagnostics } = resolveTaskIntent(proposal, mode, "用 Markdown 列出答案");
@@ -65,10 +65,10 @@ for (const [problem, proposal, code, pointer] of [
   ["absent", { operation: "create_artifact" }, "MISSING_OUTPUT_FIELD", ""],
   ["null", { ...file, deliverables: null }, "INVALID_OUTPUT_TYPE", ""],
   ["object", { ...file, deliverables: spreadsheet }, "INVALID_OUTPUT_TYPE", ""],
-  ["empty", { ...file, deliverables: [] }, "OUTPUT_COUNT_OUT_OF_RANGE", ""],
+  ["empty", { ...file, deliverables: [] }, "OUTPUT_CONFLICT", ""],
   ["oversized", { ...file, deliverables: Array(9).fill(spreadsheet) }, "OUTPUT_COUNT_OUT_OF_RANGE", ""],
   ["count is rows", { ...file, deliverables: [{ ...spreadsheet, expectedArtifactCount: 189 }] }, "OUTPUT_COUNT_OUT_OF_RANGE", "/0/expectedArtifactCount"],
-  ["missing purpose", { ...file, deliverables: [{ kind: "spreadsheet" }] }, "MISSING_OUTPUT_FIELD", "/0/purpose"],
+  ["missing purpose", { ...file, deliverables: [{ kind: "spreadsheet", format: null }] }, "MISSING_OUTPUT_FIELD", "/0/purpose"],
   ["string count", { ...file, deliverables: [{ ...spreadsheet, expectedArtifactCount: "1" }] }, "INVALID_OUTPUT_TYPE", "/0/expectedArtifactCount"],
   ["wrong family", { ...file, deliverables: [{ ...spreadsheet, kind: "image" }] }, "OUTPUT_CONFLICT", "/0/kind"],
 ] as const) test("diagnosed delivery boundary: " + problem, () => {
@@ -89,23 +89,27 @@ for (const [problem, proposal, code, pointer] of [
   assert.equal("replacement" in resolverCorrectionTool(draft).inputSchema.properties, false);
 });
 
-test("a query with a spurious file declaration repairs the delivery decision without changing evidence acquisition", () => {
+test("work categories preserve requested files independently of conversational presentation", () => {
   for (const [operation, format, kind] of [["lookup", ".txt", "document"], ["analysis", "xlsx", "spreadsheet"]]) {
-    const taskIntent = { operation, deliverables: [{ purpose: goal, kind, format, action: "none", recommendedFormat: format }] };
-    assert.equal(schema.safeParse(taskIntent).success, false);
-    const candidate = { taskIntent, effectiveGoal: goal, mode: "execute", evidenceStrategy: "source_grounded", timeRequirements: [{ kind: "interval", expression: "上个月", window: { kind: "calendar", unit: "month", count: 1, offset: -1, end: "period_end" } }] };
-    const { diagnostics } = resolveTaskIntent(taskIntent, candidate.mode, goal);
-    assert.deepEqual(diagnostics.map(d => d.pointer), ["/taskIntent"]);
-    const rootSchema = { properties: { taskIntent: RESOLVER_TASK_INTENT_SCHEMA } };
-    const draft = { revision: 2, basis: "input", candidate, diagnostics };
-    const edit = { edits: [{ pointer: "/taskIntent", value: { operation } }] };
-    assert.ok(z.fromJSONSchema(resolverCorrectionTool(draft, rootSchema).inputSchema as any).safeParse(edit).success);
-    const corrected = applyResolverFieldEdits(draft, edit) as typeof candidate;
-    assert.deepEqual(corrected, { ...candidate, taskIntent: { operation } });
-    const result = resolveTaskIntent(corrected.taskIntent, corrected.mode, goal);
-    assert.equal(result.intent?.deliverables[0].surface, "conversation");
-    assert.equal(result.intent?.requiresExecution, true);
+    const taskIntent = { operation, deliverables: [{ purpose: goal, kind, format }], conversationOutputs: ["在对话中解释结果"] };
+    assert.ok(schema.safeParse(taskIntent).success);
+    const { intent, diagnostics } = resolveTaskIntent(taskIntent, "execute", goal);
+    assert.deepEqual(diagnostics, []);
+    assert.equal(intent?.operation, operation);
+    assert.deepEqual(intent?.deliverables.map(d => d.surface), ["workspace_artifact", "conversation"]);
+    assert.equal(requestedArtifactTargets(intent!.deliverables).length, 1);
   }
+});
+
+for (const operation of ["answer", "lookup", "analysis", "composite"]) test(`${operation} cannot silently default a missing file inventory to conversation`, () => {
+  const { intent, diagnostics } = resolveTaskIntent({ operation }, "execute", "按用户确认生成 SVG 路线图");
+  assert.equal(intent, undefined);
+  assert.deepEqual(diagnostics.map(d => [d.pointer, d.code]), [["/taskIntent/deliverables", "MISSING_OUTPUT_FIELD"]]);
+  assert.equal(schema.safeParse({ operation }).success, false);
+  const declared = resolveTaskIntent({ operation, deliverables: [{ purpose: "已确认的路线图", format: "svg" }] }, "execute", "生成路线图");
+  assert.deepEqual(declared.diagnostics, []);
+  assert.equal(declared.intent?.operation, operation);
+  assert.equal(requestedArtifactTargets(declared.intent!.deliverables)[0]?.format, "svg");
 });
 
 test("an independent chat answer can accompany a file without file metadata", () => {
@@ -155,12 +159,15 @@ test("a missing inventory keeps the candidate and exposes the same contract on C
     const [initial, correction] = bodies.slice(-2).map(body => (body.tools[0].function ?? body.tools[0]).parameters);
     assert.equal(initial.required.includes("relation"), false);
     assert.deepEqual(initial.properties.taskIntent, RESOLVER_TASK_INTENT_SCHEMA);
-    assert.deepEqual(initial.properties.taskIntent.anyOf[0].required, ["deliverables"]);
-    // Check the provider's conditional directly. z.fromJSONSchema does not
-    // enforce a required-only branch on a sibling properties declaration.
-    assert.ok(!initial.properties.taskIntent.anyOf[1].properties.operation.enum.includes("create_artifact"));
-    assert.ok(!initial.properties.taskIntent.anyOf[1].properties.operation.enum.includes("transform_artifact"));
+    assert.deepEqual(initial.properties.taskIntent.required, ["deliverables"]);
+    assert.equal(initial.properties.taskIntent.properties.deliverables.minItems, 0);
+    assert.equal(initial.properties.taskIntent.anyOf, undefined);
     assert.ok(schema.safeParse({ deliverables: [{ format: "zip", purpose: "项目压缩包" }] }).success);
+    assert.ok(!schema.safeParse({ deliverables: [{ purpose: "报告", kind: "document" }] }).success);
+    assert.ok(schema.safeParse({ deliverables: [{ purpose: "报告", kind: "document", format: null }] }).success);
+    const unspecified = resolveTaskIntent({ deliverables: [{ purpose: "报告", kind: "document", format: null }] }, "execute", "报告");
+    assert.equal(unspecified.intent?.deliverables[0].kind, "document");
+    assert.ok(!Object.hasOwn(unspecified.intent!.deliverables[0], "format"));
     const fields = correction.properties.edits.items.properties;
     assert.deepEqual(fields.pointer.enum, ["/taskIntent/deliverables"]);
     assert.deepEqual(fields.value, initial.properties.taskIntent.properties.deliverables);
@@ -196,7 +203,7 @@ test("a repeated missing inventory is a model contract failure and never request
 
 test("524c52e2: no inferred format enters the admitted targets, even if present in model prose", () => {
   const user = "生成某公司 2026 年 10 月份的供应商结算管理报告";
-  for (const item of [{kind:"document", format:"html"}, {kind:"html", format:"html"}, {kind:"html"}]) {
+  for (const item of [{kind:"document", format:"html"}, {kind:"html", format:"html"}, {kind:"html", format:null}]) {
     const raw = resolveTaskIntent({ deliverables: [{ ...item, purpose: user, expectedArtifactCount: 1 }] }, "execute", goal).intent!;
     const intent = groundDeliveryFormats(raw, [user]);
     assert.deepEqual(parseConversationTaskIntent(intent), intent);
@@ -221,7 +228,12 @@ test("explicit encoding, accepted answer and same-target prior requirement stay 
 
 test("resolver schema does not solicit suggested encodings and repairs an unsolicited one by removing only it", () => {
   const taskIntent = { deliverables: [{ kind: "document", format: "docx", purpose: "报告", recommendedFormat: "html" }] };
-  assert.equal(schema.safeParse(taskIntent).success, false);
+  // Zod 4.6 merges unknown keys back into an object through an anyOf intersection.
+  // Check the emitted closed object and its independent field contract directly.
+  const { anyOf, ...item } = RESOLVER_TASK_INTENT_SCHEMA.properties.deliverables.items;
+  assert.equal(item.additionalProperties, false);
+  assert.equal(Object.hasOwn(item.properties, "recommendedFormat"), false);
+  assert.equal(z.fromJSONSchema(item as any).safeParse(taskIntent.deliverables[0]).success, false);
   const { diagnostics } = resolveTaskIntent(taskIntent, "execute", goal);
   assert.deepEqual(diagnostics.map(d => [d.pointer, d.code]), [["/taskIntent/deliverables/0/recommendedFormat", "UNKNOWN_OUTPUT_FIELD"]]);
   const corrected = applyResolverFieldEdits({ revision: 1, basis: "test", candidate: { taskIntent }, diagnostics },
@@ -262,7 +274,7 @@ test("a failed prior request stays historical; a workbook analysis reads its sub
         assert.match(history?.content ?? "", /Historical request, Run status: failed/);
         assert.match(latest, /绩效评分/);
         return call("resolve_conversation_turn", { mode: "reply", relation: "new_goal", effectiveGoal: current,
-          evidenceStrategy: "source_grounded", requiredCapabilityReferences: [], taskIntent: { operation: "analysis" } });
+          evidenceStrategy: "source_grounded", requiredCapabilityReferences: [], taskIntent: { deliverables: [], operation: "analysis" } });
       }
       if (request.tools.some(tool => tool.name === "read_source") && !analysisLookedUp) {
         analysisLookedUp = true;

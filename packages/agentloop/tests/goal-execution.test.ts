@@ -108,7 +108,7 @@ test("RunService goes from resolver directly to MCP, persists the selected actio
         if (request.tools.some(tool => tool.name === "submit_outcome_plan")) { modelPlanning++; throw new Error("No model Plan expected"); }
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-          taskIntent: { operation: "analysis" },
+          taskIntent: { deliverables: [], operation: "analysis" },
           evidenceStrategy: "source_grounded", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "tool_source", reference: "finance" }],
         } }] };
@@ -161,7 +161,7 @@ for (const grounded of [false, true]) test(`an assessed local Round hands its ex
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: objective,
-          taskIntent: { operation: "analysis" },
+          taskIntent: { deliverables: [], operation: "analysis" },
           evidenceStrategy: grounded ? "source_grounded" : "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: grounded ? [{ kind: "tool_source", reference: "finance" }] : [],
         } }] };

@@ -1,4 +1,6 @@
+import { isHistoryDiagnostic } from "./resolver-history.ts";
 import { createHash } from "node:crypto";
+import { METHOD_CONFIRMATION_SCHEMA, METHOD_ROLE_CONFLICT } from "./resolver-methods.ts";
 import type { ModelMessage, ModelResponse } from "./contracts.ts";
 import { parseToolArguments } from "./model-provider-policy.ts";
 import { PLAN_FIELD_CORRECTION_TOOL, readPlanDiagnostics, planDiagnostic, applyPlanFieldEdits, type PlanDiagnostic } from "../planning/plan-diagnostics.ts";
@@ -12,6 +14,7 @@ export const RESOLVER_CORRECTION_TOOL = {
   inputSchema: correctionSchema,
 } as const;
 
+
 /** Follow only parser-issued pointers through the current model schema. */
 function fieldSchema(schema: unknown, pointer: string): unknown {
   for (const token of pointer.slice(1).split("/")) {
@@ -19,7 +22,8 @@ function fieldSchema(schema: unknown, pointer: string): unknown {
     if (!schema || typeof schema !== "object") return {};
     type Node = { type?: string; items?: unknown; properties?: Record<string, unknown>; anyOf?: Node[] };
     const node: Node = schema;
-    const owner = node.anyOf?.find(branch => branch.properties && Object.hasOwn(branch.properties, key)) ?? node;
+    const owner = node.properties && Object.hasOwn(node.properties, key) ? node
+      : node.anyOf?.find(branch => branch.properties && Object.hasOwn(branch.properties, key)) ?? node;
     schema = owner.type === "array" ? owner.items : owner.properties?.[key];
   }
   return schema ?? {};
@@ -30,13 +34,18 @@ export function resolverCorrectionTool(checkpoint: ResolverCheckpoint, replaceme
     const schema = correctionSchema;
     const items = schema.properties.edits.items;
     const choices = checkpoint.diagnostics.map(({ pointer, removable, code }) => {
-      const properties = { pointer: { type: "string", enum: [pointer] }, value: fieldSchema(replacementSchema, pointer) };
-      if (code === "UNKNOWN_OUTPUT_FIELD") return {
+      const properties = { pointer: { type: "string", enum: [pointer] },
+        value: code === METHOD_ROLE_CONFLICT ? METHOD_CONFIRMATION_SCHEMA
+          : code === "NO_SELECTED_UPLOAD" ? { type: "array", maxItems: 0, items: {} }
+          : fieldSchema(replacementSchema, pointer) };
+      if (code === "UNKNOWN_OUTPUT_FIELD" || code === "UNAVAILABLE_GOAL_SELECTOR") return {
         ...items, required: ["pointer", "remove"],
         properties: { pointer: properties.pointer, remove: { type: "boolean", enum: [true] } },
       };
       // Array members are replace-only unless the diagnostic explicitly allows deletion.
-      if (!removable && (code === "MISSING_OUTPUT_FIELD" || /^\d+$/u.test(pointer.split("/").at(-1)!))) {
+      if (pointer === "/targetGoalCandidateId" && !Object.hasOwn(checkpoint.candidate as object, "targetGoalCandidateId")
+        || pointer === "/uploadCoverage" || pointer === "/inputMode" || pointer.endsWith("/format")
+        || !removable && (code === "MISSING_OUTPUT_FIELD" || /^\d+$/u.test(pointer.split("/").at(-1)!))) {
         return { ...items, properties, required: ["pointer", "value"] };
       }
       return { anyOf: [
@@ -60,7 +69,9 @@ export function resolverCorrectionTool(checkpoint: ResolverCheckpoint, replaceme
 }
 
 function requiresLocalEdit(checkpoint: ResolverCheckpoint) {
-  return checkpoint.diagnostics.some(d => d.pointer === "/taskIntent" || d.pointer.startsWith("/taskIntent/"))
+  return checkpoint.diagnostics.some(d => isHistoryDiagnostic(d) || d.pointer === "/inputMode"
+    || d.code === METHOD_ROLE_CONFLICT || d.pointer === "/uploadCoverage"
+    || d.pointer === "/taskIntent" || d.pointer.startsWith("/taskIntent/"))
     || checkpoint.diagnostics.every(d => d.removable);
 }
 
@@ -81,7 +92,11 @@ export function applyResolverFieldEdits(checkpoint: ResolverCheckpoint, value: u
   }
   for (const edit of record.edits) {
     const diagnostic = checkpoint.diagnostics.find(item => item.pointer === edit?.pointer);
+    if (diagnostic?.code === "UNAVAILABLE_GOAL_SELECTOR" && edit.remove !== true) throw new Error("Remove the unavailable goal selector.");
     if (diagnostic?.code === "UNKNOWN_OUTPUT_FIELD" && edit.remove !== true) throw new Error("Remove the undeclared output field.");
+    if (diagnostic?.pointer === "/uploadCoverage" && edit.remove === true) throw new Error("Supply the corrected uploadCoverage array.");
+    if (diagnostic?.pointer === "/inputMode" && edit.remove === true) throw new Error("Select one inputMode.");
+    if (diagnostic?.pointer.endsWith("/format") && edit.remove === true) throw new Error("Select the requested encoding or use null when open.");
   }
   return applyPlanFieldEdits(checkpoint.candidate, checkpoint.revision, checkpoint.diagnostics,
     { expectedRevision: checkpoint.revision, edits: record.edits });

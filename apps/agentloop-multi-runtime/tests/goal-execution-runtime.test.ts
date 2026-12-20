@@ -12,7 +12,11 @@ test("deployed Host preserves live authorization while delegating current work w
   const root = await mkdtemp(join(tmpdir(), "goal-host-")), db = new AppDatabase(":memory:"), state = runtimePersistence(db);
   const binding = { agentId: "goal-agent", releaseId: "r1", runtimeId: "goal-host", storageDomainId: "goal-domain", protocolVersion: 2 as const };
   let authorizationChecks = 0, planningCalls = 0;
+  const requests: string[][] = [];
   const adapter: ModelAdapter = { limits: model.limits, complete: async input => {
+    requests.push([input.phase, ...input.tools.map(t => t.name)]);
+    if (input.tools.some(t => t.name === "submit_step_candidate")) return { content: "", finishReason: "tool_calls",
+      toolCalls: [{ id: "greeting", name: "submit_step_candidate", arguments: { output: "Hello!" } }] };
     if (input.tools.some(tool => tool.name === "submit_outcome_plan")) planningCalls++;
     return model.complete(input);
   } };
@@ -43,6 +47,7 @@ test("deployed Host preserves live authorization while delegating current work w
     const run = await runtime.runs.get(owner, accepted.remoteRunId);
     assert.equal(run.status, "completed", JSON.stringify((await runtime.runs.events(owner, accepted.remoteRunId)).filter(event => /failed/.test(event.type))));
     assert.equal(planningCalls, 0); assert.ok(authorizationChecks > 0);
+    assert.equal(requests.length, 1, JSON.stringify(requests));
     const record = (await state.records.find("canonical_run_states", { run_id: accepted.remoteRunId }))[0]!;
     assert.equal(JSON.parse(record.state_json).executionProtocol.orchestration, "goal-execution-v1");
     const steps = await state.records.find("plan_steps");

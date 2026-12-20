@@ -26,7 +26,7 @@ test("stable general knowledge can be answered without invoking available reader
           assert.match(request.systemPrompt, /explicit requests for sources, verification, or current information/i);
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
             mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: question,
-            taskIntent: { operation: "answer" },
+            taskIntent: { deliverables: [], operation: "answer" },
             evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
             memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           } }] };
@@ -63,7 +63,7 @@ test("content-relative before/after wording does not create a temporal scope", a
           assert.equal(schema.properties.temporalScope, undefined);
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
             mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: question,
-            taskIntent: { operation: "answer" },
+            taskIntent: { deliverables: [], operation: "answer" },
             evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
             memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           } }] };
@@ -435,8 +435,8 @@ test("6d150825: RunService retains the PPTX output when resolving an existing HT
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (!request.runId.startsWith("conversation-turn:")) return writer.complete(request);
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve-conversion", name: "resolve_conversation_turn",
-          arguments: { mode: "execute", relation: "refine_prior", inputMode: "prior_artifact",
-            targetGoalCandidateId: "goal_candidate_1", targetArtifact: { path: "prior.html" },
+          arguments: { mode: "execute", relation: "refine_prior",
+            targetGoalCandidateId: "goal_candidate_1", inputMode: { path: "prior.html" },
             effectiveGoal: "把已有 HTML 幻灯片转换为 PPTX，内容与页序保持一致。",
             taskIntent: { operation: "transform_artifact", deliverables: [{ targetId: "deck", purpose: "与已有网页内容和页序一致的 PPTX", action: "create", kind: "presentation", format: "pptx" }] },
             evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
@@ -576,9 +576,9 @@ test("an artifact edit can continue a failed goal while retaining the earlier ar
         resolverCalls += 1;
         return { content: "", finishReason: "tool_calls", toolCalls: [{
           id: `edit-resolution-${resolverCalls}`, name: "resolve_conversation_turn", arguments: {
-            mode: "execute", relation: "continue_prior", inputMode: "prior_artifact",
+            mode: "execute", relation: "continue_prior",
             targetGoalCandidateId: resolverCalls === 1 ? "goal_candidate_1" : "goal_candidate_2",
-            targetArtifact: { path: selectedArtifactPath }, effectiveGoal: objective,
+            inputMode: { path: selectedArtifactPath }, effectiveGoal: objective,
             taskIntent: { operation: "transform_artifact", deliverables: [{ targetId: "updated-workbook", purpose: objective, action: "modify", kind: "spreadsheet", format: "xlsx" }] },
             evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
             userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
@@ -788,8 +788,8 @@ for (const fixture of [
   { name: "bound strategy without a directory", root: { evidenceStrategy: "bound_visible_sources" }, feedback: /evidenceStrategy and sourceBinding must agree/ },
   { name: "empty primary directory binding", root: { sourceBinding: { mode: "primary_data", visibleDirectoryIds: [] } }, feedback: /evidenceStrategy and sourceBinding must agree/ },
   { name: "uploaded source used as a directory", root: { sourceBinding: { mode: "primary_data", visibleDirectoryIds: ["src_uploaded"] } }, feedback: /sourceBinding must contain mode/ },
-  { name: "missing prior Result selector", root: { inputMode: "prior_result" }, feedback: /inputMode=prior_result requires resultCandidateId/ },
-  { name: "missing prior artifact selector", root: { inputMode: "prior_artifact" }, feedback: /inputMode=prior_artifact requires targetArtifact.path/ },
+  { name: "missing prior Result selector", root: { inputMode: "prior_result" }, feedback: /Choose one inputMode/ },
+  { name: "missing prior artifact selector", root: { inputMode: "prior_artifact" }, feedback: /Choose one inputMode/ },
 ]) {
   test(`conversation resolver repairs ${fixture.name} using its parser rejection`, async () => {
     const workspace = await fs.mkdtemp(join(tmpdir(), "agentloop-resolver-repair-"));
@@ -807,6 +807,11 @@ for (const fixture of [
           if (draft) {
             const { diagnostics } = JSON.parse(draft.content);
             repairPrompts.push(JSON.stringify(diagnostics));
+            if (diagnostics[0]?.pointer === "/inputMode") {
+              assert.equal(request.tools[0].name, "submit_conversation_turn_correction");
+              return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "fix-input", name: request.tools[0].name,
+                arguments: { edits: [{ pointer: "/inputMode", value: "none" }] } }] };
+            }
             if (fixture.deliverable || fixture.duplicate) {
               const valid: Record<string, unknown> = { targetId: "corrected", purpose: "制作游戏众筹推荐演示文稿",
                 action: "create", kind: "presentation", format: "pptx", expectedArtifactCount: 1 };
@@ -943,7 +948,7 @@ test("a new-goal resolver exposes only Runtime-issued candidates and repairs inv
     assert.match(model.firstRuntimeContext, /"priorGoalCandidates":\[\]/);
     assert.match(model.firstRuntimeContext, /"reusableArtifacts":\[\]/);
     assert.match(model.firstRuntimeContext, /"reusableResultCandidates":\[\]/);
-    assert.match(model.repairPrompts[0] ?? "", /targetArtifact\.path must select one unambiguous Runtime-issued reusable prior artifact path/);
+    assert.match(model.repairPrompts[0] ?? "", /inputMode\.path must select one unambiguous Runtime-issued reusable prior artifact path/);
   } finally {
     await database.close();
     await fs.rm(visible, { recursive: true, force: true });
@@ -1075,7 +1080,7 @@ test("conversation resolver publishes Action-bound model lifecycle telemetry wit
   }
 });
 
-test("conversation resolver publishes an Action-bound failed model request before its Action fails", async () => {
+test("first decision publishes an Action-bound failed model request before its Action fails", async () => {
   const database = new AppDatabase(":memory:");
   try {
     const lines: string[] = [];
@@ -1097,7 +1102,7 @@ test("conversation resolver publishes an Action-bound failed model request befor
     );
     assert.ok(runId);
     const events = await runs.events(owner.user.id, runId);
-    const failed = events.find((event) => event.type === "model.request.failed" && event.data.purpose === "conversation_turn_resolver");
+    const failed = events.find((event) => event.type === "model.request.failed" && event.data.purpose === "first_decision");
     assert.ok(failed);
     assert.equal(failed.data.code, "MODEL_ERROR");
     assert.equal(failed.data.providerRequestId, "resolver-provider-failure");
@@ -1137,7 +1142,7 @@ test("Conversation resolver atomically binds only the visible directory selected
                   relation: "new_goal",
                   inputMode: "none",
                   effectiveGoal: "读取 2026 年 8 月个人绩效评定表，汇总各等级与分值的人数及占比。",
-                  taskIntent: { operation: "analysis" },
+                  taskIntent: { deliverables: [], operation: "analysis" },
                   evidenceStrategy: "bound_visible_sources",
                   sourceBinding: { mode: "primary_data", visibleDirectoryIds: ["visible_dir_2"] },
                   userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
@@ -1524,9 +1529,11 @@ function priorResultContinuationResolver(inputMode: "prior_result" | "refresh_so
       if (request.tools[0]?.name === "submit_conversation_turn_correction") {
         const section = request.runtimeContext!.promptSections!.sections.find(item => item.key === "resolver.correction")!;
         const { diagnostics } = JSON.parse(section.content);
-        assert.deepEqual(diagnostics.map((item: any) => item.pointer), ["/resultCandidateId", "/timeRequirements/0"]);
+        assert.deepEqual(diagnostics.map((item: any) => item.pointer),
+          ["/timeRequirements/0"]);
+        // The user actually requested fresh data. Retain the acquisition decision.
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "correct-binding", name: request.tools[0].name,
-          arguments: { edits: diagnostics.map((item: any) => ({ pointer: item.pointer, remove: true })) } }] };
+          arguments: { edits: [{ pointer: "/timeRequirements/0", remove: true }] } }] };
       }
       return {
         content: "",
@@ -1537,9 +1544,8 @@ function priorResultContinuationResolver(inputMode: "prior_result" | "refresh_so
           arguments: {
             mode: "execute",
             relation: "continue_prior",
-            ...(refreshSources ? { inputMode } : {}),
+            inputMode: refreshSources ? "refresh_sources" : { resultCandidateId: "result_candidate_1" },
             targetGoalCandidateId: "goal_candidate_1",
-            ...(!refreshSources || conflictingDraft ? { resultCandidateId: "result_candidate_1" } : {}),
             ...(conflictingDraft ? { timeRequirements: [{ kind: "interval", expression: "2026年7月至11月", window: {} }] } : {}),
             effectiveGoal: refreshSources
               ? "Refresh the ODS source through ontoflow-jtbc and produce the DDM report."
@@ -1813,7 +1819,7 @@ class ContextAwareConversationIntentModel implements ModelAdapter {
                   kind: "html",
                   format: "html",
                 }]
-                : undefined,
+                : [],
             },
             evidenceStrategy: usesVisibleData ? "bound_visible_sources" : "none",
             sourceBinding: usesVisibleData
@@ -1844,7 +1850,7 @@ class GreetingTargetConversationModel implements ModelAdapter {
             relation: "new_goal",
             inputMode: "none",
             effectiveGoal: "Greet the user warmly and invite them to state what they need help with.",
-            taskIntent: { operation: "answer" },
+            taskIntent: { deliverables: [], operation: "answer" },
             evidenceStrategy: "none",
             sourceBinding: { mode: "none", visibleDirectoryIds: [] },
             userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
@@ -1903,7 +1909,7 @@ class OverEagerPriorArtifactResolverModel implements ModelAdapter {
               operation: mutation ? "transform_artifact" : "answer",
               deliverables: mutation
                 ? [{ targetId: "prior-presentation", purpose: "Deliver the professionally revised prior presentation.", expectedArtifactCount: 1, action: "modify", kind: "presentation", format: "pptx" }]
-                : undefined,
+                : [],
             },
             evidenceStrategy: "none",
             sourceBinding: { mode: "none", visibleDirectoryIds: [] },
@@ -1934,9 +1940,8 @@ class ErroneousSourceStrategyArtifactTransformModel extends ConversationWriteMod
         arguments: {
           mode: "execute",
           relation: "refine_prior",
-          inputMode: "prior_artifact",
           targetGoalCandidateId: "goal_candidate_1",
-          targetArtifact: { path: "prior.html" },
+          inputMode: { path: "prior.html" },
           effectiveGoal: "将 prior.html 修改为不依赖外部资源的自包含文件。",
           taskIntent: { operation: "transform_artifact", deliverables: [{ targetId: "self-contained-html", purpose: "Make the prior HTML self-contained.", action: "modify", kind: "html", format: "html" }] },
           evidenceStrategy: "source_grounded",
@@ -1972,9 +1977,8 @@ class ProcessArtifactPollutingResolverModel extends ConversationWriteModel {
         arguments: {
           mode: "execute",
           relation: "continue_prior",
-          inputMode: "prior_artifact",
           targetGoalCandidateId: "goal_candidate_1",
-          targetArtifact: { path: "merged_output.pdf" },
+          inputMode: { path: "merged_output.pdf" },
           effectiveGoal: "将 merged_output.pdf 平均拆分为 4 份 PDF 子文件并交付。",
           taskIntent: { operation: "transform_artifact", deliverables: [{ targetId: "split_pdf_parts", purpose: "将合并 PDF 平均拆分为四份 PDF 子文件并交付。", expectedArtifactCount: 4, action: "transform", kind: "document", format: "pdf" }, { targetId: "split_pdfs_script", purpose: "生成用于执行拆分的 Python 脚本。", action: "create", kind: "code" as const, format: "py" }] },
           evidenceStrategy: "none",
@@ -2074,14 +2078,20 @@ class InventedNewGoalCandidateResolverModel implements ModelAdapter {
       const schema = request.tools[0]?.inputSchema as { readonly properties?: Readonly<Record<string, unknown>> };
       const properties = schema.properties ?? {};
       this.firstSchemaHadTargetGoalCandidateId = properties.targetGoalCandidateId !== undefined;
-      this.firstSchemaHadTargetArtifact = properties.targetArtifact !== undefined;
+      this.firstSchemaHadTargetArtifact = (properties.inputMode as any).oneOf.some((item: any) => item.properties?.path);
       this.firstRelationEnum = (properties.relation as { readonly enum?: readonly unknown[] } | undefined)?.enum ?? [];
       const sourceBinding = properties.sourceBinding as { readonly properties?: Readonly<Record<string, unknown>> } | undefined;
       const visibleDirectoryIds = sourceBinding?.properties?.visibleDirectoryIds as { readonly items?: { readonly enum?: readonly unknown[] } } | undefined;
       this.firstVisibleDirectoryIdEnum = visibleDirectoryIds?.items?.enum ?? [];
       this.firstRuntimeContext = request.runtimeContext?.content ?? "";
     } else {
-      this.repairPrompts.push(request.systemPrompt);
+      const correction = request.runtimeContext?.promptSections?.sections.find(section => section.key === "resolver.correction");
+      const diagnostics = JSON.parse(correction!.content).diagnostics;
+      this.repairPrompts.push(JSON.stringify(diagnostics));
+      assert.equal(request.tools[0].name, "submit_conversation_turn_correction");
+      assert.deepEqual(diagnostics.map((d: any) => d.pointer), ["/inputMode", "/targetGoalCandidateId"]);
+      return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "correct", name: request.tools[0].name,
+        arguments: { edits: [{ pointer: "/inputMode", value: "none" }, { pointer: "/targetGoalCandidateId", remove: true }] } }] };
     }
     return {
       content: "",
@@ -2092,11 +2102,10 @@ class InventedNewGoalCandidateResolverModel implements ModelAdapter {
         arguments: {
           mode: "execute",
           relation: "new_goal",
-          inputMode: "none",
           ...(this.resolverAttempts === 1
             ? {
                 targetGoalCandidateId: "goal_candidate_1",
-                targetArtifact: { path: "/workspace/game-crowdfunding.pptx" },
+                inputMode: { path: "/workspace/game-crowdfunding.pptx" },
               }
             : {}),
           effectiveGoal: "根据当前材料生成一个用于众筹介绍的 PPTX。",
@@ -2116,7 +2125,7 @@ class PriorArtifactLineageDriftModel extends ConversationWriteModel {
     const schema = request.tools[0]?.inputSchema as { readonly properties?: Readonly<Record<string, unknown>> };
     const properties = schema.properties ?? {};
     assert.equal(properties.targetGoalCandidateId, undefined);
-    const targetArtifact = properties.targetArtifact as { readonly properties?: Readonly<Record<string, unknown>> } | undefined;
+    const targetArtifact = (properties.inputMode as any).oneOf.find((item: any) => item.properties?.path);
     assert.deepEqual(
       (targetArtifact?.properties?.path as { readonly enum?: readonly unknown[] } | undefined)?.enum,
       ["merged_output.pdf"],
@@ -2130,8 +2139,7 @@ class PriorArtifactLineageDriftModel extends ConversationWriteModel {
         arguments: {
           mode: "execute",
           relation: "new_goal",
-          inputMode: "none",
-          targetArtifact: { path: "merged_output.pdf" },
+          inputMode: { path: "merged_output.pdf" },
           effectiveGoal: "将 merged_output.pdf 平均拆分为 4 份 PDF 子文件并交付。",
           taskIntent: { operation: "transform_artifact", deliverables: [{ targetId: "split_pdf_parts", purpose: "将合并 PDF 平均拆分为四份 PDF 子文件并交付。", expectedArtifactCount: 4, action: "transform", kind: "document", format: "pdf" }] },
           evidenceStrategy: "none",
@@ -2158,9 +2166,8 @@ class AlwaysMalformedPriorArtifactResolverModel extends ConversationWriteModel {
         arguments: {
           mode: "execute",
           relation: "refine_prior",
-          inputMode: "prior_artifact",
           targetGoalCandidateId: "goal_candidate_1",
-          targetArtifact: { path: "merged_output.pdf" },
+          inputMode: { path: "merged_output.pdf" },
           effectiveGoal: "将 merged_output.pdf 平均拆分为 4 份 PDF 子文件并交付。",
           taskIntent: { operation: "transform_artifact", deliverables: [{ targetId: "split_pdf_parts", purpose: "将合并 PDF 平均拆分为四份 PDF 子文件并交付。", expectedArtifactCount: 0, action: "transform", kind: "document", format: "pdf" }] },
           evidenceStrategy: "none",

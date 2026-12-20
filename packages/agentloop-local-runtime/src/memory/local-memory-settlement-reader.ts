@@ -184,8 +184,13 @@ export class LocalMemorySettlementReader implements MemorySettlementReader {
           summary: safe(recordString(payload, "effectiveGoal") ?? "本轮任务意图"),
           details: safeValue({ relation: payload.relation, mode: payload.mode, inputMode: payload.inputMode,
             userConstraints: payload.userConstraints, sourceBinding: payload.sourceBinding, targetRunId: payload.targetRunId,
-            targetResult: payload.targetResult, authority: "model_interpretation" }) as Record<string, unknown>, sourceRefs: refs });
+            targetResult: payload.targetResult, comparisonResults: payload.comparisonResults, authority: "model_interpretation" }) as Record<string, unknown>, sourceRefs: refs });
         positions.set(observations.at(-1)!.id, { at: event.created_at, seq: event.seq });
+        if (payload.inputMode === "prior_result" && Array.isArray(payload.comparisonResults)) {
+          for (const item of payload.comparisonResults) {
+            if (typeof item?.resultId === "string") dependencies.push({ kind: "prior_result", id: item.resultId, sourceRefs: refs });
+          }
+        }
         const resultId = recordString(recordAt(payload, ["targetResult"]), "resultId");
         if (payload.inputMode === "prior_result" && resultId) dependencies.push({ kind: "prior_result", id: resultId,
           ...(recordString(payload, "targetRunId") ? { sourceRunId: recordString(payload, "targetRunId") } : {}), sourceRefs: refs });

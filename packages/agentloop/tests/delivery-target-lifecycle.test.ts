@@ -172,7 +172,7 @@ for (const { repair, sequential } of [
             id: "resolve", name: "resolve_conversation_turn", arguments: { mode: "execute", relation: "new_goal", inputMode: "none",
               effectiveGoal: goal, evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
               userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], taskIntent: {
-                deliverables: [{ targetId: "figure", purpose: deliverables[0].purpose, kind: "html" }], conversationOutputs: [deliverables[1].purpose],
+                deliverables: [{ targetId: "figure", purpose: deliverables[0].purpose, kind: "html", format: "html" }], conversationOutputs: [deliverables[1].purpose],
               } },
           }] };
           const frame = readLoopStepFrame(request.runtimeContext?.content)!;

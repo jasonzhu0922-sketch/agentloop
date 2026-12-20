@@ -10,7 +10,7 @@ import { approvingTestAssessor, singleStepTestPlanner, TEST_MODEL_LIMITS } from 
 const call = (name: string, args: any, id = name) => ({ content: '', finishReason: 'tool_calls', reasoningContent: 'reasoning-test', toolCalls: [{ id, name, arguments: args }] });
 const intent = (goal: string) => ({ mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal,
   evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
-  taskIntent: { operation: 'analysis' } });
+  taskIntent: { deliverables: [], operation: 'analysis' } });
 for (const sourceKind of ['result', 'file'] as const) for (const promptLayout of ['legacy', 'stable-prefix-v1', 'history-prefix-v1'] as const)
 test(`indexed ${sourceKind} search reaches actual downstream consumption (${promptLayout})`, async () => {
   const root = await mkdtemp(join(tmpdir(), 'search-consumption-')), database = new AppDatabase(':memory:');
@@ -37,7 +37,7 @@ test(`indexed ${sourceKind} search reaches actual downstream consumption (${prom
             assert.equal(context.conversationWorkingSet.workspaceSourceCandidates[0].path, 'old-source.json');
             return call('resolve_conversation_turn', intent(goal));
           }
-          return call('resolve_conversation_turn', { ...intent(goal), relation: 'refine_prior', inputMode: 'prior_result', resultCandidateId: selected.resultCandidateId });
+          return call('resolve_conversation_turn', { ...intent(goal), relation: 'refine_prior', inputMode: { resultCandidateId: selected.resultCandidateId } });
         }
         const reader = sourceKind === 'result' ? 'read_result' : 'computer_read_file';
         const read = request.messages.findLast(m => m.role === 'tool' && m.name === reader);

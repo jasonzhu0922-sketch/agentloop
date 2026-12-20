@@ -14,7 +14,7 @@ test("deployed Host invokes on-demand v2 graph planning under live authorization
   let authorizationChecks = 0, planningCalls = 0, requested = false;
   const adapter: ModelAdapter = { limits: model.limits, complete: async input => {
     if (input.tools.some(tool => tool.name === "submit_outcome_plan")) { planningCalls++; return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "graph", name: "submit_outcome_plan", arguments: {
-      schema: "agentloop.planDraft/v2", shape: "single_leaf", leaves: [{ key: "greeting", objective: "Reply with a greeting.", role: "deliver", targetIds: ["greeting"], execution: { kind: "conversation" } }],
+      schema: "agentloop.planDraft/v2", shape: "single_leaf", leaves: [{ key: "greeting", objective: "Reply with a greeting.", role: "deliver", targetIds: ["answer"], execution: { kind: "conversation" } }],
     } }] }; }
     if (input.phase === "execution" && !requested) { requested = true; return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "transition", name: "request_work_transition", arguments: { kind: "replan", reason: "Reorganize current delivery" } }] }; }
     return model.complete(input);

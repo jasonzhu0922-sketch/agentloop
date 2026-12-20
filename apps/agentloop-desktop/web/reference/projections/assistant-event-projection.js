@@ -98,6 +98,7 @@ export function liveProgressForEvent(event) {
   if (!event || typeof event.type !== "string") return undefined;
   const data = event.data && typeof event.data === "object" ? event.data : {};
   if (event.type === "model.request.started") {
+    if (data.purpose === "first_decision") return "正在处理本轮请求";
     if (data.purpose === "conversation_turn_resolver") return "正在理解本轮需求";
     if (data.phase === "planning") return "正在制定执行计划";
     if (data.phase === "assessment") return "正在核验当前结果";

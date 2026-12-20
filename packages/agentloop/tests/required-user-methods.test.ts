@@ -40,16 +40,16 @@ for(const method of ['open','fixed'] as const)test(`explicit user methods are Ru
             const selected=workset.reusableResultCandidates.find((item:any)=>item.goalCandidateId===prior.candidateId);
             if(!selected)return call('read_conversation_history',{view:'results',goalCandidateId:prior.candidateId});
             const inspected=request.messages.some(message=>message.role==='tool'&&message.name==='read_conversation_history'
-              && JSON.parse(message.content).view==='result'&&JSON.parse(message.content).resultCandidateId===selected.candidateId);
-            if(!inspected)return call('read_conversation_history',{view:'result',resultCandidateId:selected.candidateId});
-            resultCandidateId=selected.candidateId;
+              && JSON.parse(message.content).view==='result'&&JSON.parse(message.content).resultCandidateId===selected.inputMode.resultCandidateId);
+            if(!inspected)return call('read_conversation_history',{view:'result',resultCandidateId:selected.inputMode.resultCandidateId});
+            resultCandidateId=selected.inputMode.resultCandidateId;
           }
           return call('resolve_conversation_turn',{
-          mode:'execute',relation:priorResult?'continue_prior':'new_goal',inputMode:priorResult?'prior_result':'none',effectiveGoal:priorResult?followupInput:goal,
-          ...(resultCandidateId?{resultCandidateId}:{}),evidenceStrategy:'none',sourceBinding:{mode:'none',visibleDirectoryIds:[]},
+          mode:'execute',relation:priorResult?'continue_prior':'new_goal',inputMode:resultCandidateId?{resultCandidateId}:'none',effectiveGoal:priorResult?followupInput:goal,
+          evidenceStrategy:'none',sourceBinding:{mode:'none',visibleDirectoryIds:[]},
           userConstraints:['Use lookup_value and total_numbers'],memoryAction:'none',memoryIntents:[],
           requiredCapabilityReferences:priorResult?[]:[{kind:'tool',reference:'lookup_value'},{kind:'tool',reference:'total_numbers'}],
-          taskIntent:{ operation:'analysis' },
+          taskIntent:{ deliverables: [], operation:'analysis' },
         });
         }
         assert.ok(request.tools.some(tool=>tool.name==='total_numbers'),'user-selected method remains available under a fixed graph');

@@ -38,7 +38,7 @@ test("shared Factory carries configured MCP knowledge into a reply without invok
         resolverSawInventory = true;
         const toolCalls = response.toolCalls.map(call => ({ ...call, arguments: {
           ...(call.arguments as Record<string, unknown>), effectiveGoal: goal,
-          taskIntent: { operation: "answer" },
+          taskIntent: { deliverables: [], operation: "answer" },
         } }));
         return { ...response, toolCalls };
       }

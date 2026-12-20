@@ -43,7 +43,7 @@ export async function decideRunInput(input: {
       effectiveGoal: previous.effectiveGoal, userConstraints: previous.userConstraints,
       taskIntent: previous.taskIntent, inputMode: previous.inputMode,
       requiredUploadedSourceIds: previous.requiredUploadedSourceIds,
-      targetResult: previous.targetResult, targetArtifact: previous.targetArtifact,
+      targetResult: previous.targetResult, comparisonResults: previous.comparisonResults, targetArtifact: previous.targetArtifact,
       sourceBinding: previous.sourceBinding, requiredToolSourceIds: state.intent.requiredToolSourceIds,
     },
     targets: state.targets, steps: state.steps, gaps: state.gaps,

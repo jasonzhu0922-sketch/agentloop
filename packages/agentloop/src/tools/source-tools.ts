@@ -220,11 +220,14 @@ export function createSourceTools(repository: SourceRepository): RuntimeTool<unk
       const extraction = await extractSpreadsheetTables(".", [{
         path: source.originalName,
         bytes: stat.size,
-        readPath: row.storage_path,
+        readPath: row.storage_path, expectedSha256: source.sha256,
       }], {
         maxRowsPerSheet: input.maxRowsPerSheet,
         maxTotalCells: input.maxTotalCells,
       });
+      if (extraction.files.length !== 1 || extraction.files[0]?.error || !extraction.files[0]?.sheets.length) {
+        throw badRequest(extraction.files[0]?.error ?? "Uploaded source supplied no usable worksheet");
+      }
       const artifact = await writeTableExtractionArtifact(context.grant.workspaceRoot, extraction);
       const result = {
         sourceId: source.id,

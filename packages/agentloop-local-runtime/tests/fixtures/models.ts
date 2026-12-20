@@ -11,7 +11,7 @@ export function greetingModel(onInvocation: (input: ModelInvocation) => void = (
       if (input.tools.some(tool => tool.name === "resolve_conversation_turn")) return {
         content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
           mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: "Greet the user.",
-          taskIntent: { operation: "answer" },
+          taskIntent: { deliverables: [], operation: "answer" },
           evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         } }],

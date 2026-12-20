@@ -210,7 +210,7 @@ test("full RunService recovery reuses an accepted PNG, reads the bound producing
       if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
         mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: "Create chart", evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
         userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-        taskIntent: { operation: "create_artifact", deliverables: [{ targetId, purpose: "Chart", kind: "image" }] },
+        taskIntent: { operation: "create_artifact", deliverables: [{ targetId, purpose: "Chart", format: null, kind: "image" }] },
       } }] };
       if ((request.runtimeContext?.content ?? "").includes("<runtime_failure_report>")) return { content: "Stopped", finishReason: "stop", toolCalls: [] };
       if (recovering && !repairRead) {

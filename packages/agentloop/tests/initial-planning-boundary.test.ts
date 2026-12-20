@@ -112,7 +112,7 @@ test('an explicit application ModelPlanner stops an unchanged rejected draft wit
           resolverCalls++;
           return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'intent', name: 'resolve_conversation_turn', arguments: {
             mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal,
-            taskIntent: { operation: 'analysis' },
+            taskIntent: { deliverables: [], operation: 'analysis' },
             evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [],
             memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
           } }] };
@@ -157,7 +157,7 @@ test('an application v2 Planner retry after host reopen preserves protocol and u
           resolverCalls++;
           return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'intent', name: 'resolve_conversation_turn', arguments: {
             mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal,
-            taskIntent: { operation: 'analysis' },
+            taskIntent: { deliverables: [], operation: 'analysis' },
             evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [],
             memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
           } }] };

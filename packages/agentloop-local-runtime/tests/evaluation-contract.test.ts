@@ -23,7 +23,7 @@ test("Factory records file facts and persists unavailable Skill checks without b
       mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
       evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
       memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-      taskIntent: { schema: "agentloop.conversationTaskIntent/v1", operation: "analysis", requiresExecution: true, deliverables },
+      taskIntent: { operation: "analysis", deliverables: deliverables.map(({ targetId, purpose, kind, format }) => ({ targetId, purpose, kind, format })) },
     });
     if (input.tools.some(tool => tool.name === "submit_outcome_plan")) {
       assert.doesNotMatch(input.runtimeContext!.content, /playwright\.(?:html|browser)/);

@@ -2,6 +2,8 @@
 
 核验日期：2026-08-17。引用均固定到本次核验的提交，避免主分支后续变化让设计依据漂移。
 
+后续核验见 [Pi、DeepSeek Harness 与 AgentLoop 的会话解析边界](resolver-pi-dsh-research-20261220.md)（2026-12-20）。其中单独核对了新版默认调用路径及第三方意图插件。下文保留初次调研的版本依据。
+
 ## 1. PI Agent
 
 - 仓库：[badlogic/pi-mono](https://github.com/badlogic/pi-mono)

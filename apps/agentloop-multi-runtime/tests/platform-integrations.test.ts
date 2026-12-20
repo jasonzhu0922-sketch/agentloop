@@ -292,7 +292,7 @@ for (const [sample, origin, destination] of [
           toolCalls: [{ id: name, name, arguments: args }] });
         if (names.includes("resolve_conversation_turn")) return call("resolve_conversation_turn", {
           mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-          taskIntent: { operation: "analysis" },
+          taskIntent: { deliverables: [], operation: "analysis" },
           evidenceStrategy: "source_grounded", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
           userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         });

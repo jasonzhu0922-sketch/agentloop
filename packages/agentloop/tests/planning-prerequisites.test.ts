@@ -55,7 +55,7 @@ test("accepted HIL literals ground resumed intent without promoting file referen
           effectiveGoal: '按2026年11月的范围说明概念，保留用户指定范围。', evidenceStrategy: 'none',
           sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: ['范围是2026年11月'],
           memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
-          taskIntent: { operation: 'answer' } });
+          taskIntent: { deliverables: [], operation: 'answer' } });
       }
       return { content: '这次概念说明适用用户指定的2026年11月范围。', finishReason: 'stop', toolCalls: [] };
     } }) });

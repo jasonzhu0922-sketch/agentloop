@@ -77,6 +77,15 @@ test("Result inheritance and Memory recall stay distinct from independent execut
   assert.deepEqual(interpreted.details!.userConstraints, ["Only the approved scope"]);
 });
 
+test("peer inputs keep separate Result identities without borrowing the goal as their producer", async t => {
+  const { event, read } = await setup(t);
+  await event("conversation.turn.resolved", { mode: "reply", relation: "refine_prior", inputMode: "prior_result",
+    targetRunId: "another-goal", comparisonResults: [{ resultId: "first" }, { resultId: "third" }] });
+  const value = await read();
+  assert.deepEqual(value!.dependencies!.map(item => [item.kind, item.id, item.sourceRunId]),
+    [["prior_result", "first", undefined], ["prior_result", "third", undefined]]);
+});
+
 test("later corrections are owner-scoped and all decisions survive settlement intake", async t => {
   const { event, read } = await setup(t);
   await event("conversation.outcome.disputed", { targetRunId: "r" }, "foreign");

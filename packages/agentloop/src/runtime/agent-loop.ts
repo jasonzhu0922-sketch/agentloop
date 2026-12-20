@@ -114,6 +114,8 @@ import { deriveSkillLifecycle, isSkillLifecycleEvent, activationMatchesGrant, ty
 import { WORK_TRANSITION_TOOL, parseWorkTransition, type WorkTransitionControl, type WorkTransitionBasis } from "../planning/work-transition.ts";
 
 export interface AgentLoopOptions {
+  /** A previously received candidate control, never an executable call. */
+  readonly firstCandidate?: ModelResponse;
   readonly workTransition?: WorkTransitionControl;
   /** Kernel control outlet; text candidates remain compatible. */
   readonly stepCandidateControl?: boolean;
@@ -1762,7 +1764,10 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     const candidateArtifactSelectionsEnabled = candidateDeliveriesEnabled && candidateArtifactTargets.length > 0;
     // Submitting and approving are separate. Candidate readiness is visible in the
     // decision view and checked by the existing assessment/publication path.
-    const candidateControlOffered = options.stepCandidateControl === true;
+    const firstCandidate = step === 1 && options.firstCandidate?.toolCalls.length === 1
+      && options.firstCandidate.toolCalls[0]?.name === "submit_step_candidate" && options.firstCandidate.finishReason === "tool_calls"
+      ? options.firstCandidate : undefined;
+    const candidateControlOffered = options.stepCandidateControl === true || !!firstCandidate;
     const transport = () => {
       const definitions = grantedMaterialized.definitions;
       return options.contextPolicy?.executionHistoryProjection === "canonical" || !definitions.length
@@ -2175,6 +2180,10 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     for (let candidateAttempt = 1; candidateAttempt <= EMPTY_CANDIDATE_REPAIR_ATTEMPTS; candidateAttempt += 1) {
       await options.checkpoint?.();
       if (materializedSkillKey !== JSON.stringify(skillActivations()) || JSON.stringify(materializeForStep().definitions) !== JSON.stringify(grantedMaterialized.definitions)) assembly = await assembleForModelStep();
+      if (firstCandidate && candidateAttempt === 1) {
+        response = firstCandidate;
+        break;
+      }
       requestTransitionBasis = options.workTransition?.currentBasis();
       const invocation: ModelInvocation = {
         runId: options.runId,

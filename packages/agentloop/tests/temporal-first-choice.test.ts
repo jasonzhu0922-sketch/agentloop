@@ -91,7 +91,7 @@ for (const corrected of [false, true]) for (const partial of [false, true]) test
       captured.push(request); calls++;
       if (calls === 1) return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'candidate', name: request.tools[0].name, arguments: {
         mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal,
-        taskIntent: { operation: 'lookup' },
+        taskIntent: { deliverables: [], operation: 'lookup' },
         evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
         timeRequirements: [corrected ? { ...decision, window: {} } : decision],
       } }] };

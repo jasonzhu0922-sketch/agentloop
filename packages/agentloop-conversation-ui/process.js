@@ -164,7 +164,7 @@ export function renderProcess(turn, openTools = {}, openProtocol = {}, processOp
     // Consecutive progress events describe the same stretch of work. Show its
     // latest state in place while retaining every event in the Run history.
     const last = items.at(-1);
-    const toolContinuation = event.type === 'model.request.started' && data.purpose !== 'conversation_turn_resolver' && !['planning', 'assessment'].includes(data.phase);
+    const toolContinuation = event.type === 'model.request.started' && !['conversation_turn_resolver', 'first_decision'].includes(data.purpose) && !['planning', 'assessment'].includes(data.phase);
     if (last?.kind === 'progress') { last.text = label; last.seq = event.seq; last.toolContinuation = toolContinuation; }
     else items.push({ kind: 'progress', text: label, seq: event.seq, toolContinuation });
   }

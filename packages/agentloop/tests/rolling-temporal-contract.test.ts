@@ -48,7 +48,7 @@ for (const invalidFirst of [false, true]) test(`resolver reaches one admitted pl
         resolverCalls++;
         if (resolverCalls === 1) return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'intent', name: 'resolve_conversation_turn', arguments: {
           mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal,
-          taskIntent: { operation: 'lookup' },
+          taskIntent: { deliverables: [], operation: 'lookup' },
           evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [],
           memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
           timeRequirements: [{ kind: invalidFirst ? 'invalid' : 'interval', expression: scope.expression, window: { kind: 'rolling', unit: 'year', count: 1, end: 'instant' } }],

@@ -101,8 +101,9 @@ export async function createAgentRuntime(input: {
     workspaceRoot: input.workspaceRoot, executionRuntimeId: input.runtimeId, artifactArchiveStore: archive,
     ...(input.deployment ? { ownerScopedWorkspace: true,
       plannerFactory: model => {
-        return { plan: async (task, signal, emit) => {
-          const planner = originalPlanner?.(model) ?? new GoalExecutionPlanner(model, input.runOptions.maxPlanningTurns);
+        const planner = originalPlanner?.(model) ?? new GoalExecutionPlanner(model, input.runOptions.maxPlanningTurns);
+        return { initialMethods: contributions.planningKnowledge ? undefined : planner.initialMethods,
+          plan: async (task, signal, emit) => {
           const row = (await input.state.records.find("runs", { id: task.runId }))[0];
           if (!row) throw new PlatformError("run_identity_unavailable", 403);
           // Resolve live policy before planning, rather than reusing a startup catalog snapshot.

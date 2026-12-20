@@ -43,11 +43,11 @@ for (const scenario of ["implicit", "repair", "steer", "steer-only", "explicit",
             const prior = !!current && (explicit || (scenario === "repair" && resolving === 1));
             const goal = !current ? "分析绩效" : prior ? "总结绩效分析" : "总结述职报告";
             const resolution = {
-              mode: "reply", relation: prior ? "refine_prior" : "new_goal", inputMode: prior ? "prior_result" : "none",
+              mode: "reply", relation: prior ? "refine_prior" : "new_goal", inputMode: prior ? { resultCandidateId: "result_candidate_1" } : "none",
               ...(scenario === "foreign" && current && resolving === 1 ? { uploadIds: ["not_granted"] } : {}),
-              ...(prior ? { targetGoalCandidateId: "goal_candidate_1", resultCandidateId: "result_candidate_1" } : {}),
+              ...(prior ? { targetGoalCandidateId: "goal_candidate_1" } : {}),
               ...(current && explicit ? { uploadIds: [], priorInputQuote: "上一轮的绩效分析" } : {}), effectiveGoal: goal,
-              taskIntent: { operation: "answer" },
+              taskIntent: { deliverables: [], operation: "answer" },
               evidenceStrategy: prior ? "none" : "source_grounded", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
               userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
             };
@@ -78,7 +78,7 @@ for (const scenario of ["implicit", "repair", "steer", "steer-only", "explicit",
             assert.match(context, /amendment changes nothing/);
             return call("submit_run_input_decision", { kind: "amend", explanation: "改为总结述职报告。",
               inputSelection: "current_attachments", effectiveGoal: "总结 report.pdf", userConstraints: [],
-              taskIntent: { operation: "answer" } });
+              taskIntent: { deliverables: [], operation: "answer" } });
           }
           if (current && !explicit && request.tools.some(tool => tool.name === "read_source")) {
             const submitted = request.messages.findLast(message => message.role === "user" && message.content.includes(current));

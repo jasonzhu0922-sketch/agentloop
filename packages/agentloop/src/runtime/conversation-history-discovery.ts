@@ -147,7 +147,7 @@ export class ConversationHistoryDiscovery {
         const index = this.current.resultCards?.findIndex(card => card.result.resultId === m.resultId && card.payloadSha256 === m.version) ?? -1;
         if (index < 0) return [];
         return [{ sourceKind: 'result', resultCandidateId: `result_candidate_${index + 1}`, goalCandidateId: `goal_candidate_${conversationGoalRunIds(this.current).indexOf(m.runId!) + 1}`,
-          binding: { inputMode: 'prior_result', resultCandidateId: `result_candidate_${index + 1}`, allowedRelations: ['continue_prior', 'correct_prior', 'refine_prior', 'challenge_prior'] },
+          binding: { inputMode: { resultCandidateId: `result_candidate_${index + 1}` }, allowedRelations: ['continue_prior', 'correct_prior', 'refine_prior', 'challenge_prior'] },
           producer: { runId: m.runId, kind: m.resultKind }, title: m.title, createdAt: m.createdAt, status: m.status, version: m.version,
           indexedContentCoverage: m.contentCoverage, snippet: hit.snippet, suggestedRead: { name: CONVERSATION_HISTORY_TOOL_NAME, arguments: { view: 'result', resultCandidateId: `result_candidate_${index + 1}`, characterOffset: hit.snippet.offset } } }];
       }
@@ -164,7 +164,7 @@ export class ConversationHistoryDiscovery {
       const next = { ...this.current, workspaceSourceCandidates: distinct(this.current.workspaceSourceCandidates, fileCandidates, item => item.path).slice(-24) };
       await this.backend.updated(next); this.current = next;
     }
-    return { sources: [] as readonly ContextProjectionNeed[], data: { schema: 'agentloop.historySearch/v1', matches, ...(resultHits.length ? { selectionInstruction: 'Select a published source by resultCandidateId. Runtime derives its input kind and producer. Selection does not grant authority.' } : {}), totalIndexedMatches: response.totalIndexedMatches,
+    return { sources: [] as readonly ContextProjectionNeed[], data: { schema: 'agentloop.historySearch/v1', matches, ...(resultHits.length ? { selectionInstruction: 'Select a published source with inputMode.resultCandidateId. Runtime derives its input kind and producer. Selection does not grant authority.' } : {}), totalIndexedMatches: response.totalIndexedMatches,
       coverage: response.coverage, unavailable: response.unavailable, nextSearch: response.nextSearch, untrustedData: true } };
   }
   /** Revocation/version change stops the next request before old exact bodies can be resent. */

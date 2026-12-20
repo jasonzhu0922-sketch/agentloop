@@ -166,7 +166,7 @@ test("RunService preserves the resolver's empty resource requirements through fi
         assert.equal(request.tools[0]?.name, "resolve_conversation_turn");
         return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-          taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "report", purpose: goal, kind: "document" }] },
+          taskIntent: { operation: "create_artifact", deliverables: [{ targetId: "report", purpose: goal, format: null, kind: "document" }] },
           evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: ["账套代码为5600", "业务期间为9月份"],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         } }] };
@@ -215,7 +215,7 @@ test("an explicitly required Skill without optional role metadata reaches planni
     const model: ModelAdapter = { limits: TEST_MODEL_LIMITS, async complete() {
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
         mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-        taskIntent: { operation: "analysis" },
+        taskIntent: { deliverables: [], operation: "analysis" },
         evidenceStrategy: "source_grounded", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
         userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "skill", reference: "data-analysis" }],
       } }] };
@@ -247,7 +247,7 @@ test("a named metadata-free Skill is bound and actually loaded by the execution 
     const model: ModelAdapter = { limits: TEST_MODEL_LIMITS, async complete(invocation) {
       if (invocation.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
         mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-        taskIntent: { operation: "analysis" },
+        taskIntent: { deliverables: [], operation: "analysis" },
         evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
         userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "skill", reference: "data-analysis" }],
       } }] };
@@ -380,7 +380,7 @@ test("MCP discovery preserves native tool identity through RunService availabili
     const model: ModelAdapter = { limits: TEST_MODEL_LIMITS, async complete() {
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
         mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-        taskIntent: { operation: "lookup" },
+        taskIntent: { deliverables: [], operation: "lookup" },
         evidenceStrategy: "source_grounded", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [],
         requiredCapabilityReferences: [{ kind: "tool_source", reference: "asset-service" }, { kind: "tool", reference: "query_records" }],
       } }] };
@@ -425,7 +425,7 @@ test("missing mandatory capabilities persist a readable terminal outcome before 
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
         mode: "execute", relation: continuation ? "continue_prior" : "new_goal", inputMode: "none", effectiveGoal: continuation ? "继续此前任务" : goal,
         ...(continuation ? { targetGoalCandidateId: "goal_candidate_1" } : {}),
-        taskIntent: { operation: "lookup" },
+        taskIntent: { deliverables: [], operation: "lookup" },
         evidenceStrategy: "source_grounded", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
         userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: continuation ? [] : requirements,
       } }] };
@@ -481,10 +481,10 @@ test("available providers and reuse of a bound Result reach planning; refreshing
       const reuse = goal.startsWith("Reuse");
       const source = goal.includes("available-service") ? "available-service" : "missing-service";
       return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
-        mode: "execute", relation: reuse ? "refine_prior" : "new_goal", inputMode: reuse ? "prior_result" : "none",
-        ...(reuse ? { targetGoalCandidateId: "goal_candidate_1", resultCandidateId: "result_candidate_1" } : {}),
+        mode: "execute", relation: reuse ? "refine_prior" : "new_goal", inputMode: reuse ? { resultCandidateId: "result_candidate_1" } : "none",
+        ...(reuse ? { targetGoalCandidateId: "goal_candidate_1" } : {}),
         effectiveGoal: goal,
-        taskIntent: { operation: "answer" },
+        taskIntent: { deliverables: [], operation: "answer" },
         evidenceStrategy: reuse ? "none" : "source_grounded", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
         userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "tool_source", reference: source }],
       } }] };

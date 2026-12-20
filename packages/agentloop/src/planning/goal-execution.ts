@@ -1,14 +1,15 @@
 import { resolveCapabilityRequirements } from "./capability-requirements.ts";
 import { PLANNING_INPUT_TOOL, requirePlanningInput } from "./planning-input.ts";
 import { z } from "zod";
-import type { ModelAdapter, ModelInvocation, ModelToolDefinition, RuntimeEventSink } from "../runtime/contracts.ts";
+import { selectedTurnResults } from "../runtime/runtime-result.ts";
+import type { ModelAdapter, ModelInvocation, RuntimeEventSink } from "../runtime/contracts.ts";
 import { completeWithStreaming } from "../runtime/model-streaming.ts";
 import { renderPromptBlocks } from "../runtime/prompt-sections.ts";
 import { ModelPlanner, planningTurnLimit } from "./planner.ts";
 import { planningCapabilitiesFromTools, unsatisfiedToolCapabilities, uploadInputFacts } from "./step-execution-binding.ts";
 import { baseOperationView, planningCapabilityView } from "../tools/tool-catalog-view.ts";
 import { isBaseOperation, isMethodCapability } from "./capability-catalog.ts";
-import { skillSelectionIds } from "./work-transition.ts";
+import { checkMethods, selectionTool } from "./method-selection.ts";
 import { currentUploadedSourceId } from "../runtime/source-evidence.ts";
 import { randomUUID } from "node:crypto";
 import { AppError } from "../shared/errors.ts";
@@ -47,16 +48,6 @@ export function isGoalExecutionProposal(proposal: PlanProposal): boolean {
   return (proposal as PlanProposal & { [currentWorkProposal]?: boolean })[currentWorkProposal] === true;
 }
 
-const selectionSchema = z.strictObject({
-  skillIds: skillSelectionIds(0).default([]).describe("IDs from skills for specialized workflows. Use [] when direct tools suffice."),
-  capabilityIds: z.array(z.string().trim().min(1)).refine(ids => new Set(ids).size === ids.length).default([])
-    .describe("IDs from capabilities needed to perform the task or obtain evidence, even when the user names no provider. Use [] if none are needed."),
-});
-const selectMethods: ModelToolDefinition = {
-  name: "select_methods",
-  description: "Select only additional workflows and capabilities. Use {} when baseOperations, available inputs and required bindings suffice.",
-  inputSchema: z.toJSONSchema(selectionSchema, { target: "draft-7" }),
-};
 const graphRequest = { name: "request_work_graph", description: "Plan independent work with real dependencies or handoffs. Ordinary exploration stays in select_methods.",
   inputSchema: { type: "object", additionalProperties: false, properties: {} } };
 const noRoute = { name: "report_unavailable_method", description: "Report an unmet prerequisite and the evidence that no available method or user decision can resolve it.",
@@ -67,6 +58,15 @@ const selectionInstructions = renderPromptBlocks([{ key: "plan.methods", stabili
 /** The Planner chooses methods. The Run owner supplies the entire work boundary. */
 export class GoalExecutionPlanner implements Planner {
   readonly identity: NonNullable<Planner["identity"]>;
+  readonly initialMethods: NonNullable<Planner["initialMethods"]> = (tools, skills) => {
+    const methods = tools.filter(tool => !isBaseOperation(tool));
+    const allowed = new Set(tools.map(tool => tool.name));
+    return {
+      capabilityIds: planningCapabilitiesFromTools(methods, []).filter(c => isMethodCapability(c.id)).map(c => c.id),
+      skillIds: skills.filter(skill => !unsatisfiedToolCapabilities(skill.agentLoop?.requiredToolCapabilities ?? [],
+        allowed, tools, []).length).map(skill => skill.id),
+    };
+  };
   private readonly model?: ModelAdapter;
   private readonly maxPlanningTurns: number;
 
@@ -116,6 +116,15 @@ export class GoalExecutionPlanner implements Planner {
     const capabilities = planningCapabilityView(methods, alternatives, false)
       .map(({ id, category, label, description, produces, sourceIds, operations }) =>
         ({ id, category, label, description, produces, sourceIds, operations }));
+    const ids = { skillIds: candidates.map(c => c.id), capabilityIds: capabilities.map(c => c.id) };
+    const retained = { skillIds: new Set<string>(), capabilityIds: new Set<string>() };
+    const selected = () => ({ skillIds: [...required, ...retained.skillIds], capabilityIds: [...fixed.capabilityIds, ...retained.capabilityIds] });
+    let diagnostics: string[] = [];
+    if (task.proposedMethods) {
+      diagnostics = checkMethods(task.proposedMethods, ids, retained);
+      if (!diagnostics.length) return selected();
+      if (!candidates.length && !capabilities.length) throw new AppError("PLAN_NOT_ADMITTED", diagnostics.join(", "), 422, { diagnostics });
+    }
     if (!candidates.length && !capabilities.length) return fixed;
 
     const baseOperations = baseOperationView(tools, task.responseOnly === true || intent.turnResolution?.mode === "reply");
@@ -151,20 +160,12 @@ export class GoalExecutionPlanner implements Planner {
         id, name, description, role: roles.get(id), requires: agentLoop?.requiredToolCapabilities, intentExamples: agentLoop?.intentExamples,
       })),
     };
-    const ids = { skillIds: candidates.map(c => c.id), capabilityIds: capabilities.map(c => c.id) };
-    const retained = { skillIds: new Set<string>(), capabilityIds: new Set<string>() };
-    const fields = ["skillIds", "capabilityIds"] as const;
     const rejected = new Set<string>();
-    let diagnostics: string[] = [];
-    const schema = structuredClone(selectMethods.inputSchema) as Record<string, any>;
-    for (const key of fields) {
-      if (ids[key].length) schema.properties[key].items.enum = ids[key];
-      else schema.properties[key].maxItems = 0;
-    }
+    const selectMethods = selectionTool(ids);
     const unavailable = inputs.length ? { ...noRoute, inputSchema: { ...noRoute.inputSchema,
       properties: { ...noRoute.inputSchema.properties, missingTextReaderFor: { type: "string", enum: inputs.map(item => item.id),
         description: "Only if the obstacle is absence of a reader for already extracted text, identify that input." } } } } : noRoute;
-    const controls = [{ ...selectMethods, inputSchema: schema }, PLANNING_INPUT_TOOL, graphRequest, unavailable];
+    const controls = [selectMethods, PLANNING_INPUT_TOOL, graphRequest, unavailable];
     let readerClarified = false;
     await emit?.({ type: "planning.started", data: { availableSkillCount: candidates.length, availableCapabilityCount: capabilities.length,
       baseOperationCount: baseOperations.length,
@@ -207,13 +208,8 @@ export class GoalExecutionPlanner implements Planner {
         }
       } else if (call.name !== selectMethods.name) diagnostics.push("Unknown or malformed planning control: " + call.name);
       else {
-        const choice = selectionSchema.safeParse(call.arguments);
-        if (!choice.success) diagnostics.push(...choice.error.issues.map(issue => issue.path.join(".") + ": " + issue.message));
-        else for (const key of fields) for (const [index, id] of choice.data[key].entries()) {
-          if (!ids[key].includes(id)) diagnostics.push(key + "[" + index + "] outside current candidates: " + id);
-          else retained[key].add(id);
-        }
-        if (!diagnostics.length) return { skillIds: [...required, ...retained.skillIds], capabilityIds: [...fixed.capabilityIds, ...retained.capabilityIds] };
+        diagnostics = checkMethods(call.arguments, ids, retained);
+        if (!diagnostics.length) return selected();
       }
       const key = JSON.stringify(diagnostics);
       if (rejected.has(key)) break;
@@ -239,7 +235,7 @@ export class GoalExecutionPlanner implements Planner {
     const directories = resolution?.sourceBinding?.mode === "primary_data" ? resolution.sourceBinding.visibleDirectoryIds : [];
     const sourceIds = task.canonicalState.intent.requiredToolSourceIds;
     const uploads = resolution?.requiredUploadedSourceIds ?? [];
-    const inputResultRefs = [...(resolution?.targetResult ? [resolution.targetResult] : []),
+    const inputResultRefs = [...selectedTurnResults(resolution),
       ...(task.roundResultBindings ?? []).map(binding => binding.result)];
     const refs = [...new Map(inputResultRefs.map(ref => [ref.resultId, ref])).values()];
     return {

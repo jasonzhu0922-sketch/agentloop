@@ -162,7 +162,7 @@ for (const invalid of [false, true]) test(`resolver literal reaches planning onl
       calls++;
       if (calls === 1) return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'intent', name: 'resolve_conversation_turn', arguments: {
         mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal,
-        taskIntent: { operation: 'lookup' },
+        taskIntent: { deliverables: [], operation: 'lookup' },
         evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
         timeRequirements: [{ kind: 'interval', expression: '2025年1月2日', period: invalid ? '2025-02-30' : '2025-01-02' }],
       } }] };
@@ -217,7 +217,7 @@ for (const mode of ['approve', 'result-reject', 'cancel', 'stale', 'commit-failu
         if (request.tools[0]?.name === 'resolve_conversation_turn') return { content: '', finishReason: 'tool_calls', toolCalls: [{
           id: 'intent', name: 'resolve_conversation_turn', arguments: {
             mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal, evidenceStrategy: 'none',
-            taskIntent: { operation: 'answer' },
+            taskIntent: { deliverables: [], operation: 'answer' },
             sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [], memoryAction: 'none', memoryIntents: [],
             requiredCapabilityReferences: [], timeRequirements: [{ kind: 'interval', expression: '2026年12月', period: '2026-12' }],
           },

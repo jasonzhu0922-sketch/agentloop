@@ -20,7 +20,7 @@ import { createCanonicalRunState } from "../src/runtime/canonical-run-state.ts";
 import { understandTask } from "../src/runtime/task-intent.ts";
 import { approvingTestAssessor, TEST_MODEL_LIMITS, replanTestRecovery } from "./runtime-test-helpers.ts";
 
-import { currentUploadObservation, uploadTextCoverage } from "../src/runtime/source-evidence.ts";
+import { currentUploadObservation, uploadTextCoverage, resolveUploadCoverage, uploadCoverageGap } from "../src/runtime/source-evidence.ts";
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const source = { id: "src_11111111111111111111111111111111", originalName: "facts.txt", mimeType: "text/plain",
@@ -42,6 +42,13 @@ test("extracted-text coverage unions exact windows of a single upload version", 
   const last = window(1)!;
   assert.equal(window(2), undefined);
   assert.equal(window(0, " "), undefined);
+  const requirement = { sourceId: file.id, kind: "all_text" as const, quote: "read it all" };
+  assert.deepEqual(resolveUploadCoverage([], [file.id], ["only read one row"]), []);
+  assert.equal(resolveUploadCoverage([requirement], [file.id], ["only read one row"]), undefined);
+  assert.deepEqual(resolveUploadCoverage([requirement], [file.id], ["please read it all"]), [requirement]);
+  assert.match(uploadCoverageGap(requirement, file, [first, { ...last, sourceSha256: hash("older") }], [])!, /1\/2/);
+  assert.match(uploadCoverageGap(requirement, { ...file, truncated: true }, [first, last], [])!, /truncated=true/);
+  assert.equal(uploadCoverageGap(requirement, file, [first, last], []), undefined);
   const partial = uploadTextCoverage(file, [first, first, { ...last, sourceSha256: hash("older") },
     { ...last, sourceId: "other" }, { ...last, chunkIndexes: [] }]);
   assert.equal(partial.readChunks, 1);

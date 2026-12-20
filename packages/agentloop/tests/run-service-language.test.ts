@@ -77,7 +77,7 @@ test("Run resolves a structured preference before committing Local Memory", asyn
           finishReason: "tool_calls",
           toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
             mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: input,
-            taskIntent: { operation: "answer" },
+            taskIntent: { deliverables: [], operation: "answer" },
             evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
             memoryAction: "commit",
             memoryIntents: [{ schema: "agentloop.memoryIntentCandidate/v1", kind: "preference", subtype: "interaction.address", canonicalKey: "interaction.address",
@@ -145,7 +145,7 @@ test("a response cannot pass assessment with a false Memory receipt when the com
         if (request.runId.startsWith("conversation-turn:")) {
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
             mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: input,
-            taskIntent: { operation: "answer" },
+            taskIntent: { deliverables: [], operation: "answer" },
             evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
             memoryAction: "commit", memoryIntents: [{
               schema: "agentloop.memoryIntentCandidate/v1", kind: "preference", subtype: "interaction.assistant_name", canonicalKey: "interaction.assistant_name",
@@ -222,7 +222,7 @@ test("response assessment receives confirmed local Memory facts used by the repl
                 name: "resolve_conversation_turn",
                 arguments: {
                   mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: input,
-                  taskIntent: { operation: "answer" },
+                  taskIntent: { deliverables: [], operation: "answer" },
                   evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
                   memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
                 },

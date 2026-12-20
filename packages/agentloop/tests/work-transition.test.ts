@@ -14,7 +14,7 @@ import { ModelPlanner } from '../src/planning/planner.ts';
 import { createCanonicalRunState } from '../src/runtime/canonical-run-state.ts';
 import { createRunPlanningState } from '../src/planning/progressive-plan.ts';
 import { understandTask } from '../src/runtime/task-intent.ts';
-import { parseWorkTransition, skillTransitionProposal, WORK_TRANSITION_TOOL } from '../src/planning/work-transition.ts';
+import { parseWorkTransition, methodTransitionProposal, WORK_TRANSITION_TOOL } from '../src/planning/work-transition.ts';
 import { createCapabilityGrant } from '../src/runtime/capability-grant.ts';
 import { ToolRegistry } from '../src/tools/tool-registry.ts';
 import { runAgentLoop } from '../src/runtime/agent-loop.ts';
@@ -28,7 +28,7 @@ const options = { maxRounds: 4, maxPlanningCalls: 8, maxStepExecutions: 8 };
 const call = (id: string, name: string, args: unknown): ModelResponse => ({ content: '', finishReason: 'tool_calls', toolCalls: [{ id, name, arguments: args }] });
 function resolver() { return call('resolve', 'resolve_conversation_turn', {
   mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal,
-  taskIntent: { operation: 'analysis' },
+  taskIntent: { deliverables: [], operation: 'analysis' },
   evidenceStrategy: 'source_grounded', sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [],
   memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [{ kind: 'tool_source', reference: 'finance' }],
 }); }
@@ -41,7 +41,8 @@ function finance(read: () => void): RuntimeTool {
 
 test('control requests contain only model decisions and reject redundant authority or selections', () => {
   assert.equal(WORK_TRANSITION_TOOL.name, 'request_work_transition');
-  for (const value of [{ kind: 'select_skills', skillIds: ['a', 'a'] }, { kind: 'select_skills', skillIds: [] },
+  for (const value of [{ kind: 'select_methods', skillIds: ['a', 'a'] }, { kind: 'select_methods', skillIds: [] },
+    { kind: 'select_skills', skillIds: ['a'] }, { kind: 'select_methods', capabilityIds: ['a', 'a'] },
     { kind: 'replan', reason: '' }, { kind: 'replan', reason: 'split', planVersion: 2 }]) assert.throws(() => parseWorkTransition(value));
   assert.deepEqual(parseWorkTransition({ kind: 'replan', reason: 'split a real dependency' }), { kind: 'replan', reason: 'split a real dependency' });
 });
@@ -145,7 +146,7 @@ for (const mode of ['skill', 'skill_twice', 'skill_pair', 'graph', 'graph_siblin
             await canonical.commit({ expectedRevision: state.revision, state: { ...state, revision: state.revision + 1 }, reason: 'fixture_revision' });
           }
         const transition = ['graph', 'graph_sibling_result', 'no_progress'].includes(mode) ? { kind: 'replan', reason: 'Interpret then hand the result to delivery' }
-            : { kind: 'select_skills', skillIds: mode === 'skill_pair' ? [skill.id, otherSkill.id] : [skill.id] };
+            : { kind: 'select_methods', skillIds: mode === 'skill_pair' ? [skill.id, otherSkill.id] : [skill.id] };
           return call('transition', WORK_TRANSITION_TOOL.name, { ...transition,
             ...(mode === 'graph' ? { _agentloopContext: { decision: { target: 'Interpret and deliver the finance amount', progress: 'The source result is available',
               remaining: 'Plan the handoff', purpose: 'Replan the dependency graph', evidence: ['read'], disposition: 'retain' } } } : {}) });
@@ -156,7 +157,7 @@ for (const mode of ['skill', 'skill_twice', 'skill_pair', 'graph', 'graph_siblin
           assert.ok(request.runtimeContext?.content.includes(skill.instructions));
           assert.ok(!request.runtimeContext?.content.includes(otherSkill.instructions));
         }
-        if (mode === 'skill_twice' && transitioned && !repeated) { repeated = true; return call('second-skill', WORK_TRANSITION_TOOL.name, { kind: 'select_skills', skillIds: [otherSkill.id] }); }
+        if (mode === 'skill_twice' && transitioned && !repeated) { repeated = true; return call('second-skill', WORK_TRANSITION_TOOL.name, { kind: 'select_methods', skillIds: [skill.id, otherSkill.id] }); }
         if (mode === 'no_progress' && transitioned && !repeated) { repeated = true; return call('repeat-plan', WORK_TRANSITION_TOOL.name, { kind: 'replan', reason: 'Same graph without new observations' }); }
         if (['skill_pair', 'skill_twice'].includes(mode) && transitioned && loads === 0) {
           assert.ok(!request.runtimeContext?.content.includes(skill.instructions), 'no implicit activation across a new multi-Skill scope');
@@ -229,7 +230,7 @@ test('Skill scope replacement retains completed facts and rewires unfinished des
     successCriteria: [{ id: 'delivery_target:answer', targetId: 'answer' }, { id: 'application-requirement', targetId: 'answer', description: 'Keep the original period', blocking: true }] };
   const child: any = { ...active, id: 'child', status: 'pending', parentId: 'active', dependencies: ['active'] };
   const plan: any = { goal, version: 1, selectedSkillIds: ['old'], steps: [done, active, child] };
-  const proposal = skillTransitionProposal({ plan, step: active, skillIds: ['new'], availableSkillIds: new Set(['new']), inputResults: [] });
+  const proposal = methodTransitionProposal({ plan, step: active, skillIds: ['new'], availableSkillIds: new Set(['new']), capabilityIds: [], availableCapabilityIds: new Set(), inputResults: [] });
   assert.deepEqual(proposal.retainedStepIds, ['done']);
   const replacement = proposal.steps.find(step => step.dependencies.includes('done'))!;
   const descendant = proposal.steps.find(step => step.dependencies.includes(replacement.id))!;
@@ -238,8 +239,16 @@ test('Skill scope replacement retains completed facts and rewires unfinished des
   assert.deepEqual(replacement.executionContexts, active.executionBinding.executionContexts);
   assert.deepEqual(replacement.successCriteria.map(c => c.id), ['application-requirement']);
   assert.deepEqual(done, plan.steps[0]); assert.equal(active.status, 'running');
-  assert.throws(() => skillTransitionProposal({ plan, step: active, skillIds: ['revoked'], availableSkillIds: new Set(['new']), inputResults: [] }));
-  assert.throws(() => skillTransitionProposal({ plan, step: { ...active, skillIds: ['new'] }, skillIds: ['new'], availableSkillIds: new Set(['new']), inputResults: [] }));
+  assert.throws(() => methodTransitionProposal({ plan, step: active, skillIds: ['revoked'], availableSkillIds: new Set(['new']), capabilityIds: [], availableCapabilityIds: new Set(), inputResults: [] }));
+  assert.throws(() => methodTransitionProposal({ plan, step: { ...active, skillIds: ['new'] }, skillIds: ['new'], availableSkillIds: new Set(['new']), capabilityIds: [], availableCapabilityIds: new Set(), inputResults: [] }));
+  const methods = { plan, step: { ...active, requiredCapabilities: ['old.method', 'conversation_delivery'] },
+    skillIds: [], capabilityIds: ['new.method'], availableCapabilityIds: new Set(['new.method']),
+    availableSkillIds: new Set<string>(), inputResults: [] };
+  const next = methodTransitionProposal(methods);
+  assert.deepEqual(next.steps[0].requiredCapabilities, ['conversation_delivery', 'new.method']);
+  assert.deepEqual(next.steps[0].sourceConstraint, active.sourceConstraint);
+  assert.throws(() => methodTransitionProposal({ ...methods, capabilityIds: ['revoked.method'] }), /revoked.method/);
+  assert.throws(() => methodTransitionProposal({ ...methods, capabilityIds: ['authorized_tool_use'] }), /authorized_tool_use/);
 });
 
 

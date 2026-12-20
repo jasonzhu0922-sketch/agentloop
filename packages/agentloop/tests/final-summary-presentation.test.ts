@@ -104,7 +104,7 @@ test("resolver-added disclosure wording stays subordinate to the original user r
             id: "resolve", name: "resolve_conversation_turn", arguments: {
               mode: "reply", relation: "new_goal", inputMode: "none",
               effectiveGoal: "给出当日采购价格，并注明计价口径、来源数据口径及查询证据链。",
-              taskIntent: { operation: "answer" },
+              taskIntent: { deliverables: [], operation: "answer" },
               evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
               userConstraints: ["需给出价格数值并注明计价口径与来源证据链"],
               memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],

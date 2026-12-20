@@ -109,8 +109,8 @@ test("Host follow-up transforms a prior file into three targets in one leaf and 
     workspaceRoot: join(root, "workspace"), archiveRoot: join(root, "archive"), skillOptions: { skillDirectories: [] },
     runOptions: { assessmentMode: "auto_approve", maxSteps: 12, modelFactory: () => ({ limits: { contextWindowTokens: 128000, maxOutputTokens: 4096 }, complete: async request => {
       if (request.tools.some(tool => tool.name === "resolve_conversation_turn")) return call("resolve", "resolve_conversation_turn", {
-        mode: "execute", relation: splitting ? "refine_prior" : "new_goal", inputMode: splitting ? "prior_artifact" : "none",
-        ...(splitting ? { targetGoalCandidateId: "goal_candidate_1", targetArtifact: { path: "merged.txt" } } : {}),
+        mode: "execute", relation: splitting ? "refine_prior" : "new_goal", inputMode: splitting ? { path: "merged.txt" } : "none",
+        ...(splitting ? { targetGoalCandidateId: "goal_candidate_1" } : {}),
         effectiveGoal: splitting ? "Split the prior merged.txt into three balanced contiguous text files, preserving all lines and their order." : "Create merged.txt with four lines.",
         taskIntent: { deliverables: targets().map(({ surface: _surface, ...file }) => file) },
         evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],

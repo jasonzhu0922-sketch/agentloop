@@ -292,8 +292,8 @@ for (const rejectUnreadInput of [false, true]) test(`feedback reuses the publish
           const candidate = followup ? context.conversationWorkingSet.reusableResultCandidates[0] : undefined;
           if (followup) assert.ok(candidate);
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
-            mode: "execute", relation: followup ? "refine_prior" : "new_goal", inputMode: followup ? "prior_result" : "none",
-            ...(candidate === undefined ? {} : { resultCandidateId: candidate.candidateId }), effectiveGoal: followup ? feedback : initial,
+            mode: "execute", relation: followup ? "refine_prior" : "new_goal", inputMode: candidate?.inputMode ?? "none",
+            effectiveGoal: followup ? feedback : initial,
             evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
             taskIntent: { deliverables: [{ targetId: "report", purpose: followup ? feedback : initial, kind: "html", format: "html" }] },
           } }] };
@@ -418,7 +418,7 @@ for (const scenario of [{ format: "html", failed: false }, { format: "csv", fail
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal, evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-          taskIntent: { deliverables: [{ targetId: "report", purpose: goal, kind: format === "html" ? "html" : format === "csv" ? "spreadsheet" : "document" }] },
+          taskIntent: { deliverables: [{ targetId: "report", purpose: goal, format: null, kind: format === "html" ? "html" : format === "csv" ? "spreadsheet" : "document" }] },
         } }] };
         if (!wrote) { wrote = true; writes++; return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "write", name: "computer_write_file", arguments: { path, content: format === "html" ? html : "收入,成本\n800,520\n", deliveryTargetId: "report" } }] }; }
         return { content: `Here is ${path}. ${failed ? "The optional browser rendering check failed." : "Browser rendering has not been checked."}`, finishReason: "stop", toolCalls: [] };

@@ -234,7 +234,7 @@ test("a question about an available Skill remains a tool-free reply with catalog
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{
           id: "intent", name: "resolve_conversation_turn", arguments: {
             mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: "Answer whether directory-demo is available.",
-            taskIntent: { operation: "answer" },
+            taskIntent: { deliverables: [], operation: "answer" },
             evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           },
         }] };
@@ -933,7 +933,7 @@ class ExplicitDirectorySkillModel implements ModelAdapter {
             relation: "new_goal",
             inputMode: "none",
             effectiveGoal: "Use directory-demo to answer the requested organization headcount.",
-            taskIntent: { operation: "lookup" },
+            taskIntent: { deliverables: [], operation: "lookup" },
             evidenceStrategy: "source_grounded",
             sourceBinding: { mode: "none", visibleDirectoryIds: [] },
             userConstraints: ["Use directory-demo."], memoryAction: "none", memoryIntents: [],

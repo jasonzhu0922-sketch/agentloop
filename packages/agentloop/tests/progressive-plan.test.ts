@@ -138,7 +138,7 @@ test("RunService executes an assessed trial then reads its published Result in a
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: draftGoal,
-          taskIntent: { operation: "analysis" },
+          taskIntent: { deliverables: [], operation: "analysis" },
           evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         } }] };
         if (planningCalls === 2 && !readPrior) { readPrior = true; return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "prior", name: "read_result", arguments: { resultId: priorId } }] }; }
@@ -250,7 +250,7 @@ test("the default current-work planner completes an ordinary reply without an in
     const runs = new RunService({ database, executionLimits, assessmentMode: "model", skills: new SkillService(database), assessorFactory: () => approvingTestAssessor(),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
-          mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: "Reply with hello", taskIntent: { operation: "answer" }, evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
+          mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: "Reply with hello", taskIntent: { deliverables: [], operation: "answer" }, evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         } }] };
         return { content: "hello", finishReason: "stop", toolCalls: [] };
       } }),
@@ -271,7 +271,7 @@ test("provisional work stops at the persisted total round cap instead of accepti
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: draftGoal,
-          taskIntent: { operation: "analysis" },
+          taskIntent: { deliverables: [], operation: "analysis" },
           evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         } }] };
         return { content: "Candidate A=46, candidate B=34, difference=12; selection remains for the next Plan.", finishReason: "stop", toolCalls: [] };

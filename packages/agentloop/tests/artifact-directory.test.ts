@@ -79,10 +79,10 @@ test("6ccb7915 repairs independent fields together and delivers the exact six re
           effectiveGoal: "将已有自驾规划 Skill 目录打包为 zip 供下载", evidenceStrategy: "none", requiredCapabilityReferences: [],
           taskIntent: { operation: "create_artifact" }, scopeChanges: [{ dimension: "definition", sourceQuote: goal }] });
         const schema = JSON.stringify(request.tools.find(tool => tool.name === "submit_conversation_turn_correction")?.inputSchema);
-        for (const path of ["/taskIntent/deliverables", "/targetGoalCandidateId", "/targetArtifact", "自驾规划/"]) assert.ok(schema.includes(path), path);
+        for (const path of ["/taskIntent/deliverables", "/targetGoalCandidateId", "/inputMode", "自驾规划/"]) assert.ok(schema.includes(path), path);
         return call("submit_conversation_turn_correction", { edits: [
           { pointer: "/taskIntent/deliverables", value: [{ format: "zip", purpose: goal }] },
-          { pointer: "/targetArtifact", value: { path: "自驾规划/" } },
+          { pointer: "/inputMode", value: { path: "自驾规划/" } },
         ] });
       }
       if (!executed) {

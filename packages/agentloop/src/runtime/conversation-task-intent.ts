@@ -15,7 +15,7 @@ export const CONVERSATION_TASK_INTENT_SCHEMA = {
     operation: {
       type: "string",
       enum: ["answer", "lookup", "analysis", "create_artifact", "transform_artifact", "composite"],
-      description: "Choose the final outcome. Creating a file from retrieved data is create_artifact with deliverables. Changing or converting supplied artifacts is transform_artifact. Use composite for independent outcomes. answer, lookup and analysis alone return text in the conversation.",
+      description: "The kind of work. Delivery obligations are declared independently in deliverables; answer, lookup and analysis may also produce requested files.",
     },
     requiresExecution: { type: "boolean" },
     deliverables: {
@@ -77,9 +77,21 @@ function resolverFileKind(kind: unknown, format: unknown) {
   return kind ?? fileKinds.find(candidate => candidate !== "document" && artifactFormatMatchesKind(format, candidate))
     ?? (artifactFormatMatchesKind(format, "document") ? "document" : undefined);
 }
+/** Use the same physical encoding contract for incomplete proposals. A
+ * generic extension alone does not establish an encoding ambiguity. */
+export function unresolvedFormatSlots(proposal: unknown, reference: string): number[] {
+  if (!isRecord(proposal) || !Array.isArray(proposal.deliverables)) return [];
+  const inferred = resolverFileKind(undefined, reference);
+  if (!inferred || inferred === "generic_file") return [];
+  return proposal.deliverables.flatMap((file, index) =>
+    isRecord(file) && file.format == null && (file.kind === undefined || file.kind === inferred)
+      ? [index] : []);
+}
+
 const resolverFileFields = {
   kind: { ...fields.kind, enum: fileKinds, description: "Family of the delivered file itself. Use generic_file for archives and other formats outside specialized families. Omit when format determines the family." },
-  format: fields.format,
+  format: { anyOf: [{ type: "string", minLength: 1, maxLength: fields.format.maxLength }, { type: "null" }],
+    description: "Exact encoding requested by the user (including a retained requirement). Use null only when the encoding is open, and then provide kind." },
   purpose: fields.purpose,
   expectedArtifactCount: { ...fields.expectedArtifactCount,
     description: "Omit for one file. Count separate files, regardless of the number of records in each file." },
@@ -90,20 +102,19 @@ const resolverFileFields = {
 /** Model decisions projected into the canonical inventory by Runtime. */
 export const RESOLVER_TASK_INTENT_SCHEMA = {
   type: "object", additionalProperties: false,
-  description: "For a file request supply deliverables with purpose and the requested format or family. Runtime derives the operation. Use an empty object for a direct chat answer.",
-  anyOf: [
-    { required: ["deliverables"] },
-    { properties: { operation: { type: "string", enum: contract.operation.enum.filter(op => !member(fileOperations, op)) } } },
-  ],
+  description: "Declare the complete requested file inventory before classifying the work. Include files the user accepted from a prior offer. Runtime binds delivery independently of the work category.",
+  required: ["deliverables"],
   properties: {
     deliverables: {
       ...inventory,
-      description: "Requested files only. Omit for chat-only answers, even when answering requires tools. Exclude input files, individual records and intermediate work.",
-      items: { ...inventory.items, required: ["purpose"], properties: resolverFileFields },
+      minItems: 0,
+      description: "One entry per distinct terminal file family, including files accompanying a chat answer. Describe its purpose, format and kind together. Use [] for no file. Exclude inputs, records and intermediate work.",
+      items: { ...inventory.items, required: ["purpose", "format"], properties: resolverFileFields,
+        anyOf: [{ properties: { format: { type: "string" } } }, { required: ["kind"] }] },
     },
     conversationOutputs: { type: "array", minItems: inventory.minItems, maxItems: inventory.maxItems, items: fields.purpose,
       description: "Purposes of explicitly requested independent chat outputs. Use for separate answers alongside files or multiple independently assessable answers. Omit for an ordinary chat answer." },
-    operation: { ...contract.operation, description: "Omit for file delivery. For chat use lookup or analysis when applicable." },
+    operation: { ...contract.operation, description: "Optional work category, independent of the declared files. Omit to derive it from the outputs." },
   },
 } as const;
 
@@ -132,11 +143,33 @@ export function groundDeliveryFormats(intent: ConversationTaskIntent, userTexts:
   }) };
 }
 
+/** Generated IDs distinguish rows, not user requests. Compare normalized
+ * file contracts before binding targets, retaining explicitly addressed
+ * families (e.g. distinct time scopes) and the user's requested counts. */
+export function duplicateFileDiagnostics(task: ConversationTaskIntent, proposal: unknown): PlanDiagnostic[] {
+  if (!isRecord(proposal) || !Array.isArray(proposal.deliverables)) return [];
+  const requested = proposal.deliverables;
+  const seen = new Map<string, number>();
+  return task.deliverables.flatMap((output, index) => {
+    if (output.surface !== "workspace_artifact" || requested[index]?.targetId !== undefined) return [];
+    const key = JSON.stringify([output.purpose, output.kind, output.format, output.recommendedFormat,
+      output.action, output.expectedArtifactCount]);
+    const first = seen.get(key);
+    if (first === undefined) {
+      seen.set(key, index);
+      return [];
+    }
+    return [{ ...planDiagnosticAt(["taskIntent", "deliverables", index], requested[index],
+      `This is the same file as entry ${first} after defaults. Remove the duplicate or distinguish the separately requested output by its actual purpose. Preserve the requested number of files.`),
+      code: "DUPLICATE_OUTPUT", removable: true }];
+  });
+}
+
 export function resolveTaskIntent(value: unknown, mode: unknown, effectiveGoal: string) {
   const diagnostics: PlanDiagnostic[] = [];
   const invalid = reportInvalid(diagnostics);
   if (!isRecord(value)) {
-    invalid("taskIntent", value, "Use an object describing the outcome. For a direct chat answer use an empty object.", "INVALID_OUTPUT_TYPE");
+    invalid("taskIntent", value, "Declare the requested file inventory; use {deliverables:[]} when no file is required.", "INVALID_OUTPUT_TYPE");
     return { diagnostics };
   }
   const { deliverables: requested, conversationOutputs, operation } = value;
@@ -149,13 +182,13 @@ export function resolveTaskIntent(value: unknown, mode: unknown, effectiveGoal: 
     });
   };
   rejectUnknownFields(value, RESOLVER_TASK_INTENT_SCHEMA.properties, ["taskIntent"]);
-  if (requested !== undefined && !Array.isArray(requested)) {
-    invalid("taskIntent.deliverables", requested, "Provide an array of requested files, or omit it for a chat answer.", "INVALID_OUTPUT_TYPE");
-  } else if (requested && (requested.length < inventory.minItems || requested.length > inventory.maxItems)) {
+  if (!Array.isArray(requested)) {
+    invalid("taskIntent.deliverables", requested, "Declare every requested or user-accepted file, independently of the work category. Use [] only when no file is required.", "INVALID_OUTPUT_TYPE");
+  } else if (requested.length > inventory.maxItems) {
     invalid("taskIntent.deliverables", requested,
-      "Declare 1 to " + inventory.maxItems + " requested file families, or omit this list for a chat answer.", "OUTPUT_COUNT_OUT_OF_RANGE");
-  } else if (fileOperation && requested === undefined) {
-    invalid("taskIntent.deliverables", requested, "A declared file operation requires the requested file families.");
+      "Declare at most " + inventory.maxItems + " requested file families; use [] when no file is required.", "OUTPUT_COUNT_OUT_OF_RANGE");
+  } else if (fileOperation && !filesDeclared) {
+    invalid("taskIntent.deliverables", requested, "A declared file operation requires the requested file families.", "OUTPUT_CONFLICT");
   }
   if (conversationOutputs !== undefined) {
     if (!Array.isArray(conversationOutputs)) {
@@ -174,15 +207,12 @@ export function resolveTaskIntent(value: unknown, mode: unknown, effectiveGoal: 
     if (!isRecord(item)) continue; // canonical item validator owns this shape error
     const path = "taskIntent.deliverables[" + index + "]";
     rejectUnknownFields(item, resolverFileFields, ["taskIntent", "deliverables", index]);
+    if (item.format === undefined || item.format === null && item.kind === undefined) invalid(path, item,
+      "Preserve this file and specify its requested encoding in format. For an open encoding provide format=null and kind.", "MISSING_OUTPUT_FIELD");
     if (item.kind === "none") invalid(path + ".kind", item.kind, "Choose a physical file family. Only requested files belong in deliverables.", "OUTPUT_CONFLICT");
     if (item.action === "none") invalid(path + ".action", item.action, "Choose a file action or omit it for a new file.", "OUTPUT_CONFLICT");
   }
-  // A contradiction across the declared outcome and the delivery list is a
-  // single decision. Keep its goal, evidence, constraints and input bindings.
-  if (filesDeclared && (operation === "answer" || operation === "lookup" || operation === "analysis")) {
-    invalid("taskIntent", value, "Choose chat-only delivery or the requested file delivery. Keep files only if the user asked to receive them.", "OUTPUT_CONFLICT");
-    return { diagnostics: diagnostics.filter(d => d.pointer === "/taskIntent") };
-  }
+  // Work classification never removes a declared delivery obligation.
   if (filesDeclared && mode === "reply") {
     invalid("mode", mode, "File delivery requires execute. For a chat answer, remove the file declaration.", "OUTPUT_CONFLICT");
     invalid("taskIntent", value, "Declare a file only if the user asked to receive one.", "OUTPUT_CONFLICT");
@@ -192,7 +222,7 @@ export function resolveTaskIntent(value: unknown, mode: unknown, effectiveGoal: 
   const files = Array.isArray(requested) ? requested.map((item, index) => isRecord(item) ? ({
     targetId: item.targetId === undefined ? "output-" + (index + 1) : item.targetId,
     kind: resolverFileKind(item.kind, item.format), purpose: item.purpose,
-    ...(item.format === undefined ? {} : { format: item.format }),
+    ...(item.format == null ? {} : { format: item.format }),
     expectedArtifactCount: item.expectedArtifactCount === undefined ? 1 : item.expectedArtifactCount,
     surface: "workspace_artifact",
     action: item.action === undefined ? operation === "transform_artifact" ? "transform" : "create" : item.action,
@@ -318,9 +348,6 @@ export function parseConversationTaskIntent(
       fail("taskIntent.deliverables[" + index + "]", item, message, "OUTPUT_CONFLICT");
       diagnostics[diagnostics.length - 1] = { ...diagnostics.at(-1)!, removable: true };
     }
-  }
-  if (!diagnostics.length && count && (record.operation === "answer" || record.operation === "lookup")) {
-    fail("taskIntent.operation", record.operation, "A file is the terminal outcome. Remove operation to derive it from the requested outputs.", "OUTPUT_CONFLICT");
   }
   if (!diagnostics.length && record.operation === "create_artifact" && count === 0) {
     const message = "create_artifact requires a file family. For an inline answer correct the operation.";

@@ -21,7 +21,7 @@ function intent(goal: string, mode = "execute", kind = "none") {
     mode, relation: "new_goal", inputMode: "none", effectiveGoal: goal,
     evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
     userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-    taskIntent: kind === "html" ? { deliverables: [{ targetId: "summary", purpose: goal, kind: "html", format: "html" }] } : { operation: "analysis" },
+    taskIntent: kind === "html" ? { deliverables: [{ targetId: "summary", purpose: goal, kind: "html", format: "html" }] } : { deliverables: [], operation: "analysis" },
   };
 }
 
@@ -58,9 +58,9 @@ for (const goal of [
             const contract = request.tools[0]!.inputSchema as any;
             assert.equal(contract.required.includes("inputMode"), false);
             if (hasPriorResult) {
-              assert.match(contract.properties.resultCandidateId.description, /actual evidence input only if it covers the current question/);
-              assert.match(contract.properties.resultCandidateId.description, /omit inputMode/);
-            } else assert.equal(contract.properties.resultCandidateId, undefined);
+              assert.ok(contract.properties.inputMode.oneOf.some((option: any) => option.properties?.resultCandidateId));
+              assert.equal(contract.properties.resultCandidateId, undefined);
+            } else assert.ok(!contract.properties.inputMode.oneOf.some((option: any) => option.properties?.resultCandidateId));
             return resolve({ ...intent(goal, "execute", "html"), evidenceStrategy: "source_grounded" });
           }
           return { content: "Historical reference data summary.", finishReason: "stop", toolCalls: [] };
@@ -118,10 +118,10 @@ for (const format of ["chart", "dashboard", "pdf"]) test(`unsatisfiable image fo
           const correction = request.runtimeContext!.promptSections!.sections.find(item => item.key === "resolver.correction")!;
           assert.match(correction.content, /cannot be satisfied by a physical image artifact/);
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "format", name: "submit_conversation_turn_correction",
-            arguments: { edits: [{ pointer: "/taskIntent/deliverables/0/format", remove: true }] } }] };
+            arguments: { edits: [{ pointer: "/taskIntent/deliverables/0/format", value: null }] } }] };
         }
         const args = intent(goal);
-        return resolve({ ...args, taskIntent: { ...args.taskIntent, operation: "create_artifact", deliverables: [{ targetId: "trend", purpose: goal, kind: "image", ...(attempts === 1 ? { format } : {}) }] } });
+        return resolve({ ...args, taskIntent: { ...args.taskIntent, operation: "create_artifact", deliverables: [{ targetId: "trend", purpose: goal, kind: "image", format }] } });
       } }),
       plannerFactory: () => ({ plan: async (task) => {
         planned = true;
@@ -170,7 +170,7 @@ test("one calendar-month scope survives resolver admission, planning, execution 
   } finally { database.close(); await rm(root, { recursive: true, force: true }); }
 });
 
-for (const kind of ["none", "html"]) test(`history reconstruction carries the latest output and exact prior Result to a new Plan (${kind})`, async () => {
+for (const kind of ["none", "html"]) test(`history selection carries the latest output and exact prior Result to a new Plan (${kind})`, async () => {
   const root = await mkdtemp(join(tmpdir(), "agentloop-history-reconstruction-"));
   const database = new AppDatabase(":memory:");
   const priorInput = "整理我2026年10月收到的邮件，邮件内容已提供。";
@@ -195,32 +195,33 @@ for (const kind of ["none", "html"]) test(`history reconstruction carries the la
             assert.equal(context.historyReconstruction, undefined);
             const schema = request.tools[0]!.inputSchema as any;
             assert.equal(schema.required.includes("inputMode"), false);
-            const resultCandidate = schema.properties.resultCandidateId.description;
-            assert.match(resultCandidate, /actual evidence input only if it covers the current question/);
+            const resultCandidate = schema.properties.inputMode.oneOf.find((option: any) => option.properties?.resultCandidateId).properties.resultCandidateId.description;
+            assert.match(resultCandidate, /published Result/);
             assert.doesNotMatch(resultCandidate, /Forbidden for relation=new_goal/);
             if (kind === "none") {
               const result = context.conversationWorkingSet.reusableResultCandidates[0];
-              return resolve({ ...intent(latest), relation: "new_goal", inputMode: undefined, resultCandidateId: result.candidateId,
+              return resolve({ ...intent(latest), relation: "new_goal", inputMode: result.inputMode,
                 userConstraints: ["保留邮件编号"] });
             }
-            return resolve({ ...intent(latest, "execute", kind), relation: "continue_prior", inputMode: "refresh_sources" });
+            return resolve({ ...intent(latest, "execute", kind), relation: "continue_prior", inputMode: "none",
+              userConstraints: ["保留邮件编号"] });
           }
-          assert.equal(kind, "html", "a selected Result already determines its input and producer");
-          assert.match(request.systemPrompt, /Reconstruct the current task/);
-          assert.equal(request.messages.some((message) => message.role === "tool"), false, "reconstruction must not anchor on the rejected call");
-          assert.equal(context.historyReconstruction.schema, "agentloop.conversationHistoryReconstruction/v1");
-          assert.deepEqual(context.historyReconstruction.chronology.map((run: { status: string }) => run.status), ["failed", "completed"]);
-          assert.ok(context.historyReconstruction.chronology.every((run: { input: string }) => run.input === priorInput));
-          const plan = context.historyReconstruction.priorPlans[0];
-          assert.equal(plan.steps[0].status, "completed");
-          const result = context.conversationWorkingSet.reusableResultCandidates[0];
-          assert.equal(result.goalCandidateId, plan.goalCandidateId);
-          assert.equal(result.summaryTruncated, true);
+          assert.equal(kind, "html");
+          assert.equal(request.tools[0].name, "submit_conversation_turn_correction");
+          assert.equal(context.historyReconstruction, undefined);
+          assert.equal(context.availableTools, undefined);
+          assert.equal(context.availableSkills, undefined);
+          assert.equal(context.runtimeCapabilityInventories, undefined);
+          assert.equal(request.messages.some(message => message.role === "tool"), false);
           assert.ok(context.priorGoalCandidates.some((goal: { failedBoundary?: unknown }) => goal.failedBoundary));
-          return resolve({ ...intent(latest, "execute", kind), relation: kind === "html" ? "continue_prior" : "refine_prior",
-            inputMode: "prior_result", resultCandidateId: result.candidateId, userConstraints: ["保留邮件编号"],
-            // No duplicate targetGoalCandidateId: Runtime owns Result provenance.
-          });
+          const result = context.conversationWorkingSet.reusableResultCandidates[0];
+          assert.equal(result.summaryTruncated, true);
+          const edits = (request.tools[0].inputSchema as any).properties.edits;
+          assert.equal((request.tools[0].inputSchema as any).properties.replacement, undefined);
+          assert.match(JSON.stringify(edits), /resultCandidateId/);
+          assert.doesNotMatch(JSON.stringify(edits), /taskIntent|effectiveGoal/);
+          return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "correct", name: request.tools[0].name,
+            arguments: { edits: [{ pointer: "/inputMode", value: result.inputMode }] } }] };
         }
         if (phase === "seed") return { content: priorContent, finishReason: "stop", toolCalls: [] };
         const read = request.messages.findLast((message) => message.role === "tool" && message.name === "read_result");
@@ -233,7 +234,7 @@ for (const kind of ["none", "html"]) test(`history reconstruction carries the la
           captured = task;
           resultId = task.canonicalState.intent.turnResolution?.targetResult?.resultId;
           assert.ok(resultId);
-          if (kind === "html") throw new AppError("PLANNING_ERROR", "HTML task reconstructed and handed to Planner", 422);
+          if (kind === "html") throw new AppError("PLANNING_ERROR", "HTML task corrected and handed to Planner", 422);
         }
         return singleStepTestPlanner().plan(task);
       } }),
@@ -252,7 +253,7 @@ for (const kind of ["none", "html"]) test(`history reconstruction carries the la
       followupId = "";
       await assert.rejects(() => service.executeConversation("owner", latest, { conversationId: "history" }), (error: unknown) => {
         assert.ok(error instanceof AppError);
-        assert.match(error.message, /HTML task reconstructed and handed to Planner/);
+        assert.match(error.message, /HTML task corrected and handed to Planner/);
         followupId = String(error.details?.runId);
         return true;
       });
@@ -276,11 +277,11 @@ for (const kind of ["none", "html"]) test(`history reconstruction carries the la
     assert.equal(resolution?.taskIntent.deliverables[0]?.kind, kind);
     assert.deepEqual(resolution?.temporalScope, oldResolution.temporalScope, "format changes keep the historical interval across midnight");
     assert.deepEqual(resolution?.userConstraints, ["保留邮件编号"]);
-    assert.deepEqual(await service.plan("owner", seed.id), oldPlan, "reconstruction never edits the historical Plan");
+    assert.deepEqual(await service.plan("owner", seed.id), oldPlan, "correction never edits the historical Plan");
     const events = await service.events("owner", followupId);
-    assert.equal(events.filter((event) => event.type === "conversation.turn.reconstruction_started").length, kind === "html" ? 1 : 0);
-    assert.equal(events.filter((event) => event.type === "conversation.turn.reconstruction_completed").length, kind === "html" ? 1 : 0);
-    assert.equal(events.some((event) => event.type === "model.request.started" && event.data.purpose === "conversation_history_reconstruction"), kind === "html");
+    assert.equal(events.some(event => event.type.startsWith("conversation.turn.reconstruction_")), false);
+    assert.equal(events.some(event => event.type === "model.request.started" && event.data.purpose === "conversation_history_reconstruction"), false);
+    assert.equal(events.filter(event => event.type === "conversation.turn.resolution_rejected").length, kind === "html" ? 1 : 0);
   } finally { database.close(); await rm(root, { recursive: true, force: true }); }
 });
 
@@ -345,8 +346,7 @@ for (const repeatScope of (change === "reuse" ? [false, true, "unselected"] as c
       if (phase === "query") return resolve({ ...intent(query), timeRequirements: [{ kind: 'interval', expression: "2026年10月", period: "2026-10" }] });
       const context = JSON.parse(request.runtimeContext!.content.split("\n")[1]);
       const goals = context.priorGoalCandidates;
-      if (phase === "export") return resolve({ ...intent(exportInput), taskIntent: { deliverables: [{ purpose: exportInput, kind: "spreadsheet", format: "xlsx" }] }, relation: "refine_prior", inputMode: "prior_result",
-        resultCandidateId: context.conversationWorkingSet.reusableResultCandidates[0].candidateId });
+      if (phase === "export") return resolve({ ...intent(exportInput), taskIntent: { deliverables: [{ purpose: exportInput, kind: "spreadsheet", format: "xlsx" }] }, relation: "refine_prior", inputMode: context.conversationWorkingSet.reusableResultCandidates[0].inputMode });
       if (phase === "retry-change") {
         const failed = goals.find((goal: any) => goal.input === latest);
         return resolve({ ...intent("重做本轮任务"), relation: "continue_prior", targetGoalCandidateId: failed.candidateId });
@@ -355,7 +355,7 @@ for (const repeatScope of (change === "reuse" ? [false, true, "unselected"] as c
       const failed = goals.find((goal: any) => goal.input === exportInput);
       assert.ok(failed);
       const selectedResult = change === "reuse" && repeatScope !== "unselected"
-        ? { inputMode: "prior_result", resultCandidateId: context.conversationWorkingSet.reusableResultCandidates[0].candidateId }
+        ? { inputMode: context.conversationWorkingSet.reusableResultCandidates[0].inputMode }
         : {};
       const unchangedScope = change === "reuse" && repeatScope === true
         // The same bounds may be expressed differently when reusing the formal Result.

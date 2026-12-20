@@ -23,9 +23,9 @@ test(`search_history schema, snippets, issued selection and native pairs survive
     const found = outputs.map((m: any) => { try { return JSON.parse(m.content ?? m.output); } catch { return undefined; } }).find((m: any) => m?.schema === 'agentloop.historySearch/v1');
     const name = bodies.length === 1 ? 'search_history' : 'resolve_conversation_turn';
     const args = bodies.length === 1 ? { query: '华东 INV_38', sourceKind: 'result' } : {
-      mode: 'execute', relation: 'refine_prior', inputMode: 'prior_result', resultCandidateId: found.matches[0].resultCandidateId,
+      mode: 'execute', relation: 'refine_prior', inputMode: { resultCandidateId: found.matches[0].resultCandidateId },
       effectiveGoal: '根据历史快照总结华东 INV_38', evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
-      taskIntent: { operation: 'analysis' },
+      taskIntent: { deliverables: [], operation: 'analysis' },
     };
     return new Response(JSON.stringify(protocol === 'responses'
       ? { id: 'response', status: 'completed', output: [{ type: 'function_call', call_id: `call-${bodies.length}`, name, arguments: JSON.stringify(args) }] }

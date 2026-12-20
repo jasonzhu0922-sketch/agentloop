@@ -20,7 +20,7 @@ const quote = (expression: string, kind = "interval") => ({ kind, expression, ..
     : expression === "上月" ? { window: calendar("month", -1) } : { period: "2026-10" }) });
 const candidate = (extra = {}) => ({
   mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: input,
-  taskIntent: { operation: "analysis" },
+  taskIntent: { deliverables: [], operation: "analysis" },
   evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: ["注意分组打分差异"],
   memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [], ...extra,
 });
@@ -97,7 +97,7 @@ for (const layout of ["stable-prefix-v1", "history-prefix-v1"] as const) for (co
         if (calls === 1) {
           assert.match(schema.properties.timeRequirements.items.properties.expression.description, /selecting a dated file does not request filtering/i);
           const intent = schema.properties.taskIntent;
-          assert.equal(intent.required, undefined);
+          assert.deepEqual(intent.required, ["deliverables"]);
           assert.equal(intent.properties.schema, undefined);
           assert.equal(intent.properties.requiresExecution, undefined);
           for (const field of ["temporalScope", "recurringTime", "pendingTemporalRequirements"]) assert.equal(schema.properties[field], undefined);
@@ -172,7 +172,7 @@ test("supplied itinerary dates are source values: a pending interpretation canno
       if (request.runId.startsWith("conversation-turn:")) {
         resolverCalls++;
         return response(candidate({ mode: "reply", effectiveGoal: "提取2026-12-01出发、2026-12-03离开、2026-12-04返回的已给定事实",
-          taskIntent: { operation: "analysis" },
+          taskIntent: { deliverables: [], operation: "analysis" },
           userConstraints: ["不用工具", "未知字段置空，不照抄模板"],
           timeRequirements: [],
         }));

@@ -138,6 +138,8 @@ export interface StepEvidenceProducerBinding {
 }
 
 export interface TaskSpec {
+  /** An unadmitted choice from this invocation. Recheck against the Planner's actual candidates. */
+  readonly proposedMethods?: import("./method-selection.ts").MethodSelection;
   /** Host-owned request for on-demand graph planning, not a new user goal. */
   readonly planningPurpose?: "work_transition" | "replan";
   /** Derived from the persisted current Round; a work transition cannot change its completion scope. */
@@ -312,6 +314,8 @@ export interface ConversationTurnResolution {
    * published Result that originally supplied that goal's content.
    */
   readonly targetResult?: RuntimeResultRef;
+  /** Distinct peer inputs for comparison or synthesis. No implicit primary Result or shared temporal scope. */
+  readonly comparisonResults?: readonly RuntimeResultRef[];
   readonly effectiveGoal: string;
   /** Optional only for persisted legacy resolutions; new resolver outputs include this field. */
   readonly requirements?: readonly StructuredUserRequirement[];
@@ -329,6 +333,8 @@ export interface ConversationTurnResolution {
   readonly priorInputQuote?: string;
   /** Selected upload inputs, validated against the Run catalog. Never a grant. */
   readonly requiredUploadedSourceIds?: readonly string[];
+  /** Explicit whole-input requirements, grounded in user text and bound to selected files. */
+  readonly uploadCoverage?: readonly { readonly sourceId: string; readonly kind: "all_text" | "all_tables" | "aggregate" | "grouped_aggregate"; readonly quote: string }[];
   /** Runtime-derived invariant of evidenceStrategy; the model never chooses it independently. */
   readonly evidenceDemand: SourceNeed;
   readonly userConstraints: readonly string[];
@@ -905,6 +911,10 @@ export interface SkillComplianceAssessment {
 }
 
 export interface Planner {
+  /** Project optional methods for self-contained new work. The normal plan/admission path still runs.
+   * Fixed workflows with additional prerequisites do not expose this choice. */
+  readonly initialMethods?: (tools: readonly PlanningToolSummary[], skills: TaskSpec["availableSkills"]) =>
+    import("./method-selection.ts").MethodSelection;
   /** Optional stable Host identity for resuming technical correction across reopen. */
   readonly identity?: { readonly id: string; readonly version: string; readonly kind: "deterministic" | "model" };
   /** Correct an unadmitted candidate. This is initial planning, never Plan revision. */

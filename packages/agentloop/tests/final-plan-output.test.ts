@@ -94,7 +94,7 @@ for (const outputs of [["结果 A", "结果 B"], ["相同结果", "相同结果"
               mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
               evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
               userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-              taskIntent: { operation: "analysis", conversationOutputs: deliverables.map(d => d.purpose) },
+              taskIntent: { operation: "analysis", deliverables: [], conversationOutputs: deliverables.map(d => d.purpose) },
             },
           }] };
           const frame = readLoopStepFrame(request.runtimeContext?.content)!;
@@ -171,7 +171,7 @@ for (const recovery of [false, true]) {
               mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
               evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
               userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-              taskIntent: { deliverables: artifacts.map(({ targetId, purpose, kind }) => ({ targetId, purpose, kind })),
+              taskIntent: { deliverables: artifacts.map(({ targetId, purpose, kind }) => ({ targetId, purpose, kind, format: "html" })),
                 conversationOutputs: conversationDeliverables(2).map(d => d.purpose) },
             },
           }] };

@@ -136,7 +136,7 @@ for (const kind of ["answer", "amend", "clarify"] as const) test(`active Run con
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: "Answer the requested question.",
-          taskIntent: { operation: "answer" },
+          taskIntent: { deliverables: [], operation: "answer" },
           evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         } }] };
         if (request.tools.some(tool => tool.name === "submit_run_input_decision")) {
@@ -150,7 +150,7 @@ for (const kind of ["answer", "amend", "clarify"] as const) test(`active Run con
           return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "decision", name: "submit_run_input_decision", arguments: {
             kind: kind === "clarify" && decisions > 1 ? "amend" : kind, explanation: "Focus the answer on East China.",
             effectiveGoal: "Answer the requested question, focused on East China.", userConstraints: ["Focus on East China"],
-            taskIntent: { operation: "answer" },
+            taskIntent: { deliverables: [], operation: "answer" },
           } }] };
         }
         calls++;
@@ -207,12 +207,12 @@ test("Steer replans a follow-up with its existing prior Result exactly once", as
       } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
-          mode: "execute", relation: "refine_prior", inputMode: "prior_result", targetGoalCandidateId: "goal_candidate_1", resultCandidateId: "result_candidate_1",
-          effectiveGoal: "Explain the prior result.", taskIntent: { operation: "answer" }, evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
+          mode: "execute", relation: "refine_prior", targetGoalCandidateId: "goal_candidate_1", inputMode: { resultCandidateId: "result_candidate_1" },
+          effectiveGoal: "Explain the prior result.", taskIntent: { deliverables: [], operation: "answer" }, evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
           userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         } }] };
         if (request.tools.some(tool => tool.name === "submit_run_input_decision")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "decision", name: "submit_run_input_decision", arguments: {
-          kind: "amend", explanation: "Broaden the answer.", effectiveGoal: "Explain all of the prior result.", userConstraints: ["Include all records"], taskIntent: { operation: "answer" },
+          kind: "amend", explanation: "Broaden the answer.", effectiveGoal: "Explain all of the prior result.", userConstraints: ["Include all records"], taskIntent: { deliverables: [], operation: "answer" },
         } }] };
         if (request.tools.some(tool => tool.name === "submit_outcome_plan")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "plan", name: "submit_outcome_plan", arguments: {
           schema: "agentloop.planDraft/v2",
@@ -269,11 +269,11 @@ for (const scenario of ["corrected", "exhausted"] as const) test(`Steer Admissio
       } }),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
-          mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: "Answer the question.", taskIntent: { operation: "answer" },
+          mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: "Answer the question.", taskIntent: { deliverables: [], operation: "answer" },
           evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         } }] };
         if (request.tools.some(tool => tool.name === "submit_run_input_decision")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "decision", name: "submit_run_input_decision", arguments: {
-          kind: "amend", explanation: "Use the shorter answer.", effectiveGoal: "Answer briefly.", userConstraints: ["Be brief"], taskIntent: { operation: "answer" },
+          kind: "amend", explanation: "Use the shorter answer.", effectiveGoal: "Answer briefly.", userConstraints: ["Be brief"], taskIntent: { deliverables: [], operation: "answer" },
         } }] };
         if (!injected) { injected = true; await runs.submitInput("owner", request.runId, { requestId: "steer", text: "Be brief" }); }
         return { content: "A brief answer.", finishReason: "stop", toolCalls: [] };

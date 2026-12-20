@@ -4,7 +4,7 @@ export const model: ModelAdapter = {
   async complete(input: ModelInvocation) {
     if (input.tools.some(tool => tool.name === "resolve_conversation_turn")) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
       mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: "Reply with a greeting.",
-      taskIntent: {},
+      taskIntent: { deliverables: [] },
       evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
     } }] };
     const assessment = input.tools.find(tool => tool.name === "submit_assessment");

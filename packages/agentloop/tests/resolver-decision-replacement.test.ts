@@ -43,7 +43,7 @@ test("a rejected semantic proposal can replace its uncommitted dependent decisio
         resolverCalls++;
         if (phase === "seed") return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "seed", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: seedGoal,
-          taskIntent: { operation: "lookup" },
+          taskIntent: { deliverables: [], operation: "lookup" },
           evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           timeRequirements: [{ kind: 'interval', expression: "2025-01-02", period: "2025-01-02" }],
@@ -54,7 +54,7 @@ test("a rejected semantic proposal can replace its uncommitted dependent decisio
         if (resolverCalls === 2) {
           const base = {
             mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: "Count device A observations for the selected observation period.",
-            taskIntent: { operation: "lookup" },
+            taskIntent: { deliverables: [], operation: "lookup" },
             evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
             memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [{ kind: "skill", reference: "inferred-unselected-method" }],
             timeRequirements: [{ kind: 'interval', expression: "2025-01-02", period: "2025-01-02" }],

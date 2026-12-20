@@ -11,7 +11,7 @@ import type { WorkProductObservationState } from "./work-product-observations.ts
 import type { WorkProductSemantics } from "./work-product-semantics.ts";
 import type { WorkProductDeliveryTarget } from "./work-product-semantics.ts";
 import { parseJsonRecord } from "./tool-result-evidence.ts";
-import { unreadRuntimeResultRefs, type RuntimeResultBinding, type RuntimeResultRef } from "./runtime-result.ts";
+import { selectedTurnResults, unreadRuntimeResultRefs, type RuntimeResultBinding, type RuntimeResultRef } from "./runtime-result.ts";
 
 /**
  * A snapshot of the authoritative Run at a decision boundary. The caller
@@ -279,7 +279,7 @@ export function deriveCurrentDecisionView(input: {
   const turn = state?.intent.turnResolution;
   const prepared = currentBoundResults(input.runId, input.context, contract.resultBindings);
   const unreadResultRefs = unreadRuntimeResultRefs(contract.resultBindings, input.toolEvidence ?? [],
-    turn?.mode === "reply" && turn.targetResult !== undefined ? [turn.targetResult] : [])
+    turn?.mode === "reply" ? selectedTurnResults(turn) : [])
     .filter(ref => !prepared || !prepared.entries.some(entry => entry.result.resultId === ref.resultId && entry.integrity === "verified"));
   const blockedBy: CandidateReadiness["blockedBy"][number][] = [];
   const receiptBlockers = evidence?.evidenceDecision?.assessmentBlockers;

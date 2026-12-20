@@ -223,7 +223,7 @@ test("two delivery targets execute in separate Rounds and final Result aggregate
       if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls" as const, toolCalls: [{
         id: "resolve-two-targets", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-          taskIntent: { operation: "analysis", conversationOutputs: ["交付 A", "交付 B"] },
+          taskIntent: { operation: "analysis", deliverables: [], conversationOutputs: ["交付 A", "交付 B"] },
           evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         },
@@ -301,7 +301,7 @@ test("next-Round planning failure waits and resumes the same Run", async () => {
       if (request.runId.startsWith("conversation-turn:")) return { content: "", finishReason: "tool_calls" as const, toolCalls: [{
         id: "resolve-two-targets", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-          taskIntent: { operation: "analysis", conversationOutputs: ["交付 A", "交付 B"] },
+          taskIntent: { operation: "analysis", deliverables: [], conversationOutputs: ["交付 A", "交付 B"] },
           evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         },
@@ -366,7 +366,7 @@ test("intent clarification resumes the original Run without changing its frozen 
         assert.match(request.runtimeContext?.content ?? "", /2026-11-05T00:00:00/);
         return { content: "", finishReason: "tool_calls" as const, toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-          taskIntent: { operation: "answer" },
+          taskIntent: { deliverables: [], operation: "answer" },
           evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
         } }] };

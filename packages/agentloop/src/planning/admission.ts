@@ -563,6 +563,16 @@ export function admitPlan(input: {
   });
 
   const admittedSteps = normalizeDependencyEvidenceReuse(steps, new Set(retainedIds), scopedReusableKinds);
+  const peers = input.canonicalState.intent.turnResolution?.comparisonResults;
+  if (peers?.length && (!roundScope || roundScope.kind === "delivery")) {
+    const covered = new Set(admittedSteps.filter(step => step.kind === "leaf" && step.retiredAt === undefined)
+      .flatMap(step => step.executionBinding.inputResultRefs?.map(ref => ref.resultId) ?? []));
+    const missing = peers.filter(ref => !covered.has(ref.resultId));
+    if (missing.length) reject("Delivery work omits selected Result inputs", { planDiagnostics: [
+      { ...planDiagnostic("leaves[].inputs", undefined, "Bind each selected Result to its consuming leaf: " +
+        missing.map(ref => ref.resultId).join(", ")), code: "REQUIRED_RESULT_MISSING", stage: "admission" },
+    ] });
+  }
   const selectedUploads = input.canonicalState.intent.turnResolution?.requiredUploadedSourceIds;
   if (selectedUploads?.length && (!roundScope || roundScope.kind === "delivery")) {
     const bound = new Set(admittedSteps.filter(step => step.kind === "leaf")

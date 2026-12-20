@@ -33,7 +33,7 @@ function resolution(mode: "execute" | "reply" | "clarify", goal: string) {
     content: "", finishReason: "tool_calls" as const,
     toolCalls: [{ id: "resolve", name: "resolve_conversation_turn", arguments: {
       mode, relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-      taskIntent: { operation: mode === "reply" ? "answer" : "lookup" },
+      taskIntent: { deliverables: [], operation: mode === "reply" ? "answer" : "lookup" },
       evidenceStrategy: mode === "execute" ? "source_grounded" : "none",
       sourceBinding: { mode: "none", visibleDirectoryIds: [] },
       userConstraints: [], requiredCapabilityReferences: [],

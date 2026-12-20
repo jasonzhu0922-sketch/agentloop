@@ -24,7 +24,7 @@ test("an explicit calendar year is compiled once before planning", async () => {
         resolverCalls++;
         if (resolverCalls === 1) return { content: "", finishReason: "tool_calls", toolCalls: [{ id: "intent", name: "resolve_conversation_turn", arguments: {
           mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-          taskIntent: { operation: "lookup" },
+          taskIntent: { deliverables: [], operation: "lookup" },
           evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] }, userConstraints: [],
           memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
           timeRequirements: [{ kind: 'interval', expression: "2026年", period: "2026" }],
@@ -55,7 +55,7 @@ for (const reopen of [false, true]) test(`resolver field corrections preserve th
   const goal = "Summarize the supplied instrument observations for 2026年11月; preserve instrument A and source S.";
   const candidate = {
     mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
-    taskIntent: { operation: "analysis" },
+    taskIntent: { deliverables: [], operation: "analysis" },
     evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
     userConstraints: ["preserve instrument A", "source S"], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
     timeRequirements: [{ kind: "calendar_day", expression: "2026年11月" }],

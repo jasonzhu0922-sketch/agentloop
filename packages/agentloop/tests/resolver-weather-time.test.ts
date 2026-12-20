@@ -56,7 +56,7 @@ test("recorded Urumqi request uses one Resolver turn and applies the persisted r
         return { content: "", finishReason: "tool_calls", toolCalls: [{
           id: "interpret-weather", name: "resolve_conversation_turn", arguments: {
             mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: query,
-            taskIntent: { operation: "lookup" }, evidenceStrategy: "source_grounded",
+            taskIntent: { deliverables: [], operation: "lookup" }, evidenceStrategy: "source_grounded",
             requiredCapabilityReferences: [], userConstraints: [], memoryAction: "none", memoryIntents: [],
             timeRequirements: [{ kind: "interval", expression: "从明天起连续三个本地自然日",
               window: { kind: "calendar", unit: "day", offset: 3, count: 3, end: "period_end" } }],

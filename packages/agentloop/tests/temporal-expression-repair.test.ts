@@ -87,7 +87,7 @@ for (const inject of [false, true]) test('RunService reaches Planner with one fi
       calls++;
       if (calls === 1) return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'intent', name: 'resolve_conversation_turn', arguments: {
         mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: input,
-        taskIntent: { operation: 'analysis' },
+        taskIntent: { deliverables: [], operation: 'analysis' },
         evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
         timeRequirements: [{ kind: inject ? 'invalid' : 'interval', ...scope }],
       } }] };

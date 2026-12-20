@@ -114,7 +114,7 @@ test('a single-target Run researches in Round one and reads its committed result
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith('conversation-turn:')) return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'intent', name: 'resolve_conversation_turn', arguments: {
           mode: 'execute', relation: 'new_goal', inputMode: 'none', effectiveGoal: goal,
-          taskIntent: { operation: 'analysis' },
+          taskIntent: { deliverables: [], operation: 'analysis' },
           evidenceStrategy: 'none', sourceBinding: { mode: 'none', visibleDirectoryIds: [] }, userConstraints: [], memoryAction: 'none', memoryIntents: [], requiredCapabilityReferences: [],
         } }] };
         if (planningCalls === 1 && reads === 0) return { content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'source', name: 'read_records', arguments: {} }] };

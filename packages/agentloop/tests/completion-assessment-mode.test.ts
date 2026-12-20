@@ -20,7 +20,7 @@ function resolverCall() {
       mode: "execute", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
       evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
       userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-      taskIntent: { operation: "analysis" },
+      taskIntent: { deliverables: [], operation: "analysis" },
     },
   };
 }

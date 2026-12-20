@@ -21,7 +21,7 @@ function resolve(goal: string, extra: Record<string, unknown> = {}): ModelRespon
     mode: "reply", relation: "new_goal", inputMode: "none", effectiveGoal: goal,
     evidenceStrategy: "none", sourceBinding: { mode: "none", visibleDirectoryIds: [] },
     userConstraints: [], memoryAction: "none", memoryIntents: [], requiredCapabilityReferences: [],
-    taskIntent: { operation: "answer" },
+    taskIntent: { deliverables: [], operation: "answer" },
     ...extra,
   } }] };
 }
@@ -70,7 +70,7 @@ for (const fixture of [
         modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
           if (request.runId.startsWith("conversation-turn:")) return resolve(fixture.goal, {
             evidenceStrategy: fixture.evidenceStrategy,
-            taskIntent: { operation: "lookup" },
+            taskIntent: { deliverables: [], operation: "lookup" },
           });
           if (request.phase === "planning") {
             planningTurns++;
@@ -217,8 +217,7 @@ test("a reply reads a bound prior Result exactly and publishes its provenance wi
               item.priorIntent?.mode === "reply" && item.priorIntent.inputMode === "prior_result"));
             return resolve("Acknowledge the prior explanation");
           }
-          return resolve("Explain group from the stored definitions", { relation: "continue_prior", inputMode: "prior_result",
-            resultCandidateId: context.conversationWorkingSet.reusableResultCandidates[0].candidateId });
+          return resolve("Explain group from the stored definitions", { relation: "continue_prior", inputMode: context.conversationWorkingSet.reusableResultCandidates[0].inputMode });
         }
         if (turn === 3) return text("Understood.");
         if (turn === 1) return text("Definitions: demo is demonstration data; group is consolidated group reporting.");
@@ -272,7 +271,7 @@ test("current execution tools still obey operation policies before any side effe
       assessorFactory: () => approvingTestAssessor(),
       modelFactory: () => ({ limits: TEST_MODEL_LIMITS, complete: async request => {
         if (request.runId.startsWith("conversation-turn:")) return resolve("Explain the resource using Resource service", { mode: "execute",
-          requiredCapabilityReferences: [{ kind: "tool_source", reference: "Resource service" }], taskIntent: { operation: "lookup" } });
+          requiredCapabilityReferences: [{ kind: "tool_source", reference: "Resource service" }], taskIntent: { deliverables: [], operation: "lookup" } });
         if (request.tools.some(tool => tool.name === "select_methods"))
           return call("select_methods", { capabilityIds: ["resource.observe", "resource.mutate"] });
         assert.ok(request.tools.some(item => item.name === "mutate_resource"));
